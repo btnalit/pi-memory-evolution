@@ -15,8 +15,9 @@ assistant to remember them.
 ## Features
 
 - **Learn and update automatically.** Capture requirements, corrections and compaction
-  summaries. Update tracked project states from tool observations, with provenance,
-  history, gradual decay and evidence-aware ranking.
+  summaries. Update tracked project states from tool observations. A session's newer
+  compaction summary supersedes the outdated progress notes of its earlier versions. Every
+  record keeps provenance and history, with gradual decay and evidence-aware ranking.
 - **Inject relevant context.** Select memories by the current topic and recent user
   context. Filter weak or stale matches; no relevant match means no unrelated filler.
 - **Recall across sessions.** Find background from another session or directory.

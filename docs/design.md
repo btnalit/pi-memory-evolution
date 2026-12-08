@@ -13,7 +13,9 @@ or automatic changes to project files, system configuration, skills or extension
    origins and start a bounded recovery timer (one source per check, every 15 seconds
    after the previous check/call ends).
 2. `session_compact`: atomically capture a sanitized session-qualified source and bounded
-   local claims; enqueue semantic consolidation.
+   local claims, versioning the heading-extracted state drafts of earlier summaries on the
+   same branch ([Phase 0](dreaming.md#phase-0--summaries-version-their-own-drafts));
+   enqueue semantic consolidation.
 3. `agent_end`: capture explicit cues and natural user requirements/preferences,
    distinguishing recall questions from new statements. For work with linked operation
    results, capture a bounded `progress` source, including operations completed before an
@@ -464,5 +466,5 @@ Fake-provider validation is not live-provider accuracy or a
 multi-day TUI trial. See [README.md](../README.md) for commands/recovery, and the historical
 [follow-up review](review-0.2.md) for previously reproduced defects and validation limits.
 
-Planned, not implemented: background consolidation ("dreaming"). See the
-[dreaming design and delivery plan](dreaming.md).
+Background consolidation ("dreaming"): Phase 0, summary versioning, ships in 0.7.0. The later
+phases are planned; see the [dreaming design and delivery plan](dreaming.md).

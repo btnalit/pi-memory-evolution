@@ -1,6 +1,7 @@
 # Dreaming: background memory consolidation — design and delivery plan
 
-**Status:** approved plan (2026-12-08), not implemented. Maintainer decisions:
+**Status:** approved plan (2026-12-08). Phase 0 is implemented for 0.7.0; Phases 1–3 are not yet.
+Maintainer decisions:
 
 - The inflow fix (Phase 0) is in scope.
 - Model dreaming (Phase 2) **applies automatically by default**. Undo is the safety net, not an approval step.
@@ -50,7 +51,6 @@ over a copy. The store has 840 active records across 3 origins, about 128 KB of 
 | Heuristic drafts: summary bullets filed by heading (`summary/local`) | 684 (81%) |
 | …drafts from an **earlier summary of a session that has a later one** | 505 |
 | …of which the latest summary still restates (containment ≥0.7, ignoring the status tag) | 30 |
-| …of which `project_state` | 273: 203 `[done]`, 51 unfinished and unmatched, 19 restated |
 | Drafts a model reply of the same summary restates (strict coverage) | 1 |
 | Pairs of near-duplicates in the same origin (Jaccard ≥0.6) | 208 pairs, 246 records |
 | `project_state` records `pending` for over 14 days | 57 |
@@ -67,13 +67,14 @@ Superseded drafts are not all equal:
   construction, not the session's current state. Keeping it misleads.
 - A **`[done]` note** is history. It stays true, so it should be condensed, not deleted.
 
-This decides the order of the work. The figures assume each rule is applied to the whole backlog:
+This decides the order of the work. The figures assume each rule is applied to the whole backlog.
+The Phase 0 rule was replayed version by version over the store's sessions, as captures would apply it:
 
 | Pass | Model calls | Effect |
 |---|---|---|
-| Phase 0 rule: superseded unfinished or restated state drafts | 0 at capture; the backlog goes through Phase 2 | 70 retired (51 unfinished, 19 restated) |
-| Phase 1: deterministic hygiene | 0 | 96 retired; 840 → 674 active together with Phase 0 (−20%) |
-| Phase 2: session-history groups | packed with the rest | 203 `[done]` drafts condensed per session (19 groups) |
+| Phase 0 rule: each summary versions its ancestors' state drafts | 0 at capture; the backlog goes through Phase 2 | 123 carried forward; 95 retired (92 restated with a successor, 3 open work) |
+| Phase 1: deterministic hygiene | 0 | about 96 retired (counted on an earlier Phase 0 estimate, so approximate); roughly 650 active together with Phase 0 |
+| Phase 2: session-history groups | packed with the rest | 159 older-version drafts condensed per session (126 `[done]`, 33 under an undecided heading) |
 | Phase 2: similarity groups | about 34 calls once, with the history groups | 115 groups worth a call; 322 records; average 2.8 records and about 420 bytes per group |
 
 The other 325 records have no near neighbour and are never sent to a model.
@@ -120,11 +121,15 @@ heuristic `project_state` drafts filed from those ancestors are superseded, as f
 - **A draft the new summary restates** is marked `forgotten`. "Restates" means a new
   `project_state` draft contains at least 0.6 of its vocabulary, ignoring the status tag. Its
   `supersededBy` points to that new draft.
-- **An unrestated unfinished draft** is marked `forgotten` with no successor. Its tag is anything
-  but `[done]` or `[completed]`. An open state from an earlier version of the session's own state
+- **An unrestated draft of open work** is marked `forgotten` with no successor. Open work means a
+  tag such as `pending`, `blocked`, `in progress`, `next steps`, `todo`, `进行中`, `阻塞`,
+  `待办` or `下一步`. An open state from an earlier version of the session's own state
   document is not the current state.
-- **An unrestated `[done]` draft is kept.** It is history, and dreaming condenses it per session
-  (Phase 2).
+- **An unrestated `[done]` draft, or one under an undecided heading, is kept.** Undecided
+  headings include `Early progress` and `Progress so far` (104 and 16 of the measured drafts).
+  `[done]` drafts are history, and dreaming condenses them per session (Phase 2).
+- **A draft retired without a successor is revived** if a later version restates it word for word,
+  unless the user forgot it.
 - **The change happens in the capture transaction and in the capture event.** Undoing that event
   restores the drafts. The history reason adds `earlier versions superseded=N`.
 - **Facts, preferences and decisions from earlier versions are not retired here.** A summary may
@@ -139,8 +144,9 @@ heuristic `project_state` drafts filed from those ancestors are superseded, as f
 When a progress source starts, each nominated target that is no longer active is resolved through
 its `supersededBy` chain to an active `project_state` in the same origin. Duplicates are dropped,
 and so is any target that resolves to nothing. A retired record with a successor passes pending
-updates on to it; one without a successor drops out of the nomination, and the progress source
-still reaches its other targets. `/memory explain` shows the pointer.
+updates on to it, under the usual rule that older evidence never replaces a newer record. One
+without a successor drops out of the nomination, and the progress source still reaches its other
+targets. `/memory show` displays the pointer, and learning replacements record one too.
 
 **No silent backfill.**
 - A session that compacts again after the upgrade is versioned at that capture, from its real branch.
@@ -431,7 +437,7 @@ again.
 |---|---|---|
 | **T0.1** | `supersededBy` field and validation; progress target resolution through successor chains; `/memory explain` shows it | Unit tests: resolution, chains, a dead end, a cross-origin chain refused, duplicate collapse; older-release read of a record carrying the field |
 | **T0.2** | Capture-time versioning: ancestors via `getBranch()`, carried-forward re-anchoring, successor choice, all inside the capture event; prompt unchanged | Unit tests: linear session, branched session (a sibling branch untouched), carried-forward draft, model/tool/protected records untouched, undo restores; `test:pi` compaction flow on a real host |
-| **T0.3** | Replay audit and release: on a sandbox copy, replay the capture-time rule session by session in capture order | **Gate:** 0 records touched other than drafts, 0 `[done]` drafts retired, and at least 30 unfinished retirements (or all, if fewer) judged against the session's latest summary, with ≥90% truly no longer open or restated. Below that, unfinished retirement becomes successor-only. Then release 0.7.0 and upgrade production behind a backup |
+| **T0.3** | Replay audit and release: on a sandbox copy, replay the capture-time rule session by session in capture order | **Gate:** 0 records touched other than drafts; 0 `[done]` drafts retired without a successor; at least 30 retirements with a successor judged to be the same item; and every open-work retirement (at least 30, or all if fewer) judged against the session's later versions. Both need ≥90% correct. Below that, the failing rule is tightened. Passed 2026-12-08 on the measured store, judged on the final replay. A fresh sample of 30 retirements with a successor were all the same item, and so was an earlier sample of 15. All 3 open-work retirements were no longer open. Some successors drop a qualifier that the newer summary itself dropped. The replay also found and fixed two defects before the gate: items past the 16-draft extraction cap had looked dropped, and items differing only by a number (PR #61 and #62) had matched. The critical-token guard now prevents the second. Then release 0.7.0 and upgrade production behind a backup |
 | **T1.1** | Dream scaffolding: `dream.json`, `dream_runs`, lease, watermark, trigger gate, `/memory dream`, `preview`, `undo`, status lines, notice; local-only runs | Unit tests for each trigger condition and the lease (expiry, two stores); run undo with a refused group reported |
 | **T1.2** | Phase 1 rules with caps | Tests including the lossy cases: a version only in A, a negation only in A, different status tags, a protected A. Sandbox counts compared with the measured 2 + 52 + 5 |
 | **T2.1** | Selection: dirty set, neighbour graph, debt, similarity groups, session-version groups, packing, caps; `preview` prints the plan | Deterministic output for a fixed store; caps honoured; nominated and recent records excluded; tidy groups make no call |

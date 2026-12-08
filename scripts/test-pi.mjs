@@ -15,6 +15,7 @@ const agentDir = join(dir, 'agent');
 const stateDir = join(agentDir, 'agent-suite', 'memory-evolution');
 const requests = [];
 let recoveryCalls = 0;
+let summaries = 0;
 let longWorkCwd = '';
 // Never inherit provider keys: automatic fallback must not discover a live provider in a fixture.
 // Git work also must not inherit hooks, repo paths, signing or user configuration.
@@ -37,7 +38,9 @@ const server = createServer(async (req, res) => {
 		let toolCall;
 		let toolCalls;
 		if (summarizing) {
-			answer = '## Goal\nSynthetic compaction summary.';
+			// The second summary is a later version of the first: the open rollout it resolves must be versioned.
+			answer = ++summaries === 1 ? '## Goal\nSynthetic compaction summary.\n## Progress\n### In Progress\n- Synthetic rollout waiting on review'
+				: '## Goal\nSynthetic compaction summary.\n## Progress\n### Done\n- Synthetic rollout approved after review';
 		} else if (semantic) {
 			assert.ok(!input.tools?.length, 'memory model must not receive tools');
 			const data = JSON.parse(text(input.messages.at(-1).content));
@@ -299,6 +302,17 @@ try {
 	const afterCompaction = await ask('端口呢？');
 	assert.match(afterCompaction, /5433/, 'a follow-up after compaction must inherit the summarized topic');
 	assert.doesNotMatch(afterCompaction, /5434/, 'the summarized topic must still exclude the other port');
+	// A second compaction on the same branch is a later version of the first (Pi compaction is
+	// iterative): the open state it resolves is retired, pointing at its successor, from the branch
+	// the real host reports.
+	await ask('Continue the synthetic rollout.');
+	await rpc({ type: 'compact' });
+	await waitFor(() => store.readMemories().some((m) => m.content.includes('approved after review')), 'second compaction to be captured');
+	const waitingState = store.readMemories().find((m) => m.content.includes('waiting on review'));
+	const approvedState = store.readMemories().find((m) => m.content.includes('approved after review'));
+	assert.equal(waitingState?.status, 'forgotten', 'the earlier version\'s open state is superseded');
+	assert.equal(waitingState.supersededBy, approvedState.id);
+	assert.match(store.history().find((e) => e.reason.includes('earlier versions superseded=1'))?.reason ?? '', /^Capture compact:/);
 
 	// A persisted failure is picked up on startup, then a malformed response retries
 	// on the real recurring timer with no user prompt or /memory evolve command.
@@ -314,7 +328,7 @@ try {
 	await waitFor(() => recoveryCalls === 2 && !store.status().includes('failed='), 'second recovery attempt to succeed on the recurring timer', 25_000);
 	assert.match(store.status(), /retrying=0, paused=0/);
 	assert.equal(output.includes('extension_error'), false);
-	console.log('PASS: background learning usage in session totals (Pi 1.8+), post-compaction follow-ups, export and backup from a running host, natural requirement capture, early commit/push evidence after 12 diagnostics, project-name update nomination, partial acceptance preserved, learning diagnostics, evidence labels, feedback/quarantine without paid learning, read-only memory_recall round trip, real Pi model/auth, cross-session recall, natural-language questions, multi-hop focus/subject matching, unknown-topic barriers, explain diagnostics, no recall-time learning calls, topic switch, provenance, forget, tool-backed progress update, failed push not called success, automatic startup/timer recovery, no approval.');
+	console.log('PASS: background learning usage in session totals (Pi 1.8+), post-compaction follow-ups, summary versioning across real compactions, export and backup from a running host, natural requirement capture, early commit/push evidence after 12 diagnostics, project-name update nomination, partial acceptance preserved, learning diagnostics, evidence labels, feedback/quarantine without paid learning, read-only memory_recall round trip, real Pi model/auth, cross-session recall, natural-language questions, multi-hop focus/subject matching, unknown-topic barriers, explain diagnostics, no recall-time learning calls, topic switch, provenance, forget, tool-backed progress update, failed push not called success, automatic startup/timer recovery, no approval.');
 } finally {
 	store?.close();
 	await stopChild();

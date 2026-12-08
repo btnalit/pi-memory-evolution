@@ -18,6 +18,7 @@ import { SCHEMA_VERSION, SUPPORTED_SCHEMAS } from './limits.ts';
 import { budgetUntil, reserveCall, finishCall, takeNotice, routeUntil, routeCode, estimatedCost, type CallOptions } from './processing-state.ts';
 import { reliability, routeRecords, seedFromHistory, unreliable, ROUTE_STATS_HALF_LIFE_MS, type RouteRecord } from './route-stats.ts';
 import { loadRoutingPolicy, type RoutingPolicy } from './routing-policy.ts';
+import { MAX_ANCESTORS, versionDrafts } from './versions.ts';
 
 export type RetryMode = boolean | 'auto' | 'fallback';
 const pausedSQL = (p: RoutingPolicy) => `(${PAUSED_SQL} OR calls>=${p.sourceCalls} OR call_ms>=${p.sourceTimeMs})`;
@@ -53,6 +54,10 @@ export interface DurableMemory {
 	/** Host-assigned provenance; missing on old records means unknown, never verified. */
 	evidence?: Evidence;
 	feedback?: MemoryFeedback;
+	/** On a retired record: the record that took its place (a replacement, or the current version of a
+	 * summary's state). A progress update nominated for the retired record follows it there. Older
+	 * releases ignore the field and carry it through their edits. */
+	supersededBy?: string;
 }
 export interface Source {
 	id: string;
@@ -90,6 +95,8 @@ interface Event {
 export type MemoryAction = "correct" | "forget" | "pin" | "unpin" | "conflict" | "resolve" | "adopt";
 export const MEMORY_KINDS = new Set<MemoryKind>(["fact", "preference", "decision", "project_state"]);
 const active = (m: DurableMemory) => m.status !== "forgotten" && m.status !== "conflicted";
+/** Content-addressed: the same claim of the same kind in the same origin is one record. */
+const claimId = (scope: string, kind: MemoryKind, content: string) => fingerprint(JSON.stringify([scope, kind, content]));
 
 /** One transactional database: no cross-file commits, process locks or replay scans. */
 export class MemoryStore {
@@ -374,7 +381,7 @@ export class MemoryStore {
 	private claim(source: Source, item: Claim, method: "local" | "model" = "local", refiling?: string): DurableMemory | undefined {
 		const content = redact(item.content).trim();
 		if (!validSearchTerms(item.searchTerms) || !MEMORY_KINDS.has(item.kind) || content.length < MIN_CLAIM_CHARS || content.length > MAX_CLAIM_CHARS || content.includes("[REDACTED")) throw new Error("Invalid or sensitive claim");
-		const id = fingerprint(JSON.stringify([source.scope, item.kind, content]));
+		const id = claimId(source.scope, item.kind, content);
 		if (this.get(id) || this.db.prepare("SELECT 1 FROM blocked WHERE scope=? AND hash=?").get(source.scope, fingerprint(content))) return undefined;
 		// Also respect forgotten legacy records whose ids predate content-addressing.
 		if (this.db.prepare("SELECT 1 FROM memories WHERE scope=? AND hash=? AND id!=?").get(source.scope, fingerprint(content), refiling ?? "")) return undefined;
@@ -383,10 +390,15 @@ export class MemoryStore {
 			evidence: sourceEvidence(source, method),
 			...(item.searchTerms ? { searchTerms: [...new Set(item.searchTerms)] } : {}) };
 	}
-	/** Persist raw evidence + bounded local claims once, atomically. Raw sources are never recalled. */
-	capture(input: Source): boolean {
+	/** Persist raw evidence + bounded local claims once, atomically. Raw sources are never recalled.
+	 * `ancestors` names the earlier compaction summaries of this session on the active branch: their
+	 * heading-heuristic state drafts are earlier versions of this summary's (see versions.ts). Without
+	 * it - a host with no branch to read - nothing is versioned, because branches cannot be told apart. */
+	capture(input: Source, options: { ancestors?: readonly string[] } = {}): boolean {
 		this.assertLearningReady();
 		if (!isSource(input)) throw new Error("Invalid memory source");
+		const ancestors = input.kind === "summary" && Array.isArray(options.ancestors)
+			? new Set(options.ancestors.filter((id) => typeof id === "string" && id !== input.id && id.length <= 512).slice(0, MAX_ANCESTORS)) : undefined;
 		const source = { ...input, createdAt: new Date(input.createdAt).toISOString(), content: clipBytes(redact(input.content), 32_000) };
 		return this.transaction(() => {
 			if (this.db.prepare("SELECT 1 FROM sources WHERE id=?").get(source.id)) return false;
@@ -397,7 +409,18 @@ export class MemoryStore {
 				const memory = this.claim(source, claim);
 				if (memory && !memories.has(fingerprint(memory.content))) memories.set(fingerprint(memory.content), memory);
 			}
-			this.record("local", `Capture ${source.id}`, [...memories.values()], source.scope);
+			let versions = "";
+			if (ancestors?.size) {
+				// The whole summary, not the 16 drafts the cap kept: an item past the cap is still listed.
+				const all = extractStructuredMemories(source.content, Infinity);
+				const restated = new Set(all.map((claim) => claimId(source.scope, claim.kind, redact(claim.content).trim())));
+				const blocked = (m: DurableMemory) => !!this.db.prepare("SELECT 1 FROM blocked WHERE scope=? AND hash=?").get(m.scope, fingerprint(m.content));
+				const versioned = versionDrafts(source, this.readMemories(source.scope), [...memories.values()], restated, ancestors, blocked,
+					all.filter((claim) => claim.kind === "project_state").map((claim) => claim.content));
+				for (const change of versioned.changes) memories.set(`version:${change.id}`, change);
+				versions = `${versioned.superseded ? `; earlier versions superseded=${versioned.superseded}` : ""}${versioned.carried ? `; carried forward=${versioned.carried}` : ""}`;
+			}
+			this.record("local", `Capture ${source.id}${versions}`, [...memories.values()], source.scope);
 			return true;
 		});
 	}
@@ -434,8 +457,9 @@ export class MemoryStore {
 	 * and a newer record is never confirmed by older evidence. They stay in `memories`, so a
 	 * restatement of their content is still deduplicated rather than added beside them. */
 	private selectCandidates(source: Source): { memories: DurableMemory[]; candidates: DurableMemory[] } {
+		const targets = source.kind === "progress" ? this.resolveTargets(source) : undefined;
 		const scoped = this.readMemories(source.scope).filter((m) => m.scope === source.scope && active(m)
-			&& (source.kind !== "progress" || (m.kind === "project_state" && source.targets!.includes(m.id))))
+			&& (!targets || (m.kind === "project_state" && targets.has(m.id))))
 			.sort((a,b) => Date.parse(b.updatedAt)-Date.parse(a.updatedAt));
 		// Order is left alone deliberately. Containment filters; it must never rank. See limits.ts.
 		// The cap is applied AFTER the filter. Capping first hid every matching record that had aged
@@ -451,6 +475,18 @@ export class MemoryStore {
 		return { memories: [...recent, ...candidates.filter((m) => !known.has(m.id))], candidates };
 	}
 
+	/** A progress source's nominated records, each followed through `supersededBy` to the record that
+	 * now holds its subject: a later summary version or a replacement may have retired it while the
+	 * source waited. A target that leads nowhere active in this origin is dropped, not guessed. */
+	private resolveTargets(source: Source): Set<string> {
+		const resolved = new Set<string>();
+		for (const id of source.targets ?? []) {
+			let memory = this.get(id);
+			for (let hops = 0; memory && !active(memory) && memory.supersededBy && hops < 16; hops++) memory = this.get(memory.supersededBy);
+			if (memory && active(memory) && memory.scope === source.scope && memory.kind === "project_state") resolved.add(memory.id);
+		}
+		return resolved;
+	}
 	beginEvolution(id: string, retry: RetryMode = false, timeoutMs = EVOLUTION_TIMEOUT_MS, now = Date.now(), model?: string, call?: CallOptions): EvolutionRun | undefined {
 		this.assertLearningReady();
 		return this.transaction(() => {
@@ -599,7 +635,7 @@ export class MemoryStore {
 						weakerConflicts++; continue;
 					}
 					if (!refiled) this.block(old, run.source.id);
-					after.set(old.id, { ...old, status: "forgotten", updatedAt: run.source.createdAt, revision: old.revision + 1 });
+					after.set(old.id, { ...old, status: "forgotten", updatedAt: run.source.createdAt, revision: old.revision + 1, supersededBy: (next ?? existing)!.id });
 					if (next) stage(next);
 					else if (existing && existing.layer !== "pinned" && mayReplace(existing, incoming)
 						&& Date.parse(existing.updatedAt) <= Date.parse(run.source.createdAt)) {
@@ -982,6 +1018,7 @@ function isMemory(value: unknown): value is DurableMemory {
 		&& typeof m.createdAt === "string" && typeof m.updatedAt === "string"
 		&& Number.isFinite(Date.parse(m.createdAt)) && Number.isFinite(Date.parse(m.updatedAt))
 		&& (m.reinforcedAt === undefined || (typeof m.reinforcedAt === "string" && Number.isFinite(Date.parse(m.reinforcedAt))))
+		&& (m.supersededBy === undefined || (typeof m.supersededBy === "string" && !!m.supersededBy && m.supersededBy.length <= 512 && m.supersededBy !== m.id))
 		&& Number.isInteger(m.revision) && m.revision > 0 && ["durable", "pinned"].includes(m.layer)
 		&& ["provisional", "confirmed", "forgotten", "conflicted"].includes(m.status);
 }

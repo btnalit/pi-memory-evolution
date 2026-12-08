@@ -164,8 +164,17 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	pi.on("session_compact", guard((event, ctx) => {
 		const entry = event.compactionEntry;
 		if (!entry || typeof entry.summary !== "string") return;
-		const id = `compact:${ctx.sessionManager.getSessionId()}:${entry.id}`;
-		if (getStore().capture({ id, scope: scopeOf(ctx), kind: "summary", content: entry.summary, createdAt: entry.timestamp })) void enqueue(id, ctx);
+		const session = ctx.sessionManager.getSessionId();
+		const id = `compact:${session}:${entry.id}`;
+		// Earlier summaries on this branch are earlier versions of this one (Pi compaction is iterative).
+		// A host that cannot show the branch gets no versioning rather than a guess across branches.
+		let ancestors: string[] | undefined;
+		try {
+			const manager = ctx.sessionManager as { getBranch?: () => { type: string; id: string }[] };
+			if (typeof manager.getBranch === "function")
+				ancestors = manager.getBranch().filter((e) => e.type === "compaction" && e.id !== entry.id).map((e) => `compact:${session}:${e.id}`);
+		} catch { ancestors = undefined; }
+		if (getStore().capture({ id, scope: scopeOf(ctx), kind: "summary", content: entry.summary, createdAt: entry.timestamp }, { ancestors })) void enqueue(id, ctx);
 	}));
 	pi.on("agent_end", guard((event, ctx) => {
 		let capturedStatements = 0;
