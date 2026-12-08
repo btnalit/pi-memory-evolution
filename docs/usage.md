@@ -87,6 +87,17 @@ rename the tool to hide the conflict; an old installation would still run its ho
 
 - A successful `session_compact` saves a sanitized source and extracts up to 16
   facts, preferences, decisions or project-state claims using recognizable headings.
+  Pi compaction is iterative, so earlier summaries on the same branch are earlier versions
+  of this one. Their heading-extracted project states are versioned in the same capture:
+  - a state repeated word for word is carried forward;
+  - a state restated with a new status is retired, pointing to its successor;
+  - open work (`in progress`, `pending`, `blocked`, `next steps`…) the new version no longer
+    lists is retired;
+  - finished work and undecided headings stay.
+
+  Records a model, a tool or you wrote are never touched. `/memory undo` on the capture
+  entry restores them, and a host that cannot show the session branch versions nothing
+  ([details](dreaming.md#phase-0--summaries-version-their-own-drafts)).
 - Explicit user statements containing cues such as `remember`, `prefer`, `记住`,
   `偏好`, `纠正`, `不对`, `以后`, or `不要` also trigger learning, without waiting for
   another compaction. The English counterparts of `以后`/`不要` count the same way, and

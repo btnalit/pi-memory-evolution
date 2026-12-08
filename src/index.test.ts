@@ -22,6 +22,24 @@ async function fixture(fn:(f:any)=>Promise<void>,complete?:CompleteMemory,env:No
 }
 const compact=()=>({compactionEntry:{id:'entry1',timestamp:new Date().toISOString(),summary:'## Critical Context\n- Database port is 5432.'}});
 
+// Pi compaction is iterative, so an earlier summary on the branch is an earlier version of the new one:
+// its open state drafts are not current. The branch decides ancestry; a host that cannot show it gets
+// no versioning rather than a guess, and a failing branch read must not lose the capture.
+test('a compaction supersedes the open state drafts of earlier summaries on its branch',()=>fixture(async({stateDir,ctx,call})=>{
+	const first={id:'c0',type:'compaction'},second={id:'c1',type:'compaction'};
+	ctx.sessionManager.getBranch=()=>[first];
+	await call('session_compact',{compactionEntry:{id:'c0',timestamp:'2026-12-01T09:00:00.000Z',summary:'## Progress\n### In Progress\n- Atlas push waiting on CI\n- Borealis deploy drafted'}});
+	ctx.sessionManager.getBranch=()=>[first,{id:'m1',type:'message'},second];
+	await call('session_compact',{compactionEntry:{id:'c1',timestamp:'2026-12-01T10:00:00.000Z',summary:'## Progress\n### Done\n- Atlas push completed after CI'}});
+	ctx.sessionManager.getBranch=()=>{throw new Error('branch unavailable');};
+	await call('session_compact',{compactionEntry:{id:'c2',timestamp:'2026-12-01T11:00:00.000Z',summary:'## Progress\n### In Progress\n- Cirrus alerts wiring'}});
+	const s=new MemoryStore(stateDir);try{
+		const status=(text:string)=>s.readMemories().find(m=>m.content.includes(text))?.status;
+		assert.equal(status('Atlas push waiting'),'forgotten');assert.equal(status('Borealis deploy'),'forgotten');
+		assert.equal(status('completed after CI'),'provisional','the later version stays: the failed branch read versioned nothing');
+		assert.equal(status('Cirrus alerts'),'provisional','and still captured its own summary');
+	}finally{s.close();}
+}));
 test('factory has no filesystem writes; five relevant hooks, no approval/signal machinery',()=>fixture(async({stateDir,hooks})=>{
 	assert.equal(existsSync(stateDir),false);
 	assert.deepEqual([...hooks.keys()],['session_start','session_compact','agent_end','before_agent_start','session_shutdown']);
