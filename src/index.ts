@@ -14,11 +14,14 @@ import { inspectProgress } from "./adapter/progress-observation.ts";
 import { buildRuntimeDigest } from "./injector/digest.ts";
 import { evolveRouted, routeCandidates, modelKey } from './memory/scheduler.ts';
 import { clipBytes, fingerprint, redact } from "./memory/privacy.ts";
-import { completeMemory, type CompleteMemory } from "./adapter/pi-api.ts";
+import { completeMemory, type CompleteMemory, type UsageSink } from "./adapter/pi-api.ts";
 import { EVOLUTION_TIMEOUT_MS, RECOVERY_POLL_MS, EvolutionError, failureCode } from "./memory/recovery.ts";
 import { modelLabel } from './memory/diagnostics.ts';
 import { INVALID_POLICY_MESSAGE } from './memory/routing-policy.ts';
 import { archiveLegacyFiles } from './memory/legacy-files.ts';
+
+/** The `kind` of the session usage entries background learning calls are recorded under. */
+export const USAGE_KIND = "memory-evolution";
 
 export interface MemoryEvolutionDependencies {
 	stateDir?: string;
@@ -72,6 +75,24 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		if (lifetime.signal.aborted) return;
 		try { return await fn(event, ctx); } catch (error) { report(ctx, error); return; }
 	};
+	// Background calls are real spend by this Pi session; without this, the footer and /session totals
+	// silently left them out. Pi 0.85 has no usage entries, so older hosts keep the old behavior. The
+	// session is fixed when the attempt starts: a reply arriving after a session switch or shutdown is
+	// not charged to whichever session happens to be live by then.
+	const sessionUsage = (ctx: ExtensionContext, sourceId: string): UsageSink | undefined => {
+		if (typeof (pi as { appendUsage?: unknown }).appendUsage !== "function") return undefined;
+		let session: string;
+		try { session = ctx.sessionManager.getSessionId(); } catch { return undefined; }
+		// A source captured in another session (startup or timer recovery) is labeled as such.
+		const note = sourceId.split(":")[1] === session ? "background learning" : "recovered background learning";
+		return ({ provider, model, usage }) => {
+			if (lifetime.signal.aborted) return;
+			try {
+				if (ctx.sessionManager.getSessionId() !== session) return;
+				pi.appendUsage({ kind: USAGE_KIND, provider, model, usage, note });
+			} catch { /* Accounting never fails or retries a learning call. */ }
+		};
+	};
 	const enqueue = (id: string, ctx: ExtensionContext, retry: RetryMode = false) => {
 		queued++;
 		const task = work.then(async () => {
@@ -83,7 +104,10 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				const signal = AbortSignal.any([lifetime.signal, ...(retry !== 'auto' && contextSignal ? [contextSignal] : [])]);
 				const primaryModel = ctx.model;
 				const primary = primaryModel ? modelKey(primaryModel) : undefined;
-				const applied = await evolveRouted(getStore(), id, ctx, signal, dependencies.complete ?? completeMemory, retry, timeoutMs);
+				const complete = dependencies.complete ?? completeMemory;
+				const onUsage = sessionUsage(ctx, id);
+				const applied = await evolveRouted(getStore(), id, ctx, signal,
+					onUsage ? (c, prompt, input, s) => complete(c, prompt, input, s, onUsage) : complete, retry, timeoutMs);
 				if (!applied) return "skipped";
 				const used = getStore().routingInfo(id).model;
 				if (primary && used && used !== primary && ctx.hasUI && getStore().takeNotice(`fallback:${primary}:${used}`))

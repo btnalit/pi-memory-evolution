@@ -29,10 +29,16 @@ function responseText(content: { type: string; text?: string; textSignature?: st
 	if (!text.trim()) throw new EvolutionError('invalid_output', { ...diagnostic, reason: 'empty_text' });
 	return text;
 }
-export type CompleteMemory = (ctx: ExtensionContext, systemPrompt: string, input: string, signal: AbortSignal) => Promise<Completion>;
+/** Pi's own usage shape for one completion, exactly as the registry reported it. */
+export type ReportedUsage = Awaited<ReturnType<ExtensionContext['modelRegistry']['complete']>>['usage'];
+export interface UsageReport { provider: string; model: string; usage: ReportedUsage }
+/** Receives the provider-reported usage of every call that reached a provider and came back with
+ * it, whatever the outcome: a truncated or contract-breaking reply was billed just the same. */
+export type UsageSink = (report: UsageReport) => void;
+export type CompleteMemory = (ctx: ExtensionContext, systemPrompt: string, input: string, signal: AbortSignal, onUsage?: UsageSink) => Promise<Completion>;
 
 /** Pi's public model facade (0.85+) reuses the active model, provider composition and auth. */
-export const completeMemory: CompleteMemory = async (ctx, systemPrompt, input, signal) => {
+export const completeMemory: CompleteMemory = async (ctx, systemPrompt, input, signal, onUsage) => {
 	const model = ctx.model;
 	if (!model) throw new EvolutionError("unavailable");
 	const modelId = modelLabel(`${model.provider}/${model.id}`);
@@ -65,6 +71,9 @@ export const completeMemory: CompleteMemory = async (ctx, systemPrompt, input, s
 			// or truncated reply was thinking, not a broken model.
 			if (Number.isSafeInteger(usage.reasoning) && usage.reasoning! >= 0) diagnostic.reasoningTokens = usage.reasoning;
 			if (Number.isFinite(usage.cost?.total) && usage.cost.total >= 0) diagnostic.reportedUsd = usage.cost.total;
+			// Before the stop-reason checks below, which throw: a reply rejected for its stop reason or
+			// its content still consumed tokens. Accounting is the host's; it must never decide the call.
+			try { onUsage?.({ provider: response.provider || model.provider, model: response.responseModel || response.model || model.id, usage }); } catch { /* host accounting only */ }
 		}
 		if (['refusal', 'sensitive', 'content_filter', 'incomplete.content_filter', 'SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII'].includes(response.rawStopReason ?? ''))
 			throw new EvolutionError('safety', { ...diagnostic, errorClass: 'safety' });

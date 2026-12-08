@@ -527,3 +527,50 @@ test('a fresh session in another directory recalls what an earlier one learned, 
 		} finally { await fresh.end(); }
 	} finally { rmSync(dir,{recursive:true,force:true}); }
 });
+
+// Background learning is spend by the Pi session that makes the call. Pi 1.x counts it through usage
+// entries; a host without them (0.85) keeps working exactly as before.
+test('background learning usage is recorded in the live session, labeled, and never decides the call',async()=>{
+	const dir=mkdtempSync(join(tmpdir(),'pme-usage-'));const stateDir=join(dir,'state');const cwd=join(dir,'project');mkdirSync(cwd);
+	const usage={input:40,output:8,cacheRead:0,cacheWrite:0,totalTokens:48,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0.01}};
+	const start=async(appendUsage?:(record:any)=>void)=>{
+		const hooks=new Map<string,any>();
+		const pi={on:(event:string,handler:any)=>hooks.set(event,handler),registerTool:()=>{},registerCommand:()=>{},...(appendUsage?{appendUsage}:{})} as unknown as ExtensionAPI;
+		let sessionId='session-live';const sinks:unknown[]=[];
+		const ctx={cwd,hasUI:false,model:{provider:'test',id:'active'},sessionManager:{getSessionId:()=>sessionId},ui:{notify:()=>{}}} as unknown as ExtensionContext;
+		let beforeReply=()=>{};
+		const complete:CompleteMemory=async(_ctx,_system,_input,_signal,onUsage)=>{sinks.push(onUsage);beforeReply();onUsage?.({provider:'served',model:'served-model',usage});return {model:'test/active',text:'{"memories":[]}'};};
+		await memoryEvolution(pi,{stateDir,complete,timeoutMs:2000,pollMs:60_000});
+		const call=async(name:string,event:any={})=>{await hooks.get(name)?.(event,ctx);await new Promise((r)=>setTimeout(r,20));};
+		return {call,sinks,switchSession:(id:string)=>{sessionId=id;},onReply:(fn:()=>void)=>{beforeReply=fn;},end:()=>hooks.get('session_shutdown')?.({},ctx)};
+	};
+	try {
+		const recorded:any[]=[];
+		const live=await start(record=>recorded.push(record));
+		await live.call('agent_end',{messages:[{role:'user',timestamp:Date.parse('2026-12-01T00:00:00Z'),content:'Remember, staging uses port 8443.'}]});
+		assert.deepEqual(recorded,[{kind:'memory-evolution',provider:'served',model:'served-model',usage,note:'background learning'}]);
+		// A source from an earlier session, drained by startup recovery, is charged here but says so.
+		const store=new MemoryStore(stateDir);
+		try{store.capture({id:'user:session-earlier:1:abc',scope:cwd,kind:'user',content:'Remember, the build cache lives in /var/cache/ci.',createdAt:new Date().toISOString()});}finally{store.close();}
+		await live.call('session_start',{reason:'startup'});
+		assert.equal(recorded.at(-1)?.note,'recovered background learning');
+		// A reply that lands after a session switch is not charged to whichever session is live by then.
+		live.onReply(()=>live.switchSession('session-next'));
+		await live.call('agent_end',{messages:[{role:'user',timestamp:Date.parse('2026-12-01T00:01:00Z'),content:'Remember, deploys happen on Tuesdays.'}]});
+		assert.equal(recorded.length,2);
+		await live.end();
+
+		// Accounting failure is not a learning failure.
+		const failing=await start(()=>{throw new Error('session closed');});
+		await failing.call('agent_end',{messages:[{role:'user',timestamp:Date.parse('2026-12-01T00:02:00Z'),content:'Remember, logs rotate daily.'}]});
+		const after=new MemoryStore(stateDir);
+		try{assert.doesNotMatch(after.status(),/failed=/);}finally{after.close();}
+		await failing.end();
+
+		// Pi 0.85 has no usage entries: no sink is offered at all.
+		const old=await start();
+		await old.call('agent_end',{messages:[{role:'user',timestamp:Date.parse('2026-12-01T00:03:00Z'),content:'Remember, the wiki moved to /docs.'}]});
+		assert.ok(old.sinks.length>0);assert.ok(old.sinks.every(sink=>sink===undefined));
+		await old.end();
+	} finally { rmSync(dir,{recursive:true,force:true}); }
+});

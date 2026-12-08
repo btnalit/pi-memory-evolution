@@ -286,7 +286,17 @@ the same way: sent no ceiling and reserved the worst legal reply, because reserv
 left no room for any input and refused every call unsent. Context arithmetic counts tokens, not
 bytes: one per CJK character and at most three bytes per token elsewhere, a deliberate overestimate.
 A 120-second per-attempt deadline bounds waiting even when a provider ignores abort;
-remote computation/billing cannot be guaranteed to stop. A backup has a fresh deadline,
+remote computation/billing cannot be guaranteed to stop.
+
+On Pi 1.8+ every call that returns provider-reported usage is also recorded in the live Pi session
+with `pi.appendUsage` (kind `memory-evolution`), so the footer cost, session stats and `/session`
+breakdown include background learning. It is recorded before the stop reason is judged, because a
+truncated, refused or contract-breaking reply consumed tokens just the same; a call that never
+returned usage cannot be counted. The session is fixed when the attempt starts: a reply arriving
+after a session switch or shutdown is dropped from accounting rather than charged to whichever
+session is live by then. A source captured in an earlier session and drained by recovery is charged
+to the session that made the call, labeled `recovered background learning`. Accounting failures
+never fail or retry learning. Pi 0.85–1.7 have no usage entries; nothing is recorded there. A backup has a fresh deadline,
 clamped by the source's remaining 300-second cumulative allowance. Failed calls retain local summary claims. User-cue prose is saved but needs a
 successful model attempt to become claims; it has no local extraction fallback.
 
@@ -428,7 +438,8 @@ language equivalence. Missing retained user context after compaction can leave a
 follow-up unresolved. Cross-origin semantic identity is not inferred reliably. This is
 one user's agent database, not a multi-user access-control boundary. Raw evidence/history
 grows until deliberately managed; no automatic purge or physical secret erasure is claimed.
-Background model usage is not added to Pi's normal session token accounting.
+Background model usage counts in Pi's session totals only on hosts with `pi.appendUsage` (Pi
+1.8+); older hosts show it in `/memory status` alone.
 
 Node/npm development requires 22.19+ to match Pi's engine (0.85 through 1.8 declare
 `>=22.19`); the standalone Bun host is also tested. GitHub CI runs the regression/package checks and isolated install/host

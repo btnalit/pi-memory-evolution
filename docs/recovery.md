@@ -131,7 +131,9 @@ input-byte bound, maximum configured pricing tier and output allowance; returned
 replaces it when available. Missing usage and cancelled/error responses are not assumed
 free. These estimates are not account balance, billing receipts, or a guaranteed invoice cap.
 Actual provider accounting can differ. Token counts, estimates and unknown-cost counts are
-shown separately from Pi's foreground session totals.
+shown in `/memory status`. On Pi 1.8+ the provider-reported usage of each call is additionally
+recorded in the live session (`memory-evolution` usage entries), so Pi's footer cost, session
+stats and `/session` breakdown include background learning; earlier hosts lack the API.
 
 ## Diagnostics and upgrade
 

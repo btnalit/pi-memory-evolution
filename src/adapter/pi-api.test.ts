@@ -68,3 +68,37 @@ test('model switching during completion cannot rewrite provenance',async()=>{
 test('missing model/old registry and truncated output fail instead of selecting an arbitrary provider',async()=>{
 	for(const ctx of [{model:undefined},{model:{},modelRegistry:{}},{model:{},modelRegistry:{complete:async()=>({stopReason:'length',content:[]})}}])await assert.rejects(completeMemory(ctx as unknown as ExtensionContext,'system','input',AbortSignal.timeout(1000)));
 });
+// Background calls are billed like any other. The usage Pi reports goes to the host's session totals
+// whatever became of the reply: a truncated or contract-breaking answer consumed the same tokens.
+test('provider-reported usage reaches the host for every call that returned it, rejected replies included',async()=>{
+	const usage={input:120,output:30,cacheRead:5,cacheWrite:0,totalTokens:155,cost:{input:0.1,output:0.2,cacheRead:0,cacheWrite:0,total:0.3}};
+	const model={id:'catalog-id',provider:'catalog-provider'};
+	const run=async(response:object)=>{
+		const seen:unknown[]=[];
+		const ctx={model,modelRegistry:{complete:async()=>({usage,content:[{type:'text',text:'{"memories":[]}'}],...response})}};
+		const outcome=await completeMemory(ctx as unknown as ExtensionContext,'system','input',AbortSignal.timeout(1000),r=>seen.push(r)).then(()=>'ok',(e:any)=>e.code);
+		return {outcome,seen};
+	};
+	const ok=await run({stopReason:'stop',provider:'served-provider',model:'served-model',responseModel:'served-model-2026'});
+	assert.equal(ok.outcome,'ok');
+	assert.deepEqual(ok.seen,[{provider:'served-provider',model:'served-model-2026',usage}]);
+	// The catalog identity stands in when the response does not name itself.
+	assert.deepEqual((await run({stopReason:'stop'})).seen,[{provider:'catalog-provider',model:'catalog-id',usage}]);
+	for(const [response,code] of [[{stopReason:'length'},'output_limit'],[{stopReason:'stop',content:[{type:'toolCall'}]},'invalid_output'],
+		[{stopReason:'stop',rawStopReason:'refusal'},'safety']] as const){
+		const rejected=await run(response);
+		assert.equal(rejected.outcome,code);
+		assert.equal(rejected.seen.length,1,`${code} reply consumed tokens and must still be reported`);
+	}
+	// Nothing to report: no usage, all-zero usage, or malformed counts.
+	for(const bad of [undefined,{input:0,output:0,cacheRead:0,cacheWrite:0},{input:-1,output:5,cacheRead:0,cacheWrite:0},{input:1.5,output:5,cacheRead:0,cacheWrite:0}]){
+		const seen:unknown[]=[];
+		const ctx={model,modelRegistry:{complete:async()=>({stopReason:'stop',usage:bad,content:[{type:'text',text:'{"memories":[]}'}]})}};
+		await completeMemory(ctx as unknown as ExtensionContext,'system','input',AbortSignal.timeout(1000),r=>seen.push(r));
+		assert.deepEqual(seen,[]);
+	}
+	// Host accounting can never decide the call.
+	const ctx={model,modelRegistry:{complete:async()=>({stopReason:'stop',usage,content:[{type:'text',text:'{"memories":[]}'}]})}};
+	const result=await completeMemory(ctx as unknown as ExtensionContext,'system','input',AbortSignal.timeout(1000),()=>{throw new Error('host accounting failed');});
+	assert.equal(result.text,'{"memories":[]}');
+});

@@ -116,6 +116,22 @@ async function startChild(cwd) {
 	send({ id: 'commands', type: 'get_commands' });
 	await waitFor(() => output.includes('"name":"memory"'), 'memory command to register in get_commands response');
 }
+let rpcCount = 0;
+async function rpc(command) {
+	const id = `rpc-${++rpcCount}`;
+	send({ id, ...command });
+	let response;
+	await waitFor(() => (response = output.split('\n').map((line) => { try { return JSON.parse(line); } catch { return undefined; } })
+		.find((message) => message?.type === 'response' && message.id === id)), `${command.type} response`);
+	assert.equal(response.success, true, `${command.type} failed: ${JSON.stringify(response)}`);
+	return response.data;
+}
+const hostVersion = execFileSync(process.env.PI_TEST_BINARY ?? 'pi', ['--version'], { encoding: 'utf8', env: { ...fixtureEnv, PI_OFFLINE: '1' } }).trim();
+const atLeast = (version, minimum) => {
+	const [a, b] = [version, minimum].map((v) => v.split(/[.-]/u).slice(0, 3).map(Number));
+	const i = a.findIndex((n, k) => n !== b[k]);
+	return i < 0 || a[i] > b[i];
+};
 async function ask(message) {
 	const offset = output.length;
 	const count = (output.match(/"type":"agent_settled"/g) ?? []).length;
@@ -147,6 +163,19 @@ try {
 	const active = store.readMemories().filter((m) => m.status !== 'forgotten');
 	assert.equal(active.length, 1);
 	assert.match(active[0].content, /7777/);
+	// Background learning is billed to this session: on hosts with usage entries (Pi 1.8+), each of the
+	// two learning calls is one entry carrying the provider's own numbers, and the session totals count
+	// it. The synthetic provider reports 10 input + 10 output tokens for every response.
+	const usageEntries = (await rpc({ type: 'get_entries' })).entries.filter((e) => e.type === 'usage' && e.kind === 'memory-evolution');
+	if (atLeast(hostVersion, '1.8.0')) {
+		assert.equal(usageEntries.length, 2, 'each background learning call must be one session usage entry');
+		for (const entry of usageEntries) {
+			assert.equal(entry.provider, 'memory-test'); assert.equal(entry.model, 'memory-test'); assert.equal(entry.note, 'background learning');
+			assert.equal(entry.usage.input, 10); assert.equal(entry.usage.output, 10);
+		}
+		const stats = await rpc({ type: 'get_session_stats' });
+		assert.equal(stats.tokens.total, 20 * (stats.assistantMessages + usageEntries.length), 'session totals must include background learning');
+	} else assert.equal(usageEntries.length, 0, `Pi ${hostVersion} has no usage entries to write`);
 	await stopChild();
 
 	// Fresh Pi process + different cwd, sharing only the memory DB (no session history).
@@ -255,7 +284,7 @@ try {
 	await waitFor(() => recoveryCalls === 2 && !store.status().includes('failed='), 'second recovery attempt to succeed on the recurring timer', 25_000);
 	assert.match(store.status(), /retrying=0, paused=0/);
 	assert.equal(output.includes('extension_error'), false);
-	console.log('PASS: natural requirement capture, early commit/push evidence after 12 diagnostics, project-name update nomination, partial acceptance preserved, learning diagnostics, evidence labels, feedback/quarantine without paid learning, read-only memory_recall round trip, real Pi model/auth, cross-session recall, natural-language questions, multi-hop focus/subject matching, unknown-topic barriers, explain diagnostics, no recall-time learning calls, topic switch, provenance, forget, tool-backed progress update, failed push not called success, automatic startup/timer recovery, no approval.');
+	console.log('PASS: background learning usage in session totals (Pi 1.8+), natural requirement capture, early commit/push evidence after 12 diagnostics, project-name update nomination, partial acceptance preserved, learning diagnostics, evidence labels, feedback/quarantine without paid learning, read-only memory_recall round trip, real Pi model/auth, cross-session recall, natural-language questions, multi-hop focus/subject matching, unknown-topic barriers, explain diagnostics, no recall-time learning calls, topic switch, provenance, forget, tool-backed progress update, failed push not called success, automatic startup/timer recovery, no approval.');
 } finally {
 	store?.close();
 	await stopChild();
