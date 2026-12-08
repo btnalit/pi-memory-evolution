@@ -142,6 +142,42 @@ test('a progress update nominated for a retired state follows it to its successo
 	assert.equal(replaced.supersededBy, find(s, 'CI green').id);
 }));
 
+// Issue #71: replacing a record used to cancel every waiting progress source that nominated it, so a
+// newer tool observation was dropped and the replacement's older state stood until the next summary.
+test('a progress update waiting while learning replaces its target follows the replacement', using(async (s) => {
+	summary(s, A, 0, FIRST);
+	const target = find(s, 'waiting on CI');
+	s.capture({ id: 'user:1', scope: '/p', kind: 'user', content: 'The Atlas push to origin now waits on code review, not on CI.', createdAt: at(5) });
+	s.capture({ id: 'progress:s1:2', scope: '/p', kind: 'progress', targets: [target.id], content: '{"observations":[]}', createdAt: at(10) });
+	await evolve(s, 'user:1', host, AbortSignal.timeout(1000), async () => ({ model: 'fake/model',
+		text: JSON.stringify({ memories: [{ kind: 'project_state', content: '[In Progress] Atlas push to origin waiting on code review', replaces: target.id }] }) }));
+	const successor = find(s, 'waiting on code review');
+	assert.equal(s.readMemories().find((m) => m.id === target.id)!.supersededBy, successor.id);
+	let shown: string[] = [];
+	assert.equal(await evolve(s, 'progress:s1:2', host, AbortSignal.timeout(1000), async (_ctx, _system, input) => {
+		shown = JSON.parse(input).existing.map((m: { id: string }) => m.id);
+		return { model: 'fake/model', text: JSON.stringify({ memories: [{ kind: 'project_state', content: '[done] Atlas push to origin completed after code review.', replaces: successor.id }] }) };
+	}), true, 'the observation still runs');
+	assert.deepEqual(shown, [successor.id]);
+	assert.equal(find(s, 'completed after code review').status, 'provisional');
+	assert.equal(s.readMemories().find((m) => m.id === successor.id)!.status, 'forgotten');
+}));
+
+// Nothing left that it may update: no reply could change anything, so no call is spent on an empty list.
+test('a progress update with nothing left it may update ends without a model call', using(async (s) => {
+	summary(s, A, 0, FIRST);
+	const target = find(s, 'waiting on CI'), gone = find(s, 'Borealis deploy');
+	s.capture({ id: 'progress:s1:3', scope: '/p', kind: 'progress', targets: [target.id, gone.id], content: '{"observations":[]}', createdAt: at(3) });
+	// The later version retires both: one with a successor newer than the observation, one with none.
+	summary(s, B, 5, SECOND, [A]);
+	assert.ok(s.readMemories().find((m) => m.id === target.id)!.supersededBy);
+	let calls = 0;
+	const reply = async () => { calls++; return { model: 'fake/model', text: '{"memories":[]}' }; };
+	assert.equal(await evolve(s, 'progress:s1:3', host, AbortSignal.timeout(1000), reply), false);
+	assert.equal(calls, 0);
+	assert.equal(s.beginEvolution('progress:s1:3', true), undefined, 'it is done, not left waiting');
+}));
+
 // Found replaying a real store: local extraction keeps 16 drafts, so an open item listed 17th in the new
 // version has no draft of its own and looked dropped. The whole summary decides what it still lists.
 test('an item the new version still lists past the extraction cap is never retired', using((s) => {

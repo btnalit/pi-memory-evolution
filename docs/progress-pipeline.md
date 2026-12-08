@@ -144,6 +144,16 @@ A nominated resource is not proof of completion. A progress source never adds a 
 any kind: an addition is set aside without failing the reply (see [recovery](recovery.md)), and
 unsupported compound clauses must remain unchanged.
 
+A target that changes while the source waits is resolved when the source runs, not at capture:
+- If learning or a later summary replaced the target, the source follows the replacement
+  (`supersededBy`). It is not cancelled, so a newer tool observation is not lost.
+- If the user retracted a target (forget, correct, feedback, undo), the source is cancelled,
+  as before.
+- A target retired by a later summary with no successor drops out of the nomination.
+- If none of its targets is left that it may update, the source ends without a model call. This
+  includes a successor newer than the observation, which older evidence never replaces.
+  No reply could change anything in that case.
+
 ## Diagnostics and activation
 
 `/memory learning` shows a bounded, sanitized transient capture/nomination snapshot:

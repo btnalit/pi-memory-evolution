@@ -372,7 +372,8 @@ export class MemoryStore {
 		this.cache.clear();
 		return event.id;
 	}
-	private block(memory: DurableMemory, keepSource?: string): void {
+	/** `superseded`: the record is being replaced by a successor (`supersededBy`), not retracted. */
+	private block(memory: DurableMemory, keepSource?: string, superseded = false): void {
 		const hash = fingerprint(memory.content);
 		this.db.prepare("INSERT OR IGNORE INTO blocked VALUES (?,?)").run(memory.scope, hash);
 		const original = this.db.prepare("SELECT data FROM sources WHERE id=?").get(memory.sourceEntryId);
@@ -382,6 +383,13 @@ export class MemoryStore {
 		for (const row of pending) {
 			if (row.id === keepSource) continue;
 			const source = parseSource(row.data);
+			// A record replaced by a successor does not cancel a progress source: the source follows the
+			// successor when it runs (resolveTargets), or ends without a call if that is out of its reach
+			// (beginEvolution). It never adds a record, so it cannot bring the replaced text back.
+			// Cancelling it dropped a newer tool observation whenever learning replaced its target while
+			// it waited - a push that succeeded stayed "pending" until the next summary. A retraction by
+			// the user (forget, correct, feedback, undo) still cancels it, as before.
+			if (superseded && source.kind === "progress") continue;
 			if (source.id === memory.sourceEntryId || source.targets?.includes(memory.id) || source.content === body || source.content.includes(memory.content)
 				|| extractStructuredMemories(source.content, Infinity).some((claim) => fingerprint(claim.content) === hash)) {
 				finishCall(this.db, source.id, Number(row.attempt), 'cancelled', Date.now(), 'cancelled');
@@ -510,10 +518,18 @@ export class MemoryStore {
 			const correctOutput = Number(row.corrections) === 0 && Number(row.output_failures) === 1 && ['invalid_output','output_limit'].includes(String(row.last_error));
 			const source = parseSource(row.data);
 			// Selecting candidates scans the whole scope; this transaction holds the write lock, so it is
-			// computed at most once per attempt and only once a route is actually available. The estimate
-			// and the run must see the same set anyway — a cheaper estimate authorizes a larger payload.
+			// computed at most once per attempt and only once a route is actually available - except for a
+			// progress source, whose selection decides whether a call is needed at all. The estimate and
+			// the run must see the same set anyway — a cheaper estimate authorizes a larger payload.
 			let selected: { memories: DurableMemory[]; candidates: DurableMemory[] } | undefined;
 			const select = () => (selected ??= this.selectCandidates(source));
+			// A progress source only updates records it nominated and may name. When none is left - each
+			// forgotten, retired with no successor, or followed to one newer than the observation - no
+			// reply could change anything, so it ends here instead of spending a call on an empty list.
+			if (source.kind === "progress" && !select().candidates.length) {
+				this.db.prepare("UPDATE sources SET state='done',lease=0 WHERE id=?").run(id);
+				return undefined;
+			}
 			if (model !== undefined) {
 				model = modelLabel(model);
 				if (retry !== true && !priorModels.includes(model) && priorModels.length >= this.policy.sourceModels) return undefined;
@@ -645,7 +661,7 @@ export class MemoryStore {
 						}
 						weakerConflicts++; continue;
 					}
-					if (!refiled) this.block(old, run.source.id);
+					if (!refiled) this.block(old, run.source.id, true);
 					after.set(old.id, { ...old, status: "forgotten", updatedAt: run.source.createdAt, revision: old.revision + 1, supersededBy: (next ?? existing)!.id });
 					if (next) stage(next);
 					else if (existing && existing.layer !== "pinned" && mayReplace(existing, incoming)
