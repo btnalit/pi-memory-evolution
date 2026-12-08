@@ -342,7 +342,9 @@ and unlabelled pasted tokens recognised by issuer prefix (GitHub, OpenAI-style `
 npm, GitLab, Slack, AWS access key ids, Google API keys, Hugging Face, Stripe live keys,
 PyPI, JWTs), but not every possible secret. When the filter learns a new format, the
 store re-redacts what it already holds once on open: raw source evidence, history
-snapshots, and claims, where a claim whose text changes is forgotten. It does not reach
+snapshots, and claims, where a claim whose text changes is forgotten. Work-observation
+evidence is redacted field by field, as it was captured: 0.6.0 treated its one line of JSON
+as a single line, so one credential erased every observation stored beside it. It does not reach
 the Pi session transcript, so revoke a credential that was pasted into a conversation. Do not rely on a regex as a complete DLP system. Sanitized
 sources and selected existing memories go to the active Pi model provider or an allowed
 already-configured fallback provider, chosen by the kind of failure, the price tier of the

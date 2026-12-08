@@ -39,6 +39,20 @@ export function redact(content: string): string {
 	return lines.join("\n");
 }
 
+/** A progress source's evidence is one line of JSON, so `redact` treats it as one line: a single
+ * credential anywhere - in the request, one tool's output - replaced the whole of it, every
+ * observation included. The capture redacted each field; this does the same, and only falls back to
+ * the whole text when it is not the JSON it should be. */
+export function redactEvidence(kind: string, content: string): string {
+	if (kind !== "progress") return redact(content);
+	let parsed: unknown;
+	try { parsed = JSON.parse(content); } catch { return redact(content); }
+	const walk = (value: unknown): unknown => typeof value === "string" ? redact(value)
+		: Array.isArray(value) ? value.map(walk)
+		: value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walk(v)]))
+		: value;
+	return JSON.stringify(walk(parsed));
+}
 export function fingerprint(content: string): string {
 	// Case and inner whitespace can be significant in paths, identifiers and literals.
 	return createHash("sha256").update(content.trim()).digest("hex").slice(0, 24);

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { MemoryStore, CHANGED_EVENT_SQL, type Source } from "./memory-store.ts";
-import { fingerprint } from "./privacy.ts";
+import { fingerprint, redact, redactEvidence } from "./privacy.ts";
 import { Database } from "./sqlite.ts";
 import { selectRelevantMemories } from "./retriever.ts";
 import { archiveLegacyFiles, legacyFiles } from "./legacy-files.ts";
@@ -22,6 +22,39 @@ test("capture commits evidence and claims once; no raw summary in recall", () =>
 	assert.equal(s.readMemories().length, 1); assert.equal(s.history().length, 1);
 	assert.equal(s.readMemories()[0].kind, "fact");
 }));
+// Found re-redacting a real 0.5.0 store: a progress source's evidence is one line of JSON, so the
+// token pasted into its request replaced the whole of it with "[REDACTED sensitive line]" - every
+// tool observation gone with it. Only the field holding the credential may change.
+test("re-redaction of progress evidence replaces the credential, not the observations beside it", () => {
+	let dir: string | undefined, s: MemoryStore | undefined;
+	const token = 'npm_' + 'aB3'.repeat(12);
+	try {
+		dir = temp(); s = new MemoryStore(dir);
+		s.capture(source("s1", "## Progress\n- Atlas release pending."));
+		const [target] = s.readMemories();
+		s.capture({ id: "p1", scope: "/project", kind: "progress", targets: [target.id], content: "{}", createdAt: new Date().toISOString() });
+		s.close(); s = undefined;
+		const evidence = { request: `publish it, the token is ${token}`, completion: "completed",
+			observations: [{ tool: "bash", arguments: "npm publish", output: "+ atlas@1.2.0", isError: false }] };
+		const db = new Database(join(dir, "memory.sqlite"));
+		const raw = JSON.parse(String(db.prepare("SELECT data FROM sources WHERE id='p1'").get()!.data));
+		db.prepare("UPDATE sources SET data=? WHERE id='p1'").run(JSON.stringify({ ...raw, content: JSON.stringify(evidence) }));
+		db.prepare("DELETE FROM metadata WHERE key='redaction'").run();
+		db.close();
+		s = new MemoryStore(dir);
+		const check = new Database(join(dir, "memory.sqlite"));
+		const stored = JSON.parse(JSON.parse(String(check.prepare("SELECT data FROM sources WHERE id='p1'").get()!.data)).content);
+		check.close();
+		assert.ok(!JSON.stringify(stored).includes(token));
+		assert.deepEqual(stored.observations, evidence.observations, 'the observations survive intact');
+		assert.equal(stored.completion, 'completed');
+		assert.match(stored.request, /REDACTED/);
+		// Not JSON after all: the whole text is the unit, as before.
+		assert.equal(redactEvidence('progress', `not json ${token}`), redact(`not json ${token}`));
+		assert.equal(redactEvidence('summary', `- key ${token}`), redact(`- key ${token}`));
+	} finally { s?.close(); if (dir) rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("a store written before a credential format was known is re-redacted once on open", () => {
 	let dir: string | undefined, s: MemoryStore | undefined;
 	const token = 'npm_' + 'aB3'.repeat(12);
