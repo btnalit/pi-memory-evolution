@@ -20,6 +20,9 @@ import { modelLabel } from './memory/diagnostics.ts';
 import { INVALID_POLICY_MESSAGE } from './memory/routing-policy.ts';
 import { archiveLegacyFiles } from './memory/legacy-files.ts';
 import { CommandError } from './memory/command-error.ts';
+import { loadDreamPolicy, type DreamPolicy } from './memory/dream-policy.ts';
+import { changedSomething, dreamDue, runDream, summarize, type DreamReport } from './memory/dream.ts';
+import { planHygiene, selectGroups } from './memory/dream-select.ts';
 
 /** The `kind` of the session usage entries background learning calls are recorded under. */
 export const USAGE_KIND = "memory-evolution";
@@ -31,7 +34,13 @@ export interface MemoryEvolutionDependencies {
 	/** Test-only timing overrides; production uses the bounded recovery policy. */
 	timeoutMs?: number;
 	pollMs?: number;
+	/** Test-only: how long Pi must be idle before dreaming, and how often its trigger is evaluated. */
+	dreamIdleMs?: number;
+	dreamScanMs?: number;
 }
+/** Dreaming waits for Pi to be idle this long, and evaluates its trigger at most this often. */
+const DREAM_IDLE_MS = 5 * 60_000;
+const DREAM_SCAN_MS = 10 * 60_000;
 
 /** Capture → automatic memory update → topic-based recall across sessions/directories. */
 /** The stand-ins differ by failure, so status shows both orders rather than one list. */
@@ -89,12 +98,12 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	// silently left them out. Pi 0.85 has no usage entries, so older hosts keep the old behavior. The
 	// session is fixed when the attempt starts: a reply arriving after a session switch or shutdown is
 	// not charged to whichever session happens to be live by then.
-	const sessionUsage = (ctx: ExtensionContext, sourceId: string): UsageSink | undefined => {
+	const sessionUsage = (ctx: ExtensionContext, sourceId: string, label?: string): UsageSink | undefined => {
 		if (typeof (pi as { appendUsage?: unknown }).appendUsage !== "function") return undefined;
 		let session: string;
 		try { session = ctx.sessionManager.getSessionId(); } catch { return undefined; }
 		// A source captured in another session (startup or timer recovery) is labeled as such.
-		const note = sourceId.split(":")[1] === session ? "background learning" : "recovered background learning";
+		const note = label ?? (sourceId.split(":")[1] === session ? "background learning" : "recovered background learning");
 		return ({ provider, model, usage }) => {
 			if (lifetime.signal.aborted) return;
 			try {
@@ -102,6 +111,15 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				pi.appendUsage({ kind: USAGE_KIND, provider, model, usage, note });
 			} catch { /* Accounting never fails or retries a learning call. */ }
 		};
+	};
+	const dreamStatus = (current: MemoryStore): string => {
+		const loaded = loadDreamPolicy(stateDir);
+		if (loaded.error) return `Dreaming: disabled; ${join(stateDir, "dream.json")} is invalid (fix or remove it).`;
+		if (!loaded.policy.enabled) return "Dreaming: disabled in dream.json.";
+		const last = current.dreamRuns(1)[0];
+		const due = dreamDue(current, loaded.policy);
+		const lastText = last ? `last run ${new Date(last.startedAt).toISOString()} (${last.id}): ${summarize(last.data as unknown as DreamReport)}` : "never run";
+		return `Dreaming: ${lastText}; ${due.due ? "due once Pi is idle" : due.why}; about ${current.dreamState().waiting} group(s) waiting.`;
 	};
 	const enqueue = (id: string, ctx: ExtensionContext, retry: RetryMode = false) => {
 		queued++;
@@ -134,6 +152,36 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		return task;
 	};
 
+	// Dreaming runs in the same serial chain as learning, so the two never write at once in this process;
+	// the store's lease covers other Pi processes.
+	let turnActive = false, lastTurnAt = Date.now(), lastDreamScan = 0;
+	const enqueueDream = (ctx: ExtensionContext, policy: DreamPolicy, manual: boolean): Promise<DreamReport | undefined> => {
+		queued++;
+		const task = work.then(async () => {
+			try {
+				if (lifetime.signal.aborted) return undefined;
+				const signal = AbortSignal.any([lifetime.signal, ...(manual && ctx.signal ? [ctx.signal] : [])]);
+				const result = await runDream(getStore(), ctx, signal, { policy, manual, complete: dependencies.complete,
+					onUsage: sessionUsage(ctx, "dream", "background dreaming"), timeoutMs: dependencies.timeoutMs });
+				if (!manual && changedSomething(result) && ctx.hasUI && getStore().takeNotice(`dream:${result.runId}`))
+					notify(ctx, `Memory dreaming (run ${result.runId}) tidied ${result.groups} group(s): merged ${result.merged + result.mergedAway}→${result.merged}, retired ${result.retired}, rewritten ${result.rewritten}, and retired ${result.hygiene.duplicates + result.hygiene.contained + result.hygiene.fragments} duplicate/contained/fragment record(s). /memory dream undo reverts the whole run; /memory history lists each change.`, "info");
+				return result;
+			} catch (error) {
+				if (!lifetime.signal.aborted) report(ctx, error);
+				return undefined;
+			} finally { queued--; }
+		});
+		work = task.then(() => {});
+		return task;
+	};
+	const maybeDream = async (ctx: ExtensionContext): Promise<void> => {
+		const now = Date.now();
+		if (now - lastDreamScan < (dependencies.dreamScanMs ?? DREAM_SCAN_MS)) return;
+		if (turnActive || now - lastTurnAt < (dependencies.dreamIdleMs ?? DREAM_IDLE_MS)) return;
+		lastDreamScan = now;
+		const { policy } = loadDreamPolicy(stateDir);
+		if (dreamDue(getStore(), policy, now).due) await enqueueDream(ctx, policy, false);
+	};
 	const recover = async (ctx: ExtensionContext): Promise<void> => {
 		try {
 			if (lifetime.signal.aborted) return;
@@ -141,6 +189,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				getStore().recoverExpired();
 				const pending = getStore().pending(undefined, "auto");
 				if (pending) await enqueue(pending, ctx, "auto");
+				else if (!lifetime.signal.aborted) await maybeDream(ctx);
 				if (!lifetime.signal.aborted) {
 					const paused = getStore().pausedJobs();
 					if (paused && ctx.hasUI && getStore().takeNotice(`paused:${getStore().pausedNoticeKey()}`))
@@ -177,6 +226,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		if (getStore().capture({ id, scope: scopeOf(ctx), kind: "summary", content: entry.summary, createdAt: entry.timestamp }, { ancestors })) void enqueue(id, ctx);
 	}));
 	pi.on("agent_end", guard((event, ctx) => {
+		turnActive = false; lastTurnAt = Date.now();
 		let capturedStatements = 0;
 		const intents: string[] = [];
 		for (const message of event.messages) {
@@ -211,6 +261,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		if (captured) void enqueue(id, ctx);
 	}));
 	pi.on("before_agent_start", guard((event, ctx) => {
+		turnActive = true; lastTurnAt = Date.now();
 		const rawPrompt = 'prompt' in event ? event.prompt : undefined;
 		const promptText = typeof rawPrompt === 'string' ? rawPrompt
 			: Array.isArray(rawPrompt) ? (rawPrompt as { type?: string; text?: string }[]).filter(b => b?.type === 'text' && typeof b?.text === 'string').map(b => b.text).join('\n')
@@ -253,7 +304,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	});
 
 	pi.registerCommand("memory", {
-		description: "Automatic memory: list, show, search, explain, learning, status, history, evolve, export, backup, import, archive-legacy, undo, feedback, correct, forget, pin, conflict, resolve, adopt",
+		description: "Automatic memory: list, show, search, explain, learning, status, history, evolve, dream, export, backup, import, archive-legacy, undo, feedback, correct, forget, pin, conflict, resolve, adopt",
 		handler: async (args, ctx) => {
 			if (lifetime.signal.aborted) return;
 			try {
@@ -264,7 +315,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				if (operation === "status") {
 					// No model is not a route: captured sources wait, unclaimed, until Pi has one selected.
 					const model = ctx.model ? modelLabel(`${ctx.model.provider}/${ctx.model.id}`) : undefined;
-					text = `${current.status()}\nCurrent model: ${model ?? 'none selected; captured sources wait until one is'}\nRoutes: ${standIns(ctx, current)} (at most ${current.policy.sourceModels} models per source)\n${model ? current.budgetStatus(model, Date.now(), { provider: ctx.model!.provider, pricing: ctx.model!.cost }) : 'Shared model budget: no model selected.'}\nCapture origin: ${scope}\nRecall: all origins, topic-based\nRecovery polling: every ${(dependencies.pollMs ?? RECOVERY_POLL_MS) / 1000}s while Pi is running`;
+					text = `${current.status()}\nCurrent model: ${model ?? 'none selected; captured sources wait until one is'}\nRoutes: ${standIns(ctx, current)} (at most ${current.policy.sourceModels} models per source)\n${model ? current.budgetStatus(model, Date.now(), { provider: ctx.model!.provider, pricing: ctx.model!.cost }) : 'Shared model budget: no model selected.'}\n${dreamStatus(current)}\nCapture origin: ${scope}\nRecall: all origins, topic-based\nRecovery polling: every ${(dependencies.pollMs ?? RECOVERY_POLL_MS) / 1000}s while Pi is running`;
 				}
 				else if (operation === "learning") text = `Last learning capture (transient, not proof of updates):\n${lastLearning}\n${current.processingStatus()}`;
 				else if (operation === "explain") {
@@ -276,6 +327,26 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 					const result = pending ? await enqueue(pending, ctx, true) : undefined;
 					text = result === "completed" ? "Memory evolution completed." : result === "failed" ? lastError
 						: result === "skipped" ? "No update applied here: source already processed/claimed/cancelled, or waiting for a route/shared budget. /memory status shows routing and budgets." : "No eligible source.";
+				} else if (operation === "dream") {
+					const loaded = loadDreamPolicy(stateDir);
+					if (id === "preview") {
+						if (value) throw new CommandError("Usage: /memory dream [preview|undo [run-id]]");
+						const memories = current.readMemories(), dctx = current.dreamContext();
+						const hygiene = planHygiene(memories, dctx);
+						const { groups, waiting } = selectGroups(memories, dctx, loaded.policy.groupsPerRun);
+						const byId = new Map(memories.map((m) => [m.id, m]));
+						const count = (rule: string) => hygiene.filter((p) => p.rule === rule).reduce((n, p) => n + p.retire.length, 0);
+						text = [`Dream preview (no model call, nothing changed): hygiene would retire ${count("duplicates")} duplicate(s), ${count("contained")} contained record(s), ${count("fragments")} fragment(s); ${waiting} group(s) worth a model call, the first ${groups.length} this run.`,
+							...groups.slice(0, 12).map((g, i) => `g${i + 1} [${g.type}, debt ${g.debt}: ${g.reasons.join(", ")}]\n${g.ids.map((gid) => `  ${gid} ${clipBytes(redact(byId.get(gid)!.content), 160)}`).join("\n")}`)].join("\n");
+					} else if (id === "undo") {
+						const result = current.undoDreamRun(value.trim() || undefined);
+						text = `Dream run ${result.runId}: undid ${result.undone} change group(s)${result.refused ? `; ${result.refused} refused because records changed since (use /memory correct or forget there)` : ""}.`;
+					} else if (!id) {
+						if (loaded.error) throw new CommandError(`Dreaming is disabled: ${join(stateDir, "dream.json")} is invalid. Fix or remove it.`);
+						const result = await enqueueDream(ctx, loaded.policy, true);
+						text = !result ? lastError || "Dreaming did not run." : result.skipped && !result.events ? `Dreaming skipped: ${result.skipped}.`
+							: `Dream run ${result.runId}: ${summarize(result)}${result.skipped ? ` (${result.skipped})` : ""}.${result.events ? " /memory dream undo reverts it." : ""}`;
+					} else throw new CommandError("Usage: /memory dream [preview|undo [run-id]]");
 				} else if (operation === "import") {
 					// Explicit, transactional, repeat-safe. A completed import is never replayed over newer edits.
 					const target = [id, value].filter(Boolean).join(" ").trim();
@@ -336,7 +407,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 					// path would otherwise be accepted and thrown away without a word.
 					if (value && !["correct", "conflict"].includes(operation)) throw new CommandError(`Usage: /memory ${operation} <id>`);
 					text = `Update recorded: ${current.act(id, operation as MemoryAction, operation === "adopt" ? scope : value)}`;
-				} else throw new CommandError("Unknown operation. Use /memory list|show|search|explain|learning|status|history|evolve|export|backup|undo|feedback|correct|forget|pin|unpin|conflict|resolve|adopt");
+				} else throw new CommandError("Unknown operation. Use /memory list|show|search|explain|learning|status|history|evolve|dream|export|backup|undo|feedback|correct|forget|pin|unpin|conflict|resolve|adopt");
 				notify(ctx, text, "info");
 			} catch (error) {
 				// Our own refusals say exactly what was wrong; anything else stays generic, and is

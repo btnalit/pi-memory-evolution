@@ -6,7 +6,7 @@ import { OUTPUT_PROTOCOL_VERSION, type Diagnostic, type DiagnosticReason } from 
 import { validSearchTerms } from './search.ts';
 
 /** One bounded, unambiguous JSON value; no JSON repair or extraction from nested broken output. */
-function jsonValue(text: string, fail: (reason: DiagnosticReason) => never): unknown {
+export function jsonValue(text: string, fail: (reason: DiagnosticReason) => never): unknown {
  const body = text.trim();
  if (!body) return fail('empty_text');
  try { return JSON.parse(body); } catch { /* Permit only a single complete envelope below. */ }

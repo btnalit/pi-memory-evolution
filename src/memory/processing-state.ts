@@ -53,8 +53,11 @@ export function finishCall(db: Database, source: string, attempt: number, outcom
  db.prepare("UPDATE model_calls SET outcome=?,finished_at=?,code=?,charged_usd=?,input_tokens=?,output_tokens=? WHERE source_id=? AND attempt=?")
   .run(outcome, now, code, reported, diagnostic.inputTokens ?? null, diagnostic.outputTokens ?? null, source, attempt);
  db.prepare('UPDATE sources SET call_ms=call_ms+? WHERE id=?').run(Math.max(0, now - Number(row.at)), source);
+ // A dream reply answers a different contract: whether it parsed says nothing about learning, so it is
+ // credited neither way. Refusals are provider facts and still count.
+ const dream = source.startsWith('dream:');
  if (outcome === 'done' && kept !== null) recordOutcome(db, String(row.model), now, { ok: kept, invalid: 1 - kept });
- else if (outcome === 'failed' && ['invalid_output', 'output_limit'].includes(code)) recordOutcome(db, String(row.model), now, { invalid: 1 });
+ else if (outcome === 'failed' && !dream && ['invalid_output', 'output_limit'].includes(code)) recordOutcome(db, String(row.model), now, { invalid: 1 });
  else if (outcome === 'failed' && ['auth', 'quota', 'request'].includes(code)) recordOutcome(db, String(row.model), now, { refused: 1 });
  if (outcome !== 'failed' || !code) return;
  let scope = '', delay = 0;
@@ -67,9 +70,10 @@ export function finishCall(db: Database, source: string, attempt: number, outcom
   // block a sibling holding its own budget. Retry-After still widens the wait when supplied.
   scope = `model:${row.model}`; delay = 60_000;
  } else if (['request','context_limit'].includes(code)) { scope = `model:${row.model}`; delay = 3_600_000; }
- else if (['provider','timeout','interrupted','invalid_output','output_limit'].includes(code)) {
-  const family = ['invalid_output','output_limit'].includes(code) ? "'invalid_output','output_limit'" : "'provider','timeout','interrupted'";
-  const count = Number(db.prepare(`SELECT COUNT(*) AS n FROM model_calls WHERE model=? AND outcome='failed' AND code IN (${family}) AND finished_at>?`).get(row.model, now - FAILURE_WINDOW_MS)!.n);
+ else if (['provider','timeout','interrupted'].includes(code) || (!dream && ['invalid_output','output_limit'].includes(code))) {
+  const output = ['invalid_output','output_limit'].includes(code);
+  const family = output ? "'invalid_output','output_limit'" : "'provider','timeout','interrupted'";
+  const count = Number(db.prepare(`SELECT COUNT(*) AS n FROM model_calls WHERE model=? AND outcome='failed' AND code IN (${family}) AND finished_at>?${output ? " AND source_id NOT LIKE 'dream:%'" : ''}`).get(row.model, now - FAILURE_WINDOW_MS)!.n);
   if (count >= 2) { scope = `model:${row.model}`; delay = FAILURE_WINDOW_MS; }
  }
  if (scope) db.prepare('INSERT INTO route_health VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET until=MAX(until,excluded.until),code=excluded.code')

@@ -19,6 +19,7 @@ import { budgetUntil, reserveCall, finishCall, takeNotice, routeUntil, routeCode
 import { reliability, routeRecords, seedFromHistory, unreliable, ROUTE_STATS_HALF_LIFE_MS, type RouteRecord } from './route-stats.ts';
 import { loadRoutingPolicy, type RoutingPolicy } from './routing-policy.ts';
 import { MAX_ANCESTORS, versionDrafts } from './versions.ts';
+import { DREAM_REVERTED, type DreamContext } from './dream-select.ts';
 
 export type RetryMode = boolean | 'auto' | 'fallback';
 const pausedSQL = (p: RoutingPolicy) => `(${PAUSED_SQL} OR calls>=${p.sourceCalls} OR call_ms>=${p.sourceTimeMs})`;
@@ -58,6 +59,8 @@ export interface DurableMemory {
 	 * summary's state). A progress update nominated for the retired record follows it there. Older
 	 * releases ignore the field and carry it through their edits. */
 	supersededBy?: string;
+	/** On a record dreaming merged others into: the records it absorbed (most recent eight). */
+	mergedFrom?: string[];
 }
 export interface Source {
 	id: string;
@@ -95,6 +98,11 @@ interface Event {
 export type MemoryAction = "correct" | "forget" | "pin" | "unpin" | "conflict" | "resolve" | "adopt";
 export const MEMORY_KINDS = new Set<MemoryKind>(["fact", "preference", "decision", "project_state"]);
 const active = (m: DurableMemory) => m.status !== "forgotten" && m.status !== "conflicted";
+/** Records changed this recently may be in flight in another process; dreaming leaves them for later. */
+const DREAM_SETTLE_MS = 10 * 60_000;
+const DREAM_LEASE_MS = 15 * 60_000;
+
+export interface DreamState { lastRunAt?: string; watermark: number; waiting: number }
 /** Content-addressed: the same claim of the same kind in the same origin is one record. */
 const claimId = (scope: string, kind: MemoryKind, content: string) => fingerprint(JSON.stringify([scope, kind, content]));
 
@@ -156,6 +164,9 @@ export class MemoryStore {
 					if (!callColumns.has(name)) this.db.exec(`ALTER TABLE model_calls ADD COLUMN ${name} ${type}`);
 				}
 				this.db.exec('CREATE TABLE IF NOT EXISTS route_health (id TEXT PRIMARY KEY, until INTEGER NOT NULL, code TEXT NOT NULL)');
+				// Dreaming's run log and what it has already looked at. New tables: older releases ignore them.
+				this.db.exec(`CREATE TABLE IF NOT EXISTS dream_runs (id TEXT PRIMARY KEY, started_at INTEGER NOT NULL, finished_at INTEGER NOT NULL DEFAULT 0, data TEXT NOT NULL DEFAULT '{}');
+					CREATE TABLE IF NOT EXISTS dream_seen (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL);`);
 				// A new table, not a schema change: an older release sharing this store simply ignores it.
 				if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='route_stats'").get()) {
 					this.db.exec('CREATE TABLE route_stats (model TEXT PRIMARY KEY, ok REAL NOT NULL, invalid REAL NOT NULL, refused REAL NOT NULL, at INTEGER NOT NULL)');
@@ -748,6 +759,130 @@ export class MemoryStore {
 	}
 	/** Each route's decayed output record, for ordering alternatives. */
 	routeRecords(now = Date.now()): Map<string, RouteRecord> { return routeRecords(this.db, now); }
+
+	// ------------------------------------------------------------------ dreaming (see dream.ts)
+	/** What selection must know besides the records: identities in use, recent changes, earlier looks, versions. */
+	dreamContext(now = Date.now()): DreamContext {
+		const pendingTargets = new Set<string>();
+		for (const row of this.db.prepare("SELECT data FROM sources WHERE state IN ('pending','running','failed')").all()) {
+			const source = parseSource(row.data);
+			for (const id of source.targets ?? []) pendingTargets.add(id);
+		}
+		const recentlyChanged = new Set<string>();
+		for (const row of this.db.prepare(`SELECT data FROM events WHERE json_extract(data,'$.at')>? AND ${CHANGED_EVENT_SQL}`).all(new Date(now - DREAM_SETTLE_MS).toISOString()))
+			for (const m of (JSON.parse(String(row.data)) as Event).after) recentlyChanged.add(m.id);
+		const seen = new Map<string, { revision: number; attempts: number }>();
+		for (const row of this.db.prepare("SELECT id,revision,attempts FROM dream_seen").all()) seen.set(String(row.id), { revision: Number(row.revision), attempts: Number(row.attempts) });
+		const latest = new Map<string, { id: string; at: number }>();
+		for (const row of this.db.prepare("SELECT id,json_extract(data,'$.createdAt') AS at FROM sources WHERE id LIKE 'compact:%'").all()) {
+			const id = String(row.id), session = id.split(":")[1]!, at = Date.parse(String(row.at));
+			const current = latest.get(session);
+			if (!current || at > current.at || (at === current.at && id > current.id)) latest.set(session, { id, at });
+		}
+		return { now, pendingTargets, recentlyChanged, seen, latestVersion: new Map([...latest].map(([s, v]) => [s, v.id])) };
+	}
+	/** Learning has work now: a source waiting, running, or due for a retry. Dreaming yields to it. */
+	learningBusy(now = Date.now()): boolean {
+		return !!this.db.prepare("SELECT 1 FROM sources WHERE state IN ('pending','running') LIMIT 1").get() || this.pending(undefined, "auto", now) !== undefined;
+	}
+	/** One dreaming Pi process at a time; a crashed owner's lease simply expires. */
+	dreamLease(owner: string, now = Date.now(), release = false): boolean {
+		return this.transaction(() => {
+			const row = this.db.prepare("SELECT value FROM metadata WHERE key='dream_lease'").get();
+			const lease = row ? JSON.parse(String(row.value)) as { owner: string; until: number } : undefined;
+			if (release) { if (lease?.owner === owner) this.db.prepare("DELETE FROM metadata WHERE key='dream_lease'").run(); return true; }
+			if (lease && lease.owner !== owner && lease.until > now) return false;
+			this.db.prepare("INSERT INTO metadata VALUES ('dream_lease',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({ owner, until: now + DREAM_LEASE_MS }));
+			return true;
+		});
+	}
+	dreamState(): DreamState {
+		const row = this.db.prepare("SELECT value FROM metadata WHERE key='dream'").get();
+		const value = row ? JSON.parse(String(row.value)) as Partial<DreamState> : {};
+		return { lastRunAt: typeof value.lastRunAt === "string" ? value.lastRunAt : undefined, watermark: Number(value.watermark) || 0, waiting: Number(value.waiting) || 0 };
+	}
+	/** New material since the last run: distinct sessions captured, and memory changes recorded (dreaming's own excluded). */
+	dreamMaterial(state = this.dreamState()): { sessions: number; changes: number } {
+		const since = state.lastRunAt ?? new Date(0).toISOString();
+		const sessions = new Set(this.db.prepare("SELECT id FROM sources WHERE json_extract(data,'$.createdAt')>?").all(since).map((r) => String(r.id).split(":")[1]));
+		const changes = Number(this.db.prepare(`SELECT COALESCE(SUM(json_array_length(json_extract(data,'$.after'))),0) AS n FROM events WHERE rowid>? AND json_extract(data,'$.reason') NOT LIKE 'Dream %'`).get(state.watermark)!.n);
+		return { sessions: sessions.size, changes };
+	}
+	/** One group's changes, all or nothing, as one undoable event - only if nothing it names moved since selection. */
+	applyDream(changes: DurableMemory[], expected: ReadonlyMap<string, number>, actor: "local" | "model", reason: string): string | undefined {
+		if (!changes.length) return undefined;
+		return this.transaction(() => {
+			const nominated = this.dreamContext().pendingTargets;
+			for (const [id, revision] of expected) {
+				const current = this.get(id);
+				if (!current || current.revision !== revision || !active(current) || nominated.has(id)) return undefined;
+			}
+			return this.record(actor, reason, changes, changes[0]!.scope);
+		});
+	}
+	markDreamSeen(ids: Iterable<string>, failed = false, now = Date.now()): void {
+		this.transaction(() => {
+			for (const id of ids) {
+				const current = this.get(id);
+				if (!current) continue;
+				const prior = this.db.prepare("SELECT revision,attempts FROM dream_seen WHERE id=?").get(id);
+				const same = !!prior && Number(prior.revision) === current.revision;
+				if (same && Number(prior!.attempts) === DREAM_REVERTED) continue; // the user's undo stands
+				const attempts = failed ? (same ? Number(prior!.attempts) : 0) + 1 : 0;
+				this.db.prepare("INSERT INTO dream_seen VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,attempts=excluded.attempts,at=excluded.at").run(id, current.revision, attempts, now);
+			}
+		});
+	}
+	/** Dream calls share learning's ceilings: reserved in model_calls, so the hourly and daily limits see them. */
+	reserveDreamCall(callId: string, model: string, call: CallOptions, inputBytes: number, now = Date.now()): boolean {
+		return this.transaction(() => {
+			model = modelLabel(model);
+			const provider = modelLabel(call.provider);
+			if (routeUntil(this.db, model, provider, now) > now) return false;
+			const reserve = estimatedCost(inputBytes, call);
+			if (budgetUntil(this.db, model, now, this.policy, reserve) > now) return false;
+			// Leave learning at least half the hourly reservations.
+			const recent = Number(this.db.prepare("SELECT COUNT(*) AS n FROM model_calls WHERE at>?").get(now - 3_600_000)!.n);
+			if (recent >= Math.floor(this.policy.callsPerHour / 2)) return false;
+			reserveCall(this.db, callId, 1, model, now, provider, reserve);
+			return true;
+		});
+	}
+	finishDreamCall(callId: string, outcome: "done" | "failed" | "cancelled", code: FailureCode | "" = "", diagnostic: Diagnostic = {}, now = Date.now()): void {
+		this.transaction(() => finishCall(this.db, callId, 1, outcome, now, code, diagnostic, null));
+	}
+	sourceContent(id: string): { kind: string; content: string } | undefined {
+		const row = this.db.prepare("SELECT data FROM sources WHERE id=?").get(id);
+		if (!row) return undefined;
+		const source = parseSource(row.data);
+		return { kind: source.kind, content: source.content };
+	}
+	startDreamRun(id: string, data: object, now = Date.now()): void {
+		this.db.prepare("INSERT INTO dream_runs(id,started_at,data) VALUES (?,?,?)").run(id, now, JSON.stringify(data));
+	}
+	/** The newest event at selection time: the next run's "new material" counts from here. */
+	historyWatermark(): number { return Number(this.db.prepare("SELECT COALESCE(MAX(rowid),0) AS n FROM events").get()!.n); }
+	finishDreamRun(id: string, data: object, startedAt: string, watermark: number, waiting: number, now = Date.now()): void {
+		this.transaction(() => {
+			this.db.prepare("UPDATE dream_runs SET finished_at=?,data=? WHERE id=?").run(now, JSON.stringify(data), id);
+			this.db.prepare("INSERT INTO metadata VALUES ('dream',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({ lastRunAt: startedAt, watermark, waiting }));
+		});
+	}
+	dreamRuns(limit = 1): { id: string; startedAt: number; finishedAt: number; data: Record<string, unknown> }[] {
+		return this.db.prepare("SELECT id,started_at,finished_at,data FROM dream_runs ORDER BY started_at DESC, rowid DESC LIMIT ?").all(limit)
+			.map((r) => ({ id: String(r.id), startedAt: Number(r.started_at), finishedAt: Number(r.finished_at), data: JSON.parse(String(r.data)) }));
+	}
+	/** Undo one run, newest change first. A group whose records changed since is reported, not forced. */
+	undoDreamRun(runId?: string): { runId: string; undone: number; refused: number } {
+		// Without an id: the latest run that changed something - a later empty run is not what one means.
+		const id = runId ?? this.dreamRuns(50).find((run) => Number(run.data.events) > 0)?.id;
+		if (!id || !/^[a-f0-9]{8}$/u.test(id) || !this.db.prepare("SELECT 1 FROM dream_runs WHERE id=?").get(id)) throw new CommandError("Unknown dream run");
+		let undone = 0, refused = 0;
+		for (const row of this.db.prepare("SELECT id FROM events WHERE json_extract(data,'$.reason') LIKE ? ORDER BY rowid DESC").all(`Dream ${id} %`)) {
+			try { this.undo(String(row.id)); undone++; } catch (error) { if (error instanceof CommandError) refused++; else throw error; }
+		}
+		return { runId: id, undone, refused };
+	}
 	routeAvailable(model: string, provider: string, now = Date.now()): boolean {
 		return routeUntil(this.db, modelLabel(model), modelLabel(provider), now) <= now;
 	}
@@ -884,7 +1019,13 @@ export class MemoryStore {
 					...(current?.reinforcedAt ? { reinforcedAt: current.reinforcedAt } : {}),
 					suppressedHashes: [...new Set([...(event.before[i]?.suppressedHashes ?? []), ...(after.suppressedHashes ?? []), fingerprint(after.content)])] };
 			});
-			return this.record("manual", `Undo ${id}`, restored, event.scope);
+			const undoEvent = this.record("manual", `Undo ${id}`, restored, event.scope);
+			// Undoing dreaming is the user saying no: the restored records are left alone by dreaming -
+			// hygiene and model alike - until their content changes, or the next run would simply redo it.
+			if (event.reason.startsWith("Dream ")) for (const m of restored)
+				this.db.prepare("INSERT INTO dream_seen VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,attempts=excluded.attempts,at=excluded.at")
+					.run(m.id, m.revision, DREAM_REVERTED, Date.now());
+			return undoEvent;
 		});
 	}
 	/** An exact, consistent copy of the whole database — records, history, raw source evidence and job
@@ -928,7 +1069,7 @@ export class MemoryStore {
 	}
 	/** Persistent transaction outcomes, not a claim that every completed job learned something. */
 	processingStatus(): string {
-		const rows = this.db.prepare("SELECT id,scope,data FROM events WHERE json_extract(data,'$.actor')='model' ORDER BY rowid DESC LIMIT 5").all();
+		const rows = this.db.prepare("SELECT id,scope,data FROM events WHERE json_extract(data,'$.actor')='model' AND json_extract(data,'$.reason') NOT LIKE 'Dream %' ORDER BY rowid DESC LIMIT 5").all();
 		const outcomes = rows.map(row => {
 			const event = parseEvent(row.data, row.id, row.scope);
 			return `${clipBytes(redact(event.reason), 200)}: changedRecords=${event.after.length}${event.after.length ? '' : ' (no memory changes)'}`;
@@ -1019,6 +1160,7 @@ function isMemory(value: unknown): value is DurableMemory {
 		&& Number.isFinite(Date.parse(m.createdAt)) && Number.isFinite(Date.parse(m.updatedAt))
 		&& (m.reinforcedAt === undefined || (typeof m.reinforcedAt === "string" && Number.isFinite(Date.parse(m.reinforcedAt))))
 		&& (m.supersededBy === undefined || (typeof m.supersededBy === "string" && !!m.supersededBy && m.supersededBy.length <= 512 && m.supersededBy !== m.id))
+		&& (m.mergedFrom === undefined || (Array.isArray(m.mergedFrom) && m.mergedFrom.length <= 8 && m.mergedFrom.every((id) => typeof id === "string" && !!id && id.length <= 512)))
 		&& Number.isInteger(m.revision) && m.revision > 0 && ["durable", "pinned"].includes(m.layer)
 		&& ["provisional", "confirmed", "forgotten", "conflicted"].includes(m.status);
 }

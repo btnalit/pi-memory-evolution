@@ -1,6 +1,8 @@
 # Dreaming: background memory consolidation — design and delivery plan
 
-**Status:** approved plan (2026-12-08). Phase 0 is implemented for 0.7.0; Phases 1–3 are not yet.
+**Status:** approved plan (2026-12-08). Phase 0 shipped in 0.7.0. Phases 1 and 2 are implemented
+for 0.8.0, with the changes the evaluation called for noted where they apply. Phase 3 is not
+implemented.
 Maintainer decisions:
 
 - The inflow fix (Phase 0) is in scope.
@@ -215,9 +217,10 @@ queue rule.
   - pinned records;
   - records nominated by a pending or running progress source (identity stability);
   - records changed in the last 10 minutes.
-- **Dirty set.** Records named in history after the run watermark (an events rowid), plus every
-  record with debt that has never been dreamt over. The first run therefore covers the backlog,
-  spread over runs by the caps.
+- **Dirty set.** A table `dream_seen` remembers each record a call looked at, at its revision.
+  A record is dirty when it was never looked at, has changed since, or was in a call that failed
+  once. A second failure leaves it alone until it changes. The first run therefore covers the
+  backlog, spread over runs by the caps, and a tidy record is not sent again.
 - **Similarity.** Two records in one origin are neighbours when one contains at least 0.6 of the
   other's vocabulary (`features`, the recall vocabulary).
 - **Debt.** A free local score per record:
@@ -282,9 +285,16 @@ source missing from the store is simply omitted.
 
 ### Validation
 
-A broken operation is dropped alone, using the same salvage bound as learning: at most a quarter,
-never all. A **group** is rejected whole when an operation names a record outside it, or uses a
-record twice. A redaction placeholder in output rejects the call.
+The **group** is the unit:
+- A broken operation is dropped alone, while at most a quarter of its group's operations are
+  dropped, and never all of them.
+- Beyond that, or when an operation names a record outside its group or one record twice, that
+  group is set aside. The call's other groups still apply. The first evaluation run used a
+  call-wide bound, and one bad operation took down four groups at a time.
+- A reply that is not the contract at all, or output that still redacts to a placeholder,
+  fails the whole call.
+
+Every set-aside operation is counted by rule in the run report.
 
 - **Protected** records (pinned, user statement, manual correction, confirmed, with feedback) may
   appear only as `by`.
@@ -309,14 +319,25 @@ record twice. A redaction placeholder in output rejects the call.
     summary version, which the host verifies: the session has a later summary on record.
 - **New text (merge, rewrite)**
   - 4–800 characters.
-  - Every **critical token** must occur in an input record. ISO dates derived from the inputs'
-    own dates are allowed.
-  - At least 85% of its vocabulary must occur in the inputs.
-  - Its status tag must be one of the inputs' tags. If the inputs disagree, it must be the tag of
-    the newest evidence, so an old `[done]` cannot outvote a newer `[pending]`.
+  - **What it may draw on** is everything the call showed for its group: the group's records and
+    the source excerpts sent with them. Drawing on another record of the group is grounding, not
+    invention; that record simply stays. The evaluation found the model doing exactly that, and a
+    check limited to the operation's own inputs rejected sound merges.
+  - Every **critical token** must occur in what the group showed. ISO dates derived from the
+    group's own dates are allowed.
+  - At least 70% of its vocabulary must occur there. This was 85%, which rejected plain
+    paraphrase; critical tokens and the rules below guard against invention.
+  - It may not state a negation that nothing shown states.
+  - Its status tag must be one of the operated records' tags. If they disagree, it must be the tag
+    of the newest evidence, so an old `[done]` cannot outvote a newer `[pending]`.
+  - **Kind.** Whenever dreaming chooses a kind (a merge, or a rewrite that refiles), a
+    `project_state` must start with a status tag and nothing else may carry one. The first
+    evaluation run refiled fourteen "X must Y" constraints as states, which would have gone
+    dormant within a week. The prompt now defines the kinds, and a requirement is a decision.
 - **Caps**
-  - A group keeps at least a quarter of its non-protected records.
-  - A run retires at most 60 records.
+  - `retire` operations remove at most three quarters of a group's non-protected records. A merge
+    keeps its inputs' content in the survivor, so it is bounded by its own size (at most 8 records).
+  - A run retires at most 60 records, merges' absorbed records included.
   - Anything beyond waits for the next run.
 
 ### Apply
@@ -364,7 +385,12 @@ The default is automatic with occasional observation, so everything a person nee
   reverts this run`.
 - `/memory dream preview`: selection only, with no model call. It lists the groups that would be
   sent, with their debt reasons and short excerpts.
-- `/memory dream undo [run-id]`: undoes the run's events, newest first.
+- `/memory dream undo [run-id]`: undoes the run's events, newest first. Without an id it takes
+  the latest run that changed something.
+- **An undo is not redone.** Undoing a dream change, whether the whole run or one `/memory undo`
+  of its entry, marks the restored records in `dream_seen`. Neither hygiene nor a model call
+  touches them again until their content changes. Without this, the next idle run would simply
+  make the same change again.
   - It reports any group it could not undo because a record changed afterwards. That is the existing
     undo rule; `/memory correct` and `/memory forget` still work there.
 - `/memory history` lists one entry per group, and `/memory explain <id>` shows `mergedFrom` and
@@ -399,7 +425,7 @@ These come only after Phase 2 merge quality has been measured on real stores for
 | Memory fields `supersededBy` (id) and `mergedFrom` (≤8 ids) | Ignored. Validation does not reject unknown fields, and records keep valid evidence |
 | Events with actor `local` or `model` | Existing values |
 | Evidence `{basis, model}` on merged records | Existing combinations only |
-| Table `dream_runs`; metadata `dream`, `dream_lease` | Ignored |
+| Tables `dream_runs` and `dream_seen`; metadata `dream`, `dream_lease` | Ignored |
 | `dream.json` | Not read |
 | Schema | Unchanged (7) |
 
@@ -444,5 +470,5 @@ again.
 | **T2.2** | Dream contract: prompt, operation parser, validators, salvage | Adversarial replies: invented version, older `[done]` over newer `[pending]`, a protected record edited, an id from another group, an id used twice, mixed-basis merge, `outdated` on a current-version record, oversize, placeholder |
 | **T2.3** | Execution: routing reuse without ledger credit, reservations, accounting, per-group transactions with generation and revision checks, successor pointers, `mergedFrom` | Unit tests; concurrency test with a learning write between selection and apply; usage entries on Pi 1.8; nothing recorded on Pi 0.85 |
 | **T2.4** | Automatic trigger on the recovery tick: idle and queue gates, yield to learning | Integration test on a real host (`test:pi`): a run happens only when idle and drained, and stops when work arrives |
-| **T2.5** | Evaluation and docs: `usage.md`, `recovery.md`, `design.md`, README and README.cn; release 0.8.0 | **Gate for automatic default:** a full backlog run on a sandbox copy of a real store with its default model must show 0 protected-record edits, 0 invented critical tokens, ≥90% of ≥30 randomly sampled operations judged correct (no lost fact, no wrong merge), the recall regression suite passing, and cost within the estimate. Below the gate, tighten prompts and validators and re-run. Do not ship it off by default instead |
+| **T2.5** | Evaluation and docs: `usage.md`, `recovery.md`, `design.md`, README and README.cn; release 0.8.0 | **Gate for automatic default:** a full backlog run on a sandbox copy of a real store with its default model must show 0 protected-record edits, 0 invented critical tokens, ≥90% of ≥30 randomly sampled operations judged correct (no lost fact, no wrong merge), the recall regression suite passing, and cost within the estimate. Below the gate, tighten prompts and validators and re-run. Do not ship it off by default instead. **Result (2026-12-08, measured store, Opus 5.5):** the first full run fell short. Fourteen constraints were refiled as states, scoring 25/30. The kind rules and the per-group salvage bound above were added, and a second full run on a fresh copy passed. It drained the backlog in 6 runs and 32 calls for $2.00 reported: 840 → 583 active records. Measured over every change: 0 protected edits and 0 critical tokens absent from what was shown. A random sample scored 29/30; the one miss filed a user's own environment rule as a decision instead of a preference (about 1 in 137 refiles). Undo of whole runs restored every group, with the database intact |
 | **T3** | Insights and core profile | Separate design review after two weeks of Phase 2 data |

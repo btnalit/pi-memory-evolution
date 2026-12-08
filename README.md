@@ -18,6 +18,14 @@ assistant to remember them.
   summaries. Update tracked project states from tool observations. A session's newer
   compaction summary supersedes the outdated progress notes of its earlier versions. Every
   record keeps provenance and history, with gradual decay and evidence-aware ranking.
+- **Dream while idle.** About once a day, when Pi is idle and learning has nothing to do,
+  the extension tidies its records:
+  - free deterministic cleanup of duplicates, contained restatements and label fragments;
+  - then a few model calls that merge related records into what still holds, retire the
+    superseded ones and date relative wording.
+
+  Every change is validated against the records it came from, and one command undoes a whole
+  run.
 - **Inject relevant context.** Select memories by the current topic and recent user
   context. Filter weak or stale matches; no relevant match means no unrelated filler.
 - **Recall across sessions.** Find background from another session or directory.
@@ -77,6 +85,7 @@ Learning is asynchronous and selective—not every message becomes a memory.
 | `/memory explain` | Explain the last automatic injection |
 | `/memory correct <id> <text>` | Correct a record |
 | `/memory forget <id>` | Suppress a record from recall |
+| `/memory dream [preview\|undo]` | Tidy now, preview what would change, or undo the last run |
 | `/memory backup` | Exact private copy of the database, while Pi runs |
 | `/memory export` | Readable JSON of every record and its history |
 

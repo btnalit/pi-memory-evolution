@@ -170,6 +170,11 @@ Limits apply together:
   One model slot always stays the active model's, so `sourceModels: 1` means the active model
   only, with no stand-in (before 0.5.1 a stand-in could take that one slot while the active
   model rested, and then the active model could never take the source back).
+- Dreaming ([dreaming](dreaming.md)) reserves its calls in the same table, as `dream:<run>:<n>`,
+  so the hourly and daily ceilings above count them. A dream call starts only while fewer than
+  half the hourly reservations are used, and only while learning has nothing waiting. Its
+  replies are not credited to the route ledger, because a dream reply answers a different
+  contract. Its refusals and quota errors still rest the route, as any call's do.
 - One persisted format-correction allowance survives cancellation/reload. Safety validation
   and transactional all-or-nothing writes apply equally to every backup model.
 - The older five-failure safety cap is also retained, including crashes and pre-upgrade work.

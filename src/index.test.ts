@@ -5,11 +5,11 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import memoryEvolution, { type MemoryEvolutionDependencies } from './index.ts';
-import { Database } from './memory/sqlite.ts';
+import { Database, openDatabase } from './memory/sqlite.ts';
 import { MemoryStore } from './memory/memory-store.ts';
 import type { CompleteMemory } from './adapter/pi-api.ts';
 
-async function fixture(fn:(f:any)=>Promise<void>,complete?:CompleteMemory,env:NodeJS.ProcessEnv={},timing:Pick<MemoryEvolutionDependencies,'pollMs'|'timeoutMs'>={}) {
+async function fixture(fn:(f:any)=>Promise<void>,complete?:CompleteMemory,env:NodeJS.ProcessEnv={},timing:Pick<MemoryEvolutionDependencies,'pollMs'|'timeoutMs'|'dreamIdleMs'|'dreamScanMs'>={}) {
 	const dir=mkdtempSync(join(tmpdir(),'pme-index-v2-'));const stateDir=join(dir,'state');const cwd=join(dir,'project');mkdirSync(cwd);
 	const hooks=new Map<string,any>();const tools=new Map<string,any>();let command:any;const notifications:string[]=[];
 	const pi={on:(event:string,handler:any)=>hooks.set(event,handler),registerTool:(tool:any)=>tools.set(tool.name,tool),registerCommand:(name:string,options:any)=>{assert.equal(name,'memory');command=options.handler;}} as unknown as ExtensionAPI;
@@ -40,6 +40,43 @@ test('a compaction supersedes the open state drafts of earlier summaries on its 
 		assert.equal(status('Cirrus alerts'),'provisional','and still captured its own summary');
 	}finally{s.close();}
 }));
+// Dreaming end to end through the host: preview spends nothing, a run is one command, so is its undo,
+// status says what happened, and the automatic trigger waits for an idle Pi with no learning work.
+const tidy=(dir:string)=>{const s=new MemoryStore(dir);try{
+	s.capture({id:'compact:s1:a',scope:'/p',kind:'summary',content:'## Progress\n### Done\n- Atlas release notes drafted for version 2 rollout plan\n- Atlas release notes drafted for the rollout plan, then reviewed by docs\n- atlas release notes drafted for version 2 rollout plan.',createdAt:'2026-11-01T09:00:00.000Z'});
+	s.finishEvolution(s.beginEvolution('compact:s1:a')!,[],'test/active');
+}finally{s.close();}
+	// Records changed in the last few minutes are left alone as possibly in flight; these settled long ago.
+	const db=openDatabase(join(dir,'memory.sqlite'));try{db.exec("UPDATE events SET data=json_set(data,'$.at','2026-11-01T09:00:00.000Z')");}finally{db.close();}
+};
+test('/memory dream: preview spends nothing, a run and its undo are one command each, status reports it',()=>fixture(async({stateDir,command,notifications})=>{
+	tidy(stateDir);
+	await command('dream preview');
+	assert.match(notifications.at(-1)!,/^Dream preview \(no model call, nothing changed\): hygiene would retire 1 duplicate/u);
+	await command('dream');
+	assert.match(notifications.at(-1)!,/^Dream run [a-f0-9]{8}: 1 group\(s\).*hygiene retired 1 .*\/memory dream undo reverts it\.$/u);
+	await command('status');
+	assert.match(notifications.at(-1)!,/\nDreaming: last run \S+ \([a-f0-9]{8}\): 1 group\(s\)/u);
+	await command('dream undo');
+	assert.match(notifications.at(-1)!,/^Dream run [a-f0-9]{8}: undid 1 change group\(s\)\.$/u);
+	await command('dream sideways');
+	assert.match(notifications.at(-1)!,/Usage: \/memory dream \[preview\|undo \[run-id\]\]/u);
+},async()=>({model:'test/active',text:'{"operations":[]}'})));
+test('dreaming starts by itself only once Pi is idle and learning has nothing to do',()=>fixture(async({stateDir,call})=>{
+	tidy(stateDir);
+	await call('before_agent_start',{prompt:'Working on something.',systemPrompt:'base'});
+	await call('session_start');
+	await new Promise(r=>setTimeout(r,120));
+	const s=new MemoryStore(stateDir);
+	try{
+		assert.equal(s.dreamRuns(1).length,0,'a turn is running: no dream');
+		await call('agent_end',{messages:[]});
+		const deadline=Date.now()+3000;
+		while(!s.dreamRuns(1).length&&Date.now()<deadline)await new Promise(r=>setTimeout(r,20));
+		assert.equal(s.dreamRuns(1).length,1,'idle, nothing to learn: it dreams');
+		assert.equal(s.dreamRuns(1)[0]!.data.manual,false);
+	}finally{s.close();}
+},async()=>({model:'test/active',text:'{"operations":[]}'}),{},{pollMs:10,dreamIdleMs:30,dreamScanMs:0}));
 test('factory has no filesystem writes; five relevant hooks, no approval/signal machinery',()=>fixture(async({stateDir,hooks})=>{
 	assert.equal(existsSync(stateDir),false);
 	assert.deepEqual([...hooks.keys()],['session_start','session_compact','agent_end','before_agent_start','session_shutdown']);

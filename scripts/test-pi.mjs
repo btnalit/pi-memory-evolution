@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { MemoryStore } from '../src/memory/memory-store.ts';
 import { openDatabase } from '../src/memory/sqlite.ts';
 import { SCHEMA_VERSION } from '../src/memory/limits.ts';
+import { fingerprint } from '../src/memory/privacy.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'pme-real-pi-'));
 const agentDir = join(dir, 'agent');
@@ -16,6 +17,7 @@ const stateDir = join(agentDir, 'agent-suite', 'memory-evolution');
 const requests = [];
 let recoveryCalls = 0;
 let summaries = 0;
+let dreamCalls = 0;
 let longWorkCwd = '';
 // Never inherit provider keys: automatic fallback must not discover a live provider in a fixture.
 // Git work also must not inherit hooks, repo paths, signing or user configuration.
@@ -32,12 +34,21 @@ const server = createServer(async (req, res) => {
 		const semantic = system.includes('Maintain a small factual memory');
 		// Pi's own compaction request quotes the conversation; it must never be mistaken for a turn.
 		const summarizing = system.includes('You are a context summarization assistant');
+		const dreaming = system.includes('You are tidying a small memory store offline');
 		assert.equal(input.model, 'memory-test');
 		assert.equal(req.headers.authorization, 'Bearer synthetic-local-key');
 		let answer = 'Noted.';
 		let toolCall;
 		let toolCalls;
-		if (summarizing) {
+		if (dreaming) {
+			assert.ok(!input.tools?.length, 'a dream call must not receive tools');
+			dreamCalls++;
+			// Merge the seeded Zephyr pair when a group carries both; leave everything else alone.
+			const groups = JSON.parse(text(input.messages.at(-1).content)).groups;
+			const pair = groups.find((g) => g.records.filter((r) => r.content.includes('Zephyr release notes')).length === 2);
+			answer = JSON.stringify({ operations: pair ? [{ op: 'merge', group: pair.group, ids: pair.records.filter((r) => r.content.includes('Zephyr release notes')).map((r) => r.id),
+				kind: 'project_state', content: '[done] Zephyr release notes for the version 2 rollout plan drafted, then reviewed by docs.' }] : [] });
+		} else if (summarizing) {
 			// The second summary is a later version of the first: the open rollout it resolves must be versioned.
 			answer = ++summaries === 1 ? '## Goal\nSynthetic compaction summary.\n## Progress\n### In Progress\n- Synthetic rollout waiting on review'
 				: '## Goal\nSynthetic compaction summary.\n## Progress\n### Done\n- Synthetic rollout approved after review';
@@ -327,8 +338,35 @@ try {
 	try { db.exec("UPDATE sources SET retry_at=0 WHERE id='recovery-fixture'"); } finally { db.close(); }
 	await waitFor(() => recoveryCalls === 2 && !store.status().includes('failed='), 'second recovery attempt to succeed on the recurring timer', 25_000);
 	assert.match(store.status(), /retrying=0, paused=0/);
+	// Dreaming through the real host: preview spends nothing; a run merges a settled related pair, its
+	// undo restores both, and the next run does not redo what the user undid.
+	const settled = new Date(Date.now() - 86_400_000).toISOString();
+	const zephyr = ['[done] Zephyr release notes drafted for version 2 rollout plan', '[done] Zephyr release notes drafted for the rollout plan, then reviewed by docs'].map((content, i) => ({
+		id: fingerprint(`zephyr:${i}`), kind: 'project_state', content, scope: '/dream-origin', sourceEntryId: 'compact:dream-fixture:a', createdAt: settled, updatedAt: settled,
+		revision: 1, layer: 'durable', status: 'provisional', evidence: { basis: 'summary', method: 'local', sourceId: 'compact:dream-fixture:a', at: settled } }));
+	const seedDb = openDatabase(join(stateDir, 'memory.sqlite'));
+	try { for (const m of zephyr) seedDb.prepare('INSERT INTO memories VALUES (?,?,?,?)').run(m.id, m.scope, fingerprint(m.content), JSON.stringify(m)); } finally { seedDb.close(); }
+	const zephyrStatus = () => zephyr.map((m) => store.readMemories().find((r) => r.id === m.id)?.status).join(',');
+	const dreamsBefore = dreamCalls;
+	send({ type: 'prompt', message: '/memory dream preview' });
+	await waitFor(() => output.includes('Dream preview (no model call, nothing changed)'), '/memory dream preview');
+	assert.equal(dreamCalls, dreamsBefore, 'preview makes no model call');
+	send({ type: 'prompt', message: '/memory dream' });
+	await waitFor(() => /Dream run [a-f0-9]{8}: 1 group\(s\): merged 2→1/u.test(output), '/memory dream report with the merge');
+	assert.equal(store.dreamRuns(1).length, 1);
+	assert.match(zephyrStatus(), /^(forgotten,provisional|provisional,forgotten)$/u);
+	send({ type: 'prompt', message: '/memory dream undo' });
+	await waitFor(() => /undid 1 change group\(s\)\./u.test(output), '/memory dream undo');
+	assert.equal(zephyrStatus(), 'provisional,provisional');
+	const callsAfterUndo = dreamCalls;
+	send({ type: 'prompt', message: '/memory dream' });
+	await waitFor(() => store.dreamRuns(5).length === 2, 'second dream run');
+	assert.equal(zephyrStatus(), 'provisional,provisional', 'an undone merge is not redone');
+	assert.equal(dreamCalls, callsAfterUndo, 'nothing left to send');
+	send({ type: 'prompt', message: '/memory status' });
+	await waitFor(() => output.includes('Dreaming: last run'), 'dreaming status line');
 	assert.equal(output.includes('extension_error'), false);
-	console.log('PASS: background learning usage in session totals (Pi 1.8+), post-compaction follow-ups, summary versioning across real compactions, export and backup from a running host, natural requirement capture, early commit/push evidence after 12 diagnostics, project-name update nomination, partial acceptance preserved, learning diagnostics, evidence labels, feedback/quarantine without paid learning, read-only memory_recall round trip, real Pi model/auth, cross-session recall, natural-language questions, multi-hop focus/subject matching, unknown-topic barriers, explain diagnostics, no recall-time learning calls, topic switch, provenance, forget, tool-backed progress update, failed push not called success, automatic startup/timer recovery, no approval.');
+	console.log('PASS: background learning usage in session totals (Pi 1.8+), post-compaction follow-ups, summary versioning across real compactions, dreaming merge/undo/no-redo on a real host, export and backup from a running host, natural requirement capture, early commit/push evidence after 12 diagnostics, project-name update nomination, partial acceptance preserved, learning diagnostics, evidence labels, feedback/quarantine without paid learning, read-only memory_recall round trip, real Pi model/auth, cross-session recall, natural-language questions, multi-hop focus/subject matching, unknown-topic barriers, explain diagnostics, no recall-time learning calls, topic switch, provenance, forget, tool-backed progress update, failed push not called success, automatic startup/timer recovery, no approval.');
 } finally {
 	store?.close();
 	await stopChild();
