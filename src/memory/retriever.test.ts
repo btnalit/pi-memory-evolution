@@ -65,3 +65,12 @@ test('excerpt preserves matched later sentence within UTF8 budget',()=>{
 	const text='无关内容'.repeat(80)+'。蓝牙音响已配置。';
 	const result=excerpt(text,'蓝牙音响',100);assert.match(result,/蓝牙音响/);assert.ok(Buffer.byteLength(result)<=100);
 });
+// "发布" had no concept, so asking for a project's 发布版本 named an extra subject no English
+// "published" claim could carry, and 最近 ("recently") was taken for a topic of its own.
+test('release and publish are one bilingual concept; 最近 is not a topic',()=>{
+	const records=[memory('pub','atlas-memory-kit 0.5.0 was published to npm with provenance.'),memory('db','atlas-memory-kit stores records in SQLite.')];
+	for(const q of ['atlas-memory-kit 发布版本','atlas-memory-kit 最近发布了什么','atlas-memory-kit release'])
+		assert.deepEqual(selectRelevantMemories(records,q,3,now).map(m=>m.id),['pub'],q);
+	assert.deepEqual(selectRelevantMemories(records,'release the database lock',3,now),[]);
+	assert.deepEqual(selectRelevantMemories(records,'最近',3,now),[]);
+});
