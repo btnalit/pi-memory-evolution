@@ -519,6 +519,11 @@ export class MemoryStore {
 			// decides, over the parser's drops and these together, whether enough of the reply is left.
 			const dropped = [...salvage.dropped];
 			const drop = (reason: DiagnosticReason, index: number, field?: string) => { dropped.push({ index, reason, field: at(index, field) }); };
+			// A progress source may only update the records it nominated. An addition is outside what it
+			// can write, not a broken reply: it is set aside alone and counted, never written and never
+			// held against the rest. Rejecting the reply for it cost a correction, then other models, then
+			// the source - five calls on one, to end exactly where ignoring it does: nothing written.
+			let ignored = 0;
 			const stage = (memory: DurableMemory) => {
 				if (![...after.values()].some((m) => active(m) && fingerprint(m.content) === fingerprint(memory.content))) after.set(memory.id, memory);
 			};
@@ -537,9 +542,8 @@ export class MemoryStore {
 			};
 			for (const [position, claim] of claims.entries()) {
 				const index = salvage.indices[position] ?? position;
+				if (run.source.kind === "progress" && !claim.replaces) { ignored++; continue; }
 				if (!validSearchTerms(claim.searchTerms)) { drop('invalid_aliases', index, 'searchTerms'); continue; }
-				if (run.source.kind === "progress" && (claim.kind !== "project_state" || !claim.replaces || !run.source.targets!.includes(claim.replaces)))
-					broke('progress_contract', index);
 				if (claim.replaces) {
 					const old = run.candidates.find((m) => m.id === claim.replaces);
 					// The model is shown exactly the records it may name, so naming another is its own error.
@@ -627,13 +631,16 @@ export class MemoryStore {
 			if (run.source.kind !== "progress") for (const shown of run.candidates)
 				if (shown.kind !== "project_state" && (!targets.has(shown.id) || reaffirmed.has(shown.id))) confirmed.add(shown.id);
 			dropped.sort((a, b) => a.index - b.index);
-			if (!salvageable(salvage.total, dropped.length)) throw rejection(diagnostic, dropped[0]);
-			const event = this.record("model", `${model}: ${run.source.id}${weakerConflicts ? `; weaker replacements withheld=${weakerConflicts}` : ""}${dropped.length ? `; invalid claims dropped=${dropped.length} (${dropped[0].reason})` : ""}`, [...after.values()], run.source.scope);
+			// Judged over the claims the source could have taken: set-aside additions are neither kept nor broken.
+			const considered = salvage.total - ignored;
+			if (!salvageable(considered, dropped.length)) throw rejection(diagnostic, dropped[0]);
+			const event = this.record("model", `${model}: ${run.source.id}${weakerConflicts ? `; weaker replacements withheld=${weakerConflicts}` : ""}${dropped.length ? `; invalid claims dropped=${dropped.length} (${dropped[0].reason})` : ""}${ignored ? `; additions set aside=${ignored} (a progress source only updates its nominated records)` : ""}`, [...after.values()], run.source.scope);
 			// After `record`, so a record this batch also changed is confirmed on top of that change.
 			this.reinforce(confirmed, run.source.createdAt);
 			this.db.prepare("UPDATE sources SET state='done',lease=0,failures=0,output_failures=0,retry_at=0,failed_at=0,last_error='',diagnostic=? WHERE id=?")
 				.run(JSON.stringify(diagnostic), run.source.id);
-			finishCall(this.db, run.source.id, run.attempt, 'done', Date.now(), '', diagnostic, salvage.total ? 1 - dropped.length / salvage.total : 1);
+			finishCall(this.db, run.source.id, run.attempt, 'done', Date.now(), '', diagnostic,
+				considered ? 1 - dropped.length / considered : ignored ? null : 1);
 			return event;
 		});
 	}

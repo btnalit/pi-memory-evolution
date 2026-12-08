@@ -81,18 +81,26 @@ Last-checked ordering moves temporarily unroutable sources behind other eligible
 | Unknown error | Safe generic category and bounded transport retry; no guessing that arbitrary error prose means insufficient credit. |
 
 A claim the store refuses is classified by *whose* mistake it is, because the two need opposite
-handling. A **broken output contract** — a progress source answering with a plain addition instead
-of replacing its nominated record, a replacement id that was never shown, the same target replaced
-twice, a replacement that changes evidence kind, a cyclic batch, or aliases that fail validation —
-is the model's error. It is reported as `invalid_output` with a
-`reason` naming the rule, so the correction prompt can cite it and a sibling model may try.
+handling. A **broken output contract** — a replacement id that was never shown, the same target
+replaced twice, a replacement that changes evidence kind, a cyclic batch, or aliases that fail
+validation — is the model's error. It is reported as `invalid_output` with a
+`reason` naming the rule, so the correction prompt can cite it and a sibling model may try. A
+length or count failure also gives the measured number and the limit (`it was 1262 characters;
+each claim must be 4-800, so condense it`), never the rejected text: told only `content_length`,
+a model rewriting an accumulated project state made it longer. The prompt also asks a
+replacement to state where things stand now rather than append to the old text.
 A mistake confined to one claim — its shape, an unknown kind, a content length out of range,
 aliases that fail validation, or a kind change the record does not permit — costs only that
 claim when the rest of the reply is large enough to stand: at most a quarter of its claims may be
 dropped, never all, and a reply of fewer than four claims has none to spare. The history entry
 says `invalid claims dropped=N (reason)`. Mistakes about which record is meant (an unknown,
-duplicated or cyclic `replaces`, or a progress source adding instead of replacing) still reject
-the reply whole, since they show the model confused the records themselves. A
+duplicated or cyclic `replaces`) still reject the reply whole, since they show the model confused
+the records themselves. A progress source adding a record instead of updating one it nominated is
+neither: a progress source cannot add, so the addition is set aside alone, never written, never
+counted against the rest of the reply and never retried; history says `additions set aside=N`. A
+reply of nothing but additions completes the source with no change, and the route's record credits
+it neither way. Rejecting such replies cost a correction, then other models, then the source — five
+calls on one in 0.6.0 — to end where setting them aside ends: nothing written. A
 **refusal on the store's own authority** — a pinned record (`pinned_replaces`), another origin's
 record (`origin_replaces`), a record already newer than the source (`newer_replaces`), or model
 output that still redacts to a placeholder — is not correctable: the same evidence is refused
