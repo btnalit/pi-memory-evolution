@@ -2,6 +2,14 @@
 
 All notable changes to pi-memory-evolution are documented here.
 
+## [0.6.1](https://github.com/btnalit/pi-memory-evolution/compare/v0.6.0...v0.6.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* a progress source's addition is set aside instead of failing its reply ([#65](https://github.com/btnalit/pi-memory-evolution/issues/65)) ([798ad00](https://github.com/btnalit/pi-memory-evolution/commit/798ad0015483c3d566f40b7bd4bd6ff98cce9ee1))
+* re-redaction keeps the observations beside a credential in progress evidence ([#66](https://github.com/btnalit/pi-memory-evolution/issues/66)) ([2f1bbb1](https://github.com/btnalit/pi-memory-evolution/commit/2f1bbb1d192bcc8fc6591a2b33d9fa2484fdc88f))
+
 ## [0.6.0](https://github.com/btnalit/pi-memory-evolution/compare/v0.5.0...v0.6.0) (2026-12-08)
 
 
