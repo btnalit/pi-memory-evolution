@@ -34,7 +34,12 @@ write policy regardless of its interpretation.
 
 All existing subject/origin, pin, generation, source-time, nomination and transactional
 checks still apply. A replacement cannot change the memory kind to escape its evidence
-policy. Ordinal source priorities are:
+policy. The one exception is a kind no evidence chose: local extraction files a summary
+bullet by its heading, so a record with summary/local evidence may be replaced under a
+corrected kind by a later summary pass. Summary evidence ranks every kind alike, so
+this moves no authority, only the aging policy of the new kind; a word-for-word
+reclassification is filed anew without blocking its text, and a record whose accuracy a
+user confirmed keeps its kind. Ordinal source priorities are:
 
 | Evidence | Priority |
 |---|---:|
