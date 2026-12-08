@@ -145,7 +145,9 @@ rename the tool to hide the conflict; an old installation would still run its ho
   cancelled on session shutdown/reload. On Pi 1.8+ their provider-reported token usage and
   cost are recorded in the current session, so Pi's footer and `/session` totals include
   background learning (labeled `memory-evolution`; recovered work from an earlier session is
-  marked as such). Structured summary claims survive model failure.
+  marked as such). Structured summary claims survive model failure. A bullet that only
+  introduces a list (ending in `:` with sub-items, or with nothing after it) is not a claim
+  by itself; its items are.
   User-cue prose has no local-extraction fallback: its sanitized source is saved, but
   learning its claims requires a successful model attempt.
 - Session start checks persisted work across **all origins**. While Pi remains running,
@@ -336,7 +338,12 @@ Forget is logical suppression, not secure erasure of history or the original Pi 
 Sensitive lines/blocks are suppressed before capture, edits, model submission and
 recall. This covers common token/password/JSON/Chinese/Bearer/private-key formats,
 including quoted multiline values, indented YAML blocks and control-character cleanup,
-but not every possible secret. Do not rely on a regex as a complete DLP system. Sanitized
+and unlabelled pasted tokens recognised by issuer prefix (GitHub, OpenAI-style `sk-`,
+npm, GitLab, Slack, AWS access key ids, Google API keys, Hugging Face, Stripe live keys,
+PyPI, JWTs), but not every possible secret. When the filter learns a new format, the
+store re-redacts what it already holds once on open: raw source evidence, history
+snapshots, and claims, where a claim whose text changes is forgotten. It does not reach
+the Pi session transcript, so revoke a credential that was pasted into a conversation. Do not rely on a regex as a complete DLP system. Sanitized
 sources and selected existing memories go to the active Pi model provider or an allowed
 already-configured fallback provider. Fallback is enabled by default; restrict the model
 allowlist or disable it in [recovery configuration](recovery.md) to constrain data sharing.

@@ -48,6 +48,26 @@ test('mixed lifecycle sequences preserve transaction, history and scope invarian
 test('redaction normalizes controls before checking credential labels', () => {
 	assert.ok(!redact('pass\u0000word=synthetic-value').includes('synthetic-value'));
 });
+// Built at run time so no credential-shaped literal is committed: an unlabelled pasted token is the
+// common case ("here is the new key: <token>"), and only its issuer prefix and body identify it.
+const synthetic = {
+	npm: 'npm_' + 'aB3'.repeat(12), gitlab: 'glpat-' + 'x1Y_'.repeat(5), slack: 'xoxb-' + '1234567890-abcdef',
+	aws: 'AKIA' + 'Q7'.repeat(8), google: 'AIza' + 'Sy_-0'.repeat(7), huggingface: 'hf_' + 'Qz9'.repeat(11),
+	stripe: 'sk_live_' + 'a1'.repeat(12), pypi: 'pypi-' + 'AgE'.repeat(18),
+	jwt: 'eyJ' + 'hbGciOi'.repeat(2) + '.eyJ' + 'zdWIiOi'.repeat(2) + '.' + 'c2lnbmF0dXJl',
+};
+test('redaction suppresses unlabelled tokens by issuer prefix', () => {
+	for (const [issuer, token] of Object.entries(synthetic)) {
+		for (const text of [token, `这个是新的密匙 ${token} 你测试一下`, `export NODE_AUTH_TOKEN_VALUE ${token}`])
+			assert.ok(!redact(text).includes(token), `${issuer}: ${text}`);
+	}
+});
+test('redaction leaves ordinary identifiers that share an issuer prefix', () => {
+	for (const text of ['Set npm_config_registry before npm ci.', 'process.env.npm_lifecycle_event is "test".',
+		'Use the hf_hub_download helper.', 'AKIA keys are AWS access key ids.', 'A JWT starts with eyJ.', 'Rename sk_live_mode to liveMode.',
+		'pypi-publish uses trusted publishing.', 'glpat- is the GitLab prefix.'])
+		assert.equal(redact(text), text);
+});
 test('redaction suppresses YAML blocks and multiline quoted/JSON values', () => {
 	for (const input of ['password: |\n  synthetic-value\n  synthetic-tail\nsafe: yes', '"password":\n"synthetic-value"', 'password="first\nsynthetic-value"', 'password:\n  synthetic-value']) {
 		assert.ok(!redact(input).includes('synthetic-'), input);
