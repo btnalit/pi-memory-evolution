@@ -2,6 +2,18 @@
 
 All notable changes to pi-memory-evolution are documented here.
 
+## [0.7.0](https://github.com/btnalit/pi-memory-evolution/compare/v0.6.1...v0.7.0) (2026-12-08)
+
+
+### Features
+
+* a later compaction summary supersedes its earlier versions' state drafts ([#70](https://github.com/btnalit/pi-memory-evolution/issues/70)) ([9c2f4b3](https://github.com/btnalit/pi-memory-evolution/commit/9c2f4b33d6f4007f5d8b07785a83c3292af0af50))
+
+
+### Documentation
+
+* dreaming design and delivery plan ([#68](https://github.com/btnalit/pi-memory-evolution/issues/68)) ([b1d4516](https://github.com/btnalit/pi-memory-evolution/commit/b1d4516d18a2f46520626901bf9f4a5177cf2dc5))
+
 ## [0.6.1](https://github.com/btnalit/pi-memory-evolution/compare/v0.6.0...v0.6.1) (2026-12-08)
 
 
