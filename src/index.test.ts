@@ -8,6 +8,7 @@ import memoryEvolution, { type MemoryEvolutionDependencies } from './index.ts';
 import { Database, openDatabase } from './memory/sqlite.ts';
 import { MemoryStore } from './memory/memory-store.ts';
 import type { CompleteMemory } from './adapter/pi-api.ts';
+import { EvolutionError } from './memory/recovery.ts';
 
 async function fixture(fn:(f:any)=>Promise<void>,complete?:CompleteMemory,env:NodeJS.ProcessEnv={},timing:Pick<MemoryEvolutionDependencies,'pollMs'|'timeoutMs'|'dreamIdleMs'|'dreamScanMs'|'idlePollMs'>={}) {
 	const dir=mkdtempSync(join(tmpdir(),'pme-index-v2-'));const stateDir=join(dir,'state');const cwd=join(dir,'project');mkdirSync(cwd);
@@ -770,3 +771,39 @@ test('a host that never sends agent_settled still learns from the turn, at the n
 	await raw('before_agent_start',{prompt:'Next task.',systemPrompt:'Base'});
 	await command('learning');assert.match(notifications.at(-1),/"completion": "completed"/);
 }));
+// Review: fallback stays on by default and never blocks, but learning input leaving the user's own
+// machine for a hosted model they never listed is announced as a warning - once, before it goes.
+const localModel={provider:'ollama',id:'qwen3',baseUrl:'http://localhost:11434/v1',api:'openai-completions',input:['text'],reasoning:false,contextWindow:128000,maxTokens:8192,cost:{input:0,output:0,cacheRead:0,cacheWrite:0}};
+const hostedModel={provider:'openrouter',id:'cheap',baseUrl:'https://openrouter.ai/api/v1',api:'openai-completions',input:['text'],reasoning:false,contextWindow:128000,maxTokens:8192,cost:{input:0.5,output:0.5,cacheRead:0.5,cacheWrite:0.5}};
+const busyLocal=(calls:string[])=>async(ctx:any)=>{calls.push(`${ctx.model.provider}/${ctx.model.id}`);
+	if(ctx.model.provider==='ollama')throw new EvolutionError('rate_limit');
+	return {model:`${ctx.model.provider}/${ctx.model.id}`,text:'{"memories":[]}'};};
+test('a local model falling back to an unlisted hosted model warns once, before the input is sent',()=>{
+	const calls:string[]=[];return fixture(async({ctx,call,notifications})=>{
+		ctx.model=localModel;ctx.modelRegistry={getAvailable:()=>[hostedModel]};
+		await call('agent_end',{messages:[{role:'user',timestamp:Date.now(),content:'Remember, staging uses port 8443.'}]});
+		await waitUntil('both routes to be tried',()=>calls.length===2,()=>({calls}));
+		await new Promise(r=>setTimeout(r,20));
+		const fallback=notifications.filter((n:string)=>/fallback/i.test(n));
+		assert.equal(fallback.length,1,JSON.stringify(fallback));
+		assert.match(fallback[0],/^Memory learning is falling back from your local model ollama\/qwen3 to the hosted model openrouter\/cheap/);
+		assert.match(fallback[0],/"crossProviderFallback": false/);
+		await call('agent_end',{messages:[{role:'user',timestamp:Date.now()+1,content:'Remember, logs rotate daily.'}]});
+		// The local route is resting after its rate limit, so the second source goes straight to the stand-in.
+		await waitUntil('the second source',()=>calls.length===3,()=>({calls}));
+		assert.equal(calls[2],'openrouter/cheap');
+		await new Promise(r=>setTimeout(r,20));
+		assert.equal(notifications.filter((n:string)=>/fallback/i.test(n)).length,1,'once per route pair per cooldown');
+	},busyLocal(calls));
+});
+test('a hosted stand-in the user listed in fallbackModels gets the ordinary informational notice',()=>{
+	const calls:string[]=[];return fixture(async({ctx,call,notifications,stateDir})=>{
+		mkdirSync(stateDir,{recursive:true});writeFileSync(join(stateDir,'recovery.json'),JSON.stringify({fallbackModels:['openrouter/cheap']}));
+		ctx.model=localModel;ctx.modelRegistry={getAvailable:()=>[hostedModel]};
+		await call('agent_end',{messages:[{role:'user',timestamp:Date.now(),content:'Remember, staging uses port 8443.'}]});
+		await waitUntil('both routes to be tried',()=>calls.length===2,()=>({calls}));
+		await waitUntil('the notice',()=>notifications.some((n:string)=>/fallback/i.test(n)),()=>({notifications}));
+		const fallback=notifications.filter((n:string)=>/fallback/i.test(n));
+		assert.equal(fallback.length,1);assert.match(fallback[0],/^Memory fallback used openrouter\/cheap/);
+	},busyLocal(calls));
+});

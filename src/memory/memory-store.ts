@@ -542,7 +542,9 @@ export class MemoryStore {
 				reserveCall(this.db, id, Number(row.attempt) + 1, model, now, provider, reserve);
 				this.db.prepare('UPDATE sources SET calls=calls+1,call_models=?,corrections=corrections+? WHERE id=?').run(JSON.stringify([...new Set([...priorModels,model])]), Number(correctOutput), id);
 			}
-			timeoutMs = Math.min(timeoutMs, this.policy.timeoutMs, retry === true ? timeoutMs : Math.max(1, this.policy.sourceTimeMs - Number(row.call_ms)));
+			// A local model gets its own, longer ceiling: cut off at the cloud limit it would only be
+			// replaced by a cloud model (locality.ts).
+			timeoutMs = Math.min(timeoutMs, call?.local ? this.policy.localTimeoutMs : this.policy.timeoutMs, retry === true ? timeoutMs : Math.max(1, this.policy.sourceTimeMs - Number(row.call_ms)));
 			this.db.prepare(`UPDATE sources SET state='running', attempt=attempt+1, lease=? WHERE id=?`).run(now + timeoutMs + LEASE_GRACE_MS, id);
 			if (source.id !== id) throw new Error("Invalid source identity");
 			const { memories, candidates } = select();

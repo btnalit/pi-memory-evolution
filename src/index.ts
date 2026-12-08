@@ -14,9 +14,10 @@ import { recentUserMessages } from "./adapter/session-context.ts";
 import { inspectProgress } from "./adapter/progress-observation.ts";
 import { buildRuntimeDigest } from "./injector/digest.ts";
 import { evolveRouted, routeCandidates, modelKey } from './memory/scheduler.ts';
+import { localityOf } from "./memory/locality.ts";
 import { clipBytes, fingerprint, redact } from "./memory/privacy.ts";
 import { completeMemory, type CompleteMemory, type UsageSink } from "./adapter/pi-api.ts";
-import { EVOLUTION_TIMEOUT_MS, RECOVERY_POLL_MS, EvolutionError, failureCode } from "./memory/recovery.ts";
+import { RECOVERY_POLL_MS, EvolutionError, failureCode } from "./memory/recovery.ts";
 import { modelLabel } from './memory/diagnostics.ts';
 import { INVALID_POLICY_MESSAGE } from './memory/routing-policy.ts';
 import { archiveLegacyFiles } from './memory/legacy-files.ts';
@@ -127,6 +128,21 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		const lastText = last ? `last run ${new Date(last.startedAt).toISOString()} (${last.id}): ${summarize(last.data as unknown as DreamReport)}` : "never run";
 		return `Dreaming: ${lastText}; ${due.due ? "due once Pi is idle" : due.why}; about ${current.dreamState().waiting} group(s) waiting.`;
 	};
+	/** Cross-provider fallback stays on by default and never blocks a route. But a stand-in that takes
+	 * learning input off the user's own machine or network, to a hosted model they never listed in
+	 * fallbackModels, is said out loud as a warning, once per route pair per notice cooldown, before
+	 * the request goes. */
+	const leavesHome = (ctx: ExtensionContext, model: NonNullable<ExtensionContext["model"]>): boolean => {
+		const primary = ctx.model, store = getStore();
+		return !!primary && modelKey(primary) !== modelKey(model) && !store.policy.fallbackModels.includes(modelKey(model))
+			&& localityOf(primary, store.policy) === "local" && localityOf(model, store.policy) === "remote";
+	};
+	const announceRoute = (ctx: ExtensionContext, work: string) => (model: NonNullable<ExtensionContext["model"]>) => {
+		if (!ctx.hasUI || !ctx.model || !leavesHome(ctx, model)) return;
+		const from = modelKey(ctx.model), to = modelKey(model);
+		if (getStore().takeNotice(`fallback-remote:${from}:${to}`))
+			notify(ctx, `Memory ${work} is falling back from your local model ${from} to the hosted model ${to}, which fallbackModels does not list, so this ${work === "dreaming" ? "batch of memory records" : "learning input"} goes to that provider. Foreground model unchanged. To keep memory work local, set "crossProviderFallback": false in recovery.json or list the allowed stand-ins in "fallbackModels"; if ${to} runs on your own network, mark it "local" under "locality". /memory status shows routing.`, "warning");
+	};
 	const enqueue = (id: string, ctx: ExtensionContext, retry: RetryMode = false) => {
 		queued++;
 		const task = work.then(async () => {
@@ -139,17 +155,19 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				if (lifetime.signal.aborted) return "skipped";
 				const contextSignal = ctx.signal;
 				// Background recovery is independent of a foreground turn's Esc signal.
-				const timeoutMs = dependencies.timeoutMs ?? EVOLUTION_TIMEOUT_MS;
+				// Undefined in production: the routing policy's ceiling for where each model runs applies.
+				const timeoutMs = dependencies.timeoutMs;
 				const signal = AbortSignal.any([lifetime.signal, ...(retry !== 'auto' && contextSignal ? [contextSignal] : [])]);
 				const primaryModel = ctx.model;
 				const primary = primaryModel ? modelKey(primaryModel) : undefined;
 				const complete = dependencies.complete ?? completeMemory;
 				const onUsage = sessionUsage(ctx, id);
 				const applied = await evolveRouted(getStore(), id, ctx, signal,
-					onUsage ? (c, prompt, input, s) => complete(c, prompt, input, s, onUsage) : complete, retry, timeoutMs);
+					onUsage ? (c, prompt, input, s) => complete(c, prompt, input, s, onUsage) : complete, retry, timeoutMs, announceRoute(ctx, "learning"));
 				if (!applied) return "skipped";
 				const used = getStore().routingInfo(id).model;
-				if (primary && used && used !== primary && ctx.hasUI && getStore().takeNotice(`fallback:${primary}:${used}`))
+				const stand = used && used !== primary ? routeCandidates(ctx, getStore()).find((m) => modelKey(m) === used) : undefined;
+				if (primary && used && used !== primary && ctx.hasUI && !(stand && leavesHome(ctx, stand)) && getStore().takeNotice(`fallback:${primary}:${used}`))
 					notify(ctx, `Memory fallback used ${used}; default ${primary} was unavailable for this attempt. Foreground model unchanged. /memory status shows routing.`, 'info');
 				if (lastErrorSource === id) { lastError = ''; lastErrorSource = undefined; }
 				return "completed";
@@ -241,7 +259,8 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				if (lifetime.signal.aborted) return undefined;
 				const signal = AbortSignal.any([lifetime.signal, ...(manual && ctx.signal ? [ctx.signal] : [])]);
 				const result = await runDream(getStore(), ctx, signal, { policy, manual, complete: dependencies.complete,
-					onUsage: sessionUsage(ctx, "dream", "background dreaming"), timeoutMs: dependencies.timeoutMs });
+					onUsage: sessionUsage(ctx, "dream", "background dreaming"), timeoutMs: dependencies.timeoutMs,
+					onRoute: announceRoute(ctx, "dreaming") });
 				if (!manual && changedSomething(result) && ctx.hasUI && getStore().takeNotice(`dream:${result.runId}`))
 					notify(ctx, `Memory dreaming (run ${result.runId}) tidied ${result.groups} group(s): merged ${result.merged + result.mergedAway}→${result.merged}, retired ${result.retired}, rewritten ${result.rewritten}, and retired ${result.hygiene.duplicates + result.hygiene.contained + result.hygiene.fragments} duplicate/contained/fragment record(s). /memory dream undo reverts the whole run; /memory history lists each change.`, "info");
 				return result;

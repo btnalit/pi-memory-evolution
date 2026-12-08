@@ -1,9 +1,10 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { completeMemory, type CompleteMemory } from "../adapter/pi-api.ts";
 import { type MemoryStore, type RetryMode } from "./memory-store.ts";
-import { EVOLUTION_TIMEOUT_MS, EvolutionError, failureCode, type FailureCode } from "./recovery.ts";
+import { EvolutionError, failureCode, type FailureCode } from "./recovery.ts";
 import type { Claim } from "./extractor.ts";
 import { clipBytes, redact, redactEvidence } from "./privacy.ts";
+import { localityOf } from "./locality.ts";
 // The prompt states these to the model and the parser judges its reply by them: one source only.
 import { answerCeiling, estimateTokens, MAX_CLAIMS, MAX_CLAIM_BYTES, MAX_CLAIM_CHARS, MIN_CLAIM_CHARS, MAX_OUTPUT_TOKENS, MAX_SEARCH_TERMS, MAX_SEARCH_TERM_CHARS, MIN_SEARCH_TERM_CHARS } from './limits.ts';
 import { parseMemoryOutput, rejection } from './output.ts';
@@ -44,7 +45,7 @@ const CONTEXT_SLACK_TOKENS = 400;
  * (none configured yet, or an RPC client that has not chosen one), so the source stays pending for
  * the recovery timer to pick up once one exists. It is not the `unavailable` pause, which is for a
  * failed legacy import or a host without `registry.complete`, where waiting cannot help. */
-export async function evolve(store: MemoryStore, sourceId: string, ctx: ExtensionContext, signal: AbortSignal, complete: CompleteMemory = completeMemory, retry: RetryMode = false, timeoutMs = EVOLUTION_TIMEOUT_MS): Promise<boolean> {
+export async function evolve(store: MemoryStore, sourceId: string, ctx: ExtensionContext, signal: AbortSignal, complete: CompleteMemory = completeMemory, retry: RetryMode = false, timeoutMs?: number, onSend?: () => void): Promise<boolean> {
 	signal.throwIfAborted();
 	const selectedModel = ctx.model;
 	if (!selectedModel) return false;
@@ -54,11 +55,14 @@ export async function evolve(store: MemoryStore, sourceId: string, ctx: Extensio
 	// window, which is the catalog's way of saying the same — is sent none, and the provider's own
 	// default applies; this contract's worst legal reply is the estimate for that.
 	const answerReserve = answerCeiling(selectedModel.maxTokens, selectedModel.contextWindow) ?? MAX_OUTPUT_TOKENS;
-	const run = store.beginEvolution(sourceId, retry, timeoutMs, Date.now(), model, {
-		provider: selectedModel.provider, pricing: selectedModel.cost,
+	// Without an explicit limit, the policy's ceiling for where this model runs applies (beginEvolution).
+	const run = store.beginEvolution(sourceId, retry, timeoutMs ?? Number.MAX_SAFE_INTEGER, Date.now(), model, {
+		local: localityOf(selectedModel, store.policy) === "local", provider: selectedModel.provider, pricing: selectedModel.cost,
 		outputTokens: answerReserve, promptBytes: Buffer.byteLength(PROMPT) + 1200,
 	});
 	if (!run) return false;
+	// The call is claimed and will be sent: the host may now say where it is going.
+	onSend?.();
 	signal = AbortSignal.any([signal, AbortSignal.timeout(run.timeoutMs)]);
 	let cancel: (() => void) | undefined;
 	let stage: FailureCode = "provider";

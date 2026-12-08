@@ -38,6 +38,10 @@ export type UsageSink = (report: UsageReport) => void;
 export type CompleteMemory = (ctx: ExtensionContext, systemPrompt: string, input: string, signal: AbortSignal, onUsage?: UsageSink) => Promise<Completion>;
 
 /** Pi's public model facade (0.85+) reuses the active model, provider composition and auth. */
+/** The provider SDK's own request timeout, set above every policy ceiling (routing-policy.ts:
+ * localTimeoutMs is at most 600 s). The caller's abort signal enforces the real per-call limit,
+ * which depends on where the model runs; a fixed 120 s here cut slow local models off early. */
+export const SDK_TIMEOUT_MS = 600_000;
 export const completeMemory: CompleteMemory = async (ctx, systemPrompt, input, signal, onUsage) => {
 	const model = ctx.model;
 	if (!model) throw new EvolutionError("unavailable");
@@ -57,7 +61,7 @@ export const completeMemory: CompleteMemory = async (ctx, systemPrompt, input, s
 		const response = await registry.complete(model, {
 			systemPrompt,
 			messages: [{ role: "user", content: input, timestamp: Date.now() }],
-		}, { signal, ...(maxTokens === undefined ? {} : { maxTokens }), timeoutMs: 120_000, maxRetries: 0, cacheRetention: "none", sessionId: randomUUID(),
+		}, { signal, ...(maxTokens === undefined ? {} : { maxTokens }), timeoutMs: SDK_TIMEOUT_MS, maxRetries: 0, cacheRetention: "none", sessionId: randomUUID(),
 			...(OBSERVABLE_HTTP_APIS.has(model.api) ? { fetch: diagnosticFetch(diagnostic, signal) } : {}),
 			// A request-local HTTP path exposes failed statuses; the foreground transport is unchanged.
 			...(model.api === 'openai-codex-responses' ? { transport: 'sse' as const } : {}),

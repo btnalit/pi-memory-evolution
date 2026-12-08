@@ -41,24 +41,58 @@ seen each route do. No model is named anywhere; only catalog fields and local ou
    are not held against a route; they are short cooldowns (see the table below). When the
    ledger is first created, it is seeded once from the replies the store's history shows were
    applied, so an upgraded store starts from what has worked on this machine.
-2. **The kind of stand-in the failure calls for.** A provider failure (`auth`, `quota`,
+2. **The same side as the primary.** A stand-in that runs where the primary runs - on the
+   user's own machine or network, or at a hosted provider - comes before one on the other side,
+   whatever the price ([local and hosted models](#local-and-hosted-models)). Before this, an
+   unpriced local model ranked behind every priced cloud model. This orders; it never filters.
+3. **The kind of stand-in the failure calls for.** A provider failure (`auth`, `quota`,
    `rate_limit`, transport, timeout) prefers the **same model through another provider** — same
    model id, same reasoning, no smaller window or output ceiling; a cheaper reseller variant
    with a smaller ceiling does not count. An unusable reply, a refused request or a safety stop
    prefers **another model**, since any route to the same one would likely repeat it. A context
    or output limit prefers a larger window or output ceiling.
-3. **The user's price tier.** The primary is the model the user chose, so its catalog price is
+4. **The user's price tier.** The primary is the model the user chose, so its catalog price is
    the quality and cost bar: first models priced between an eighth of it and it, closest first;
    then up to twice it; then models without a stated price (zero pricing counts as unstated);
    then far cheaper models; far dearer ones last. A model hundreds of times cheaper is no longer
    the first to rewrite what the primary could not. With no price for the primary there is no
    tier, and priced routes go cheapest first.
-4. Within a price band: routes that have given usable replies here first, then reasoning like
+5. Within a price band: routes that have given usable replies here first, then reasoning like
    the primary's, then the price gap, the better reply record and the model key.
 
 `/memory status` shows both orders (`if its provider fails` / `if its reply is unusable`) and
 the learned reply records. Which provider receives a source therefore depends on the failure;
 restrict `fallbackModels` or disable fallback to bound that.
+
+### Local and hosted models
+
+Each model is **local** (the user's own machine or network: Ollama, LM Studio, a vLLM box on the
+LAN, a Tailscale peer) or **remote** (anything else). By default this is read from the provider's
+`baseUrl`, without a DNS lookup: `localhost`, loopback, private and link-local addresses, CGNAT
+(`100.64.0.0/10`), unique-local IPv6, single-label host names and names ending in `.local`,
+`.lan`, `.internal`, `.home.arpa` or `.localhost` are local; everything else, and a model with no
+`baseUrl`, is remote. `locality` in `recovery.json` overrides it per `provider/model` or per
+`provider`, for example a public name that points at a LAN server, or a local proxy to a cloud API:
+
+```json
+{ "locality": { "lab-gpu": "local", "litellm/gpt-proxy": "remote" } }
+```
+
+Locality changes three things and blocks nothing:
+
+- **Order**: same-side stand-ins first (above). An explicit `fallbackModels` list is still
+  the operator's order.
+- **Timeout**: a local model's calls get `localTimeoutMs` (300 seconds by default) instead of
+  `timeoutMs`, so a slow local model is not cut off at the cloud limit and then replaced by a
+  cloud model. The source's cumulative `sourceTimeMs` (300 seconds) still applies, so one slow
+  local call can use a source's whole time budget; raise `sourceTimeMs` (up to 600 seconds) for
+  a model that routinely needs that long.
+- **Warning**: when the primary is local and learning or dreaming falls back to a **remote**
+  model that `fallbackModels` does not list, a **warning** says so once per route pair per notice
+  cooldown, just before the request is sent, naming both models and the three ways to keep the
+  work local (`crossProviderFallback: false`, a `fallbackModels` list, or `locality`). The
+  fallback still happens: cross-provider fallback stays on by default. A remote stand-in the
+  user listed gets the ordinary informational notice instead.
 
 All source/model budgets are checked in a SQLite write transaction. Selection does not
 grant call authority. Provider cooldowns are shared across sources and Pi processes.
@@ -116,7 +150,8 @@ the cheaper outcome.
 Generic source backoff is 1 minute, 5 minutes, 15 minutes, then 1 hour, with up to 20%
 positive jitter on runtime failures. Route failures can try one alternate immediately;
 there are at most two immediate attempts per queue item, not a sleep/retry loop. The
-120-second deadline is **per attempt**, not an outer timeout that also kills its backup.
+deadline (`timeoutMs`, 120 seconds, or `localTimeoutMs`, 300 seconds, for a local model) is
+**per attempt**, not an outer timeout that also kills its backup.
 Request deadlines are clamped to the source's remaining cumulative time budget. A provider
 ignoring cancellation cannot commit late output, but remote execution/billing may continue.
 
@@ -151,7 +186,9 @@ all Pi processes sharing that directory after changing policy. Defaults are:
   "sourceCalls": 4,
   "sourceModels": 2,
   "timeoutMs": 120000,
+  "localTimeoutMs": 300000,
   "sourceTimeMs": 300000,
+  "locality": {},
   "dailyEstimatedUsd": null
 }
 ```
@@ -159,7 +196,8 @@ all Pi processes sharing that directory after changing policy. Defaults are:
 `fallbackModels` optionally contains exact `provider/model-id` strings, in priority order.
 Only models Pi reports available are considered. It does not override the default model
 or configure authentication. `crossProviderFallback: false` confines learning to the active
-model. Invalid policy fails closed with a fixed error, never prints configuration contents.
+model. `locality` maps at most 32 `provider` or `provider/model` keys to `"local"` or
+`"remote"`; `localTimeoutMs` is 1,000-600,000. Invalid policy fails closed with a fixed error, never prints configuration contents.
 
 Limits apply together:
 
@@ -198,7 +236,8 @@ stats and `/session` breakdown include background learning; earlier hosts lack t
 
 `/memory status` shows the current default, both stand-in orders, learned reply records, provider/model cooldowns,
 source attempts/calls/output failures/time, shared budget and recent selected-model outcomes.
-A successful fallback can show one informational notice per route pair/hour. Failures and
+A successful fallback can show one informational notice per route pair/hour; a local model
+falling back to an unlisted remote one shows a warning instead (see above). Failures and
 pause summaries are also deduplicated across reloads, not re-armed by unrelated successes.
 No exception bodies, credentials or failed model text are persisted in diagnostics.
 

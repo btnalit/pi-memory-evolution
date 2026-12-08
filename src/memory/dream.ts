@@ -9,6 +9,7 @@ import { containment, features } from "./search.ts";
 import { failureCode, EvolutionError, type FailureCode } from "./recovery.ts";
 import type { Diagnostic } from "./diagnostics.ts";
 import { contextFor, modelKey, routeCandidates, siblingEligible } from "./scheduler.ts";
+import { callTimeoutMs } from "./locality.ts";
 import { packGroups, planHygiene, selectGroups, type HygieneRule } from "./dream-select.ts";
 import { DREAM_PROMPT, dreamPayload, judgeDream } from "./dream-contract.ts";
 
@@ -81,6 +82,8 @@ export interface DreamOptions {
 	complete?: CompleteMemory;
 	onUsage?: UsageSink;
 	timeoutMs?: number;
+	/** Called with each model just before it is asked, so the host can say where the work is going. */
+	onRoute?: (model: Model) => void;
 }
 /**
  * One run: deterministic hygiene, then model operations over the groups worth a call, each group
@@ -180,7 +183,8 @@ async function routedCall(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 		if (!store.reserveDreamCall(callId, modelKey(model), { provider: model.provider, pricing: model.cost, outputTokens: reserve, promptBytes: Buffer.byteLength(DREAM_PROMPT) }, Buffer.byteLength(input)))
 			return "stop";
 		report.calls++;
-		const timeout = AbortSignal.timeout(options.timeoutMs ?? store.policy.timeoutMs);
+		const timeout = AbortSignal.timeout(options.timeoutMs ?? callTimeoutMs(model, store.policy));
+		options.onRoute?.(model);
 		try {
 			const result = await complete(contextFor(ctx, model), DREAM_PROMPT, input, AbortSignal.any([signal, timeout]), options.onUsage);
 			store.finishDreamCall(callId, "done", "", result.diagnostic ?? {});
