@@ -46,7 +46,11 @@ function jsonValue(text: string, fail: (reason: DiagnosticReason) => never): unk
  try { return JSON.parse(body.slice(start, end)); } catch { return fail('json_syntax'); }
 }
 
-export function parseMemoryOutput(text: string): { claims: Claim[]; diagnostic: Diagnostic } {
+/** A claim-local mistake the parser found: that claim is unusable, the others may still be sound. */
+export interface DroppedClaim { index: number; reason: DiagnosticReason; field: string; actual?: number }
+export interface ParsedOutput { claims: Claim[]; diagnostic: Diagnostic; indices: number[]; dropped: DroppedClaim[]; total: number }
+
+export function parseMemoryOutput(text: string): ParsedOutput {
  const diagnostic: Diagnostic = { protocol: OUTPUT_PROTOCOL_VERSION, outputBytes: Buffer.byteLength(text) };
  const fail = (reason: DiagnosticReason, field = 'result', actual?: number): never => {
   throw new EvolutionError('invalid_output', { ...diagnostic, reason, field, ...(actual === undefined ? {} : { actual }) });
@@ -60,16 +64,20 @@ export function parseMemoryOutput(text: string): { claims: Claim[]; diagnostic: 
  const memories = root.memories as unknown[];
  if (memories.length > MAX_CLAIMS) fail('too_many_claims', 'memories', memories.length);
  let ignoredAliases = 0;
- const claims = memories.map((claim, index): Claim => {
+ const claims: Claim[] = [], indices: number[] = [], dropped: DroppedClaim[] = [];
+ // Whole-reply rules above stay fatal. Below, a mistake confined to one claim drops that claim only;
+ // the store decides whether what is left is enough to keep (see `salvageable` there).
+ for (const [index, claim] of memories.entries()) {
   const field = `memories[${index}]`;
-  if (!claim || typeof claim !== 'object' || Array.isArray(claim)) fail('claim_shape', field);
+  const drop = (reason: DiagnosticReason, at = field, actual?: number) => { dropped.push({ index, reason, field: at, ...(actual === undefined ? {} : { actual }) }); };
+  if (!claim || typeof claim !== 'object' || Array.isArray(claim)) { drop('claim_shape'); continue; }
   const c = claim as Record<string, unknown>;
-  if (Object.keys(c).some(k => !['kind', 'content', 'replaces', 'searchTerms'].includes(k))) fail('unknown_field', field);
-  if (!MEMORY_KINDS.has(c.kind as Claim['kind'])) fail('invalid_kind', `${field}.kind`);
-  if (typeof c.content !== 'string') fail('content_type', `${field}.content`);
+  if (Object.keys(c).some(k => !['kind', 'content', 'replaces', 'searchTerms'].includes(k))) { drop('unknown_field'); continue; }
+  if (!MEMORY_KINDS.has(c.kind as Claim['kind'])) { drop('invalid_kind', `${field}.kind`); continue; }
+  if (typeof c.content !== 'string') { drop('content_type', `${field}.content`); continue; }
   const content = (c.content as string).trim();
-  if (content.length < MIN_CLAIM_CHARS || content.length > MAX_CLAIM_CHARS) fail('content_length', `${field}.content`, content.length);
-  if (c.replaces !== undefined && (typeof c.replaces !== 'string' || !c.replaces.trim())) fail('invalid_replaces', `${field}.replaces`);
+  if (content.length < MIN_CLAIM_CHARS || content.length > MAX_CLAIM_CHARS) { drop('content_length', `${field}.content`, content.length); continue; }
+  if (c.replaces !== undefined && (typeof c.replaces !== 'string' || !c.replaces.trim())) { drop('invalid_replaces', `${field}.replaces`); continue; }
   // Aliases are optional recall hints, never authority. Drop, don't repair or echo, invalid values.
   const searchTerms: string[] = [];
   if (c.searchTerms !== undefined) {
@@ -79,10 +87,23 @@ export function parseMemoryOutput(text: string): { claims: Claim[]; diagnostic: 
     if (!searchTerms.includes(term as string)) searchTerms.push(term as string);
    }
   }
-  return { kind: c.kind as Claim['kind'], content,
+  claims.push({ kind: c.kind as Claim['kind'], content,
    ...(c.replaces === undefined ? {} : { replaces: c.replaces as string }),
-   ...(searchTerms.length ? { searchTerms } : {}) };
- });
+   ...(searchTerms.length ? { searchTerms } : {}) });
+  indices.push(index);
+ }
  if (ignoredAliases) diagnostic.ignoredAliases = ignoredAliases;
- return { claims, diagnostic };
+ return { claims, diagnostic, indices, dropped, total: memories.length };
 }
+
+/** Kept when the mistakes stay a small part of a real reply: at most a quarter of its claims, and
+ * never all of them. A reply of fewer than four claims has no part to spare, so any mistake rejects
+ * it whole, as one confused enough to fumble most of its claims is not trusted with the rest. */
+export function salvageable(total: number, dropped: number): boolean {
+ return dropped === 0 || (dropped <= Math.floor(total / 4) && total > dropped);
+}
+/** The whole-reply rejection for a mistake: it names the first broken rule, for the correction. */
+export function rejection(diagnostic: Diagnostic, first: DroppedClaim): EvolutionError {
+ return new EvolutionError('invalid_output', { ...diagnostic, reason: first.reason, field: first.field, ...(first.actual === undefined ? {} : { actual: first.actual }) });
+}
+

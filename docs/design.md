@@ -262,7 +262,9 @@ preservation of project/resource qualifications; matching cwd alone is not ident
 Output is validated JSON (an outer Markdown fence is tolerated), at most 64,000 bytes
 and 16 claims of 4–800 UTF-16 code units each. Fields are restricted to `kind`, `content`,
 optional `replaces` and `searchTerms`. Aliases are at most 8 sanitized strings of 2–64
-characters, with total JSON <=1024 bytes. Malformed claims/aliases reject the batch.
+characters, with total JSON <=1024 bytes. A malformed claim is dropped alone when at most a
+quarter of a reply of four or more claims is malformed; otherwise it rejects the batch, and
+identity errors (unknown/duplicate/cyclic targets) always do (see [recovery](recovery.md)).
 The prompt asks for concise Chinese/English aliases, never added facts. Existing text
 can gain aliases without changing its provenance/evidence date; correction clears stale
 aliases and undo restores the actual prior metadata. Unknown, cross-origin, pinned,
