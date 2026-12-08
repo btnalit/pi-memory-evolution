@@ -12,6 +12,10 @@ Use Conventional Commit PR titles, such as `fix: retain work evidence` or
 - Node 24 with explicit npm 10 and 12: checks, native installation and package builds;
   both npm compatibility lanes are mandatory parts of the gate.
 - Node 24: native Pi installation tests and real-host/fake-model integration.
+- Node 22.19.0 with the **oldest supported Pi host** (`MIN_PI_HOST`, currently 0.85.1),
+  installed outside the checkout: the same native installation and real-host tests. The
+  development host follows Dependabot, so this lane is what keeps the documented
+  "Pi 0.85+" minimum tested; `check:docs` fails if the documents and the lane disagree.
 - Workflow syntax checks with a checksum-pinned actionlint binary.
 - Build an npm tarball, `SHA256SUMS` and a source-commit/integrity manifest. Pi loads
   TypeScript directly, so building means packaging, not compiling a second runtime.
@@ -107,8 +111,11 @@ metadata to disguise a failed release.
 
 ## Dependency updates and Pi Gallery
 
-Dependabot checks npm dev dependencies and GitHub Actions weekly. Minor/patch updates
-are grouped; majors stay separate. Updates arrive as PRs and must pass the same
+Dependabot checks npm dev dependencies and GitHub Actions weekly. The development Pi
+host (`@earendil-works/*`) arrives as its own group, majors included, so a host update
+neither waits on nor holds back unrelated tooling. Other minor/patch updates are grouped;
+their majors stay separate. Raising the documented minimum host is a deliberate change to
+`MIN_PI_HOST` in `ci.yml` and the documents together, never a side effect of a host bump. Updates arrive as PRs and must pass the same
 gate; no blanket auto-merge is enabled. GitHub vulnerability alerts/security update
 PRs complement the scheduled audit. Transitive runtime dependencies are not bundled
 just to satisfy host-provided Pi peer APIs.

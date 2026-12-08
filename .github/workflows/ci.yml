@@ -113,6 +113,33 @@ jobs:
       - run: npm run test:install
       - run: npm run test:pi
 
+  integration_min_host:
+    # The development host moves with Dependabot; this lane keeps the documented minimum tested.
+    name: Minimum Pi host integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      MIN_PI_HOST: '0.85.1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.19.0'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Install the oldest supported Pi host outside the checkout
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pi-min" --ignore-scripts --no-audit --no-fund "@earendil-works/pi-coding-agent@$MIN_PI_HOST"
+          test "$("$RUNNER_TEMP/pi-min/node_modules/.bin/pi" --version)" = "$MIN_PI_HOST"
+      - name: Native installation and real-host integration on the oldest supported Pi
+        run: |
+          export PI_TEST_BINARY="$RUNNER_TEMP/pi-min/node_modules/.bin/pi"
+          npm run test:install
+          npm run test:pi
+
   build:
     name: Package artifact
     runs-on: ubuntu-24.04
@@ -142,7 +169,7 @@ jobs:
   gate:
     name: Quality gate
     if: always()
-    needs: [policy, checks, checks_npm_latest, integration, build]
+    needs: [policy, checks, checks_npm_latest, integration, integration_min_host, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:

@@ -130,6 +130,15 @@ times are accelerated.
 
 These are real-host integration tests, **not live-provider semantic accuracy tests**.
 
+`npm run` puts the development host from `node_modules/.bin` on PATH first. To reproduce
+the CI lane for the oldest supported host, install it outside the checkout and select it:
+
+```bash
+npm install --prefix /tmp/pi-min --ignore-scripts @earendil-works/pi-coding-agent@0.85.1
+PI_TEST_BINARY=/tmp/pi-min/node_modules/.bin/pi npm run test:install
+PI_TEST_BINARY=/tmp/pi-min/node_modules/.bin/pi npm run test:pi
+```
+
 ## Live-provider validation
 
 A live-provider run must use Pi's actual selected model/auth, synthetic fixtures and
