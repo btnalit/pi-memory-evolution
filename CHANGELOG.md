@@ -2,6 +2,36 @@
 
 All notable changes to pi-memory-evolution are documented here.
 
+## [0.5.0](https://github.com/btnalit/pi-memory-evolution/compare/v0.4.3...v0.5.0) (2026-12-08)
+
+
+### Features
+
+* /memory export and /memory backup ([#55](https://github.com/btnalit/pi-memory-evolution/issues/55)) ([2700a22](https://github.com/btnalit/pi-memory-evolution/commit/2700a22a2ef837b78711929c540341d7689c1951))
+* count background learning in Pi's session usage totals ([#53](https://github.com/btnalit/pi-memory-evolution/issues/53)) ([76db568](https://github.com/btnalit/pi-memory-evolution/commit/76db5684bdb8975f05baf700be61571aef43223d))
+
+
+### Bug Fixes
+
+* vague follow-ups after compaction keep the topic of the summarized turns ([#54](https://github.com/btnalit/pi-memory-evolution/issues/54)) ([fd00b8e](https://github.com/btnalit/pi-memory-evolution/commit/fd00b8ec64539d102ce07bc0486887a90ee26049))
+
+
+### Automation
+
+* bump actions/setup-node from 7.1.0 to 7.2.0 in the actions-minor-patch group across 1 directory ([#48](https://github.com/btnalit/pi-memory-evolution/issues/48)) ([ef5b789](https://github.com/btnalit/pi-memory-evolution/commit/ef5b789bed6db7f6ecdd05fb49cfca26604bd6df))
+* keep the documented minimum Pi host tested and group host updates ([#51](https://github.com/btnalit/pi-memory-evolution/issues/51)) ([e94e14b](https://github.com/btnalit/pi-memory-evolution/commit/e94e14b7832fdf18a2a94caeafed9a5a2ea506ca))
+
+
+### Documentation
+
+* record why origins stay exact cwd scopes, and the bar for changing that ([#56](https://github.com/btnalit/pi-memory-evolution/issues/56)) ([ddc1596](https://github.com/btnalit/pi-memory-evolution/commit/ddc1596ac2ae922e36c25291c9391171260358a4))
+
+
+### Maintenance
+
+* **deps-dev:** bump typebox from 1.4.7 to 1.4.8 in the development-minor-patch group across 1 directory ([#52](https://github.com/btnalit/pi-memory-evolution/issues/52)) ([b556e9f](https://github.com/btnalit/pi-memory-evolution/commit/b556e9f8351234a038fd48f2dfbc61a7f72dcbaf))
+* **deps-dev:** move the development Pi host to 1.8.0 and clear the audit gate ([#49](https://github.com/btnalit/pi-memory-evolution/issues/49)) ([452bd77](https://github.com/btnalit/pi-memory-evolution/commit/452bd7769689213a6028aee21875160eaa7c1804))
+
 ## [0.4.3](https://github.com/btnalit/pi-memory-evolution/compare/v0.4.2...v0.4.3) (2026-10-23)
 
 
