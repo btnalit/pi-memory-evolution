@@ -4,6 +4,12 @@ const KEY = String.raw`["']?(?:api[_ -]?key|access[_ -]?token|refresh[_ -]?token
 const ASSIGNMENT = new RegExp(KEY, "iu");
 const QUOTED_VALUE = new RegExp(`${KEY}\\s*(?:"(?:\\\\[\\s\\S]|[^"\\\\])*(?:"|$)|'(?:\\\\[\\s\\S]|[^'\\\\])*(?:'|$))`, "giu");
 const SECRET = /\bbearer\s+\S|\b(?:gh[opsu]_|github_pat_|sk-)[A-Za-z0-9_-]+|:\/\/[^\s/@]+:[^\s/@]+@|--(?:password|token|api-key|secret)\s+\S/iu;
+// Unlabelled, pasteable credentials recognisable by their issuer's fixed prefix and body. Case matters
+// here (unlike the labels above): `AKIA` keys are upper case, and requiring each issuer's full body
+// length keeps ordinary identifiers such as `npm_config_registry` or `hf_hub` out of it.
+const TOKEN = /\b(?:npm_[A-Za-z0-9]{36}|glpat-[A-Za-z0-9_-]{20,}|xox[abeprs]-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[0-9A-Za-z_-]{35}|hf_[A-Za-z0-9]{30,}|[rs]k_live_[A-Za-z0-9]{20,}|pypi-[A-Za-z0-9_-]{50,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})/u;
+/** Bump whenever `redact` learns to suppress more, so stores written before re-redact once on open. */
+export const REDACTION_VERSION = 2;
 
 /** Conservative block/line suppression, shared by ingestion, edits and recall. */
 export function redact(content: string): string {
@@ -22,7 +28,7 @@ export function redact(content: string): string {
 			hidden = undefined;
 		}
 		const assignment = ASSIGNMENT.exec(line);
-		if (assignment || SECRET.test(line)) {
+		if (assignment || SECRET.test(line) || TOKEN.test(line)) {
 			lines.push("[REDACTED sensitive line]");
 			if (assignment) {
 				const tail = line.slice(assignment.index + assignment[0].length).trim();

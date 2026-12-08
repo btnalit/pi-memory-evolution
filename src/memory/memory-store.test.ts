@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { MemoryStore, CHANGED_EVENT_SQL, type Source } from "./memory-store.ts";
+import { fingerprint } from "./privacy.ts";
 import { Database } from "./sqlite.ts";
 import { selectRelevantMemories } from "./retriever.ts";
 import { archiveLegacyFiles, legacyFiles } from "./legacy-files.ts";
@@ -21,6 +22,42 @@ test("capture commits evidence and claims once; no raw summary in recall", () =>
 	assert.equal(s.readMemories().length, 1); assert.equal(s.history().length, 1);
 	assert.equal(s.readMemories()[0].kind, "fact");
 }));
+test("a store written before a credential format was known is re-redacted once on open", () => {
+	let dir: string | undefined, s: MemoryStore | undefined;
+	const token = 'npm_' + 'aB3'.repeat(12);
+	try {
+		dir = temp(); s = new MemoryStore(dir);
+		s.capture(source("s1", "## Critical Context\n- Database port is 5432."));
+		const [memory] = s.readMemories(); s.close(); s = undefined;
+		// Simulate rows written by a release whose redaction did not know the format.
+		const db = new Database(join(dir, "memory.sqlite"));
+		const raw = (table: string, id: string) => JSON.parse(String(db.prepare(`SELECT data FROM ${table} WHERE id=?`).get(id)!.data));
+		const leaked = `Database port is 5432. New key ${token}`;
+		db.prepare("UPDATE sources SET data=? WHERE id='s1'").run(JSON.stringify({ ...raw('sources', 's1'), content: `## Critical Context\n- ${leaked}` }));
+		db.prepare("UPDATE memories SET data=?,hash=? WHERE id=?").run(JSON.stringify({ ...raw('memories', memory.id), content: leaked }), fingerprint(leaked), memory.id);
+		const [{ id: eventId }] = db.prepare('SELECT id FROM events').all() as { id: string }[];
+		const event = raw('events', eventId);
+		db.prepare("UPDATE events SET data=? WHERE id=?").run(JSON.stringify({ ...event, reason: `Capture ${token}`, after: event.after.map((m: object) => ({ ...m, content: leaked })) }), eventId);
+		db.prepare("DELETE FROM metadata WHERE key='redaction'").run();
+		const rowids = db.prepare('SELECT rowid,id FROM sources UNION ALL SELECT rowid,id FROM events').all();
+		db.close();
+
+		s = new MemoryStore(dir);
+		const check = new Database(join(dir, "memory.sqlite"));
+		for (const table of ['sources', 'memories', 'events'])
+			for (const row of check.prepare(`SELECT data FROM ${table}`).all()) assert.ok(!String(row.data).includes(token), table);
+		assert.equal(check.prepare("SELECT value FROM metadata WHERE key='redaction'").get()!.value, '2');
+		// Identity, order and the forgotten record's hash are untouched, so nothing is re-learned.
+		assert.deepEqual(check.prepare('SELECT rowid,id FROM sources UNION ALL SELECT rowid,id FROM events').all(), rowids);
+		check.close();
+		const after = s.readMemories().find((m) => m.id === memory.id)!;
+		assert.equal(after.status, 'forgotten');
+		assert.equal(s.capture(source("s1")), false);
+		// Second open: nothing left to do.
+		s.close(); s = new MemoryStore(dir);
+		assert.equal(s.readMemories().find((m) => m.id === memory.id)!.status, 'forgotten');
+	} finally { s?.close(); if (dir) rmSync(dir, { recursive: true, force: true }); }
+});
 test("same claim from multiple compactions deduplicates", () => using((s) => {
 	s.capture(source()); s.capture(source("s2")); assert.equal(s.readMemories().length, 1);
 }));

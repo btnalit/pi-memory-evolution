@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { extractStructuredMemories, MAX_CLAIM_CHARS, MIN_CLAIM_CHARS, type Claim } from "./extractor.ts";
 import { loadLegacyImport, emptyLegacyDigest } from './legacy.ts';
 import { legacyFiles } from './legacy-files.ts';
-import { clipBytes, fingerprint, redact } from "./privacy.ts";
+import { clipBytes, fingerprint, redact, REDACTION_VERSION } from "./privacy.ts";
 import { validSearchTerms } from "./search.ts";
 import { sourceEvidence, validEvidence, validFeedback, mayReplace, FEEDBACK_VERDICTS, type Evidence, type MemoryFeedback, type FeedbackVerdict } from "./quality.ts";
 import { EVOLUTION_TIMEOUT_MS, LEASE_GRACE_MS, MAX_FAILURES, MAX_OUTPUT_FAILURES, PAUSED_SQL, FAILURE_CODES, EvolutionError, retryAt, type FailureCode } from "./recovery.ts";
@@ -170,12 +170,52 @@ export class MemoryStore {
 					&& !this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.actor')='migration' LIMIT 1").get()) this.setImportState({ state: 'not_found' });
 				this.db.prepare("INSERT INTO metadata VALUES ('schema',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(SCHEMA_VERSION);
 			});
+			this.reRedact();
 			if (this.importState().state === 'pending') {
 				try { this.importLegacy(); } catch { /* Persisted failure blocks learning but leaves status/repair commands available. */ }
 			}
 		} catch (error) { this.db.close(); throw error; }
 	}
 	close(): void { this.db.close(); }
+	/** A store written before `redact` knew a credential format holds it at rest: in raw source evidence,
+	 * and possibly in a claim or a history snapshot. Re-redact once per REDACTION_VERSION. Identities and
+	 * hashes are left alone, so nothing is re-learned, re-added or re-ordered; a memory whose text changes
+	 * is forgotten, because its remaining text is no longer the claim that was learned. secure_delete zeroes
+	 * the overwritten cells and a passive checkpoint moves the clean pages into the main file without
+	 * waiting on other Pi processes. No VACUUM: it may renumber rowids, which order sources and history. */
+	private reRedact(): void {
+		if (Number(this.db.prepare("SELECT value FROM metadata WHERE key='redaction'").get()?.value ?? 1) >= REDACTION_VERSION) return;
+		const secure = Number(this.db.prepare('PRAGMA secure_delete').get()?.secure_delete ?? 0);
+		this.db.exec('PRAGMA secure_delete=ON');
+		try {
+			const changed = this.transaction(() => {
+				let n = 0;
+				const clean = (m: DurableMemory | null) => m && redact(m.content) !== m.content ? { ...m, content: redact(m.content) } : m;
+				for (const row of this.db.prepare('SELECT id,data FROM sources').all()) {
+					const source = JSON.parse(String(row.data)) as Source;
+					if (typeof source.content !== 'string' || redact(source.content) === source.content) continue;
+					this.db.prepare('UPDATE sources SET data=? WHERE id=?').run(JSON.stringify({ ...source, content: redact(source.content) }), row.id); n++;
+				}
+				for (const row of this.db.prepare('SELECT id,data FROM memories').all()) {
+					const memory = JSON.parse(String(row.data)) as DurableMemory;
+					if (typeof memory.content !== 'string' || redact(memory.content) === memory.content) continue;
+					// The hash must describe the stored text, and the original text stays blocked from re-adding.
+					this.db.prepare('INSERT OR IGNORE INTO blocked VALUES (?,?)').run(memory.scope, fingerprint(memory.content));
+					this.db.prepare('UPDATE memories SET data=?,hash=? WHERE id=?').run(JSON.stringify({ ...memory, content: redact(memory.content), status: 'forgotten' }), fingerprint(redact(memory.content)), row.id); n++;
+				}
+				for (const row of this.db.prepare('SELECT id,data FROM events').all()) {
+					const event = JSON.parse(String(row.data)) as Event;
+					const next = { ...event, reason: redact(event.reason), before: event.before.map(clean), after: event.after.map(clean) };
+					if (JSON.stringify(next) === JSON.stringify(event)) continue;
+					this.db.prepare('UPDATE events SET data=? WHERE id=?').run(JSON.stringify(next), row.id); n++;
+				}
+				this.db.prepare("INSERT INTO metadata VALUES ('redaction',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(REDACTION_VERSION));
+				return n;
+			});
+			if (changed) try { this.db.exec('PRAGMA wal_checkpoint(PASSIVE)'); } catch { /* A later automatic checkpoint completes it. */ }
+		} finally { this.db.exec(`PRAGMA secure_delete=${secure ? 'ON' : 'OFF'}`); }
+		this.cache.clear();
+	}
 	private importState(): { state: 'pending' | 'not_found' | 'completed' | 'failed' | 'unknown'; count?: number; digest?: string } {
 		const value = JSON.parse(String(this.db.prepare("SELECT value FROM metadata WHERE key='legacy_import'").get()?.value));
 		if (!value || !['pending', 'not_found', 'completed', 'failed', 'unknown'].includes(value.state)
