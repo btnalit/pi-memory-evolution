@@ -199,9 +199,12 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		if (canAskIdle(ctx)) try { return ctx.isIdle(); } catch { /* fall through */ }
 		return !busy;
 	};
+	// Pi reports itself busy for a moment around its own events (it clears `isCompacting` just after
+	// `session_compact`), so the first look comes quickly and later ones back off to the poll interval.
 	const untilIdle = async (ctx: ExtensionContext, signal: AbortSignal): Promise<void> => {
-		while (!signal.aborted && !hostIdle(ctx)) {
-			try { await sleep(dependencies.idlePollMs ?? IDLE_POLL_MS, undefined, { signal, ref: false }); } catch { return; }
+		const ceiling = dependencies.idlePollMs ?? IDLE_POLL_MS;
+		for (let wait = Math.min(50, ceiling); !signal.aborted && !hostIdle(ctx); wait = Math.min(wait * 2, ceiling)) {
+			try { await sleep(wait, undefined, { signal, ref: false }); } catch { return; }
 		}
 	};
 	const learnFromTurn = (ctx: ExtensionContext, collected: readonly TurnMessage[], prompt?: { text: string; at: number }) => {
