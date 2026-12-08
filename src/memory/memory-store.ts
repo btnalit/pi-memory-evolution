@@ -11,6 +11,7 @@ import { clipBytes, fingerprint, redact } from "./privacy.ts";
 import { validSearchTerms } from "./search.ts";
 import { sourceEvidence, validEvidence, validFeedback, mayReplace, FEEDBACK_VERDICTS, type Evidence, type MemoryFeedback, type FeedbackVerdict } from "./quality.ts";
 import { EVOLUTION_TIMEOUT_MS, LEASE_GRACE_MS, MAX_FAILURES, MAX_OUTPUT_FAILURES, PAUSED_SQL, FAILURE_CODES, EvolutionError, retryAt, type FailureCode } from "./recovery.ts";
+import { CommandError } from "./command-error.ts";
 import { modelLabel, OUTPUT_PROTOCOL_VERSION, parseDiagnostic, validDiagnostic, type Diagnostic, type DiagnosticReason } from './diagnostics.ts';
 import { SCHEMA_VERSION, SUPPORTED_SCHEMAS } from './limits.ts';
 import { budgetUntil, reserveCall, finishCall, takeNotice, routeUntil, estimatedCost, type CallOptions } from './processing-state.ts';
@@ -216,7 +217,7 @@ export class MemoryStore {
 			this.transaction(() => {
 				if (!['completed', 'unknown'].includes(this.importState().state)) this.setImportState({ state: 'failed' });
 			});
-			throw new Error('Legacy import failed; inspect both ledgers, originals and database memories unchanged');
+			throw new CommandError('Legacy import failed; inspect both ledgers, originals and database memories unchanged');
 		}
 	}
 	legacyStatus(): string {
@@ -660,15 +661,15 @@ export class MemoryStore {
 	/** Explicit exact-ID user feedback only. No inferred usage or self-reinforcement.
 	 * Receipts survive undo/restart so replay cannot reapply an old verdict. */
 	feedback(id: string, verdict: FeedbackVerdict, sourceId = `manual:${randomUUID()}`, at = new Date().toISOString()): string | undefined {
-		if (!FEEDBACK_VERDICTS.has(verdict)) throw new Error("Invalid feedback verdict");
+		if (!FEEDBACK_VERDICTS.has(verdict)) throw new CommandError("Usage: /memory feedback <id> useful|unhelpful|accurate|incorrect");
 		const signal = { verdict, sourceId, at };
 		const key = verdict === "useful" || verdict === "unhelpful" ? "utility" : "accuracy";
 		if (!validFeedback({ [key]: signal })) throw new Error("Invalid feedback source");
 		return this.transaction(() => {
 			const old = this.get(id);
-			if (!old) throw new Error("Unknown memory id");
+			if (!old) throw new CommandError("Unknown memory id");
 			if (this.db.prepare("SELECT 1 FROM feedback_receipts WHERE source_id=? AND memory_id=?").get(sourceId, id)) return undefined;
-			if (!active(old)) throw new Error("Resolve/correct the memory first");
+			if (!active(old)) throw new CommandError("Resolve/correct the memory first");
 			const last = this.db.prepare(`SELECT MAX(at) AS at FROM feedback_receipts WHERE memory_id=? AND verdict IN (${key === "utility" ? "'useful','unhelpful'" : "'accurate','incorrect'"})`).get(id);
 			this.db.prepare("INSERT INTO feedback_receipts VALUES (?,?,?,?)").run(sourceId, id, verdict, Date.parse(at));
 			const previous = old.feedback?.[key];
@@ -690,7 +691,7 @@ export class MemoryStore {
 	act(id: string, type: MemoryAction, value?: string): string {
 		return this.transaction(() => {
 			const old = this.get(id);
-			if (!old) throw new Error("Unknown memory id");
+			if (!old) throw new CommandError("Unknown memory id");
 			const at = new Date().toISOString();
 			let next = { ...old, updatedAt: ["pin", "unpin", "adopt", "conflict", "resolve"].includes(type) ? old.updatedAt : at, revision: old.revision + 1 };
 			const changes: DurableMemory[] = [];
@@ -705,26 +706,26 @@ export class MemoryStore {
 			switch (type) {
 				case "correct": {
 					const content = redact(value ?? "").trim();
-					if (content.length < MIN_CLAIM_CHARS || content.length > MAX_CLAIM_CHARS || content.includes("[REDACTED")) throw new Error(`Correction must be ${MIN_CLAIM_CHARS}–${MAX_CLAIM_CHARS} characters without credentials`);
+					if (content.length < MIN_CLAIM_CHARS || content.length > MAX_CLAIM_CHARS || content.includes("[REDACTED")) throw new CommandError(`Correction must be ${MIN_CLAIM_CHARS}–${MAX_CLAIM_CHARS} characters without credentials`);
 					next = { ...next, content, status: "confirmed", searchTerms: undefined, feedback: undefined,
 						evidence: { basis: "manual_correction", method: "manual", sourceId: `manual:${randomUUID()}`, at } }; break;
 				}
 				case "forget": next.status = "forgotten"; break;
-				case "pin": if (!active(old)) throw new Error("Resolve/correct the memory first"); next.layer = "pinned"; break;
+				case "pin": if (!active(old)) throw new CommandError("Resolve/correct the memory first"); next.layer = "pinned"; break;
 				case "unpin": next.layer = "durable"; break;
 				case "resolve":
-					if (old.status !== "conflicted") throw new Error("Memory is not conflicted");
+					if (old.status !== "conflicted") throw new CommandError("Memory is not conflicted");
 					next.status = "confirmed"; next.updatedAt = old.updatedAt;
 					next.feedback = { ...old.feedback, accuracy: { verdict: "accurate", at, sourceId: `manual:${randomUUID()}` } }; break;
 				case "conflict": {
 					const other = this.get(value ?? "");
-					if (!other || other.id === id || other.scope !== old.scope || !active(other) || !active(old)) throw new Error("Conflict needs two active memories in the same scope");
+					if (!other || other.id === id || other.scope !== old.scope || !active(other) || !active(old)) throw new CommandError("Conflict needs two active memories in the same scope");
 					this.block(old); this.block(other);
 					next.status = "conflicted";
 					changes.push({ ...other, status: "conflicted", revision: other.revision + 1 }); break;
 				}
 				case "adopt":
-					if (old.scope !== "legacy" || !value) throw new Error("Only unscoped legacy memories can be adopted");
+					if (old.scope !== "legacy" || !value) throw new CommandError("Only unscoped legacy memories can be adopted");
 					next.scope = resolve(value); break;
 				default: throw new Error("Unknown memory action");
 			}
@@ -738,9 +739,9 @@ export class MemoryStore {
 	undo(id: string): string {
 		return this.transaction(() => {
 			const row = this.db.prepare("SELECT scope,data FROM events WHERE id=?").get(id);
-			if (!row) throw new Error("Unknown event id");
+			if (!row) throw new CommandError("Unknown event id");
 			const event = parseEvent(row.data, id, row.scope);
-			if (!event.after.length) throw new Error("Event has no memory changes");
+			if (!event.after.length) throw new CommandError("Event has no memory changes");
 			// `reinforcedAt` is deliberately outside this comparison. Confirmation writes no event, so an
 			// event's snapshot can never carry a stamp written after it; comparing it would make every
 			// confirmed record permanently un-undoable. It is also not part of what an undo restores -
@@ -749,7 +750,7 @@ export class MemoryStore {
 			const settled = (memory: DurableMemory | undefined) => memory && JSON.stringify({ ...memory, reinforcedAt: undefined });
 			const restored = event.after.map((after, i) => {
 				const current = this.get(after.id);
-				if (settled(current) !== settled(after)) throw new Error("Memory changed since this event; undo refused");
+				if (settled(current) !== settled(after)) throw new CommandError("Memory changed since this event; undo refused");
 				this.block(after);
 				return { ...(event.before[i] ?? { ...after, status: "forgotten" as const }), revision: after.revision + 1,
 					...(current?.reinforcedAt ? { reinforcedAt: current.reinforcedAt } : {}),
@@ -763,7 +764,7 @@ export class MemoryStore {
 	backup(target?: string): string {
 		const file = privateFile(target, join(this.stateDir, "backups"), `memory-${fileStamp()}.sqlite`);
 		try { this.db.prepare("VACUUM INTO ?").run(file); }
-		catch { rmSync(file, { force: true }); throw new Error("Memory backup failed; the database is unchanged"); }
+		catch { rmSync(file, { force: true }); throw new CommandError("Memory backup failed; the database is unchanged"); }
 		chmodSync(file, 0o600); // VACUUM INTO may recreate the file with the process umask.
 		return file;
 	}
@@ -794,7 +795,7 @@ export class MemoryStore {
 		} finally { this.db.exec("COMMIT"); }
 		const file = privateFile(target, join(this.stateDir, "exports"), `memory-export-${fileStamp()}.json`);
 		try { writeFileSync(file, JSON.stringify(snapshot, null, 2) + "\n"); }
-		catch { rmSync(file, { force: true }); throw new Error("Memory export failed; the database is unchanged"); }
+		catch { rmSync(file, { force: true }); throw new CommandError("Memory export failed; the database is unchanged"); }
 		return { file, memories: snapshot.memories.length, events: snapshot.events.length, sources: snapshot.sources.length };
 	}
 	/** Persistent transaction outcomes, not a claim that every completed job learned something. */
@@ -841,7 +842,9 @@ function privateFile(target: string | undefined, directory: string, name: string
 	} else file = existsSync(target) && statSync(target).isDirectory() ? join(target, name) : resolve(target);
 	try { closeSync(openSync(file, "wx", 0o600)); }
 	catch (error) {
-		throw new Error((error as NodeJS.ErrnoException).code === "EEXIST" ? "Target file already exists; nothing was overwritten" : "Target file cannot be created");
+		const code = (error as NodeJS.ErrnoException).code;
+		throw new CommandError(code === "EEXIST" ? "Target file already exists; nothing was overwritten"
+			: code === "ENOENT" ? "Target directory does not exist; nothing was written" : "Target file cannot be created; nothing was written");
 	}
 	return file;
 }

@@ -374,6 +374,11 @@ These are optional direct controls, **not approval gates**:
 /memory adopt <id>                    # optionally label a legacy claim with this directory
 ```
 
+A refused command says why in one warning: an unknown operation, a usage error, an unknown
+memory or event ID, an existing target file or a missing target directory. Anything
+unexpected stays a generic warning without internal error text; `/memory status` has the
+details.
+
 Pages start at 1, sorted by update time descending, then ID. For example,
 `/memory list legacy 2` reaches the next 20 imports. `all` is retained as an alias;
 `here` and `legacy` are optional inspection filters, never recall settings. Concurrent

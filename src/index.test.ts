@@ -92,11 +92,28 @@ test('global search/list/history and exact-ID actions do not depend on the calle
 		assert.equal(await call('before_agent_start',{prompt:'database',systemPrompt:'Base'}),undefined);
 	} finally {s.close();}
 }));
+// The command's own refusals were all collapsed into "Memory command failed", and an unknown
+// operation also raised a second, background-style "operation failed (unknown)" warning.
+test('a refused command says what was wrong, exactly once; unexpected failures stay generic, once',()=>fixture(async({call,command,notifications,stateDir})=>{
+	await call('session_compact',compact());
+	const once=async(args:string)=>{const before=notifications.length;await command(args);assert.equal(notifications.length,before+1,args);return notifications.at(-1)!;};
+	assert.match(await once('bogus'),/^Unknown operation\. Use \/memory list/);
+	assert.match(await once('list 0'),/^Invalid list page/);
+	assert.match(await once('feedback'),/^Usage: \/memory feedback/);
+	assert.match(await once('feedback 0123456789abcdef01234567 great'),/^Usage: \/memory feedback/);
+	assert.match(await once('forget 0123456789abcdef01234567'),/^Unknown memory id/);
+	assert.match(await once('undo nope'),/^Unknown event id/);
+	assert.match(await once('export missing/x.json'),/^Target directory does not exist; nothing was written/);
+	// A damaged record is not a refusal we wrote: its exception text is never shown.
+	const db=new Database(join(stateDir,'memory.sqlite'));db.prepare("UPDATE memories SET hash='0'").run();db.close();
+	const text=await once('list');
+	assert.match(text,/^Memory command failed/);assert.doesNotMatch(text,/Invalid memory record/);
+}));
 test('export and backup resolve relative paths from the session directory and never overwrite',()=>fixture(async({call,command,cwd,notifications})=>{
 	await call('session_compact',compact());
 	await command('export memory.json');assert.match(notifications.at(-1),/Exported 1 memories/);
 	assert.equal(JSON.parse(readFileSync(join(cwd,'memory.json'),'utf8')).memories[0].content,'Database port is 5432.');
-	await command('export memory.json');assert.match(notifications.at(-1),/Memory command failed/);
+	await command('export memory.json');assert.match(notifications.at(-1),/Target file already exists; nothing was overwritten/);
 	await command('backup db copy.sqlite');assert.match(notifications.at(-1),/Backed up the whole database/);
 	assert.ok(existsSync(join(cwd,'db copy.sqlite')));
 }));
