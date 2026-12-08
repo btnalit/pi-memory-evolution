@@ -223,7 +223,7 @@ may refresh an unchanged pending state's evidence date. Alias-only enrichment ca
 
 ## Model boundary and conservative writes
 
-`adapter/pi-api.ts` calls Pi 0.85's public
+`adapter/pi-api.ts` calls Pi's public (0.85+)
 `ctx.modelRegistry.complete(ctx.model, context, options)`, preserving model/provider/auth
 resolution. Model identity is captured before awaiting completion, so switching models
 or invalidating a context cannot mislabel provenance. No credentials are copied to state.
@@ -430,8 +430,8 @@ one user's agent database, not a multi-user access-control boundary. Raw evidenc
 grows until deliberately managed; no automatic purge or physical secret erasure is claimed.
 Background model usage is not added to Pi's normal session token accounting.
 
-Node/npm development requires 22.19+ to match Pi 0.85's engine; the standalone Bun host is
-also tested. GitHub CI runs the regression/package checks and isolated install/host
+Node/npm development requires 22.19+ to match Pi's engine (0.85 through 1.8 declare
+`>=22.19`); the standalone Bun host is also tested. GitHub CI runs the regression/package checks and isolated install/host
 scripts; [release automation](releasing.md) reuses those gates before publishing.
 Fake-provider validation is not live-provider accuracy or a
 multi-day TUI trial. See [README.md](../README.md) for commands/recovery, and the historical
