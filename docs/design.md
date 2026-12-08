@@ -168,6 +168,9 @@ learning input. Selection is not a guarantee of model understanding.
 These are precision-oriented heuristics, not semantic verification or universal
 translation. Word segmentation can vary with the runtime's ICU version; uncommon
 languages, short/ambiguous queries and unannotated old records may still be missed.
+Each stored record's segmentation is cached in the process by record id and reused while its
+content, aliases and scope are the same strings (dropped past 50,000 entries), so a prompt
+segments only itself and the records that changed; queries are never cached.
 
 The digest contains at most 3 claims within 2,048 UTF-8 bytes, with historical-data trust
 guidance reserved first and an explicit warning that selected matches are not the complete
