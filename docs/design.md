@@ -172,6 +172,31 @@ Each stored record's segmentation is cached in the process by record id and reus
 content, aliases and scope are the same strings (dropped past 50,000 entries), so a prompt
 segments only itself and the records that changed; queries are never cached.
 
+### Why the digest is appended to `systemPrompt`, not a prompt section
+
+Pi 1.8 also lets `before_agent_start` edit `systemPromptOptions.sections`, which become
+`SystemMessage.sections` in the transcript; on models that accept a system message mid
+conversation, only the changed section is sent, so the earlier prompt stays in the provider's
+prompt cache. That is a real saving for the digest, which changes on most prompts. It is not
+adopted (assessed for 0.8.x), for four reasons:
+
+1. **Persistence.** A section is written into the session file as part of a system message,
+   so every recalled claim, including other projects' records (origins are a hint, not a
+   boundary), would be kept in session files and in anything exported or shared from them.
+   An appended `systemPrompt` lives for one request.
+2. **Accumulation.** Each prompt with a different recall adds another system message to the
+   transcript of a long session, which then grows and is replayed.
+3. **No gain where it matters most here.** Pi collapses system messages for any model
+   without `supportsMidConvoSystemMessages` (the default), which covers OpenAI-compatible
+   endpoints and most local models, so the cache benefit is zero there.
+4. **One opaque `systemPrompt` from any other extension makes the prompt opaque**, and the
+   saving is lost anyway.
+
+Revisit only with a measurement: on an Anthropic or OpenAI Responses model, compare
+`cacheRead` tokens in `/session` over the same long session with and without the change. If
+it is adopted later, it should be opt-in, limited to models that report the capability, and
+keep other projects' records out of the persisted section.
+
 The digest contains at most 3 claims within 2,048 UTF-8 bytes, with historical-data trust
 guidance reserved first and an explicit warning that selected matches are not the complete
 inventory. Each JSON row includes ID, kind, status, origin, source ID,
