@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { parse } from 'yaml';
 import {
 	MAX_CANDIDATES, MAX_CLAIMS, MAX_CLAIM_BYTES, MAX_CLAIM_CHARS, MIN_CLAIM_CHARS, MAX_OUTPUT_BYTES, MAX_OUTPUT_TOKENS, RELATED_CONTAINMENT,
 	MAX_SEARCH_TERMS, MAX_SEARCH_TERM_CHARS, MIN_SEARCH_TERM_CHARS, MIN_FOCUS_COVERAGE, MAX_HISTORY_TURN_BYTES, MAX_QUERY_BYTES, SCHEMA_VERSION,
@@ -351,6 +352,19 @@ assert.ok(MAX_QUERY_BYTES > MAX_HISTORY_TURN_BYTES, 'the live-prompt budget must
 	const usage = read.get('docs/usage.md');
 	for (const cue of ['from now on', 'going forward', 'in the future', 'always', 'never', "don't", 'do not'])
 		assert.ok(usage.includes(`\`${cue}\``), `docs/usage.md no longer documents the ${cue} cue that learning.ts implements`);
+}
+
+// "Requires Pi X.Y+" is a promise only the minimum-host CI lane can keep: the development host moves
+// with Dependabot, so a minimum stated anywhere else would silently stop being tested.
+{
+	const minimum = String(parse(readFileSync('.github/workflows/ci.yml', 'utf8')).jobs.integration_min_host.env.MIN_PI_HOST).split('.').slice(0, 2).join('.');
+	let claims = 0;
+	for (const [file, body] of read) {
+		for (const line of body.split('\n')) {
+			for (const m of line.matchAll(/\bPi (\d+\.\d+)\+/gu)) { claims++; check(file, line, m[1], minimum, 'minimum Pi host (ci.yml integration_min_host)'); }
+		}
+	}
+	assert.ok(claims >= 2, 'README.md and README.cn.md must state the minimum Pi host as "Pi X.Y+"');
 }
 
 if (failures.length) {

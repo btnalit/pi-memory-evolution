@@ -16,6 +16,11 @@ updates:
       - dependency-name: '@types/node'
         update-types: ['version-update:semver-major']
     groups:
+      # The development Pi host moves as one unit, majors included, apart from unrelated tooling:
+      # a stalled host major must not hold back typebox/@types updates, or the other way round.
+      # The documented minimum host is tested separately (ci.yml: integration_min_host).
+      pi-host:
+        patterns: ['@earendil-works/*']
       development-minor-patch:
         dependency-type: development
         update-types: [minor, patch]

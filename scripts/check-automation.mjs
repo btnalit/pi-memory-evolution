@@ -33,7 +33,13 @@ const ci = parse(read('.github/workflows/ci.yml'));
 for (const event of ['pull_request', 'push', 'workflow_dispatch', 'workflow_call']) assert.ok(event in ci.on);
 assert.equal(ci.jobs.gate.name, 'Quality gate');
 assert.equal(ci.jobs.gate.if, 'always()');
-assert.deepEqual([...ci.jobs.gate.needs].sort(), ['build', 'checks', 'checks_npm_latest', 'integration', 'policy']);
+assert.deepEqual([...ci.jobs.gate.needs].sort(), ['build', 'checks', 'checks_npm_latest', 'integration', 'integration_min_host', 'policy']);
+// The documented minimum host must actually be the one exercised, not whatever npm run puts on PATH.
+const minHost = ci.jobs.integration_min_host;
+assert.match(String(minHost.env?.MIN_PI_HOST), /^\d+\.\d+\.\d+$/u, 'Minimum Pi host must be an exact version');
+const minHostRuns = minHost.steps.map(step => step.run ?? '').join('\n');
+for (const fragment of ['@earendil-works/pi-coding-agent@$MIN_PI_HOST', '--version)" = "$MIN_PI_HOST"', 'export PI_TEST_BINARY=', 'npm run test:install', 'npm run test:pi'])
+	assert.ok(minHostRuns.includes(fragment), `Minimum-host lane must run ${fragment}`);
 assert.deepEqual(ci.jobs.checks_npm_latest.strategy.matrix.npm, ['10', '12']);
 for (const command of ['npm run check', 'npm run test:install', 'npm run build']) {
 	assert.ok(ci.jobs.checks_npm_latest.steps.some(step => step.run === command), `Explicit npm lanes must run ${command}`);
@@ -47,4 +53,5 @@ assert.equal(release.jobs.verify.uses, './.github/workflows/ci.yml');
 assert.ok(release.jobs.plan.steps.some(step => step.with?.script?.includes('createWorkflowDispatch')), 'Bot PRs need explicit CI dispatch when using GITHUB_TOKEN');
 const dependabot = parse(read('.github/dependabot.yml'));
 assert.deepEqual(dependabot.updates.map(update => update['package-ecosystem']).sort(), ['github-actions', 'npm']);
+assert.deepEqual(dependabot.updates.find(update => update['package-ecosystem'] === 'npm').groups['pi-host']?.patterns, ['@earendil-works/*'], 'Pi host updates must arrive as their own group');
 console.log('PASS: release metadata, read-only CI, pinned actions, protected publication graph and dependency update configuration.');
