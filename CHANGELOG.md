@@ -2,6 +2,27 @@
 
 All notable changes to pi-memory-evolution are documented here.
 
+## [0.6.0](https://github.com/btnalit/pi-memory-evolution/compare/v0.5.0...v0.6.0) (2026-12-08)
+
+
+### Features
+
+* stand-ins for the user's model adapt to the failure and to what has worked here ([#64](https://github.com/btnalit/pi-memory-evolution/issues/64)) ([72170af](https://github.com/btnalit/pi-memory-evolution/commit/72170af5b19a6c1e7d8f6efa36c9f3b555f1c5a1))
+
+
+### Bug Fixes
+
+* /memory commands say why they were refused, in one warning ([#60](https://github.com/btnalit/pi-memory-evolution/issues/60)) ([087e8be](https://github.com/btnalit/pi-memory-evolution/commit/087e8becc7c9e92f7275e465b9c87a90d226a6d2))
+* a summary bullet that only introduces a list is not a claim ([#61](https://github.com/btnalit/pi-memory-evolution/issues/61)) ([7fe536c](https://github.com/btnalit/pi-memory-evolution/commit/7fe536c5a594d25ddd2026d858d23c8fb79d11e2))
+* one broken claim no longer discards a sound learning reply ([#63](https://github.com/btnalit/pi-memory-evolution/issues/63)) ([62cafbb](https://github.com/btnalit/pi-memory-evolution/commit/62cafbbf9fd910be8d1b70e036aafa258b02bcea))
+* redact unlabelled pasted tokens and re-redact stores written before ([#59](https://github.com/btnalit/pi-memory-evolution/issues/59)) ([f5f009e](https://github.com/btnalit/pi-memory-evolution/commit/f5f009ee945953012b390b8183fd9026d447056f))
+* 发布/release/publish are one recall concept; 最近 is not a topic ([#62](https://github.com/btnalit/pi-memory-evolution/issues/62)) ([8156f6f](https://github.com/btnalit/pi-memory-evolution/commit/8156f6f2456cae6ec4136133c450eab28505c3bb))
+
+
+### Documentation
+
+* npm publication now uses trusted publishing (OIDC) ([#57](https://github.com/btnalit/pi-memory-evolution/issues/57)) ([397b6cb](https://github.com/btnalit/pi-memory-evolution/commit/397b6cb7fd2630f592ccef5ede1c07ece97b48f0))
+
 ## [0.5.0](https://github.com/btnalit/pi-memory-evolution/compare/v0.4.3...v0.5.0) (2026-12-08)
 
 
