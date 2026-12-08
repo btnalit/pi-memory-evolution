@@ -142,7 +142,10 @@ rename the tool to hide the conflict; an old installation would still run its ho
   consumed by the model's reasoning before it writes an answer, so an invented one can
   leave a thinking model with nothing to say. Cost is governed by the routing policy
   instead. They are
-  cancelled on session shutdown/reload. Structured summary claims survive model failure.
+  cancelled on session shutdown/reload. On Pi 1.8+ their provider-reported token usage and
+  cost are recorded in the current session, so Pi's footer and `/session` totals include
+  background learning (labeled `memory-evolution`; recovered work from an earlier session is
+  marked as such). Structured summary claims survive model failure.
   User-cue prose has no local-extraction fallback: its sanitized source is saved, but
   learning its claims requires a successful model attempt.
 - Session start checks persisted work across **all origins**. While Pi remains running,

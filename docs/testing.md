@@ -118,7 +118,8 @@ npm run test:pi
 ```
 
 This uses actual Pi processes with a loopback fake provider, testing active-model
-and auth plumbing, automatic replacement, fresh cross-directory sessions,
+and auth plumbing, background usage entries in the session totals (Pi 1.8+ hosts; none
+on older ones), automatic replacement, fresh cross-directory sessions,
 contextual follow-ups, unknown-topic barriers, bilingual aliases, provenance,
 feedback, forget and the read-only recall tool without approval dialogs.
 
