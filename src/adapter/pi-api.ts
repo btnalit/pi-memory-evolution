@@ -31,7 +31,7 @@ function responseText(content: { type: string; text?: string; textSignature?: st
 }
 export type CompleteMemory = (ctx: ExtensionContext, systemPrompt: string, input: string, signal: AbortSignal) => Promise<Completion>;
 
-/** Pi 0.85 public model facade reuses the active model, provider composition and auth. */
+/** Pi's public model facade (0.85+) reuses the active model, provider composition and auth. */
 export const completeMemory: CompleteMemory = async (ctx, systemPrompt, input, signal) => {
 	const model = ctx.model;
 	if (!model) throw new EvolutionError("unavailable");

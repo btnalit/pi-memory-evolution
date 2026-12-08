@@ -59,14 +59,10 @@
 		"check:package": "node scripts/check-package.mjs"
 	},
 	"devDependencies": {
-		"@earendil-works/pi-coding-agent": "0.85.1",
-		"@types/node": "22.20.5",
-		"typebox": "1.3.34",
+		"@earendil-works/pi-coding-agent": "1.8.0",
+		"@types/node": "22.20.7",
+		"typebox": "1.4.7",
 		"typescript": "7.0.2",
 		"yaml": "2.9.1"
-	},
-	"overrides": {
-		"brace-expansion": "^5.0.12",
-		"undici": "^8.10.2"
 	}
 }
