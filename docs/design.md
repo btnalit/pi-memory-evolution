@@ -16,12 +16,23 @@ or automatic changes to project files, system configuration, skills or extension
    local claims, versioning the heading-extracted state drafts of earlier summaries on the
    same branch ([Phase 0](dreaming.md#phase-0--summaries-version-their-own-drafts));
    enqueue semantic consolidation.
-3. `agent_end`: capture explicit cues and natural user requirements/preferences,
+3. `agent_start`/`agent_end`/`agent_settled`: one prompt can take several agent runs (an
+   automatic retry after a provider error, a retry after overflow compaction, a continuation
+   requested before settling), and a continuation's `agent_end` carries only its own new
+   messages. So each run's messages are collected and read once, at `agent_settled`; a host
+   that never sends it is read at the next prompt, when the host reports itself idle, or at
+   shutdown. When no run kept the user's message (a run that throws reports only its failure),
+   the prompt recorded at `before_agent_start` stands in for it. Then
+   capture explicit cues and natural user requirements/preferences,
    distinguishing recall questions from new statements. For work with linked operation
    results, capture a bounded `progress` source, including operations completed before an
    interrupted final response. Mixed statements/work use separate serialized sources;
    assistant/tool text never becomes a user preference. Pure memory lookup/inspection
-   without a recognized work operation cannot trigger progress learning.
+   without a recognized work operation cannot trigger progress learning. The background
+   model call for a captured source waits until Pi reports itself idle (`ctx.isIdle()`;
+   without it, until this process sees no run in flight), so it never competes with a
+   retry, a compaction or the next prompt. `/memory evolve` is an explicit request and
+   runs at once.
 4. Recovery tick, with no source due and Pi idle: background consolidation ("dreaming") when
    its trigger is due ([dreaming](dreaming.md)), in the same serial chain as learning.
 5. `before_agent_start`: resolve the current topic, search the whole memory database and
@@ -225,7 +236,7 @@ One qualified work source may add one background call. A mixed statement/work tu
 add a separate user-source call, serialized with progress to retain their distinct authority.
 There is no assistant-only/ordinary-chat polling or startup transcript replay. Interrupted
 work that was durably captured can recover with the existing retry mechanism. Hard kills
-before agent_end, unknown commands and sources outside the scan/selection budgets remain
+before agent_settled, unknown commands and sources outside the scan/selection budgets remain
 limits; there is no new disk-backed per-tool work journal. `/memory learning` reports
 capture/nomination decisions, while status/history expose processed-versus-changed outcomes.
 See [progress-pipeline.md](progress-pipeline.md) for policy details and validation.
