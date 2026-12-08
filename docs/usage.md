@@ -329,6 +329,8 @@ and exact duplicates within its origin, **not identical text from unrelated orig
 Suppression hashes likewise remain origin-qualified. Arbitrary paraphrases or semantic
 identity across origins cannot be resolved reliably by a local hash. These safeguards
 may leave ambiguous variants for inspection rather than guessing which one to retire.
+Subdirectories and worktrees of one repository are separate origins today; the
+[origin identity note](origin-identity.md) explains why and what a change would require.
 Forget is logical suppression, not secure erasure of history or the original Pi transcript.
 
 Sensitive lines/blocks are suppressed before capture, edits, model submission and

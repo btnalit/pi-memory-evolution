@@ -446,7 +446,8 @@ Model inference and sanitization are not perfect. Provisional labels, pin/correc
 are recovery controls, not proof of truth. Lexical matching can miss semantic or cross-
 language equivalence. A vague follow-up whose topic was named only in a compaction summary, or
 beyond the six-turn/4096-message bounds, stays unresolved. Cross-origin semantic identity is not
-inferred reliably. This is
+inferred reliably; subdirectories and worktrees of one repository are separate origins (see the
+[origin identity note](origin-identity.md)). This is
 one user's agent database, not a multi-user access-control boundary. Raw evidence/history
 grows until deliberately managed; no automatic purge or physical secret erasure is claimed.
 Background model usage counts in Pi's session totals only on hosts with `pi.appendUsage` (Pi
