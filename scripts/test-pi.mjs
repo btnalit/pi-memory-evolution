@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -276,6 +276,15 @@ try {
 	assert.equal(requests.filter(r => r.semantic).length, callsBeforePipeline+2);
 	send({ type: 'prompt', message: '/memory learning' });
 	await waitFor(() => output.includes('Last learning capture') && output.includes('changedRecords='), "/memory learning output containing 'Last learning capture' and 'changedRecords='");
+	// Export and backup from the running host: a readable snapshot and an exact database copy.
+	send({ type: 'prompt', message: '/memory export' });
+	await waitFor(() => output.includes('Exported '), "/memory export confirmation");
+	const exported = JSON.parse(readFileSync(join(stateDir, 'exports', readdirSync(join(stateDir, 'exports'))[0]), 'utf8'));
+	assert.equal(exported.memories.length, store.readMemories().length); assert.ok(exported.events.length >= store.history().length);
+	send({ type: 'prompt', message: '/memory backup' });
+	await waitFor(() => output.includes('Backed up the whole database'), "/memory backup confirmation");
+	const backup = openDatabase(join(stateDir, 'backups', readdirSync(join(stateDir, 'backups'))[0]));
+	try { assert.equal(Number(backup.prepare('SELECT COUNT(*) AS n FROM memories').get().n), store.readMemories().length); } finally { backup.close(); }
 
 	// After a real compaction the turn that named the topic is no longer a context entry; a vague
 	// follow-up must still inherit it from the active branch, not fall back to every port on record.
@@ -305,7 +314,7 @@ try {
 	await waitFor(() => recoveryCalls === 2 && !store.status().includes('failed='), 'second recovery attempt to succeed on the recurring timer', 25_000);
 	assert.match(store.status(), /retrying=0, paused=0/);
 	assert.equal(output.includes('extension_error'), false);
-	console.log('PASS: background learning usage in session totals (Pi 1.8+), post-compaction follow-ups, natural requirement capture, early commit/push evidence after 12 diagnostics, project-name update nomination, partial acceptance preserved, learning diagnostics, evidence labels, feedback/quarantine without paid learning, read-only memory_recall round trip, real Pi model/auth, cross-session recall, natural-language questions, multi-hop focus/subject matching, unknown-topic barriers, explain diagnostics, no recall-time learning calls, topic switch, provenance, forget, tool-backed progress update, failed push not called success, automatic startup/timer recovery, no approval.');
+	console.log('PASS: background learning usage in session totals (Pi 1.8+), post-compaction follow-ups, export and backup from a running host, natural requirement capture, early commit/push evidence after 12 diagnostics, project-name update nomination, partial acceptance preserved, learning diagnostics, evidence labels, feedback/quarantine without paid learning, read-only memory_recall round trip, real Pi model/auth, cross-session recall, natural-language questions, multi-hop focus/subject matching, unknown-topic barriers, explain diagnostics, no recall-time learning calls, topic switch, provenance, forget, tool-backed progress update, failed push not called success, automatic startup/timer recovery, no approval.');
 } finally {
 	store?.close();
 	await stopChild();

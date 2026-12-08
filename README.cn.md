@@ -69,6 +69,8 @@ atlas-service 的核心需求是自动备份和故障恢复。
 | `/memory explain` | 查看上一次自动注入的选择原因 |
 | `/memory correct <id> <内容>` | 纠正记忆 |
 | `/memory forget <id>` | 停止召回该记忆 |
+| `/memory backup` | 运行中生成数据库的完整私有副本 |
+| `/memory export` | 导出全部记录及其历史为可读 JSON |
 
 完整命令、安装迁移和排错方法见[使用指南](docs/usage.md)。
 
@@ -81,7 +83,7 @@ pi update npm:pi-memory-evolution
 pi remove npm:pi-memory-evolution
 ```
 
-Git 安装请把上面的包来源替换为安装时使用的仓库 URL。操作后执行 `/reload` 或重启 Pi。卸载扩展不会删除记忆库；升级数据库结构前请先退出共用该库的 Pi 进程并备份。
+Git 安装请把上面的包来源替换为安装时使用的仓库 URL。操作后执行 `/reload` 或重启 Pi。卸载扩展不会删除记忆库；升级数据库结构前请先执行 `/memory backup`（或退出共用该库的 Pi 进程后复制状态目录）。
 
 ## 数据与边界
 

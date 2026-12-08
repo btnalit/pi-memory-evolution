@@ -234,7 +234,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	});
 
 	pi.registerCommand("memory", {
-		description: "Automatic memory: list, show, search, explain, learning, status, history, evolve, import, archive-legacy, undo, feedback, correct, forget, pin, conflict, resolve, adopt",
+		description: "Automatic memory: list, show, search, explain, learning, status, history, evolve, export, backup, import, archive-legacy, undo, feedback, correct, forget, pin, conflict, resolve, adopt",
 		handler: async (args, ctx) => {
 			if (lifetime.signal.aborted) return;
 			try {
@@ -262,6 +262,14 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 					const target = [id, value].filter(Boolean).join(" ").trim();
 					const result = current.importLegacy(target ? resolve(target) : undefined);
 					text = `Legacy import: ${result.state}; imported=${result.imported}.\n${current.legacyStatus()}`;
+				} else if (operation === "export" || operation === "backup") {
+					// Explicit, read-only on the store, and never overwriting: a named file must not exist yet.
+					const target = [id, value].filter(Boolean).join(" ").trim();
+					const path = target ? resolve(ctx.cwd, target) : undefined;
+					if (operation === "export") {
+						const result = current.export(path);
+						text = `Exported ${result.memories} memories, ${result.events} history events and ${result.sources} source records (identity and job state only) to ${redact(result.file)}. Private file; content passed an imperfect secret filter. /memory backup makes the exact copy.`;
+					} else text = `Backed up the whole database to ${redact(current.backup(path))}: an exact private copy, including raw source evidence. To restore, stop every Pi process using this state directory, remove memory.sqlite-wal and memory.sqlite-shm, and replace memory.sqlite with it.`;
 				} else if (operation === "archive-legacy") {
 					const archive = archiveLegacyFiles(current.stateDir);
 					text = archive.count
@@ -309,7 +317,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 					// path would otherwise be accepted and thrown away without a word.
 					if (value && !["correct", "conflict"].includes(operation)) throw new Error(`Usage: /memory ${operation} <id>`);
 					text = `Update recorded: ${current.act(id, operation as MemoryAction, operation === "adopt" ? scope : value)}`;
-				} else throw new Error("Unknown operation. Use /memory list|show|search|explain|learning|status|history|evolve|undo|feedback|correct|forget|pin|unpin|conflict|resolve|adopt");
+				} else throw new Error("Unknown operation. Use /memory list|show|search|explain|learning|status|history|evolve|export|backup|undo|feedback|correct|forget|pin|unpin|conflict|resolve|adopt");
 				notify(ctx, text, "info");
 			} catch (error) {
 				report(ctx, error);

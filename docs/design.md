@@ -292,7 +292,10 @@ the same way: sent no ceiling and reserved the worst legal reply, because reserv
 left no room for any input and refused every call unsent. Context arithmetic counts tokens, not
 bytes: one per CJK character and at most three bytes per token elsewhere, a deliberate overestimate.
 A 120-second per-attempt deadline bounds waiting even when a provider ignores abort;
-remote computation/billing cannot be guaranteed to stop.
+remote computation/billing cannot be guaranteed to stop. A backup has a fresh deadline,
+clamped by the source's remaining 300-second cumulative allowance. Failed calls retain local
+summary claims. User-cue prose is saved but needs a successful model attempt to become claims;
+it has no local extraction fallback.
 
 On Pi 1.8+ every call that returns provider-reported usage is also recorded in the live Pi session
 with `pi.appendUsage` (kind `memory-evolution`), so the footer cost, session stats and `/session`
@@ -302,9 +305,7 @@ returned usage cannot be counted. The session is fixed when the attempt starts: 
 after a session switch or shutdown is dropped from accounting rather than charged to whichever
 session is live by then. A source captured in an earlier session and drained by recovery is charged
 to the session that made the call, labeled `recovered background learning`. Accounting failures
-never fail or retry learning. Pi 0.85–1.7 have no usage entries; nothing is recorded there. A backup has a fresh deadline,
-clamped by the source's remaining 300-second cumulative allowance. Failed calls retain local summary claims. User-cue prose is saved but needs a
-successful model attempt to become claims; it has no local extraction fallback.
+never fail or retry learning. Pi 0.85–1.7 have no usage entries; nothing is recorded there.
 
 Global recall is **not global rewriting**. Cross-origin variants remain separate instead
 of guessing which project they describe. Exact-ID correction/forget works from any
@@ -419,7 +420,10 @@ List defaults to all origins, 20 per page sorted by update time then ID; `all` i
 `here` and `legacy` are optional inspection filters, not recall settings. Search uses only
 its explicit query and returns up to 10 global recallable matches. History shows the latest
 10 global events. `show` includes provenance. Status identifies capture origin and global
-recall mode. There is no full export command; concurrent writes can shift page boundaries.
+recall mode. Concurrent writes can shift page boundaries. `export` writes one read snapshot as
+redacted JSON (all records, full history, source identity/job state but not evidence); `backup`
+is `VACUUM INTO` an exact database copy. Both create their target exclusively as `0600` first,
+in a `0700` directory by default, never overwrite, and run outside write transactions.
 
 ## Validation and limits
 
