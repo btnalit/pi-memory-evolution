@@ -2,6 +2,13 @@
 
 All notable changes to pi-memory-evolution are documented here.
 
+## [0.8.0](https://github.com/btnalit/pi-memory-evolution/compare/v0.7.0...v0.8.0) (2026-12-08)
+
+
+### Features
+
+* dreaming tidies related memories while Pi is idle, with per-group undo ([#74](https://github.com/btnalit/pi-memory-evolution/issues/74)) ([34a1044](https://github.com/btnalit/pi-memory-evolution/commit/34a1044ce738a2e1c311fc35afcf3e0e274992f5))
+
 ## [0.7.0](https://github.com/btnalit/pi-memory-evolution/compare/v0.6.1...v0.7.0) (2026-12-08)
 
 
