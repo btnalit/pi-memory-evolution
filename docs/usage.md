@@ -145,7 +145,9 @@ rename the tool to hide the conflict; an old installation would still run its ho
   cancelled on session shutdown/reload. On Pi 1.8+ their provider-reported token usage and
   cost are recorded in the current session, so Pi's footer and `/session` totals include
   background learning (labeled `memory-evolution`; recovered work from an earlier session is
-  marked as such). Structured summary claims survive model failure.
+  marked as such). Structured summary claims survive model failure. A bullet that only
+  introduces a list (ending in `:` with sub-items, or with nothing after it) is not a claim
+  by itself; its items are.
   User-cue prose has no local-extraction fallback: its sanitized source is saved, but
   learning its claims requires a successful model attempt.
 - Session start checks persisted work across **all origins**. While Pi remains running,
