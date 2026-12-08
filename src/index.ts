@@ -34,6 +34,15 @@ export interface MemoryEvolutionDependencies {
 }
 
 /** Capture → automatic memory update → topic-based recall across sessions/directories. */
+/** The stand-ins differ by failure, so status shows both orders rather than one list. */
+function standIns(ctx: ExtensionContext, store: MemoryStore): string {
+	const [primary, ...byRoute] = routeCandidates(ctx, store, 'provider');
+	if (!primary) return 'no active model';
+	const show = (list: NonNullable<ExtensionContext['model']>[]) => list.length
+		? `${list.slice(0, 3).map(modelKey).join(' → ')}${list.length > 3 ? ` (+${list.length - 3} more)` : ''}` : 'none';
+	return `${modelKey(primary)} first; if its provider fails: ${show(byRoute)}; if its reply is unusable: ${show(routeCandidates(ctx, store, 'invalid_output').slice(1))}`;
+}
+
 export default async function memoryEvolution(pi: ExtensionAPI, dependencies: MemoryEvolutionDependencies = {}): Promise<void> {
 	if (!pi || typeof pi.on !== "function" || isSubagentProcess(dependencies.env ?? process.env)) return;
 	// Resolve Pi's public path only in the host, not in isolated dependency-injected tests.
@@ -246,7 +255,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				if (operation === "status") {
 					// No model is not a route: captured sources wait, unclaimed, until Pi has one selected.
 					const model = ctx.model ? modelLabel(`${ctx.model.provider}/${ctx.model.id}`) : undefined;
-					text = `${current.status()}\nCurrent model: ${model ?? 'none selected; captured sources wait until one is'}\nAllowed routes: ${routeCandidates(ctx, current).map(modelKey).join(' → ') || 'no active model'} (at most ${current.policy.sourceModels} of them per source)\n${model ? current.budgetStatus(model, Date.now(), { provider: ctx.model!.provider, pricing: ctx.model!.cost }) : 'Shared model budget: no model selected.'}\nCapture origin: ${scope}\nRecall: all origins, topic-based\nRecovery polling: every ${(dependencies.pollMs ?? RECOVERY_POLL_MS) / 1000}s while Pi is running`;
+					text = `${current.status()}\nCurrent model: ${model ?? 'none selected; captured sources wait until one is'}\nRoutes: ${standIns(ctx, current)} (at most ${current.policy.sourceModels} models per source)\n${model ? current.budgetStatus(model, Date.now(), { provider: ctx.model!.provider, pricing: ctx.model!.cost }) : 'Shared model budget: no model selected.'}\nCapture origin: ${scope}\nRecall: all origins, topic-based\nRecovery polling: every ${(dependencies.pollMs ?? RECOVERY_POLL_MS) / 1000}s while Pi is running`;
 				}
 				else if (operation === "learning") text = `Last learning capture (transient, not proof of updates):\n${lastLearning}\n${current.processingStatus()}`;
 				else if (operation === "explain") {

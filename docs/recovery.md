@@ -19,10 +19,46 @@ credentials and account quota. Naming one in `fallbackModels` overrides that: it
 redundancy available when Pi has a single configured provider, and it is then used for
 model-specific failures (`rate_limit`, `invalid_output`, `output_limit`, `context_limit`)
 but still skipped for `auth` and `quota`, which no sibling can escape. An explicit
-fallback list defines priority; otherwise known catalog input/output price, non-reasoning
-preference and stable model ID order choose among available backups. Unknown/zero prices
-are not assumed free. Catalog availability is not proof of working credentials or credit.
-At most two models may receive any one source by default, including the primary.
+fallback list defines priority for every kind of failure. Catalog availability is not proof
+of working credentials or credit. At most two models may receive any one source by default,
+including the primary, and one of those slots always stays the primary's: stand-ins that fail
+while it rests cannot lock the user's own model out of the source.
+
+### Adaptive stand-ins
+
+Without an explicit list, the stand-in depends on **what went wrong** — this call's failure,
+else why the primary is resting, else how the source last failed — and on what this store has
+seen each route do. No model is named anywhere; only catalog fields and local outcomes are used.
+
+1. **Routes with a poor record go last.** Every finished call is credited to its route
+   (`provider/model`): usable (a salvaged reply in proportion to the claims kept), unusable
+   (`invalid_output`, `output_limit`) or refused (`auth`, `quota`, `request` — a catalog lists
+   models a user may hold no credit for, and only trying shows it). Counts decay with a 14-day
+   half-life and a route unseen for 180 days is forgotten. More than one recent unusable reply
+   outnumbering usable ones demotes a route below every other stand-in, as does a single refusal
+   within about six days that outweighs its usable replies (a refusal is about the route, not
+   the source; an old success does not outvote it), until time or better outcomes restore it. Outages, timeouts and rate limits pass, so they
+   are not held against a route; they are short cooldowns (see the table below). When the
+   ledger is first created, it is seeded once from the replies the store's history shows were
+   applied, so an upgraded store starts from what has worked on this machine.
+2. **The kind of stand-in the failure calls for.** A provider failure (`auth`, `quota`,
+   `rate_limit`, transport, timeout) prefers the **same model through another provider** — same
+   model id, same reasoning, no smaller window or output ceiling; a cheaper reseller variant
+   with a smaller ceiling does not count. An unusable reply, a refused request or a safety stop
+   prefers **another model**, since any route to the same one would likely repeat it. A context
+   or output limit prefers a larger window or output ceiling.
+3. **The user's price tier.** The primary is the model the user chose, so its catalog price is
+   the quality and cost bar: first models priced between an eighth of it and it, closest first;
+   then up to twice it; then models without a stated price (zero pricing counts as unstated);
+   then far cheaper models; far dearer ones last. A model hundreds of times cheaper is no longer
+   the first to rewrite what the primary could not. With no price for the primary there is no
+   tier, and priced routes go cheapest first.
+4. Within a price band: routes that have given usable replies here first, then reasoning like
+   the primary's, then the price gap, the better reply record and the model key.
+
+`/memory status` shows both orders (`if its provider fails` / `if its reply is unusable`) and
+the learned reply records. Which provider receives a source therefore depends on the failure;
+restrict `fallbackModels` or disable fallback to bound that.
 
 All source/model budgets are checked in a SQLite write transaction. Selection does not
 grant call authority. Provider cooldowns are shared across sources and Pi processes.
@@ -123,6 +159,9 @@ Limits apply together:
   fallback model. An exhausted shared budget cannot be bypassed by switching providers.
 - **4 reserved calls, 2 models and 300 seconds per source** by default. Reservations include
   failed/preflight/cancelled attempts conservatively; they are not exact server billing counts.
+  One model slot always stays the active model's, so `sourceModels: 1` means the active model
+  only, with no stand-in (before 0.5.1 a stand-in could take that one slot while the active
+  model rested, and then the active model could never take the source back).
 - One persisted format-correction allowance survives cancellation/reload. Safety validation
   and transactional all-or-nothing writes apply equally to every backup model.
 - The older five-failure safety cap is also retained, including crashes and pre-upgrade work.
@@ -144,7 +183,7 @@ stats and `/session` breakdown include background learning; earlier hosts lack t
 
 ## Diagnostics and upgrade
 
-`/memory status` shows the current default, allowed routes, provider/model cooldowns,
+`/memory status` shows the current default, both stand-in orders, learned reply records, provider/model cooldowns,
 source attempts/calls/output failures/time, shared budget and recent selected-model outcomes.
 A successful fallback can show one informational notice per route pair/hour. Failures and
 pause summaries are also deduplicated across reloads, not re-armed by unrelated successes.
