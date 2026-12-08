@@ -179,13 +179,14 @@ rename the tool to hide the conflict; an old installation would still run its ho
   through per-device exceptions. Technical questions about memory/recall remain topics.
   Asking what Pi remembers does not itself trigger a paid learning call.
 - Vague follow-ups use bounded recent **user** messages from the active branch, including
-  retained compaction tails. Multi-hop refinements such as `SQLite 数据库 → 端口呢？ →
+  retained compaction tails and the user turns a compaction summarized away (so `端口呢？`
+  right after a compaction still knows the subject; the summary text itself never does). Multi-hop refinements such as `SQLite 数据库 → 端口呢？ →
   认证呢？ → 继续` retain the subject and require the current attribute; prior-topic-only
   matches cannot satisfy the new question. Explicit new, unknown and reset topics stop
   old-topic inheritance. Assistant/tool/injected text never supplies the topic.
   The active-context scan covers up to 4096 entries/messages, returning at most six
   user texts; repeated topic-less continuations share a slot so long tool-heavy work
-  does not immediately lose its subject. Bounds and compaction still limit recall.
+  does not immediately lose its subject. These bounds still limit recall.
   A fresh session saying only `继续` injects nothing; naming a topic enables cross-session
   recall regardless of its original directory.
 - Recall works from an ordinary task prompt, not only from a question aimed at the memory:
@@ -300,7 +301,9 @@ State lives under Pi's public agent directory (`getAgentDir()`). By default:
 ~/.pi/agent/agent-suite/memory-evolution/
 ├── memory.sqlite       # memories, sources, suppression hashes, jobs and history
 ├── memory.sqlite-wal   # SQLite-managed when open
-└── memory.sqlite-shm
+├── memory.sqlite-shm
+├── backups/            # /memory backup (private, created on first use)
+└── exports/            # /memory export (private, created on first use)
 ```
 
 If `PI_CODING_AGENT_DIR` is set, replace `~/.pi/agent` with that directory. Using a
@@ -326,6 +329,8 @@ and exact duplicates within its origin, **not identical text from unrelated orig
 Suppression hashes likewise remain origin-qualified. Arbitrary paraphrases or semantic
 identity across origins cannot be resolved reliably by a local hash. These safeguards
 may leave ambiguous variants for inspection rather than guessing which one to retire.
+Subdirectories and worktrees of one repository are separate origins today; the
+[origin identity note](origin-identity.md) explains why and what a change would require.
 Forget is logical suppression, not secure erasure of history or the original Pi transcript.
 
 Sensitive lines/blocks are suppressed before capture, edits, model submission and
@@ -354,6 +359,8 @@ These are optional direct controls, **not approval gates**:
 /memory history                      # last 10 events across all origins
 /memory evolve                       # optional one-off retry, overriding delay/failure limit
 /memory evolve <source-id>            # retry one named source without clearing other failure counts
+/memory export [path]                 # readable JSON: every record (all statuses) + full history; no source evidence
+/memory backup [path]                 # exact SQLite copy from a consistent snapshot, while Pi keeps running
 /memory import [directory]            # explicit, repeat-safe legacy JSONL import; never replays a completed one
 /memory archive-legacy                # copy inactive legacy plan files to a private unique archive; originals kept
 /memory undo <event-id>               # reverse actual changes, if not modified since
@@ -369,9 +376,21 @@ These are optional direct controls, **not approval gates**:
 
 Pages start at 1, sorted by update time descending, then ID. For example,
 `/memory list legacy 2` reaches the next 20 imports. `all` is retained as an alias;
-`here` and `legacy` are optional inspection filters, never recall settings. There is no
-full export command. Concurrent updates can move records between
-pages. Lists can show conflicted or stale project-state records that search/recall
+`here` and `legacy` are optional inspection filters, never recall settings. Concurrent
+updates can move records between pages.
+
+`export` and `backup` are explicit and never overwrite: without a path they write a
+timestamped file under `exports/` or `backups/` in the state directory (both `0700`); a
+directory path receives that default name, and a file path must not exist yet. Files are
+created empty and private (`0600`) before anything is written. `export` reads one
+consistent snapshot into JSON — every memory including forgotten/conflicted ones, every
+history event with its before/after records, and each source's identity, origin, kind,
+creation time and job state, **without** its evidence text. Memory text passes the same
+secret filter as display, which is not complete DLP: treat the file as private. `backup`
+uses SQLite `VACUUM INTO` for an exact, compacted copy of the whole database, including raw
+source evidence, and is the one to use before an upgrade. Neither changes the store. To
+restore a backup, stop every Pi process sharing the state directory, delete
+`memory.sqlite-wal` and `memory.sqlite-shm`, and replace `memory.sqlite` with the copy. Lists can show conflicted or stale project-state records that search/recall
 excludes. Status counts include all scopes and tombstones and validate source jobs and
 history as well as memory records. Long content previews are capped at 1,440 bytes in
 lists/search or 8,000 bytes in `show`, with an ellipsis when truncated.
@@ -471,7 +490,8 @@ JSONL, not changes made in the new database.
   attempt without resetting counters or overriding shared ceilings. See [error policy](recovery.md).
   A bad source remains saved/visible rather than being deleted or labeled successful.
 - **Persistent storage/import errors:** stop all Pi processes using that agent directory
-  and back up the **entire** state directory, including any SQLite sidecars and legacy
+  and back up the **entire** state directory (a `/memory backup` taken earlier is an exact
+  database copy), including any SQLite sidecars and legacy
   ledgers. Check file permissions and restore a known-good matching backup if needed.
   Do not delete `memory-actions.jsonl` to bypass an import failure: that can discard
   forget/correct history. Failed imports can retry after repairing the original ledgers;

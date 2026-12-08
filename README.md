@@ -76,6 +76,8 @@ Learning is asynchronous and selective—not every message becomes a memory.
 | `/memory explain` | Explain the last automatic injection |
 | `/memory correct <id> <text>` | Correct a record |
 | `/memory forget <id>` | Suppress a record from recall |
+| `/memory backup` | Exact private copy of the database, while Pi runs |
+| `/memory export` | Readable JSON of every record and its history |
 
 See the [usage guide](docs/usage.md) for all commands, migration and troubleshooting.
 
@@ -90,7 +92,8 @@ pi remove npm:pi-memory-evolution
 
 For Git, substitute the repository URL used during installation. Reload or restart
 Pi afterward. Uninstalling does not delete memory data. Before a schema-changing
-upgrade, stop Pi processes sharing the database and back up the state directory.
+upgrade, run `/memory backup` (or stop Pi processes sharing the database and copy the state
+directory).
 
 ## Data and limits
 

@@ -38,8 +38,14 @@ attempt; no stale model snapshot or foreground turn cancellation controls recove
 files or `getEntries()` across branches. It examines at most 4096 trailing active entries
 and at most 4096 messages in total (including retained tails), selecting at most 6 user
 texts of 2,048 UTF-8 bytes each. Consecutive topic-less continuations share a slot; reset
-and unknown-topic barriers remain. Retained user tails survive compaction. Assistant/tool/custom and
-injected messages are excluded, as are raw compaction summaries. Context is transient:
+and unknown-topic barriers remain. Retained user tails survive compaction. The turns a compaction
+summarized are no longer context entries, yet the model still knows their topic from the summary,
+so once the walk reaches a compaction entry it continues, newest first, through the user turns on
+the active branch (`getBranch()`) before that compaction's first kept entry — all of them for a
+retain-none compaction, and through earlier compactions the same way — under the same slot and
+scan budgets and filters. Assistant/tool/custom and injected messages are excluded, as are raw
+compaction summaries: a topic named only by a summary is not inherited. A host without
+`getBranch()` keeps the shorter context. Context is transient:
 it is never re-captured as a source. Missing/invalidated context leaves direct-query
 recall available rather than poisoning the hook.
 
@@ -286,7 +292,10 @@ the same way: sent no ceiling and reserved the worst legal reply, because reserv
 left no room for any input and refused every call unsent. Context arithmetic counts tokens, not
 bytes: one per CJK character and at most three bytes per token elsewhere, a deliberate overestimate.
 A 120-second per-attempt deadline bounds waiting even when a provider ignores abort;
-remote computation/billing cannot be guaranteed to stop.
+remote computation/billing cannot be guaranteed to stop. A backup has a fresh deadline,
+clamped by the source's remaining 300-second cumulative allowance. Failed calls retain local
+summary claims. User-cue prose is saved but needs a successful model attempt to become claims;
+it has no local extraction fallback.
 
 On Pi 1.8+ every call that returns provider-reported usage is also recorded in the live Pi session
 with `pi.appendUsage` (kind `memory-evolution`), so the footer cost, session stats and `/session`
@@ -296,9 +305,7 @@ returned usage cannot be counted. The session is fixed when the attempt starts: 
 after a session switch or shutdown is dropped from accounting rather than charged to whichever
 session is live by then. A source captured in an earlier session and drained by recovery is charged
 to the session that made the call, labeled `recovered background learning`. Accounting failures
-never fail or retry learning. Pi 0.85–1.7 have no usage entries; nothing is recorded there. A backup has a fresh deadline,
-clamped by the source's remaining 300-second cumulative allowance. Failed calls retain local summary claims. User-cue prose is saved but needs a
-successful model attempt to become claims; it has no local extraction fallback.
+never fail or retry learning. Pi 0.85–1.7 have no usage entries; nothing is recorded there.
 
 Global recall is **not global rewriting**. Cross-origin variants remain separate instead
 of guessing which project they describe. Exact-ID correction/forget works from any
@@ -413,7 +420,10 @@ List defaults to all origins, 20 per page sorted by update time then ID; `all` i
 `here` and `legacy` are optional inspection filters, not recall settings. Search uses only
 its explicit query and returns up to 10 global recallable matches. History shows the latest
 10 global events. `show` includes provenance. Status identifies capture origin and global
-recall mode. There is no full export command; concurrent writes can shift page boundaries.
+recall mode. Concurrent writes can shift page boundaries. `export` writes one read snapshot as
+redacted JSON (all records, full history, source identity/job state but not evidence); `backup`
+is `VACUUM INTO` an exact database copy. Both create their target exclusively as `0600` first,
+in a `0700` directory by default, never overwrite, and run outside write transactions.
 
 ## Validation and limits
 
@@ -434,8 +444,10 @@ and distinguishes synthetic/real-host checks from real-data read-only replay.
 
 Model inference and sanitization are not perfect. Provisional labels, pin/correct/undo
 are recovery controls, not proof of truth. Lexical matching can miss semantic or cross-
-language equivalence. Missing retained user context after compaction can leave a vague
-follow-up unresolved. Cross-origin semantic identity is not inferred reliably. This is
+language equivalence. A vague follow-up whose topic was named only in a compaction summary, or
+beyond the six-turn/4096-message bounds, stays unresolved. Cross-origin semantic identity is not
+inferred reliably; subdirectories and worktrees of one repository are separate origins (see the
+[origin identity note](origin-identity.md)). This is
 one user's agent database, not a multi-user access-control boundary. Raw evidence/history
 grows until deliberately managed; no automatic purge or physical secret erasure is claimed.
 Background model usage counts in Pi's session totals only on hosts with `pi.appendUsage` (Pi

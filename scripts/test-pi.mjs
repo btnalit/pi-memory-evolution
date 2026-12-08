@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,15 +29,21 @@ const server = createServer(async (req, res) => {
 		const input = JSON.parse(body);
 		const system = input.messages.filter((m) => ['system', 'developer'].includes(m.role)).map((m) => text(m.content)).join('\n');
 		const semantic = system.includes('Maintain a small factual memory');
+		// Pi's own compaction request quotes the conversation; it must never be mistaken for a turn.
+		const summarizing = system.includes('You are a context summarization assistant');
 		assert.equal(input.model, 'memory-test');
 		assert.equal(req.headers.authorization, 'Bearer synthetic-local-key');
 		let answer = 'Noted.';
 		let toolCall;
 		let toolCalls;
-		if (semantic) {
+		if (summarizing) {
+			answer = '## Goal\nSynthetic compaction summary.';
+		} else if (semantic) {
 			assert.ok(!input.tools?.length, 'memory model must not receive tools');
 			const data = JSON.parse(text(input.messages.at(-1).content));
-			if (data.source.id === 'recovery-fixture') {
+			if (data.source.kind === 'summary') {
+				answer = '{"memories":[]}'; // The compaction below summarizes nothing worth learning.
+			} else if (data.source.id === 'recovery-fixture') {
 				assert.equal(input.max_tokens ?? input.max_completion_tokens, 4096, 'cap must respect the model limit');
 				answer = ++recoveryCalls === 1 ? 'deliberately invalid JSON' : '{"memories":[]}';
 			} else if (data.source.kind === 'user' && data.source.content.startsWith('Our priorities are')) {
@@ -71,7 +77,7 @@ const server = createServer(async (req, res) => {
 			toolCall = { index: 0, id: 'fixture-commit', type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command: `${git} add fixture.txt && ${git} commit -m fixture-checkpoint && ${git} push`, timeout: 15 }) } };
 		} else if (input.messages.at(-1).role === 'tool') answer = 'A local commit was created, but push failed; it is still pending.';
 		const digest = system.includes('# Pi Memory\n') ? system.slice(system.lastIndexOf('# Pi Memory\n')) : '';
-		requests.push({ semantic, digest, toolResult: input.messages.at(-1).role === 'tool' ? text(input.messages.at(-1).content) : undefined });
+		if (!summarizing) requests.push({ semantic, digest, toolResult: input.messages.at(-1).role === 'tool' ? text(input.messages.at(-1).content) : undefined });
 		res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
 		const chunk = (delta, finish_reason, usage) => `data: ${JSON.stringify({ id: 'test', object: 'chat.completion.chunk', created: 1, model: 'memory-test', choices: [{ index: 0, delta, finish_reason }], ...(usage ? { usage } : {}) })}\n\n`;
 		const outgoingTools = toolCalls ?? (toolCall ? [toolCall] : undefined);
@@ -152,7 +158,8 @@ try {
 	await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
 	const port = server.address().port;
 	writeFileSync(join(agentDir, 'models.json'), JSON.stringify({ providers: { 'memory-test': { baseUrl: `http://127.0.0.1:${port}/v1`, api: 'openai-completions', apiKey: 'synthetic-local-key', models: [{ id: 'memory-test', reasoning: false, contextWindow: 128000, maxTokens: 4096 }] } } }));
-	writeFileSync(join(agentDir, 'settings.json'), JSON.stringify({ defaultProvider: 'memory-test', defaultModel: 'memory-test', defaultThinkingLevel: 'off' }));
+	// A one-token kept tail makes a manual compaction summarize every turn but the latest.
+	writeFileSync(join(agentDir, 'settings.json'), JSON.stringify({ defaultProvider: 'memory-test', defaultModel: 'memory-test', defaultThinkingLevel: 'off', compaction: { keepRecentTokens: 1 } }));
 	await startChild(projectA);
 	store = new MemoryStore(stateDir);
 	for (const value of ['9999', '7777']) {
@@ -269,6 +276,29 @@ try {
 	assert.equal(requests.filter(r => r.semantic).length, callsBeforePipeline+2);
 	send({ type: 'prompt', message: '/memory learning' });
 	await waitFor(() => output.includes('Last learning capture') && output.includes('changedRecords='), "/memory learning output containing 'Last learning capture' and 'changedRecords='");
+	// Export and backup from the running host: a readable snapshot and an exact database copy.
+	send({ type: 'prompt', message: '/memory export' });
+	await waitFor(() => output.includes('Exported '), "/memory export confirmation");
+	const exported = JSON.parse(readFileSync(join(stateDir, 'exports', readdirSync(join(stateDir, 'exports'))[0]), 'utf8'));
+	assert.equal(exported.memories.length, store.readMemories().length); assert.ok(exported.events.length >= store.history().length);
+	send({ type: 'prompt', message: '/memory backup' });
+	await waitFor(() => output.includes('Backed up the whole database'), "/memory backup confirmation");
+	const backup = openDatabase(join(stateDir, 'backups', readdirSync(join(stateDir, 'backups'))[0]));
+	try { assert.equal(Number(backup.prepare('SELECT COUNT(*) AS n FROM memories').get().n), store.readMemories().length); } finally { backup.close(); }
+
+	// After a real compaction the turn that named the topic is no longer a context entry; a vague
+	// follow-up must still inherit it from the active branch, not fall back to every port on record.
+	store.capture({ id: 'compaction-fixture', scope: '/synthetic-compaction-origin', kind: 'summary', content: '## Critical Context\n- SQLite 数据库端口是 5433。\n- PostgreSQL 数据库端口是 5434。', createdAt: new Date().toISOString() });
+	store.finishEvolution(store.beginEvolution('compaction-fixture'), [], 'fixture-seed');
+	assert.match(await ask('SQLite 数据库'), /5433/);
+	assert.match(await ask('继续'), /5433/);
+	const compaction = await rpc({ type: 'compact' });
+	const branch = (await rpc({ type: 'get_entries' })).entries;
+	const redisTurn = branch.findLast((e) => e.type === 'message' && e.message.role === 'user' && text(e.message.content) === 'SQLite 数据库');
+	assert.ok(branch.findIndex((e) => e.id === compaction.firstKeptEntryId) > branch.indexOf(redisTurn), 'the topic turn must actually be summarized away');
+	const afterCompaction = await ask('端口呢？');
+	assert.match(afterCompaction, /5433/, 'a follow-up after compaction must inherit the summarized topic');
+	assert.doesNotMatch(afterCompaction, /5434/, 'the summarized topic must still exclude the other port');
 
 	// A persisted failure is picked up on startup, then a malformed response retries
 	// on the real recurring timer with no user prompt or /memory evolve command.
@@ -284,7 +314,7 @@ try {
 	await waitFor(() => recoveryCalls === 2 && !store.status().includes('failed='), 'second recovery attempt to succeed on the recurring timer', 25_000);
 	assert.match(store.status(), /retrying=0, paused=0/);
 	assert.equal(output.includes('extension_error'), false);
-	console.log('PASS: background learning usage in session totals (Pi 1.8+), natural requirement capture, early commit/push evidence after 12 diagnostics, project-name update nomination, partial acceptance preserved, learning diagnostics, evidence labels, feedback/quarantine without paid learning, read-only memory_recall round trip, real Pi model/auth, cross-session recall, natural-language questions, multi-hop focus/subject matching, unknown-topic barriers, explain diagnostics, no recall-time learning calls, topic switch, provenance, forget, tool-backed progress update, failed push not called success, automatic startup/timer recovery, no approval.');
+	console.log('PASS: background learning usage in session totals (Pi 1.8+), post-compaction follow-ups, export and backup from a running host, natural requirement capture, early commit/push evidence after 12 diagnostics, project-name update nomination, partial acceptance preserved, learning diagnostics, evidence labels, feedback/quarantine without paid learning, read-only memory_recall round trip, real Pi model/auth, cross-session recall, natural-language questions, multi-hop focus/subject matching, unknown-topic barriers, explain diagnostics, no recall-time learning calls, topic switch, provenance, forget, tool-backed progress update, failed push not called success, automatic startup/timer recovery, no approval.');
 } finally {
 	store?.close();
 	await stopChild();

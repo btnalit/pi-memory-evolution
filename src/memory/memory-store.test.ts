@@ -349,3 +349,49 @@ test("inactive legacy files are reported and archived by copy, never executed or
 		}finally{s.close();}
 	}finally{rmSync(dir,{recursive:true,force:true});}
 });
+
+// Backups are taken while Pi runs, from one read snapshot, and are an exact working database. They never
+// overwrite anything and never exist under looser permissions than the database they copy.
+test("backup is an exact private copy that opens as a valid store and never overwrites", () => using((s, dir) => {
+	s.capture(source()); s.capture(source("s2", "## Critical Context\n- Redis port is 6380.", "/other"));
+	s.act(s.readMemories().find(m => m.content.includes("6380"))!.id, "forget");
+	const file = s.backup();
+	assert.equal(join(dir, "backups"), join(file, ".."));
+	assert.equal(statSync(file).mode & 0o777, 0o600); assert.equal(statSync(join(dir, "backups")).mode & 0o777, 0o700);
+	const restored = join(dir, "restored"); mkdirSync(restored);
+	writeFileSync(join(restored, "memory.sqlite"), readFileSync(file));
+	const copy = new MemoryStore(restored);
+	try {
+		assert.deepEqual(copy.readMemories(), s.readMemories());
+		assert.deepEqual(copy.history(), s.history());
+		assert.match(copy.status(), /SQLite ok \(schema 7\)/);
+	} finally { copy.close(); }
+	// A directory target receives the default name; an existing file is refused untouched.
+	const chosen = join(dir, "chosen"); mkdirSync(chosen);
+	assert.equal(join(s.backup(chosen), ".."), chosen);
+	const existing = join(dir, "keep.sqlite"); writeFileSync(existing, "not mine");
+	assert.throws(() => s.backup(existing), /already exists; nothing was overwritten/);
+	assert.equal(readFileSync(existing, "utf8"), "not mine");
+}));
+test("export is readable JSON of every record and the whole history, without source evidence", () => using((s, dir) => {
+	s.capture(source()); s.capture(source("s2", "## Critical Context\n- Redis port is 6380.", "/other"));
+	const forgotten = s.readMemories().find(m => m.content.includes("6380"))!;
+	s.act(forgotten.id, "forget");
+	const result = s.export();
+	assert.equal(join(result.file, ".."), join(dir, "exports"));
+	assert.equal(statSync(result.file).mode & 0o777, 0o600);
+	const data = JSON.parse(readFileSync(result.file, "utf8"));
+	assert.equal(data.format, "pi-memory-evolution/export"); assert.equal(data.schema, "7"); assert.match(data.notice, /keep this file private/);
+	assert.deepEqual([result.memories, result.events, result.sources], [2, 3, 2]);
+	assert.deepEqual(data.memories.map((m: { content: string; status: string }) => [m.content, m.status]).sort(),
+		[["Database port is 5432.", "provisional"], ["Redis port is 6380.", "forgotten"]]);
+	assert.equal(data.events.length, 3); assert.equal(data.events.at(-1).reason, "forget");
+	// Forgetting retires the source that would repeat it, so its job state is done.
+	assert.deepEqual(data.sources.map((x: Record<string, unknown>) => [x.id, x.kind, x.scope, x.state]), [["s1", "summary", "/project", "pending"], ["s2", "summary", "/other", "done"]]);
+	assert.ok(data.sources.every((x: Record<string, unknown>) => !("content" in x)), "raw source evidence stays in the database");
+	assert.ok(!readFileSync(result.file, "utf8").includes("## Critical Context"));
+	assert.ok(data.memories.every((m: Record<string, unknown>) => !("suppressedHashes" in m)));
+	assert.throws(() => s.export(result.file), /already exists/);
+	// A read snapshot, not a write transaction: the store keeps working afterwards.
+	assert.equal(s.capture(source("s3", "## Critical Context\n- Cache TTL is 60 seconds.")), true);
+}));
