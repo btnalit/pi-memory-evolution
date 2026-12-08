@@ -65,21 +65,23 @@ published 0.2.0 commit; it does not republish 0.1 history.
 ## Publication credentials
 
 The GitHub environment **npm** accepts deployments from `main` only. No environment
-secret is given to the reusable CI jobs or ordinary PR checks. Only the publishing
-step receives `NPM_TOKEN` when the repository variable `NPM_AUTH_MODE=token` is set.
-No personal GitHub token is stored in Actions.
+secret is given to the reusable CI jobs or ordinary PR checks, and no personal GitHub
+token is stored in Actions.
 
-Prefer npm trusted publishing (OIDC): configure `btnalit/pi-memory-evolution`,
-workflow **release.yml**, environment **npm** on the package's npm settings page.
-Then set `NPM_AUTH_MODE=oidc`, verify a release, and remove the environment's
-`NPM_TOKEN`. `id-token: write` is already granted only to the publication job.
+Publication uses **npm trusted publishing (OIDC)**, active since 0.5.0: the package's npm
+settings trust `btnalit/pi-memory-evolution`, workflow **release.yml**, environment **npm**,
+and the repository variable `NPM_AUTH_MODE=oidc` gives the publishing step no token at all.
+`id-token: write` is granted only to the publication job. The environment holds no npm
+secret; the expired `NPM_TOKEN` was removed after OIDC published 0.5.0.
 
-The supplied npm token can publish but cannot configure trust relationships:
-npm rejects that account-management operation for granular tokens that bypass 2FA.
-Until an account owner completes trusted-publisher setup with supported interactive
-authentication, the environment-scoped token is the explicit fallback, not a claim
-that OIDC authentication is active. Use a package-scoped, short-lived token and
-rotate it before expiry. Do not commit tokens or copy local `key.conf` into CI.
+`NPM_AUTH_MODE=token` with an environment secret `NPM_TOKEN` remains a supported emergency
+fallback, not the normal path. npm granular tokens that bypass 2FA cannot manage trust
+relationships, expire, and are scheduled to lose direct publish in January 2027, so a
+fallback token must be package-scoped and short-lived, and removed again afterwards. A
+publish rejected with `E404` on `PUT` is an authentication failure, not a missing package:
+fix the credential, then rerun only the failed job (`gh run rerun <run-id> --failed`)
+within the seven-day artifact retention so the verified archive is reused. Do not commit
+tokens or copy local `key.conf` into CI.
 
 Repository settings must allow Actions to create pull requests. The setting also
 mentions approving PRs; this workflow creates them but does not approve them.
