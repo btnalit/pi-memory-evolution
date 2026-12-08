@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
@@ -91,6 +91,14 @@ test('global search/list/history and exact-ID actions do not depend on the calle
 		const id=s.readMemories()[0].id;await command(`forget ${id}`);
 		assert.equal(await call('before_agent_start',{prompt:'database',systemPrompt:'Base'}),undefined);
 	} finally {s.close();}
+}));
+test('export and backup resolve relative paths from the session directory and never overwrite',()=>fixture(async({call,command,cwd,notifications})=>{
+	await call('session_compact',compact());
+	await command('export memory.json');assert.match(notifications.at(-1),/Exported 1 memories/);
+	assert.equal(JSON.parse(readFileSync(join(cwd,'memory.json'),'utf8')).memories[0].content,'Database port is 5432.');
+	await command('export memory.json');assert.match(notifications.at(-1),/Memory command failed/);
+	await command('backup db copy.sqlite');assert.match(notifications.at(-1),/Backed up the whole database/);
+	assert.ok(existsSync(join(cwd,'db copy.sqlite')));
 }));
 test('user correction learns immediately without waiting for compaction or approval',()=>fixture(async({call,stateDir})=>{
 	await call('agent_end',{messages:[{role:'user',timestamp:Date.now(),content:'Remember, database port is 9999.'}]});

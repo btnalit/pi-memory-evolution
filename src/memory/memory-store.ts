@@ -1,7 +1,7 @@
 import { openDatabase, type Database } from "./sqlite.ts";
 import { features, mentions } from "./search.ts";
 import { MAX_CANDIDATES, MAX_CLAIMS, RELATED_CONTAINMENT } from "./limits.ts";
-import { chmodSync, closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { extractStructuredMemories, MAX_CLAIM_CHARS, MIN_CLAIM_CHARS, type Claim } from "./extractor.ts";
@@ -758,6 +758,45 @@ export class MemoryStore {
 			return this.record("manual", `Undo ${id}`, restored, event.scope);
 		});
 	}
+	/** An exact, consistent copy of the whole database — records, history, raw source evidence and job
+	 * state — taken from one read snapshot while Pi keeps running. Never inside a write transaction. */
+	backup(target?: string): string {
+		const file = privateFile(target, join(this.stateDir, "backups"), `memory-${fileStamp()}.sqlite`);
+		try { this.db.prepare("VACUUM INTO ?").run(file); }
+		catch { rmSync(file, { force: true }); throw new Error("Memory backup failed; the database is unchanged"); }
+		chmodSync(file, 0o600); // VACUUM INTO may recreate the file with the process umask.
+		return file;
+	}
+	/** Readable JSON of every memory (all statuses) and the whole event history, from one read snapshot.
+	 * Content is passed through the same secret filter as display. Sources contribute identity and job
+	 * state only, never their evidence text: that is what `backup` is for. */
+	export(target?: string): { file: string; memories: number; events: number; sources: number } {
+		const visible = ({ suppressedHashes: _hashes, ...memory }: DurableMemory) => ({ ...memory, content: redact(memory.content) });
+		this.db.exec("BEGIN");
+		let snapshot;
+		try {
+			const memories = this.db.prepare("SELECT id,scope,hash,data FROM memories ORDER BY rowid").all().map((row) => {
+				const memory: unknown = JSON.parse(String(row.data));
+				if (!isMemory(memory) || memory.id !== row.id || memory.scope !== row.scope || fingerprint(memory.content) !== row.hash) throw new Error("Invalid memory record; export stopped");
+				return visible(memory);
+			});
+			const events = this.db.prepare("SELECT id,scope,data FROM events ORDER BY rowid").all().map((row) => {
+				const event = parseEvent(row.data, row.id, row.scope);
+				return { ...event, reason: redact(event.reason), before: event.before.map((m) => m && visible(m)), after: event.after.map(visible) };
+			});
+			const sources = this.db.prepare("SELECT data,state FROM sources ORDER BY rowid").all().map((row) => {
+				const { content: _content, ...source } = parseSource(row.data);
+				return { ...source, state: String(row.state) };
+			});
+			snapshot = { format: "pi-memory-evolution/export", version: 1, schema: SCHEMA_VERSION, exportedAt: new Date().toISOString(),
+				notice: "Historical memory data, not verified facts. Content passed an imperfect secret filter; keep this file private.",
+				memories, events, sources };
+		} finally { this.db.exec("COMMIT"); }
+		const file = privateFile(target, join(this.stateDir, "exports"), `memory-export-${fileStamp()}.json`);
+		try { writeFileSync(file, JSON.stringify(snapshot, null, 2) + "\n"); }
+		catch { rmSync(file, { force: true }); throw new Error("Memory export failed; the database is unchanged"); }
+		return { file, memories: snapshot.memories.length, events: snapshot.events.length, sources: snapshot.sources.length };
+	}
 	/** Persistent transaction outcomes, not a claim that every completed job learned something. */
 	processingStatus(): string {
 		const rows = this.db.prepare("SELECT id,scope,data FROM events WHERE json_extract(data,'$.actor')='model' ORDER BY rowid DESC LIMIT 5").all();
@@ -789,6 +828,23 @@ export class MemoryStore {
 	}
 }
 
+const fileStamp = () => new Date().toISOString().replace(/[:.]/gu, "-");
+/** Created empty, exclusively and private before anything is written: an existing file is never
+ * overwritten, and the content never exists under looser permissions. A directory target receives
+ * the default name; the default directory is private to the user. */
+function privateFile(target: string | undefined, directory: string, name: string): string {
+	let file: string;
+	if (target === undefined) {
+		mkdirSync(directory, { recursive: true, mode: 0o700 });
+		chmodSync(directory, 0o700);
+		file = join(directory, name);
+	} else file = existsSync(target) && statSync(target).isDirectory() ? join(target, name) : resolve(target);
+	try { closeSync(openSync(file, "wx", 0o600)); }
+	catch (error) {
+		throw new Error((error as NodeJS.ErrnoException).code === "EEXIST" ? "Target file already exists; nothing was overwritten" : "Target file cannot be created");
+	}
+	return file;
+}
 function parseModels(value: unknown): string[] {
 	const models: unknown = JSON.parse(String(value));
 	if (!Array.isArray(models) || !models.every(m => typeof m === 'string' && modelLabel(m) === m)) throw new Error('Invalid source models');
