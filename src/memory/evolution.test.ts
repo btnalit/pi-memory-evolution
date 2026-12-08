@@ -81,6 +81,20 @@ test('the output correction note follows the actual previous failure, not a cumu
 	assert.ok(!prompts.at(-1)!.includes('OUTPUT CORRECTION'),'a provider error is not an output-validation failure');
 }));
 
+// Replayed in 0.6.0: a progress update appending to a long state came back at 1,232 characters, was
+// told only "content_length", and the correction came back at 1,262. The note now says which way.
+test('a length correction says how long the claim was and which way to fix it, never what it said',()=>using(async(store)=>{
+	const prompts:string[]=[];
+	const long='Atlas '+'x'.repeat(MAX_CLAIM_CHARS+30);
+	await assert.rejects(evolve(store,'s1',host,AbortSignal.timeout(1000),async(_ctx,system)=>{prompts.push(system);
+		return {model:'test',text:JSON.stringify({memories:[{kind:'fact',content:long}]})};}),
+		(error:any)=>error.diagnostic.reason==='content_length'&&error.diagnostic.actual===long.length);
+	await evolve(store,'s1',host,AbortSignal.timeout(1000),async(_ctx,system)=>{prompts.push(system);return {model:'test',text:'{"memories":[]}'};},true);
+	assert.match(prompts[1]!,new RegExp(`it was ${long.length} characters; each claim must be ${MIN_CLAIM_CHARS}-${MAX_CLAIM_CHARS}, so condense it`));
+	assert.ok(!prompts[1]!.includes('x'.repeat(50)),'the rejected text is never echoed back');
+	assert.match(prompts[0]!,/does not append to the old text/);
+}));
+
 // The reviewer defect this pins: reserving less than the request permits lets a payload be packed
 // that leaves no room for the reply the provider was asked to allow, so the provider rejects the whole
 // call and cools the route for an hour; and it admits a call under `dailyEstimatedUsd` as cheaper than
@@ -454,25 +468,60 @@ test('confirmation never costs the ability to undo the change it accompanied',()
 	assert.equal(undone.reinforcedAt,at(30),'but the stamp survives: there is nothing to undo about having been mentioned');
 }));
 
-// The reported failure, end to end: a weak model returns valid JSON but ignores the progress
-// contract. That used to throw a bare Error, land on write_rejected, and stop the source for good
-// without ever telling the model what it broke — one formatting mistake destroyed a source.
-test('a broken output contract is correctable, not a permanent stop',()=>using(async(store)=>{
+// A progress source may only update the records it nominated. A weak model answering with a plain
+// addition used to fail the whole reply as progress_contract: a correction, then other models, then the
+// source - five calls on one in production, to end where setting the addition aside ends: nothing
+// written. Now the addition is set aside alone, counted in history, and credited neither way.
+test('a progress source never adds: an addition is set aside, not a failed reply',()=>using(async(store)=>{
 	store.capture({id:'st',scope:'/project',kind:'summary',content:'## Progress\n- Atlas push pending.',createdAt:new Date().toISOString()});
 	const target=store.readMemories().find(m=>m.kind==='project_state')!;
 	store.capture({id:'p1',scope:'/project',kind:'progress',targets:[target.id],content:'tool result',createdAt:new Date().toISOString()});
+	const before=store.readMemories().length;
+	let calls=0;
+	assert.equal(await evolve(store,'p1',host,AbortSignal.timeout(1000),
+		async()=>{calls++;return {model:'test',text:'{"memories":[{"kind":"fact","content":"Atlas push completed."},{"kind":"project_state","content":"Atlas release notes drafted."}]}'};}),true);
+	assert.equal(calls,1);
+	assert.equal(store.readMemories().length,before,'nothing is written from an addition');
+	assert.equal(store.readMemories().find(m=>m.id===target.id)!.status,'provisional');
+	assert.match(store.history()[0]!.reason,/additions set aside=2/);
+	assert.doesNotMatch(store.history()[0]!.reason,/invalid claims dropped/);
+	assert.match(store.status(),/paused=0/);
+	assert.doesNotMatch(store.learnedStatus(),/fake\/model/,'a reply with nothing the source could take is credited neither way');
+	// Done, so it is not offered again.
+	assert.equal(await evolve(store,'p1',host,AbortSignal.timeout(1000),async()=>{calls++;return {model:'test',text:'{"memories":[]}'};}),false);
+	assert.equal(calls,1);
+}));
 
+test('a progress reply keeps its update when an addition rides along',()=>using(async(store)=>{
+	store.capture({id:'st',scope:'/project',kind:'summary',content:'## Progress\n- Atlas push pending.',createdAt:new Date().toISOString()});
+	const target=store.readMemories().find(m=>m.kind==='project_state')!;
+	store.capture({id:'p1',scope:'/project',kind:'progress',targets:[target.id],content:'tool result',createdAt:new Date().toISOString()});
+	await evolve(store,'p1',host,AbortSignal.timeout(1000),async()=>({model:'test',text:JSON.stringify({memories:[
+		{kind:'project_state',content:'Atlas release notes drafted.'},
+		{kind:'project_state',content:'Atlas push completed.',replaces:target.id}]})}));
+	assert.equal(store.readMemories().find(m=>m.id===target.id)!.status,'forgotten');
+	assert.ok(store.readMemories().some(m=>m.content==='Atlas push completed.'&&m.status==='provisional'));
+	assert.ok(!store.readMemories().some(m=>m.content.includes('release notes')));
+	assert.match(store.history()[0]!.reason,/additions set aside=1/);
+	assert.match(store.learnedStatus(),/fake\/model usable=1\.0 unusable=0\.0/,'the update is a fully usable reply');
+}));
+
+// Naming a record the source never nominated is still confusion about which record is meant: the
+// reply is rejected whole, and the one correction says which rule it broke.
+test('a progress replacement of a record it never nominated is correctable, and the correction names the rule',()=>using(async(store)=>{
+	store.capture({id:'st',scope:'/project',kind:'summary',content:'## Progress\n- Atlas push pending.\n- Borealis deploy pending.',createdAt:new Date().toISOString()});
+	const [target,other]=store.readMemories().filter(m=>m.kind==='project_state');
+	store.capture({id:'p1',scope:'/project',kind:'progress',targets:[target!.id],content:'tool result',createdAt:new Date().toISOString()});
 	await assert.rejects(evolve(store,'p1',host,AbortSignal.timeout(1000),
-		async()=>({model:'test',text:'{"memories":[{"kind":"fact","content":"Atlas push completed."}]}'})),
-		(error:any)=>error.code==='invalid_output'&&error.diagnostic.reason==='progress_contract');
+		async()=>({model:'test',text:JSON.stringify({memories:[{kind:'project_state',content:'Borealis deploy completed.',replaces:other!.id}]})})),
+		(error:any)=>error.code==='invalid_output'&&error.diagnostic.reason==='unknown_replaces');
+	assert.equal(store.readMemories().find(m=>m.id===other!.id)!.status,'provisional');
 	assert.match(store.status(),/paused=0/,'a contract mistake must not pause the source');
-
-	// The retry is told which rule it broke, instead of having the whole schema repeated at it.
 	let corrected='';
 	await evolve(store,'p1',host,AbortSignal.timeout(1000),async(_ctx,system)=>{corrected=system;
-		return {model:'test',text:JSON.stringify({memories:[{kind:'project_state',content:'Atlas push completed.',replaces:target.id}]})};},true);
-	assert.match(corrected,/OUTPUT CORRECTION[\s\S]*progress_contract/);
-	assert.equal(store.readMemories().find(m=>m.id===target.id)!.status,'forgotten');
+		return {model:'test',text:JSON.stringify({memories:[{kind:'project_state',content:'Atlas push completed.',replaces:target!.id}]})};},true);
+	assert.match(corrected,/OUTPUT CORRECTION[\s\S]*unknown_replaces/);
+	assert.equal(store.readMemories().find(m=>m.id===target!.id)!.status,'forgotten');
 }));
 
 // The other half of the split: a refusal the store makes on its own authority is not correctable,

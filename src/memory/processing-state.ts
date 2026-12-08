@@ -43,8 +43,9 @@ export function reserveCall(db: Database, source: string, attempt: number, model
  db.prepare("DELETE FROM model_calls WHERE at<? AND outcome!='running'").run(now - 86_400_000);
  db.prepare('INSERT INTO model_calls(source_id,attempt,model,provider,at,reserved_usd) VALUES (?,?,?,?,?,?)').run(source, attempt, model, provider, now, reserveUsd);
 }
-/** `kept` is the share of a done reply's claims that survived salvage, credited to the route's record. */
-export function finishCall(db: Database, source: string, attempt: number, outcome: 'done' | 'failed' | 'cancelled', now: number, code: FailureCode | '' = '', diagnostic: Diagnostic = {}, kept = 1): void {
+/** `kept` is the share of a done reply's claims that survived salvage, credited to the route's record;
+ * null credits nothing either way (a reply with no claim the source could have taken). */
+export function finishCall(db: Database, source: string, attempt: number, outcome: 'done' | 'failed' | 'cancelled', now: number, code: FailureCode | '' = '', diagnostic: Diagnostic = {}, kept: number | null = 1): void {
  const row = db.prepare("SELECT at,model,provider FROM model_calls WHERE source_id=? AND attempt=? AND outcome='running'").get(source, attempt);
  if (!row) return;
  // Zero usage on an error/timeout is not a receipt proving a request was free.
@@ -52,7 +53,7 @@ export function finishCall(db: Database, source: string, attempt: number, outcom
  db.prepare("UPDATE model_calls SET outcome=?,finished_at=?,code=?,charged_usd=?,input_tokens=?,output_tokens=? WHERE source_id=? AND attempt=?")
   .run(outcome, now, code, reported, diagnostic.inputTokens ?? null, diagnostic.outputTokens ?? null, source, attempt);
  db.prepare('UPDATE sources SET call_ms=call_ms+? WHERE id=?').run(Math.max(0, now - Number(row.at)), source);
- if (outcome === 'done') recordOutcome(db, String(row.model), now, { ok: kept, invalid: 1 - kept });
+ if (outcome === 'done' && kept !== null) recordOutcome(db, String(row.model), now, { ok: kept, invalid: 1 - kept });
  else if (outcome === 'failed' && ['invalid_output', 'output_limit'].includes(code)) recordOutcome(db, String(row.model), now, { invalid: 1 });
  else if (outcome === 'failed' && ['auth', 'quota', 'request'].includes(code)) recordOutcome(db, String(row.model), now, { refused: 1 });
  if (outcome !== 'failed' || !code) return;
