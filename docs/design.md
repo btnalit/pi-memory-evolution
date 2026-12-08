@@ -38,8 +38,14 @@ attempt; no stale model snapshot or foreground turn cancellation controls recove
 files or `getEntries()` across branches. It examines at most 4096 trailing active entries
 and at most 4096 messages in total (including retained tails), selecting at most 6 user
 texts of 2,048 UTF-8 bytes each. Consecutive topic-less continuations share a slot; reset
-and unknown-topic barriers remain. Retained user tails survive compaction. Assistant/tool/custom and
-injected messages are excluded, as are raw compaction summaries. Context is transient:
+and unknown-topic barriers remain. Retained user tails survive compaction. The turns a compaction
+summarized are no longer context entries, yet the model still knows their topic from the summary,
+so once the walk reaches a compaction entry it continues, newest first, through the user turns on
+the active branch (`getBranch()`) before that compaction's first kept entry — all of them for a
+retain-none compaction, and through earlier compactions the same way — under the same slot and
+scan budgets and filters. Assistant/tool/custom and injected messages are excluded, as are raw
+compaction summaries: a topic named only by a summary is not inherited. A host without
+`getBranch()` keeps the shorter context. Context is transient:
 it is never re-captured as a source. Missing/invalidated context leaves direct-query
 recall available rather than poisoning the hook.
 
@@ -434,8 +440,9 @@ and distinguishes synthetic/real-host checks from real-data read-only replay.
 
 Model inference and sanitization are not perfect. Provisional labels, pin/correct/undo
 are recovery controls, not proof of truth. Lexical matching can miss semantic or cross-
-language equivalence. Missing retained user context after compaction can leave a vague
-follow-up unresolved. Cross-origin semantic identity is not inferred reliably. This is
+language equivalence. A vague follow-up whose topic was named only in a compaction summary, or
+beyond the six-turn/4096-message bounds, stays unresolved. Cross-origin semantic identity is not
+inferred reliably. This is
 one user's agent database, not a multi-user access-control boundary. Raw evidence/history
 grows until deliberately managed; no automatic purge or physical secret erasure is claimed.
 Background model usage counts in Pi's session totals only on hosts with `pi.appendUsage` (Pi
