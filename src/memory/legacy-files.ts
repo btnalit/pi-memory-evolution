@@ -1,3 +1,4 @@
+import { CommandError } from './command-error.ts';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -22,6 +23,6 @@ export function archiveLegacyFiles(dir: string): { directory?: string; count: nu
   return { directory, count: files.length };
  } catch {
   rmSync(directory, { recursive: true, force: true });
-  throw new Error('Legacy archive failed; originals unchanged');
+  throw new CommandError('Legacy archive failed; originals unchanged');
  }
 }

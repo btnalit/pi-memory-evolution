@@ -27,7 +27,8 @@ export function extractStructuredMemories(summary: string, limit = 16): Claim[] 
 	const seen = new Set<string>();
 	const sections: { kind?: MemoryKind; level: number; task: string }[] = [];
 	let fence: string | undefined;
-	for (const line of redact(summary).split(/\r?\n/u)) {
+	const lines = redact(summary).split(/\r?\n/u);
+	for (const [index, line] of lines.entries()) {
 		const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line);
 		if (fence) {
 			if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = undefined;
@@ -58,9 +59,21 @@ export function extractStructuredMemories(summary: string, limit = 16): Claim[] 
 			if (state) content = `[${state}] ${content}`;
 		}
 		if (content.includes("[REDACTED") || content.length < MIN_CLAIM_CHARS || content.length > MAX_CLAIM_CHARS) continue;
+		if (/[:：]$/u.test(bullet[2].trim()) && introducesList(lines, index)) continue;
 		const key = fingerprint(`${section.kind}:${content}`);
 		if (!seen.has(key)) { seen.add(key); claims.push({ kind: section.kind, content }); }
 		if (claims.length >= limit) break;
 	}
 	return claims;
+}
+
+/** "Open PRs, all from dependabot:" says nothing by itself: its content is the list under it. Such a
+ * label is skipped when sub-items follow or nothing does; before a sibling or prose it is kept,
+ * since "Blocked on:" followed by a plain line may be the whole statement. */
+function introducesList(lines: string[], index: number): boolean {
+	const indent = lines[index].match(/^ */u)![0].length;
+	const next = lines.slice(index + 1).find((line) => line.trim());
+	if (next === undefined || /^ {0,3}#{1,6}\s/u.test(next)) return true;
+	const bullet = /^( *)(?:[-*]|\d+[.)])\s+/u.exec(next);
+	return !!bullet && bullet[1].length > indent;
 }

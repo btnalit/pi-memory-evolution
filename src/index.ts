@@ -19,6 +19,7 @@ import { EVOLUTION_TIMEOUT_MS, RECOVERY_POLL_MS, EvolutionError, failureCode } f
 import { modelLabel } from './memory/diagnostics.ts';
 import { INVALID_POLICY_MESSAGE } from './memory/routing-policy.ts';
 import { archiveLegacyFiles } from './memory/legacy-files.ts';
+import { CommandError } from './memory/command-error.ts';
 
 /** The `kind` of the session usage entries background learning calls are recorded under. */
 export const USAGE_KIND = "memory-evolution";
@@ -55,7 +56,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	// A rejected policy file disables the store itself, so every command fails the same way and the
 	// generic advice points at /memory status, which fails identically. Name the file instead.
 	const policyFailure = (error: unknown) => error instanceof Error && error.message === INVALID_POLICY_MESSAGE;
-	const report = (ctx: ExtensionContext, error?: unknown, sourceId?: string) => {
+	const report = (ctx: ExtensionContext, error?: unknown, sourceId?: string, announce = true) => {
 		// Never expose raw exceptions. Safe rule/path metadata is enough to identify the failed contract.
 		const detail = error instanceof EvolutionError ? error.diagnostic : {};
 		const reason = detail.reason ? `/${detail.reason}${detail.field ? ` at ${detail.field}` : ''}` : '';
@@ -64,7 +65,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			? `Memory is disabled: ${join(stateDir, 'recovery.json')} is invalid. Fix or remove it, then /reload. Records are untouched.`
 			: `Memory operation failed (${failureCode(error)}${reason}); local records retained. /memory status shows diagnostics, retry times and paused jobs.`;
 		try {
-			if (!ctx.hasUI) return;
+			if (!ctx.hasUI || !announce) return;
 			const key = sourceId ? getStore().jobNoticeKey(sourceId) : `operation:${failureCode(error)}:${reason}`;
 			if (getStore().takeNotice(key)) notify(ctx, lastError, 'warning');
 		} catch {
@@ -252,7 +253,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 					text = id ? diagnosticText(retrieveMemories(current.readMemories(), [id, value].filter(Boolean).join(' ')).diagnostics)
 						: `Last automatic recall snapshot (not a live query):\n${lastRecall}`;
 				} else if (operation === "evolve") {
-					if (value) throw new Error('Usage: /memory evolve [source-id]');
+					if (value) throw new CommandError('Usage: /memory evolve [source-id]');
 					const pending = id ?? current.pending(undefined, true);
 					const result = pending ? await enqueue(pending, ctx, true) : undefined;
 					text = result === "completed" ? "Memory evolution completed." : result === "failed" ? lastError
@@ -276,13 +277,13 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 						? `Archived ${archive.count} inactive legacy file(s) to ${redact(archive.directory!)}. Originals unchanged; archived plans are never executed.`
 						: "No inactive legacy files to archive.";
 				} else if (operation === "feedback") {
-					if (!id) throw new Error("Usage: /memory feedback <id> useful|unhelpful|accurate|incorrect");
+					if (!id) throw new CommandError("Usage: /memory feedback <id> useful|unhelpful|accurate|incorrect");
 					const event = current.feedback(id, value as FeedbackVerdict);
 					text = event ? `Feedback recorded: ${event}. Usefulness is not verification.` : "Feedback unchanged; no reinforcement counted.";
 				} else if (operation === "history") {
 					text = current.history().map((e) => `${e.id} ${e.at} [${e.scope}] ${e.actor}: ${e.reason} (${e.after.length} changes)`).join("\n") || "No history.";
 				} else if (operation === "undo") {
-					if (!id) throw new Error("Usage: /memory undo <event-id>");
+					if (!id) throw new CommandError("Usage: /memory undo <event-id>");
 					text = `Undo recorded: ${current.undo(id)}`;
 				} else if (["list", "search", "show"].includes(operation)) {
 					let memories = current.readMemories(operation === "list" && id === "legacy" ? "legacy"
@@ -296,7 +297,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 						const filtered = id === "all" || id === "legacy" || id === "here";
 						const pageText = (filtered ? value : id) || "1";
 						const page = Number(pageText);
-						if ((!filtered && value) || !/^\d+$/u.test(pageText) || !Number.isSafeInteger(page) || page < 1) throw new Error("Invalid list page");
+						if ((!filtered && value) || !/^\d+$/u.test(pageText) || !Number.isSafeInteger(page) || page < 1) throw new CommandError("Invalid list page. Use /memory list [all|here|legacy] [page]");
 						memories = memories.filter((m) => m.status !== "forgotten").sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || a.id.localeCompare(b.id));
 						pageInfo = `\nPage ${page}/${Math.max(1, Math.ceil(memories.length / 20))}; ${memories.length} non-forgotten records.`;
 						memories = memories.slice((page - 1) * 20, page * 20);
@@ -312,15 +313,18 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 						return `${m.id} [${m.scope}; ${m.kind}/${m.status}/${m.layer}; r${m.revision}] ${content}`;
 					}).join("\n") || "No matching memories. /memory list legacy shows unscoped imports.") + pageInfo;
 				} else if (["correct", "forget", "pin", "unpin", "conflict", "resolve", "adopt"].includes(operation)) {
-					if (!id) throw new Error("A memory id is required");
+					if (!id) throw new CommandError("A memory id is required");
 					// Only these two read a second argument. Adopt takes the current origin, so a typed
 					// path would otherwise be accepted and thrown away without a word.
-					if (value && !["correct", "conflict"].includes(operation)) throw new Error(`Usage: /memory ${operation} <id>`);
+					if (value && !["correct", "conflict"].includes(operation)) throw new CommandError(`Usage: /memory ${operation} <id>`);
 					text = `Update recorded: ${current.act(id, operation as MemoryAction, operation === "adopt" ? scope : value)}`;
-				} else throw new Error("Unknown operation. Use /memory list|show|search|explain|learning|status|history|evolve|export|backup|undo|feedback|correct|forget|pin|unpin|conflict|resolve|adopt");
+				} else throw new CommandError("Unknown operation. Use /memory list|show|search|explain|learning|status|history|evolve|export|backup|undo|feedback|correct|forget|pin|unpin|conflict|resolve|adopt");
 				notify(ctx, text, "info");
 			} catch (error) {
-				report(ctx, error);
+				// Our own refusals say exactly what was wrong; anything else stays generic, and is
+				// announced once here rather than also as a background-operation notice.
+				if (error instanceof CommandError) { notify(ctx, error.message, "warning"); return; }
+				report(ctx, error, undefined, false);
 				notify(ctx, policyFailure(error) ? lastError
 					: "Memory command failed. Check the operation/id and /memory status; no partial update was committed.", "warning");
 			}
