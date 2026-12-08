@@ -15,7 +15,8 @@ import { CommandError } from "./command-error.ts";
 import { rejection, salvageable, type DroppedClaim } from './output.ts';
 import { modelLabel, OUTPUT_PROTOCOL_VERSION, parseDiagnostic, validDiagnostic, type Diagnostic, type DiagnosticReason } from './diagnostics.ts';
 import { SCHEMA_VERSION, SUPPORTED_SCHEMAS } from './limits.ts';
-import { budgetUntil, reserveCall, finishCall, takeNotice, routeUntil, estimatedCost, type CallOptions } from './processing-state.ts';
+import { budgetUntil, reserveCall, finishCall, takeNotice, routeUntil, routeCode, estimatedCost, type CallOptions } from './processing-state.ts';
+import { reliability, routeRecords, seedFromHistory, unreliable, ROUTE_STATS_HALF_LIFE_MS, type RouteRecord } from './route-stats.ts';
 import { loadRoutingPolicy, type RoutingPolicy } from './routing-policy.ts';
 
 export type RetryMode = boolean | 'auto' | 'fallback';
@@ -148,6 +149,11 @@ export class MemoryStore {
 					if (!callColumns.has(name)) this.db.exec(`ALTER TABLE model_calls ADD COLUMN ${name} ${type}`);
 				}
 				this.db.exec('CREATE TABLE IF NOT EXISTS route_health (id TEXT PRIMARY KEY, until INTEGER NOT NULL, code TEXT NOT NULL)');
+				// A new table, not a schema change: an older release sharing this store simply ignores it.
+				if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='route_stats'").get()) {
+					this.db.exec('CREATE TABLE route_stats (model TEXT PRIMARY KEY, ok REAL NOT NULL, invalid REAL NOT NULL, refused REAL NOT NULL, at INTEGER NOT NULL)');
+					seedFromHistory(this.db, Date.now());
+				}
 				if (schema?.value === '6') {
 					// v6 mixed route waits into source backoff. Restore only the known v6 scheduling formula.
 					this.db.exec("UPDATE sources SET retry_at=0 WHERE state='pending'");
@@ -625,7 +631,7 @@ export class MemoryStore {
 			this.reinforce(confirmed, run.source.createdAt);
 			this.db.prepare("UPDATE sources SET state='done',lease=0,failures=0,output_failures=0,retry_at=0,failed_at=0,last_error='',diagnostic=? WHERE id=?")
 				.run(JSON.stringify(diagnostic), run.source.id);
-			finishCall(this.db, run.source.id, run.attempt, 'done', Date.now(), '', diagnostic);
+			finishCall(this.db, run.source.id, run.attempt, 'done', Date.now(), '', diagnostic, salvage.total ? 1 - dropped.length / salvage.total : 1);
 			return event;
 		});
 	}
@@ -684,6 +690,19 @@ export class MemoryStore {
 			? `Shared model budget: blocked. dailyEstimatedUsd is set but ${modelLabel(model)} has no catalog pricing, so the ceiling cannot be enforced and no call is made. Remove dailyEstimatedUsd from recovery.json, or use a model with known pricing.`
 			: 'Shared model budget: blocked. One estimated call already exceeds dailyEstimatedUsd, so waiting cannot help. Raise the ceiling in recovery.json.';
 	}
+	/** Why a route is resting now, if it is. */
+	routeCode(model: string, provider: string, now = Date.now()): FailureCode | undefined {
+		return routeCode(this.db, modelLabel(model), modelLabel(provider), now);
+	}
+	/** The routes' output records, recent first; "demoted" routes are tried after every other stand-in. */
+	learnedStatus(now = Date.now()): string {
+		const records = [...routeRecords(this.db, now)].slice(0, 6);
+		return records.length ? `Learned reply records (half-life ${ROUTE_STATS_HALF_LIFE_MS / 86_400_000}d): ${records.map(([model, r]) =>
+			`${modelLabel(model)} usable=${r.ok.toFixed(1)} unusable=${r.invalid.toFixed(1)} refused=${r.refused.toFixed(1)}${unreliable(r) ? ' (demoted)' : ''}`).join('; ')}`
+			: 'Learned reply records: none yet';
+	}
+	/** Each route's decayed output record, for ordering alternatives. */
+	routeRecords(now = Date.now()): Map<string, RouteRecord> { return routeRecords(this.db, now); }
 	routeAvailable(model: string, provider: string, now = Date.now()): boolean {
 		return routeUntil(this.db, modelLabel(model), modelLabel(provider), now) <= now;
 	}
@@ -702,6 +721,7 @@ export class MemoryStore {
 		return [`Routing: default follows Pi; cross-provider fallback=${this.policy.crossProviderFallback}; models/source<=${this.policy.sourceModels}; calls/source<=${this.policy.sourceCalls}; time/source<=${this.policy.sourceTimeMs}ms`,
 			`Shared calls/hour=${calls.n}/${this.policy.callsPerHour}; last24h=${totals.n}; catalog-estimated/reported USD=${Number(totals.usd ?? 0).toFixed(4)}; unknown-cost calls=${totals.unknown ?? 0}; estimated daily ceiling=${this.policy.dailyEstimatedUsd ?? 'disabled'}`,
 			...routes.map(r => `${modelLabel(String(r.id))}: ${r.code}; availableAfter=${new Date(Number(r.until)).toISOString()}`),
+			this.learnedStatus(now),
 			...recent.map(r => `Attempt ${modelLabel(String(r.model))}: ${r.outcome}${r.code ? `/${r.code}` : ''}`)].join('\n');
 	}
 	/** Bounded diagnostics: only fixed codes/times/counts, never provider bodies or source text. */

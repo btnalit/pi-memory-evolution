@@ -4,6 +4,7 @@ import { CALL_WINDOW_MS, FAILURE_WINDOW_MS, MAX_WINDOW_FAILURES, NOTICE_COOLDOWN
 import { DEFAULT_POLICY, type RoutingPolicy } from './routing-policy.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { MAX_OUTPUT_TOKENS } from './limits.ts';
+import { recordOutcome } from './route-stats.ts';
 
 export interface CallPricing { input: number; output: number; cacheRead: number; cacheWrite: number; tiers?: { input: number; output: number; cacheRead: number; cacheWrite: number }[] }
 export interface CallOptions { provider: string; pricing?: CallPricing; outputTokens?: number; promptBytes?: number }
@@ -42,7 +43,8 @@ export function reserveCall(db: Database, source: string, attempt: number, model
  db.prepare("DELETE FROM model_calls WHERE at<? AND outcome!='running'").run(now - 86_400_000);
  db.prepare('INSERT INTO model_calls(source_id,attempt,model,provider,at,reserved_usd) VALUES (?,?,?,?,?,?)').run(source, attempt, model, provider, now, reserveUsd);
 }
-export function finishCall(db: Database, source: string, attempt: number, outcome: 'done' | 'failed' | 'cancelled', now: number, code: FailureCode | '' = '', diagnostic: Diagnostic = {}): void {
+/** `kept` is the share of a done reply's claims that survived salvage, credited to the route's record. */
+export function finishCall(db: Database, source: string, attempt: number, outcome: 'done' | 'failed' | 'cancelled', now: number, code: FailureCode | '' = '', diagnostic: Diagnostic = {}, kept = 1): void {
  const row = db.prepare("SELECT at,model,provider FROM model_calls WHERE source_id=? AND attempt=? AND outcome='running'").get(source, attempt);
  if (!row) return;
  // Zero usage on an error/timeout is not a receipt proving a request was free.
@@ -50,6 +52,9 @@ export function finishCall(db: Database, source: string, attempt: number, outcom
  db.prepare("UPDATE model_calls SET outcome=?,finished_at=?,code=?,charged_usd=?,input_tokens=?,output_tokens=? WHERE source_id=? AND attempt=?")
   .run(outcome, now, code, reported, diagnostic.inputTokens ?? null, diagnostic.outputTokens ?? null, source, attempt);
  db.prepare('UPDATE sources SET call_ms=call_ms+? WHERE id=?').run(Math.max(0, now - Number(row.at)), source);
+ if (outcome === 'done') recordOutcome(db, String(row.model), now, { ok: kept, invalid: 1 - kept });
+ else if (outcome === 'failed' && ['invalid_output', 'output_limit'].includes(code)) recordOutcome(db, String(row.model), now, { invalid: 1 });
+ else if (outcome === 'failed' && ['auth', 'quota', 'request'].includes(code)) recordOutcome(db, String(row.model), now, { refused: 1 });
  if (outcome !== 'failed' || !code) return;
  let scope = '', delay = 0;
  if (['auth','quota'].includes(code)) {
@@ -68,6 +73,11 @@ export function finishCall(db: Database, source: string, attempt: number, outcom
  }
  if (scope) db.prepare('INSERT INTO route_health VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET until=MAX(until,excluded.until),code=excluded.code')
   .run(scope, now + Math.max(delay, diagnostic.retryAfterMs ?? 0), code);
+}
+/** Why a route is resting now, if it is: the code that put it there, for choosing what may stand in. */
+export function routeCode(db: Database, model: string, provider: string, now: number): FailureCode | undefined {
+ const row = db.prepare('SELECT code FROM route_health WHERE id IN (?,?) AND until>? ORDER BY until DESC LIMIT 1').get(`model:${model}`, `provider:${provider}`, now);
+ return row ? String(row.code) as FailureCode : undefined;
 }
 export function routeUntil(db: Database, model: string, provider: string, now: number): number {
  const row = db.prepare('SELECT MAX(until) AS until FROM route_health WHERE id IN (?,?)').get(`model:${model}`, `provider:${provider}`);
