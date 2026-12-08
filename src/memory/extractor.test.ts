@@ -38,3 +38,9 @@ test("fingerprints preserve case, Unicode and inner whitespace in technical lite
 test("UTF8 clipping never splits multibyte code points",()=>{
 	assert.equal(clipBytes('中文🙂',7),'中文');assert.equal(clipBytes('🙂',3),'');
 });
+test("a label bullet that only introduces a list is not a claim; its items are",()=>{
+	const claims=extractStructuredMemories("## Progress\n### Done\n- [x] Issues: none, open or closed.\n- [x] Open PRs, all from dependabot:\n  - #45 bumps pi-coding-agent to 1.4.0.\n  - #46 bumps fast-xml-parser.\n- [x] Root cause found.\n  - These are transitive dependencies of the dev host:\n    - cross-spawn: critical.\n## Critical Context\n- Files that mention Pi 0.85：");
+	assert.deepEqual(claims.map((c)=>c.content),["[done] Issues: none, open or closed.","[Done] #45 bumps pi-coding-agent to 1.4.0.","[Done] #46 bumps fast-xml-parser.","[done] Root cause found."]);
+	// Not followed by sub-items: a sibling or prose may complete it, so it stays.
+	assert.deepEqual(extractStructuredMemories("## Critical Context\n- Blocked on:\n- the network outage.\n- Port:\nstill 5432").map((c)=>c.content),["Blocked on:","the network outage.","Port:"]);
+});
