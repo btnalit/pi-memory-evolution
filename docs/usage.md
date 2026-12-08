@@ -179,13 +179,14 @@ rename the tool to hide the conflict; an old installation would still run its ho
   through per-device exceptions. Technical questions about memory/recall remain topics.
   Asking what Pi remembers does not itself trigger a paid learning call.
 - Vague follow-ups use bounded recent **user** messages from the active branch, including
-  retained compaction tails. Multi-hop refinements such as `SQLite 数据库 → 端口呢？ →
+  retained compaction tails and the user turns a compaction summarized away (so `端口呢？`
+  right after a compaction still knows the subject; the summary text itself never does). Multi-hop refinements such as `SQLite 数据库 → 端口呢？ →
   认证呢？ → 继续` retain the subject and require the current attribute; prior-topic-only
   matches cannot satisfy the new question. Explicit new, unknown and reset topics stop
   old-topic inheritance. Assistant/tool/injected text never supplies the topic.
   The active-context scan covers up to 4096 entries/messages, returning at most six
   user texts; repeated topic-less continuations share a slot so long tool-heavy work
-  does not immediately lose its subject. Bounds and compaction still limit recall.
+  does not immediately lose its subject. These bounds still limit recall.
   A fresh session saying only `继续` injects nothing; naming a topic enables cross-session
   recall regardless of its original directory.
 - Recall works from an ordinary task prompt, not only from a question aimed at the memory:

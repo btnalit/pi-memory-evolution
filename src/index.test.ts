@@ -62,6 +62,24 @@ test('followup uses active user context, never an injected memory or assistant/t
 	assert.equal(await call('before_agent_start',{prompt:'继续',systemPrompt:'Base'}),undefined);
 	assert.equal(await call('before_agent_start',{prompt:'Kubernetes',systemPrompt:'Base'}),undefined);
 }));
+// After compaction Pi's context entries no longer hold the turns that named the topic; the model still
+// knows it from the summary, so recall must too, from those turns on the active branch.
+test('a vague follow-up after compaction still inherits the topic from the summarized turns',()=>fixture(async({call,ctx})=>{
+	await call('session_compact',{compactionEntry:{...compact().compactionEntry,summary:'## Critical Context\n- SQLite database port is 5432.\n- Redis cache port is 6379.'}});
+	const branch=[{type:'message',id:'u1',message:{role:'user',content:'Discuss the SQLite database.'}},
+		{type:'message',id:'a1',message:{role:'assistant',content:'Sure.'}},
+		{type:'compaction',id:'cmp',summary:'Kubernetes networking',firstKeptEntryId:'cmp'}];
+	ctx.sessionManager.buildContextEntries=()=>[branch[2]];
+	const lost=(await call('before_agent_start',{prompt:'端口呢？',systemPrompt:'Base'}))?.systemPrompt??'';
+	assert.ok(!(lost.includes('5432')&&!lost.includes('6379')),'without the branch the SQLite topic is lost, as before');
+	ctx.sessionManager.getBranch=()=>branch;
+	const kept=(await call('before_agent_start',{prompt:'端口呢？',systemPrompt:'Base'})).systemPrompt;
+	assert.match(kept,/5432/);assert.doesNotMatch(kept,/6379/);
+	// The summary never stands in for a user turn: a summary-only topic is not inherited.
+	branch[0]={type:'message',id:'u1',message:{role:'user',content:'Hello.'}};branch[2].summary='SQLite database';
+	const summaryOnly=(await call('before_agent_start',{prompt:'端口呢？',systemPrompt:'Base'}))?.systemPrompt??'';
+	assert.ok(!(summaryOnly.includes('5432')&&!summaryOnly.includes('6379')));
+}));
 test('global search/list/history and exact-ID actions do not depend on the caller directory',()=>fixture(async({call,ctx,stateDir,command,notifications})=>{
 	await call('session_compact',compact());ctx.cwd='/other-place';
 	await command('list');assert.match(notifications.at(-1),/5432/);
