@@ -210,7 +210,9 @@ fallback. States expired from ordinary recall may receive new evidence, without 
 forgotten/conflicted records. Tool output cannot nominate targets. No tracked related state means no call. `progress` sources are not parsed as local
 summary claims: the model must return `project_state` plus `replaces` naming an eligible
 host-nominated ID. Store guards enforce these restrictions even for a malformed model
-batch. No new preference/fact, unrelated target or cross-origin overwrite is allowed.
+batch. No new record of any kind, unrelated target or cross-origin overwrite is allowed: an
+addition is set aside alone (history `additions set aside=N`) rather than failing the reply, and
+an outcome no nominated record describes is left to the session's compaction summary.
 The prompt requires evidence for each outcome and warns that commit/test success is not
 push success, assistant reports are not proof, and failures/unfinished clauses must
 remain. Outputs stay **provisional**: this is not independent success verification.

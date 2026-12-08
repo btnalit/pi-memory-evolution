@@ -140,8 +140,9 @@ observations and cannot be assumed fully updated in one pass.
 
 The model still must identify the same subject/fact and use exact `replaces` IDs. Store
 checks still enforce candidate authority, source time, generation, pinning and origin.
-A nominated resource is not proof of completion. New preferences/facts from progress are
-rejected, and unsupported compound clauses must remain unchanged.
+A nominated resource is not proof of completion. A progress source never adds a record of
+any kind: an addition is set aside without failing the reply (see [recovery](recovery.md)), and
+unsupported compound clauses must remain unchanged.
 
 ## Diagnostics and activation
 
