@@ -463,3 +463,6 @@ scripts; [release automation](releasing.md) reuses those gates before publishing
 Fake-provider validation is not live-provider accuracy or a
 multi-day TUI trial. See [README.md](../README.md) for commands/recovery, and the historical
 [follow-up review](review-0.2.md) for previously reproduced defects and validation limits.
+
+Planned, not implemented: background consolidation ("dreaming"). See the
+[dreaming design and delivery plan](dreaming.md).
