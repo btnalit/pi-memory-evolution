@@ -32,6 +32,7 @@ const CONCEPTS: [string, RegExp][] = [
 	// General conversational attributes, including short CJK words ICU may split.
 	["timeout", /超时|\btime[ -]?outs?\b/giu],
 	["version", /版本|\bversions?\b/giu],
+	["release", /发布|发版|\breleas(?:e|es|ed|ing)\b|\bpublish(?:es|ed|ing)?\b/giu],
 	["price", /价格|价钱|\b(?:prices?|pricing|costs?)\b/giu],
 	["status", /状态|\bstatus\b/giu],
 	["path", /路径|\bpaths?\b/giu],
