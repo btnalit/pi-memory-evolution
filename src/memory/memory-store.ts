@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { extractStructuredMemories, MAX_CLAIM_CHARS, MIN_CLAIM_CHARS, type Claim } from "./extractor.ts";
 import { loadLegacyImport, emptyLegacyDigest } from './legacy.ts';
 import { legacyFiles } from './legacy-files.ts';
-import { clipBytes, fingerprint, redact, REDACTION_VERSION } from "./privacy.ts";
+import { clipBytes, fingerprint, redact, redactEvidence, REDACTION_VERSION } from "./privacy.ts";
 import { validSearchTerms } from "./search.ts";
 import { sourceEvidence, validEvidence, validFeedback, mayReplace, FEEDBACK_VERDICTS, type Evidence, type MemoryFeedback, type FeedbackVerdict } from "./quality.ts";
 import { EVOLUTION_TIMEOUT_MS, LEASE_GRACE_MS, MAX_FAILURES, MAX_OUTPUT_FAILURES, PAUSED_SQL, FAILURE_CODES, EvolutionError, retryAt, type FailureCode } from "./recovery.ts";
@@ -201,8 +201,10 @@ export class MemoryStore {
 				const clean = (m: DurableMemory | null) => m && redact(m.content) !== m.content ? { ...m, content: redact(m.content) } : m;
 				for (const row of this.db.prepare('SELECT id,data FROM sources').all()) {
 					const source = JSON.parse(String(row.data)) as Source;
-					if (typeof source.content !== 'string' || redact(source.content) === source.content) continue;
-					this.db.prepare('UPDATE sources SET data=? WHERE id=?').run(JSON.stringify({ ...source, content: redact(source.content) }), row.id); n++;
+					if (typeof source.content !== 'string') continue;
+					const content = redactEvidence(source.kind, source.content);
+					if (content === source.content) continue;
+					this.db.prepare('UPDATE sources SET data=? WHERE id=?').run(JSON.stringify({ ...source, content }), row.id); n++;
 				}
 				for (const row of this.db.prepare('SELECT id,data FROM memories').all()) {
 					const memory = JSON.parse(String(row.data)) as DurableMemory;

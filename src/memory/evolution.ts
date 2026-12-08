@@ -3,7 +3,7 @@ import { completeMemory, type CompleteMemory } from "../adapter/pi-api.ts";
 import { type MemoryStore, type RetryMode } from "./memory-store.ts";
 import { EVOLUTION_TIMEOUT_MS, EvolutionError, failureCode, type FailureCode } from "./recovery.ts";
 import type { Claim } from "./extractor.ts";
-import { clipBytes, redact } from "./privacy.ts";
+import { clipBytes, redact, redactEvidence } from "./privacy.ts";
 // The prompt states these to the model and the parser judges its reply by them: one source only.
 import { answerCeiling, estimateTokens, MAX_CLAIMS, MAX_CLAIM_BYTES, MAX_CLAIM_CHARS, MIN_CLAIM_CHARS, MAX_OUTPUT_TOKENS, MAX_SEARCH_TERMS, MAX_SEARCH_TERM_CHARS, MIN_SEARCH_TERM_CHARS } from './limits.ts';
 import { parseMemoryOutput, rejection } from './output.ts';
@@ -58,7 +58,7 @@ export async function evolve(store: MemoryStore, sourceId: string, ctx: Extensio
 	try {
 		signal.throwIfAborted();
 		const payload = {
-			source: { ...run.source, content: clipBytes(redact(run.source.content), 32_000) },
+			source: { ...run.source, content: clipBytes(redactEvidence(run.source.kind, run.source.content), 32_000) },
 			// The host already dropped every record this source never mentions, so the model judges a
 			// short list instead of searching a long one. Retrieval is the host's job; judgement is the model's.
 			existing: run.candidates.map(({ id, kind, content, layer, scope, searchTerms, evidence, feedback }) => ({ id, kind, content: clipBytes(redact(content), MAX_CLAIM_BYTES), layer, origin: scope, searchTerms, evidence, feedback })),
