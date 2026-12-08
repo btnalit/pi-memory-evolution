@@ -345,8 +345,10 @@ store re-redacts what it already holds once on open: raw source evidence, histor
 snapshots, and claims, where a claim whose text changes is forgotten. It does not reach
 the Pi session transcript, so revoke a credential that was pasted into a conversation. Do not rely on a regex as a complete DLP system. Sanitized
 sources and selected existing memories go to the active Pi model provider or an allowed
-already-configured fallback provider. Fallback is enabled by default; restrict the model
-allowlist or disable it in [recovery configuration](recovery.md) to constrain data sharing.
+already-configured fallback provider, chosen by the kind of failure, the price tier of the
+active model and the replies each route has given (see [adaptive stand-ins](recovery.md#adaptive-stand-ins)).
+Fallback is enabled by default; restrict the model allowlist or disable it in
+[recovery configuration](recovery.md) to constrain data sharing.
 
 ## Commands
 
