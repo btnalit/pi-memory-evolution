@@ -112,11 +112,15 @@ test('progress evidence can retire old pending state but cannot add records or t
  s.undo(event);assert.equal(s.readMemories().find(m=>m.id===old.id)!.status,'provisional');
 }));
 test('progress cannot relabel a fact even if a caller accidentally widens nominated candidates',()=>using((s)=>{
- s.capture(source('s','## Critical Context\n- Database uses SQLite.'));const fact=s.readMemories()[0];
- s.capture(source('p','tool result',{kind:'progress',targets:[fact.id]}));const run=s.beginEvolution('p')!;
- assert.equal(run.memories.length,0);run.candidates=[fact];
+ s.capture(source('s','## Critical Context\n- Database uses SQLite.\n## Progress\n- Database migration pending.'));
+ const fact=s.readMemories().find(m=>m.kind==='fact')!,state=s.readMemories().find(m=>m.kind==='project_state')!;
+ // A fact alone is nothing a progress source may update: it ends without a call.
+ s.capture(source('only-fact','tool result',{kind:'progress',targets:[fact.id]}));
+ assert.equal(s.beginEvolution('only-fact'),undefined);
+ s.capture(source('p','tool result',{kind:'progress',targets:[fact.id,state.id]}));const run=s.beginEvolution('p')!;
+ assert.deepEqual(run.candidates.map(m=>m.id),[state.id]);run.candidates=[...run.candidates,fact];
  assert.throws(()=>s.finishEvolution(run,[{kind:'project_state',content:'Database migration completed.',replaces:fact.id}],'mock'));
- assert.equal(s.readMemories()[0].status,'provisional');
+ assert.equal(s.readMemories().find(m=>m.id===fact.id)!.status,'provisional');
 }));
 test('a new explicit tool observation can refresh unchanged progress, unlike alias-only metadata',()=>using((s)=>{
  s.capture(source('s','## Progress\n- Fixture push pending.'));const old=s.readMemories()[0];
@@ -137,6 +141,12 @@ test('forget retires queued progress observers targeting that memory',()=>using(
  s.capture(source('s','## Progress\n- Review pending.'));const id=s.readMemories()[0].id;
  s.capture(source('p','observations',{kind:'progress',targets:[id]}));s.act(id,'forget');
  assert.equal(s.beginEvolution('p'),undefined);
+}));
+test('forget still retires a queued progress observer that also nominated a record left standing',()=>using((s)=>{
+ s.capture(source('s','## Progress\n- Review pending.\n- Release notes pending.'));
+ const [forgotten,kept]=s.readMemories();
+ s.capture(source('p','observations',{kind:'progress',targets:[forgotten!.id,kept!.id]}));s.act(forgotten!.id,'forget');
+ assert.equal(s.beginEvolution('p',true),undefined,'a retraction by the user cancels it, as before');
 }));
 test('schema 2 upgrade preserves records and history instead of reimporting or refreshing dates',()=>{
  const dir=mkdtempSync(join(tmpdir(),'pme-v3-upgrade-'));let s=new MemoryStore(dir);

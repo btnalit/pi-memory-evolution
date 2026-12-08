@@ -148,7 +148,9 @@ its `supersededBy` chain to an active `project_state` in the same origin. Duplic
 and so is any target that resolves to nothing. A retired record with a successor passes pending
 updates on to it, under the usual rule that older evidence never replaces a newer record. One
 without a successor drops out of the nomination, and the progress source still reaches its other
-targets. `/memory show` displays the pointer, and learning replacements record one too.
+targets. When no target is left, the source ends without a call. A learning replacement no longer
+cancels a waiting progress source either; the source follows the replacement instead.
+`/memory show` displays the pointer, and learning replacements record one too.
 
 **No silent backfill.**
 - A session that compacts again after the upgrade is versioned at that capture, from its real branch.
