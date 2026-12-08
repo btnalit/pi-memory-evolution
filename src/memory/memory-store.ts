@@ -12,6 +12,7 @@ import { validSearchTerms } from "./search.ts";
 import { sourceEvidence, validEvidence, validFeedback, mayReplace, FEEDBACK_VERDICTS, type Evidence, type MemoryFeedback, type FeedbackVerdict } from "./quality.ts";
 import { EVOLUTION_TIMEOUT_MS, LEASE_GRACE_MS, MAX_FAILURES, MAX_OUTPUT_FAILURES, PAUSED_SQL, FAILURE_CODES, EvolutionError, retryAt, type FailureCode } from "./recovery.ts";
 import { CommandError } from "./command-error.ts";
+import { rejection, salvageable, type DroppedClaim } from './output.ts';
 import { modelLabel, OUTPUT_PROTOCOL_VERSION, parseDiagnostic, validDiagnostic, type Diagnostic, type DiagnosticReason } from './diagnostics.ts';
 import { SCHEMA_VERSION, SUPPORTED_SCHEMAS } from './limits.ts';
 import { budgetUntil, reserveCall, finishCall, takeNotice, routeUntil, estimatedCost, type CallOptions } from './processing-state.ts';
@@ -362,13 +363,13 @@ export class MemoryStore {
 			}
 		}
 	}
-	private claim(source: Source, item: Claim, method: "local" | "model" = "local"): DurableMemory | undefined {
+	private claim(source: Source, item: Claim, method: "local" | "model" = "local", refiling?: string): DurableMemory | undefined {
 		const content = redact(item.content).trim();
 		if (!validSearchTerms(item.searchTerms) || !MEMORY_KINDS.has(item.kind) || content.length < MIN_CLAIM_CHARS || content.length > MAX_CLAIM_CHARS || content.includes("[REDACTED")) throw new Error("Invalid or sensitive claim");
 		const id = fingerprint(JSON.stringify([source.scope, item.kind, content]));
 		if (this.get(id) || this.db.prepare("SELECT 1 FROM blocked WHERE scope=? AND hash=?").get(source.scope, fingerprint(content))) return undefined;
 		// Also respect forgotten legacy records whose ids predate content-addressing.
-		if (this.db.prepare("SELECT 1 FROM memories WHERE scope=? AND hash=?").get(source.scope, fingerprint(content))) return undefined;
+		if (this.db.prepare("SELECT 1 FROM memories WHERE scope=? AND hash=? AND id!=?").get(source.scope, fingerprint(content), refiling ?? "")) return undefined;
 		return { id, kind: item.kind, content, scope: source.scope, sourceEntryId: source.id,
 			createdAt: source.createdAt, updatedAt: source.createdAt, revision: 1, layer: "durable", status: "provisional",
 			evidence: sourceEvidence(source, method),
@@ -481,7 +482,8 @@ export class MemoryStore {
 				previousError: FAILURE_CODES.includes(row.last_error as FailureCode) ? row.last_error as FailureCode : '' };
 		});
 	}
-	finishEvolution(run: EvolutionRun, claims: Claim[], model: string, diagnostic: Diagnostic = {}): string {
+	finishEvolution(run: EvolutionRun, claims: Claim[], model: string, diagnostic: Diagnostic = {},
+		salvage: { indices: number[]; dropped: DroppedClaim[]; total: number } = { indices: claims.map((_, i) => i), dropped: [], total: claims.length }): string {
 		if (!validDiagnostic(diagnostic)) throw new Error('Invalid memory diagnostics');
 		return this.transaction(() => {
 			const job = this.db.prepare("SELECT state,attempt FROM sources WHERE id=?").get(run.source.id);
@@ -502,6 +504,13 @@ export class MemoryStore {
 			const broke: (reason: DiagnosticReason, index: number, field?: string) => never = (reason, index, field) => {
 				throw new EvolutionError('invalid_output', { ...diagnostic, reason, field: at(index, field) });
 			};
+			// A mistake confined to one claim - its shape, or a kind it may not change - costs that claim,
+			// not the whole reply: one model rewrote sixteen claims well and lost all of them to two
+			// reclassifications. Mistakes about identity (which record, how often, in what order) stay
+			// fatal above, because they say the model confused the records themselves. `salvageable`
+			// decides, over the parser's drops and these together, whether enough of the reply is left.
+			const dropped = [...salvage.dropped];
+			const drop = (reason: DiagnosticReason, index: number, field?: string) => { dropped.push({ index, reason, field: at(index, field) }); };
 			const stage = (memory: DurableMemory) => {
 				if (![...after.values()].some((m) => active(m) && fingerprint(m.content) === fingerprint(memory.content))) after.set(memory.id, memory);
 			};
@@ -518,8 +527,9 @@ export class MemoryStore {
 				if (active(current) && JSON.stringify(current.searchTerms) !== JSON.stringify(searchTerms))
 					after.set(memory.id, { ...current, searchTerms, revision: memory.revision + 1 });
 			};
-			for (const [index, claim] of claims.entries()) {
-				if (!validSearchTerms(claim.searchTerms)) broke('invalid_aliases', index, 'searchTerms');
+			for (const [position, claim] of claims.entries()) {
+				const index = salvage.indices[position] ?? position;
+				if (!validSearchTerms(claim.searchTerms)) { drop('invalid_aliases', index, 'searchTerms'); continue; }
 				if (run.source.kind === "progress" && (claim.kind !== "project_state" || !claim.replaces || !run.source.targets!.includes(claim.replaces)))
 					broke('progress_contract', index);
 				if (claim.replaces) {
@@ -537,9 +547,17 @@ export class MemoryStore {
 						: old.layer === "pinned" ? 'pinned_replaces'
 						: Date.parse(old.updatedAt) > Date.parse(run.source.createdAt) ? 'newer_replaces' : undefined;
 					if (refusal) throw new EvolutionError('write_rejected', { ...diagnostic, reason: refusal, field: at(index, 'replaces') });
+					// A replacement keeps its record's kind, so it cannot carry a claim into a kind its evidence
+					// ranks higher. The exception is a kind no evidence chose: local extraction files a summary
+					// bullet under its heading ("Constraints & Preferences" holds progress notes too), and a
+					// summary pass reading the same kind of evidence may correct that guess. Summary evidence
+					// ranks every kind alike, so the change moves no authority - only the aging policy of the kind.
+					const reclassify = claim.kind !== old.kind;
+					if (reclassify && !(run.source.kind === "summary" && old.evidence?.basis === "summary" && old.evidence.method === "local" && mayReplace(old, incoming))) {
+						drop('replaces_kind', index, 'kind'); continue;
+					}
 					targets.add(old.id);
-					if (claim.kind !== old.kind) broke('replaces_kind', index, 'kind');
-					if (fingerprint(old.content) === fingerprint(claim.content)) {
+					if (!reclassify && fingerprint(old.content) === fingerprint(claim.content)) {
 						// Naming a record and replacing it with itself is an explicit "this still holds", so it
 						// must count at least as much as leaving it standing silently. Without this, a summary
 						// source that reaffirms a record outright moves nothing while one that says nothing
@@ -549,7 +567,10 @@ export class MemoryStore {
 							updatedAt: run.source.createdAt, evidence: incoming, status: "provisional", revision: old.revision + 1 });
 						annotate(old, claim); continue;
 					}
-					const next = this.claim(run.source, claim, "model");
+					// Reclassified word for word: the text is not superseded, only filed anew, so it is neither
+					// blocked nor taken for a duplicate of the record it replaces.
+					const refiled = reclassify && fingerprint(old.content) === fingerprint(claim.content);
+					const next = this.claim(run.source, claim, "model", refiled ? old.id : undefined);
 					// Local extraction may already have added the replacement from this source.
 					const existing = run.memories.find((m) => m.id !== old.id && m.kind === claim.kind && fingerprint(m.content) === fingerprint(claim.content));
 					if ((!next && !existing) || (existing && !active(after.get(existing.id) ?? existing))) continue;
@@ -565,7 +586,7 @@ export class MemoryStore {
 						}
 						weakerConflicts++; continue;
 					}
-					this.block(old, run.source.id);
+					if (!refiled) this.block(old, run.source.id);
 					after.set(old.id, { ...old, status: "forgotten", updatedAt: run.source.createdAt, revision: old.revision + 1 });
 					if (next) stage(next);
 					else if (existing && existing.layer !== "pinned" && mayReplace(existing, incoming)
@@ -597,7 +618,9 @@ export class MemoryStore {
 			// too weak to keep resetting the one seven-day safety cap that actually does work.
 			if (run.source.kind !== "progress") for (const shown of run.candidates)
 				if (shown.kind !== "project_state" && (!targets.has(shown.id) || reaffirmed.has(shown.id))) confirmed.add(shown.id);
-			const event = this.record("model", `${model}: ${run.source.id}${weakerConflicts ? `; weaker replacements withheld=${weakerConflicts}` : ""}`, [...after.values()], run.source.scope);
+			dropped.sort((a, b) => a.index - b.index);
+			if (!salvageable(salvage.total, dropped.length)) throw rejection(diagnostic, dropped[0]);
+			const event = this.record("model", `${model}: ${run.source.id}${weakerConflicts ? `; weaker replacements withheld=${weakerConflicts}` : ""}${dropped.length ? `; invalid claims dropped=${dropped.length} (${dropped[0].reason})` : ""}`, [...after.values()], run.source.scope);
 			// After `record`, so a record this batch also changed is confirmed on top of that change.
 			this.reinforce(confirmed, run.source.createdAt);
 			this.db.prepare("UPDATE sources SET state='done',lease=0,failures=0,output_failures=0,retry_at=0,failed_at=0,last_error='',diagnostic=? WHERE id=?")

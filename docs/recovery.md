@@ -49,7 +49,14 @@ handling. A **broken output contract** — a progress source answering with a pl
 of replacing its nominated record, a replacement id that was never shown, the same target replaced
 twice, a replacement that changes evidence kind, a cyclic batch, or aliases that fail validation —
 is the model's error. It is reported as `invalid_output` with a
-`reason` naming the rule, so the correction prompt can cite it and a sibling model may try. A
+`reason` naming the rule, so the correction prompt can cite it and a sibling model may try.
+A mistake confined to one claim — its shape, an unknown kind, a content length out of range,
+aliases that fail validation, or a kind change the record does not permit — costs only that
+claim when the rest of the reply is large enough to stand: at most a quarter of its claims may be
+dropped, never all, and a reply of fewer than four claims has none to spare. The history entry
+says `invalid claims dropped=N (reason)`. Mistakes about which record is meant (an unknown,
+duplicated or cyclic `replaces`, or a progress source adding instead of replacing) still reject
+the reply whole, since they show the model confused the records themselves. A
 **refusal on the store's own authority** — a pinned record (`pinned_replaces`), another origin's
 record (`origin_replaces`), a record already newer than the source (`newer_replaces`), or model
 output that still redacts to a placeholder — is not correctable: the same evidence is refused
