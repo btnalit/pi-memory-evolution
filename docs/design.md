@@ -22,9 +22,11 @@ or automatic changes to project files, system configuration, skills or extension
    interrupted final response. Mixed statements/work use separate serialized sources;
    assistant/tool text never becomes a user preference. Pure memory lookup/inspection
    without a recognized work operation cannot trigger progress learning.
-4. `before_agent_start`: resolve the current topic, search the whole memory database and
+4. Recovery tick, with no source due and Pi idle: background consolidation ("dreaming") when
+   its trigger is due ([dreaming](dreaming.md)), in the same serial chain as learning.
+5. `before_agent_start`: resolve the current topic, search the whole memory database and
    append a bounded, source-labeled digest to this turn's system prompt. No model call.
-5. `session_shutdown`: stop polling, abort work, return cancelled jobs to pending without
+6. `session_shutdown`: stop polling, abort work, return cancelled jobs to pending without
    increasing their failure count, drain the serial task chain and close SQLite.
 
 Factories do not write state or start background work. Processes with a nonempty
@@ -466,5 +468,6 @@ Fake-provider validation is not live-provider accuracy or a
 multi-day TUI trial. See [README.md](../README.md) for commands/recovery, and the historical
 [follow-up review](review-0.2.md) for previously reproduced defects and validation limits.
 
-Background consolidation ("dreaming"): Phase 0, summary versioning, ships in 0.7.0. The later
-phases are planned; see the [dreaming design and delivery plan](dreaming.md).
+Background consolidation ("dreaming"): summary versioning shipped in 0.7.0; deterministic hygiene
+and model dreaming ship in 0.8.0 (tables `dream_runs` and `dream_seen`). Insights and a core
+profile are planned. See the [dreaming design and delivery plan](dreaming.md).

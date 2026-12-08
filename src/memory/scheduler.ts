@@ -92,7 +92,7 @@ export function routeCandidates(ctx: ExtensionContext, store: MemoryStore, failu
 /** Shared credentials and account quota mean a sibling only helps when the failure was model-specific. */
 const SIBLING_RECOVERABLE: readonly FailureCode[] = ['rate_limit', 'invalid_output', 'output_limit', 'context_limit'];
 export const siblingEligible = (code?: FailureCode): boolean => !code || SIBLING_RECOVERABLE.includes(code);
-function contextFor(ctx: ExtensionContext, model: Model): ExtensionContext {
+export function contextFor(ctx: ExtensionContext, model: Model): ExtensionContext {
  const child = Object.create(ctx) as ExtensionContext;
  Object.defineProperty(child, 'model', { value: model });
  return child;

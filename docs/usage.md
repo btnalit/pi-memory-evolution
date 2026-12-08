@@ -126,6 +126,23 @@ rename the tool to hide the conflict; an old installation would still run its ho
   even if the final reply failed, but it does **not** prove the entire task completed.
   Internal `memory_recall` results and observations referencing this extension's own
   state directory are excluded from this evidence path.
+- **Dreaming** tidies the records about once a day ([design](dreaming.md)). It needs all of:
+  24 hours since the last run; new material (5 sessions or 40 changes, or groups left
+  waiting); an empty learning queue; Pi idle for 5 minutes; and no other Pi process dreaming.
+
+  A run does two things:
+  - It first retires exact duplicates, records another record already says word for word
+    (numbers, versions, negations and status included) and label fragments. This costs nothing.
+  - It then sends up to 24 small groups of related records, at most 6 calls, to the session
+    model, which proposes merges, retirements and rewrites. The host checks every operation
+    against the records shown: no new numbers, paths or negations; status from the newest
+    evidence; no protected record touched; evidence never raised.
+
+  Each group is one history entry, and `/memory dream undo` reverts a run. Records an undo
+  restored are left alone until they change, so an undone change is not redone. Calls share the
+  hourly and daily ceilings and leave learning at least half the hourly reservations.
+  `/memory status` shows the last run and what is set aside. Configure or disable it in
+  `dream.json`.
 - Update nomination is separate from answering a query: explicit operation resources and
   project names nominate up to 8 active, unpinned states in the same capture origin,
   prioritizing pending states without a per-path top-2 or answer-deduplication gate.
@@ -315,6 +332,7 @@ State lives under Pi's public agent directory (`getAgentDir()`). By default:
 ├── memory.sqlite       # memories, sources, suppression hashes, jobs and history
 ├── memory.sqlite-wal   # SQLite-managed when open
 ├── memory.sqlite-shm
+├── dream.json          # optional dreaming settings (see dreaming.md)
 ├── backups/            # /memory backup (private, created on first use)
 └── exports/            # /memory export (private, created on first use)
 ```
@@ -381,6 +399,9 @@ These are optional direct controls, **not approval gates**:
 /memory history                      # last 10 events across all origins
 /memory evolve                       # optional one-off retry, overriding delay/failure limit
 /memory evolve <source-id>            # retry one named source without clearing other failure counts
+/memory dream                         # tidy now: hygiene, then model operations; skips time and idle gates, not budgets
+/memory dream preview                 # what a run would do, with no model call and no change
+/memory dream undo [run-id]           # undo a run (default: the latest that changed something)
 /memory export [path]                 # readable JSON: every record (all statuses) + full history; no source evidence
 /memory backup [path]                 # exact SQLite copy from a consistent snapshot, while Pi keeps running
 /memory import [directory]            # explicit, repeat-safe legacy JSONL import; never replays a completed one
