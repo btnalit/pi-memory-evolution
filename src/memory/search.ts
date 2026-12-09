@@ -70,7 +70,13 @@ export function transformProse(text: string, transform: (prose: string) => strin
 	return result + transform(text.slice(start));
 }
 
-export function features(text: string, includeSingle = false): Set<string> {
+/** `hanBigrams` is a recall-only option (retriever.ts and its query side): the word segmenter often
+ * falls back to single characters for Chinese it has no dictionary entry for (人名, product names, 黑话),
+ * and a lone character is too weak to match on, so the record and the prompt that names it share no
+ * feature at all. Adjacent pairs inside such a run of single Han characters restore the match. It is
+ * off by default because every other caller (containment, versions, dream contracts, progress
+ * targets) compares feature SETS by size, and extra pairs would move their thresholds. */
+export function features(text: string, includeSingle = false, hanBigrams = false): Set<string> {
 	const result = new Set<string>();
 	let prose = redact(text).replace(/\[REDACTED[^\]\n]*\]/gu, " ");
 	prose = prose.replace(LITERALS, (literal) => {
@@ -89,10 +95,19 @@ export function features(text: string, includeSingle = false): Set<string> {
 	}
 	prose = masked.join("");
 	prose = prose.replace(/([a-z])([A-Z])/gu, "$1 $2").toLowerCase();
+	// A run of single Han characters, broken by anything else, including a single-character stop
+	// word such as 的 or 是, so a pair never spans a particle.
+	let run: string[] = [];
+	const flush = () => {
+		if (hanBigrams) for (let i = 0; i + 1 < run.length; i++) { const pair = run[i] + run[i + 1]; if (!STOP.has(pair)) result.add(pair); }
+		run = [];
+	};
 	for (const word of WORDS.segment(prose)) {
+		if (word.isWordLike && /^\p{Script=Han}$/u.test(word.segment) && !STOP.has(word.segment)) run.push(word.segment); else flush();
 		if (!word.isWordLike || (!includeSingle && word.segment.length < 2) || STOP.has(word.segment)) continue;
 		result.add(word.segment);
 	}
+	flush();
 	return result;
 }
 

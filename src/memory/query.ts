@@ -26,7 +26,9 @@ export function isRecallQuestion(text: string): boolean {
  return /记得|回忆|\b(?:you\s+(?:still\s+)?(?:remember|recall)|remind\s+me|memories\s+(?:about|of|on|related))\b/iu.test(text);
 }
 
-export function queryFeatures(text: string): Set<string> {
+/** `hanBigrams` only for recall ranking (retriever.ts): see features(). Follow-up detection and
+ * progress nomination keep the plain word set. */
+export function queryFeatures(text: string, hanBigrams = false): Set<string> {
  const normalized = transformProse(clean(text), prose => {
   // Remove recall-request framing, not technical subjects such as memory recall systems.
   let value = prose
@@ -40,7 +42,7 @@ export function queryFeatures(text: string): Set<string> {
  });
  // Keep unindexed single-character subjects on the query side as barriers rather
  // than mistaking them for a topic-less continuation. They earn no fragment matches.
- const result = features(normalized, true);
+ const result = features(normalized, true, hanBigrams);
  for (const word of result) {
   if (DISCOURSE.has(word) || WEAK.has(word)) result.delete(word);
   // A qualified path is one constraint, not a second vote for its shared basename.

@@ -168,6 +168,14 @@ learning input. Selection is not a guarantee of model understanding.
 These are precision-oriented heuristics, not semantic verification or universal
 translation. Word segmentation can vary with the runtime's ICU version; uncommon
 languages, short/ambiguous queries and unannotated old records may still be missed.
+Chinese the segmenter has no dictionary entry for (`路由器`, `线程池`, a person's name, a
+product name) comes out as single characters. For recall ranking only, both the record and the
+prompt also carry the adjacent pairs inside such a run (`路由`, `由器`), never across a
+single-character stop word such as `的` or punctuation. An unknown single character in the prompt
+still marks a one-word match as thin, so a generic prompt that shares one alias word with an
+unrelated record (`帮我看看这段代码有什么问题` and an alias `代码审查`) injects nothing. Every other comparison
+(containment, versions, dream contracts, progress nomination) keeps the plain word set, because
+it measures set sizes against fixed thresholds.
 Each stored record's segmentation is cached in the process by record id and reused while its
 content, aliases and scope are the same strings (dropped past 50,000 entries), so a prompt
 segments only itself and the records that changed; queries are never cached.
@@ -201,7 +209,11 @@ The digest contains at most 3 claims within 2,048 UTF-8 bytes, with historical-d
 guidance reserved first and an explicit warning that selected matches are not the complete
 inventory. Each JSON row includes ID, kind, status, origin, source ID,
 stored update date, evidence basis/method, aging warning, optional explicit accuracy
-assessment and a matching excerpt of up to 400 bytes. The source label uses the current
+assessment and a matching excerpt of up to 400 bytes. The excerpt spends any budget the best
+sentence leaves on its neighbours, which often carry the attribute it only names; they are cut
+from the original text, so sentences keep the space between them. When the
+first rows leave less than 400 bytes, a selected record's excerpt shrinks to the room left
+(down to 80 bytes) rather than the record being dropped. The source label uses the current
 evidence source when known (including manual corrections), otherwise the original source ID. Oversized metadata labels
 are clipped with an ellipsis/hash suffix. Origins are provenance hints, not evidence
 that another project's fact applies here. Identical content is deduplicated only within

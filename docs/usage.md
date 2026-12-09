@@ -99,8 +99,12 @@ rename the tool to hide the conflict; an old installation would still run its ho
   entry restores them, and a host that cannot show the session branch versions nothing
   ([details](dreaming.md#phase-0--summaries-version-their-own-drafts)).
 - Explicit user statements containing cues such as `remember`, `prefer`, `记住`,
-  `偏好`, `纠正`, `不对`, `以后`, or `不要` also trigger learning, without waiting for
-  another compaction. The English counterparts of `以后`/`不要` count the same way, and
+  `偏好`, `纠正` or `以后` (but not `以后再`, which means "later") also trigger learning,
+  without waiting for another compaction. `不对`, `改为` and `不要` are usually how a user
+  steers the step at hand (`不对，第 3 行写反了`, `这次先不要跑测试`), so they count only next to a
+  word saying the rule outlives the step: a scope (`今后`, `每次`, `一律`, `所有`, `默认`, `总是`)
+  or a standing context (`项目`, `仓库`, `规范`, `要求`, `约定`). `这个仓库不要提交 dist 目录` is
+  learned; `不要给我加 emoji` is not until it says `以后` or `记住`. The English counterparts of `以后`/`不要` count the same way, and
   all of them only at the *start of a sentence*: `from now on`, `going forward`,
   `in the future` (or `in future`), `always`, `never`, `don't` or `do not`. Position is
   what separates a standing rule from a question about one — `Always run the tests.` and

@@ -7,7 +7,7 @@ import { FACETS, pastedLiterals, queryFeatures, resolveRecallQuery, type RecallI
 export { recallQuery, resolveRecallQuery } from "./query.ts";
 
 function overlap(text: string, query: Set<string>): number {
-	const tokens = features(text);
+	const tokens = features(text, false, true);
 	return [...query].filter((word) => tokens.has(word)).length;
 }
 
@@ -47,7 +47,7 @@ function documentFeatures(memory: DurableMemory): DocumentFeatures {
 	const local = new Map<string, Set<string>>();
 	const tokenize = (text: string) => {
 		let result = local.get(text);
-		if (!result) { result = features(text); local.set(text, result); }
+		if (!result) { result = features(text, false, true); local.set(text, result); }
 		return result;
 	};
 	const computed: DocumentFeatures = {
@@ -65,8 +65,8 @@ function documentFeatures(memory: DurableMemory): DocumentFeatures {
 
 function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: number, options: RecallOptions) {
 	const plan = typeof prompt === 'string' ? resolveRecallQuery(prompt) : prompt;
-	const query = queryFeatures(plan.query);
-	const context = queryFeatures(plan.context ?? '');
+	const query = queryFeatures(plan.query, true);
+	const context = queryFeatures(plan.context ?? '', true);
 	for (const word of query) context.delete(word);
 	const qualities = new Map(memories.map(m => [m.id, memoryQuality(m, now)]));
 	const excludedReason = (m: DurableMemory) => ["forgotten", "conflicted"].includes(m.status) ? m.status
@@ -165,6 +165,9 @@ function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: 
 			// a curated concept synonym, an exact path/filename, or one of the model-written aliases for
 			// this claim. The query side is unaffected: a prompt that really is about a record needs none.
 			: coverage < MIN_FOCUS_COVERAGE && !topicMatches ? 'incidental-overlap'
+			// An unknown single Han character still marks a lone match as thin. Treating it as grammar
+			// instead injected unrelated records into generic prompts on a real store ("帮我看看这段代码
+			// 有什么问题" matched one alias, 代码, and 段 no longer counted); the bigrams carry the subject.
 			: (query.size >= 3 && focusMatches < 2) || (focusMatches === 1 && [...query].some(word => unknown.has(word) && !FACETS.has(word))) ? 'thin-match'
 			: undefined;
 		const quality = qualities.get(memory.id)!;
@@ -229,12 +232,29 @@ export function excerpt(content: string, prompt: RecallInput, budget = 400): str
 	const clean = redact(content).trim();
 	if (Buffer.byteLength(clean) <= budget) return clean;
 	if (budget <= 3) return clipBytes(clean, Math.max(0, budget));
-	const query = queryFeatures(typeof prompt === 'string' ? prompt : prompt.query);
-	const context = queryFeatures(typeof prompt === 'string' ? '' : prompt.context ?? '');
+	const query = queryFeatures(typeof prompt === 'string' ? prompt : prompt.query, true);
+	const context = queryFeatures(typeof prompt === 'string' ? '' : prompt.context ?? '', true);
 	const sentences = clean.split(/(?<=[。！？!?])\s*|(?<=\.)\s+|\n+/u).filter(Boolean);
-	sentences.sort((a,b) => overlap(b, query)-overlap(a, query) || overlap(b, context)-overlap(a, context));
-	const best = sentences[0] ?? clean;
-	if (Buffer.byteLength(best) <= budget - 3) return best + "…";
+	const order = sentences.map((_, i) => i).sort((a,b) => overlap(sentences[b], query)-overlap(sentences[a], query) || overlap(sentences[b], context)-overlap(sentences[a], context) || a-b);
+	const top = order[0] ?? 0;
+	const best = sentences[top] ?? clean;
+	if (Buffer.byteLength(best) <= budget - 3) {
+		// The best sentence often only NAMES the subject ("Hermes 的记忆库用 PostgreSQL") while the
+		// attribute asked about sits next to it ("端口是 5433。"). Spend the rest of the budget on the
+		// neighbours, one at a time, after before before, keeping room for both ellipses (3 bytes each).
+		// Neighbours are cut from the original text, so the space after an English full stop survives
+		// ("feature. As of", not "feature.As of"); any run of whitespace, line breaks included, reads as one space.
+		const starts: number[] = [];
+		for (let i = 0, from = 0; i < sentences.length; i++) { starts.push(clean.indexOf(sentences[i], from)); from = starts[i] + sentences[i].length; }
+		const span = (a: number, b: number) => clean.slice(starts[a], starts[b] + sentences[b].length).replace(/\s+/gu, " ");
+		let lo = top, hi = top, text = best;
+		for (let grew = true; grew;) {
+			grew = false;
+			if (hi + 1 < sentences.length && Buffer.byteLength(span(lo, hi + 1)) + 6 <= budget) { text = span(lo, ++hi); grew = true; }
+			if (lo > 0 && Buffer.byteLength(span(lo - 1, hi)) + 6 <= budget) { text = span(--lo, hi); grew = true; }
+		}
+		return (lo > 0 ? "…" : "") + text + (hi < sentences.length - 1 ? "…" : "");
+	}
 	const positions = [...query].map((word) => featureOffset(best, word)).filter((index) => index >= 0);
 	const offset = positions.length ? Math.min(...positions) : 0;
 	// Keep a little preceding context, cutting only at code-point boundaries.

@@ -13,14 +13,22 @@ export function buildRuntimeDigest(memories: readonly DurableMemory[], prompt: R
 	let digest = HEADER;
 	for (const memory of memories.slice(0, 3)) {
 		const quality = memoryQuality(memory, now);
-		const text = excerpt(memory.content, prompt, 400);
-		const line = JSON.stringify({ id: label(memory.id), kind: memory.kind, status: memory.status,
+		const build = (text: string) => JSON.stringify({ id: label(memory.id), kind: memory.kind, status: memory.status,
 			origin: label(memory.scope), source: label(memory.evidence?.sourceId ?? memory.sourceEntryId), updated: memory.updatedAt.slice(0,10),
 			// The freshness anchor, shown only when later evidence actually moved it past the edit date.
 			...(quality.confirmedAt.slice(0,10) > memory.updatedAt.slice(0,10) ? { confirmed: quality.confirmedAt.slice(0,10) } : {}),
 			evidence: `${quality.basis}/${quality.method}`, aging: quality.aging,
 			...(memory.feedback?.accuracy ? { assessment: memory.feedback.accuracy.verdict } : {}), text }) + "\n";
-		if (Buffer.byteLength(digest + line) <= MAX_BYTES) digest += line;
+		// A record that does not fit at 400 bytes is shortened to the room left rather than dropped:
+		// the third selected memory used to vanish silently whenever the first two were long. JSON
+		// escaping can grow the text, so step down until the line really fits. Below 80 bytes the
+		// excerpt carries no claim worth injecting, so the record is skipped as before.
+		const room = MAX_BYTES - Buffer.byteLength(digest) - Buffer.byteLength(build(""));
+		if (room < 80) continue;
+		for (let budget = Math.min(400, room); budget >= 80; budget -= 20) {
+			const line = build(excerpt(memory.content, prompt, budget));
+			if (Buffer.byteLength(digest + line) <= MAX_BYTES) { digest += line; break; }
+		}
 	}
 	return digest === HEADER ? undefined : digest;
 }
