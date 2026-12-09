@@ -78,8 +78,11 @@ export function transformProse(text: string, transform: (prose: string) => strin
  * `policy` meet on one key. Plurals only: folding tenses too (`decided` and `decide`) let the verbs a
  * question is framed with ("what did we decide on …") match unrelated decisions, and on a real store it
  * more than doubled the records injected for nothing. Words under four letters and -ss/-us/-is are kept. */
+// Plural-looking words whose singular is a different everyday word: folding `news` into `new` matched
+// "news?" to every record that mentions something new.
+const UNFOLDED = new Set(['news', 'means', 'goods']);
 export function foldPlural(word: string): string {
-	if (!/^[a-z]{4,}$/u.test(word) || /(?:ss|us|is)$/u.test(word)) return word;
+	if (!/^[a-z]{4,}$/u.test(word) || /(?:ss|us|is)$/u.test(word) || UNFOLDED.has(word)) return word;
 	if (word.endsWith('ies') && word.length > 4) return `${word.slice(0, -3)}y`;
 	return word.endsWith('s') ? word.slice(0, -1) : word;
 }
@@ -121,7 +124,10 @@ export function features(text: string, includeSingle = false, recall = false): S
 	for (const word of WORDS.segment(prose)) {
 		if (word.isWordLike && /^\p{Script=Han}$/u.test(word.segment) && !STOP.has(word.segment)) run.push(word.segment); else flush();
 		if (!word.isWordLike || (!includeSingle && word.segment.length < 2) || STOP.has(word.segment)) continue;
-		result.add(recall ? foldPlural(word.segment) : word.segment);
+		// A plural whose singular is a stop word stays as written: `checks` (CI checks) is a subject,
+		// `check` is how a request starts, and folding one into the other made it neither.
+		const folded = recall ? foldPlural(word.segment) : word.segment;
+		result.add(STOP.has(folded) ? word.segment : folded);
 	}
 	flush();
 	return result;

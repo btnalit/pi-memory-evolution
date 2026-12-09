@@ -54,4 +54,7 @@ test("plural folding is recall-only", () => {
 	assert.ok(features("Invoices and policies", false, true).has("policy"));
 	for (const word of ["focus", "access", "analysis"]) assert.ok(features("focus access analysis", false, true).has(word), "-us, -ss and -is are not plurals");
 	assert.ok(queryFeatures("discussed details", true).size === 0, "framing words are still dropped in their folded form");
+	const folded = features("news about CI checks and what it uses", false, true);
+	assert.ok(folded.has("news") && !folded.has("new"), "news is not the plural of new");
+	assert.ok(folded.has("checks") && folded.has("uses") && !folded.has("check") && !folded.has("use"), "a plural is not folded into a stop word");
 });
