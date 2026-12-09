@@ -2,6 +2,18 @@
 
 All notable changes to pi-memory-evolution are documented here.
 
+## [0.12.0](https://github.com/btnalit/pi-memory-evolution/compare/v0.11.0...v0.12.0) (2026-12-09)
+
+
+### Features
+
+* **learning:** output receipts, a loop-health line, and closing stale conflicts ([#90](https://github.com/btnalit/pi-memory-evolution/issues/90)) ([7f9bbbf](https://github.com/btnalit/pi-memory-evolution/commit/7f9bbbf885e80ad82e15cbee4779325cf334592f))
+
+
+### Bug Fixes
+
+* **recall:** find records for short Chinese and English questions ([#89](https://github.com/btnalit/pi-memory-evolution/issues/89)) ([2b0c3fb](https://github.com/btnalit/pi-memory-evolution/commit/2b0c3fb2fae4339221ccc162d82002e5e58c586e))
+
 ## [0.11.0](https://github.com/btnalit/pi-memory-evolution/compare/v0.10.0...v0.11.0) (2026-12-09)
 
 
