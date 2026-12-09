@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { MemoryStore, CHANGED_EVENT_SQL, type Source } from "./memory-store.ts";
-import { fingerprint, redact, redactEvidence } from "./privacy.ts";
+import { fingerprint, redact, redactEvidence, REDACTION_VERSION } from "./privacy.ts";
 import { Database } from "./sqlite.ts";
 import { selectRelevantMemories } from "./retriever.ts";
 import { archiveLegacyFiles, legacyFiles } from "./legacy-files.ts";
@@ -79,7 +79,7 @@ test("a store written before a credential format was known is re-redacted once o
 		const check = new Database(join(dir, "memory.sqlite"));
 		for (const table of ['sources', 'memories', 'events'])
 			for (const row of check.prepare(`SELECT data FROM ${table}`).all()) assert.ok(!String(row.data).includes(token), table);
-		assert.equal(check.prepare("SELECT value FROM metadata WHERE key='redaction'").get()!.value, '2');
+		assert.equal(check.prepare("SELECT value FROM metadata WHERE key='redaction'").get()!.value, String(REDACTION_VERSION));
 		// Identity, order and the forgotten record's hash are untouched, so nothing is re-learned.
 		assert.deepEqual(check.prepare('SELECT rowid,id FROM sources UNION ALL SELECT rowid,id FROM events').all(), rowids);
 		check.close();
@@ -89,6 +89,39 @@ test("a store written before a credential format was known is re-redacted once o
 		// Second open: nothing left to do.
 		s.close(); s = new MemoryStore(dir);
 		assert.equal(s.readMemories().find((m) => m.id === memory.id)!.status, 'forgotten');
+	} finally { s?.close(); if (dir) rmSync(dir, { recursive: true, force: true }); }
+});
+// Found in a real store: a user message gave a password as "sudo密匙是：<value>". 密匙 is a common writing
+// of 密钥, and a copula sat between the label and its colon, so neither the label nor the line matched
+// and the value was kept in the source and sent to the learning model.
+test("a password label joined to its colon by a copula, or written 密匙, is redacted; a question about one is not", () => {
+	for (const leak of ['sudo 权限你也解决一下，sudo密匙是：hunter2x.', '密码是：hunter2x', '数据库密钥为: hunter2x', 'The password is: hunter2x', '口令 为 ：hunter2x', '"密匙":"hunter2x"'])
+		assert.ok(!redact(leak).includes('hunter2x'), leak);
+	for (const prose of ['密码是多少？', 'token 是什么意思', '这个密钥为什么失效了', 'Rotate the password if it leaked.', 'the key 是：配置里那个', '密匙在哪里配置？'])
+		assert.equal(redact(prose), prose, prose);
+});
+test("a store redacted by an earlier version is re-redacted for a newly recognised label, and only that row changes", () => {
+	let dir: string | undefined, s: MemoryStore | undefined;
+	try {
+		dir = temp(); s = new MemoryStore(dir);
+		s.capture({ id: "u1", scope: "/project", kind: "user", content: "sudo 权限你也解决一下，sudo密匙是：hunter2x. 记得最后有个点", createdAt: new Date().toISOString() });
+		s.capture({ id: "u2", scope: "/project", kind: "user", content: "记住：发布前先备份数据库。", createdAt: new Date().toISOString() });
+		s.close(); s = undefined;
+		// Simulate a row written by a release whose redaction did not know the label.
+		const db = new Database(join(dir, "memory.sqlite"));
+		const raw = JSON.parse(String(db.prepare("SELECT data FROM sources WHERE id='u1'").get()!.data));
+		db.prepare("UPDATE sources SET data=? WHERE id='u1'").run(JSON.stringify({ ...raw, content: "sudo 权限你也解决一下，sudo密匙是：hunter2x. 记得最后有个点" }));
+		db.prepare("UPDATE metadata SET value='2' WHERE key='redaction'").run();
+		const untouched = String(db.prepare("SELECT data FROM sources WHERE id='u2'").get()!.data);
+		db.close();
+		s = new MemoryStore(dir);
+		const check = new Database(join(dir, "memory.sqlite"));
+		try {
+			for (const table of ['sources', 'memories', 'events'])
+				for (const row of check.prepare(`SELECT data FROM ${table}`).all()) assert.ok(!String(row.data).includes('hunter2x'), table);
+			assert.equal(String(check.prepare("SELECT data FROM sources WHERE id='u2'").get()!.data), untouched);
+			assert.equal(check.prepare("SELECT value FROM metadata WHERE key='redaction'").get()!.value, String(REDACTION_VERSION));
+		} finally { check.close(); }
 	} finally { s?.close(); if (dir) rmSync(dir, { recursive: true, force: true }); }
 });
 test("same claim from multiple compactions deduplicates", () => using((s) => {
