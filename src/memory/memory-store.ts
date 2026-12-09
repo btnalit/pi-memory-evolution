@@ -820,10 +820,16 @@ export class MemoryStore {
 			const current = latest.get(session);
 			if (!current || at > current.at || (at === current.at && id > current.id)) latest.set(session, { id, at });
 		}
-		const userConflicts = new Set<string>();
-		for (const row of this.db.prepare("SELECT data FROM events WHERE json_extract(data,'$.actor')='manual' AND json_extract(data,'$.reason')='conflict'").all())
-			for (const m of (JSON.parse(String(row.data)) as Event).after) userConflicts.add(m.id);
-		return { now, pendingTargets, recentlyChanged, seen, userConflicts, latestVersion: new Map([...latest].map(([s, v]) => [s, v.id])) };
+		// When each record was last written as conflicted, and which of those the user marked. A record keeps
+		// its updatedAt when it is set aside, and that can be the capture time of a source learned late.
+		const userConflicts = new Set<string>(), conflictedAt = new Map<string, number>();
+		for (const row of this.db.prepare(`SELECT json_extract(e.data,'$.at') AS at, json_extract(e.data,'$.actor') AS actor, json_extract(e.data,'$.reason') AS reason,
+			json_extract(a.value,'$.id') AS id FROM events e, json_each(e.data,'$.after') a WHERE json_extract(a.value,'$.status')='conflicted'`).all()) {
+			const id = String(row.id), at = Date.parse(String(row.at));
+			if (row.actor === 'manual' && row.reason === 'conflict') userConflicts.add(id);
+			if (!((conflictedAt.get(id) ?? 0) >= at)) conflictedAt.set(id, at);
+		}
+		return { now, pendingTargets, recentlyChanged, seen, userConflicts, conflictedAt, latestVersion: new Map([...latest].map(([s, v]) => [s, v.id])) };
 	}
 	/** Learning has work now: a source waiting, running, or due for a retry. Dreaming yields to it. */
 	learningBusy(now = Date.now()): boolean {

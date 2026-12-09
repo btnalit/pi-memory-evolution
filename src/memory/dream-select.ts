@@ -37,6 +37,8 @@ export interface DreamContext {
 	latestVersion: ReadonlyMap<string, string>;
 	/** Records the user marked conflicted themselves: theirs to resolve, never expired. */
 	userConflicts?: ReadonlySet<string>;
+	/** When each conflicted record was last written as conflicted (event time), which the 30 days count from. */
+	conflictedAt?: ReadonlyMap<string, number>;
 }
 /** A heuristic draft filed from a compaction summary that a later summary of its session superseded. */
 export function earlierVersion(m: DurableMemory, ctx: DreamContext): boolean {
@@ -111,7 +113,7 @@ export function planHygiene(memories: readonly DurableMemory[], ctx: DreamContex
 	const stale = new Map<string, { id: string }[]>();
 	for (const m of memories) if (m.status === "conflicted" && !isProtected(m) && !ctx.userConflicts?.has(m.id)
 		&& !ctx.pendingTargets.has(m.id) && !ctx.recentlyChanged.has(m.id) && !reverted(m, ctx)
-		&& ctx.now - Date.parse(m.updatedAt) > CONFLICT_EXPIRY_MS) (stale.get(m.scope) ?? stale.set(m.scope, []).get(m.scope)!).push({ id: m.id });
+		&& ctx.now - Math.max(Date.parse(m.updatedAt), ctx.conflictedAt?.get(m.id) ?? 0) > CONFLICT_EXPIRY_MS) (stale.get(m.scope) ?? stale.set(m.scope, []).get(m.scope)!).push({ id: m.id });
 	for (const [scope, retire] of stale) plans.push({ scope, rule: "conflicts", retire });
 	return plans;
 }

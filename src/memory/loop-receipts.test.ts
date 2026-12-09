@@ -171,3 +171,17 @@ test('a conflict the user marked is theirs to resolve and is never closed by dre
 	assert.deepEqual(planHygiene(s.readMemories(), marked).filter((p) => p.rule === 'conflicts'), []);
 	void dir;
 }));
+
+test('the 30 days count from when learning set a conflict aside, not from the claim\'s own date', () => using((s, dir) => {
+	// A source captured 45 days ago and learned only now (a backlog after an outage) files its weaker claim
+	// with the capture date as updatedAt. It has been an open conflict for minutes, not 45 days.
+	const late = conflicted('Atlas release branch is frozen for the 2.0 cut.', 45);
+	const db = openDatabase(join(dir, 'memory.sqlite'));
+	try {
+		db.prepare('INSERT INTO memories VALUES (?,?,?,?)').run(late.id, late.scope, fingerprint(late.content), JSON.stringify(late));
+		db.prepare('INSERT INTO events VALUES (?,?,?)').run('e-late', late.scope, JSON.stringify({ id: 'e-late', at: new Date().toISOString(), actor: 'model', reason: 'fake/model: compact:s:a', scope: late.scope, before: [null], after: [late] }));
+	} finally { db.close(); }
+	const plan = (at: number) => planHygiene(s.readMemories(), s.dreamContext(at)).filter((p) => p.rule === 'conflicts').flatMap((p) => p.retire.map((r) => r.id));
+	assert.deepEqual(plan(Date.now() + 2 * DAY), []);
+	assert.deepEqual(plan(Date.now() + 31 * DAY), [late.id]);
+}));
