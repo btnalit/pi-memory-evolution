@@ -2,6 +2,21 @@
 
 All notable changes to pi-memory-evolution are documented here.
 
+## [0.9.0](https://github.com/btnalit/pi-memory-evolution/compare/v0.8.0...v0.9.0) (2026-12-09)
+
+
+### Features
+
+* Chinese recall bigrams, scoped one-off guard and digest packing ([#79](https://github.com/btnalit/pi-memory-evolution/issues/79)) ([968eba1](https://github.com/btnalit/pi-memory-evolution/commit/968eba126c9ad0cae7f7e1920632144d0727a116))
+
+
+### Bug Fixes
+
+* a waiting progress update follows a replaced target instead of being cancelled ([#76](https://github.com/btnalit/pi-memory-evolution/issues/76)) ([537d890](https://github.com/btnalit/pi-memory-evolution/commit/537d89024f7cf000bf199c38e09b964ead55a1b9))
+* learn retried prompts once at agent_settled, cache recall segmentation, locality-aware fallback ([#78](https://github.com/btnalit/pi-memory-evolution/issues/78)) ([8f5df12](https://github.com/btnalit/pi-memory-evolution/commit/8f5df12e27651ccdf0881dd2b8d757f9a62bdd46))
+* **learning:** a reproach of a broken arrangement is learned, and English follows the same steering rules as Chinese ([#81](https://github.com/btnalit/pi-memory-evolution/issues/81)) ([6b8f723](https://github.com/btnalit/pi-memory-evolution/commit/6b8f723cc950049db7f54d15cbdb2d2bd1740a44))
+* redact a password labelled 密匙 or joined to its colon by 是/为/is, and re-redact stored records ([#80](https://github.com/btnalit/pi-memory-evolution/issues/80)) ([ef5a31e](https://github.com/btnalit/pi-memory-evolution/commit/ef5a31ef01056a867d0dbcce48dccc8eca5b59ec))
+
 ## [0.8.0](https://github.com/btnalit/pi-memory-evolution/compare/v0.7.0...v0.8.0) (2026-12-08)
 
 
