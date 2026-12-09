@@ -335,6 +335,7 @@ State lives under Pi's public agent directory (`getAgentDir()`). By default:
 ├── memory.sqlite-wal   # SQLite-managed when open
 ├── memory.sqlite-shm
 ├── dream.json          # optional dreaming settings (see dreaming.md)
+├── locality.json       # optional local-model settings (see recovery.md)
 ├── backups/            # /memory backup (private, created on first use)
 └── exports/            # /memory export (private, created on first use)
 ```

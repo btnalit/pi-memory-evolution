@@ -37,11 +37,11 @@ export interface UsageReport { provider: string; model: string; usage: ReportedU
 export type UsageSink = (report: UsageReport) => void;
 export type CompleteMemory = (ctx: ExtensionContext, systemPrompt: string, input: string, signal: AbortSignal, onUsage?: UsageSink) => Promise<Completion>;
 
-/** Pi's public model facade (0.85+) reuses the active model, provider composition and auth. */
 /** The provider SDK's own request timeout, set above every policy ceiling (routing-policy.ts:
  * localTimeoutMs is at most 600 s). The caller's abort signal enforces the real per-call limit,
  * which depends on where the model runs; a fixed 120 s here cut slow local models off early. */
 export const SDK_TIMEOUT_MS = 600_000;
+/** Pi's public model facade (0.85+) reuses the active model, provider composition and auth. */
 export const completeMemory: CompleteMemory = async (ctx, systemPrompt, input, signal, onUsage) => {
 	const model = ctx.model;
 	if (!model) throw new EvolutionError("unavailable");

@@ -5,14 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { callTimeoutMs, inferLocality, localityOf } from './locality.ts';
-import { DEFAULT_POLICY, INVALID_POLICY_MESSAGE, loadRoutingPolicy } from './routing-policy.ts';
+import { DEFAULT_POLICY, INVALID_LOCALITY_MESSAGE, INVALID_POLICY_MESSAGE, loadRoutingPolicy } from './routing-policy.ts';
 import { MemoryStore } from './memory-store.ts';
 import { evolveRouted, modelKey, routeCandidates } from './scheduler.ts';
 import { EvolutionError } from './recovery.ts';
 
 // Review: cross-provider fallback stays on by default and is never a hard block, but where a model
 // runs (the user's machine or network vs a hosted provider) shapes the order, the timeout and the
-// notice. The endpoint decides by default; `locality` in recovery.json overrides it.
+// notice. The endpoint decides by default; `locality` in locality.json overrides it.
 test('locality is inferred from the endpoint, without DNS', () => {
  const local = ['http://localhost:11434/v1', 'http://127.0.0.1:1234', 'http://[::1]:8080', 'http://10.0.0.5/v1', 'http://172.20.1.1',
   'http://192.168.1.20:8000/v1', 'http://100.101.102.103:11434', 'http://[fd12:3456::1]/v1', 'http://[fe80::1]', 'http://gpu-box:8000',
@@ -22,7 +22,7 @@ test('locality is inferred from the endpoint, without DNS', () => {
  for (const url of local) assert.equal(inferLocality(url), 'local', String(url));
  for (const url of remote) assert.equal(inferLocality(url), 'remote', String(url));
 });
-test('recovery.json locality overrides the endpoint: provider/model first, then provider', () => {
+test('locality.json overrides the endpoint: provider/model first, then provider', () => {
  const policy = { locality: { lab: 'local' as const, 'ollama/remote-proxy': 'remote' as const } };
  assert.equal(localityOf({ provider: 'lab', id: 'x', baseUrl: 'https://lab.example.com/v1' }, policy), 'local');
  assert.equal(localityOf({ provider: 'ollama', id: 'remote-proxy', baseUrl: 'http://localhost:11434' }, policy), 'remote');
@@ -30,14 +30,32 @@ test('recovery.json locality overrides the endpoint: provider/model first, then 
  assert.equal(callTimeoutMs({ provider: 'lab', id: 'x' }, { ...DEFAULT_POLICY, ...policy }), DEFAULT_POLICY.localTimeoutMs);
  assert.equal(callTimeoutMs({ provider: 'openai', id: 'x', baseUrl: 'https://api.openai.com' }, DEFAULT_POLICY), DEFAULT_POLICY.timeoutMs);
 });
-test('recovery.json validates locality and localTimeoutMs', () => {
+// Its own file, like dream.json: older releases reject unknown keys in recovery.json, so a setting
+// kept there would disable memory entirely on a downgrade. A bad locality.json costs only itself.
+test('locality.json is validated on its own; an invalid one falls back to the defaults and never disables memory', () => {
  const dir = mkdtempSync(join(tmpdir(), 'pme-locality-'));
  try {
-  const load = (value: object) => { writeFileSync(join(dir, 'recovery.json'), JSON.stringify(value)); return loadRoutingPolicy(dir); };
-  assert.deepEqual(load({ locality: { lab: 'local', 'x/y': 'remote' }, localTimeoutMs: 600_000 }).locality, { lab: 'local', 'x/y': 'remote' });
+  const load = (value: object | string) => { writeFileSync(join(dir, 'locality.json'), typeof value === 'string' ? value : JSON.stringify(value)); return loadRoutingPolicy(dir); };
+  const good = load({ locality: { lab: 'local', 'x/y': 'remote' }, localTimeoutMs: 600_000 });
+  assert.deepEqual(good.locality, { lab: 'local', 'x/y': 'remote' });
+  assert.equal(good.localTimeoutMs, 600_000);
+  assert.equal(good.localityError, undefined);
   for (const bad of [{ locality: { lab: 'lan' } }, { locality: ['lab'] }, { locality: { 'has space': 'local' } }, { locality: null },
-   { locality: Object.fromEntries(Array.from({ length: 33 }, (_, i) => [`p${i}`, 'local'])) }, { localTimeoutMs: 600_001 }, { localTimeoutMs: 999 }])
-   assert.throws(() => load(bad), new RegExp(INVALID_POLICY_MESSAGE), JSON.stringify(bad));
+   { locality: Object.fromEntries(Array.from({ length: 33 }, (_, i) => [`p${i}`, 'local'])) }, { localTimeoutMs: 600_001 }, { localTimeoutMs: 999 },
+   { localTimeoutMs: 300_000, unknown: true }, [], '{not json']) {
+   const policy = load(bad);
+   assert.equal(policy.localityError, INVALID_LOCALITY_MESSAGE, JSON.stringify(bad));
+   assert.deepEqual([policy.localTimeoutMs, policy.locality], [DEFAULT_POLICY.localTimeoutMs, {}], JSON.stringify(bad));
+  }
+  // The store still opens, and status names the file.
+  const s = new MemoryStore(dir);
+  try { assert.match(s.routingStatus(), /locality\.json is invalid \(fix or remove it\)/); } finally { s.close(); }
+  // recovery.json keeps the keys every release accepts: these two are refused there, as an older release would.
+  rmSync(join(dir, 'locality.json'));
+  for (const key of [{ locality: { lab: 'local' } }, { localTimeoutMs: 300_000 }]) {
+   writeFileSync(join(dir, 'recovery.json'), JSON.stringify(key));
+   assert.throws(() => loadRoutingPolicy(dir), new RegExp(INVALID_POLICY_MESSAGE), JSON.stringify(key));
+  }
  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

@@ -141,7 +141,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		if (!ctx.hasUI || !ctx.model || !leavesHome(ctx, model)) return;
 		const from = modelKey(ctx.model), to = modelKey(model);
 		if (getStore().takeNotice(`fallback-remote:${from}:${to}`))
-			notify(ctx, `Memory ${work} is falling back from your local model ${from} to the hosted model ${to}, which fallbackModels does not list, so this ${work === "dreaming" ? "batch of memory records" : "learning input"} goes to that provider. Foreground model unchanged. To keep memory work local, set "crossProviderFallback": false in recovery.json or list the allowed stand-ins in "fallbackModels"; if ${to} runs on your own network, mark it "local" under "locality". /memory status shows routing.`, "warning");
+			notify(ctx, `Memory ${work} is falling back from your local model ${from} to the hosted model ${to}, which fallbackModels does not list, so this ${work === "dreaming" ? "batch of memory records" : "learning input"} goes to that provider. Foreground model unchanged. To keep memory work local, set "crossProviderFallback": false in recovery.json or list the allowed stand-ins in "fallbackModels"; if ${to} runs on your own network, mark it "local" in locality.json. /memory status shows routing.`, "warning");
 	};
 	const enqueue = (id: string, ctx: ExtensionContext, retry: RetryMode = false) => {
 		queued++;

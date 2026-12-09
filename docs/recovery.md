@@ -71,12 +71,19 @@ LAN, a Tailscale peer) or **remote** (anything else). By default this is read fr
 `baseUrl`, without a DNS lookup: `localhost`, loopback, private and link-local addresses, CGNAT
 (`100.64.0.0/10`), unique-local IPv6, single-label host names and names ending in `.local`,
 `.lan`, `.internal`, `.home.arpa` or `.localhost` are local; everything else, and a model with no
-`baseUrl`, is remote. `locality` in `recovery.json` overrides it per `provider/model` or per
-`provider`, for example a public name that points at a LAN server, or a local proxy to a cloud API:
+`baseUrl`, is remote. `locality` in an optional `locality.json` beside `recovery.json` overrides it
+per `provider/model` or per `provider`, for example a public name that points at a LAN server, or a
+local proxy to a cloud API. The same file sets the local per-call deadline:
 
 ```json
-{ "locality": { "lab-gpu": "local", "litellm/gpt-proxy": "remote" } }
+{ "locality": { "lab-gpu": "local", "litellm/gpt-proxy": "remote" }, "localTimeoutMs": 300000 }
 ```
+
+`locality` maps at most 32 `provider` or `provider/model` keys to `"local"` or `"remote"`;
+`localTimeoutMs` is 1,000-600,000. These settings have their own file, as dreaming's do, because
+older releases reject unknown keys in `recovery.json` and a downgrade must not disable memory. An
+invalid `locality.json` disables nothing: its overrides are ignored, the defaults apply, and
+`/memory status` names the file.
 
 Locality changes three things and blocks nothing:
 
@@ -90,7 +97,7 @@ Locality changes three things and blocks nothing:
 - **Warning**: when the primary is local and learning or dreaming falls back to a **remote**
   model that `fallbackModels` does not list, a **warning** says so once per route pair per notice
   cooldown, just before the request is sent, naming both models and the three ways to keep the
-  work local (`crossProviderFallback: false`, a `fallbackModels` list, or `locality`). The
+  work local (`crossProviderFallback: false`, a `fallbackModels` list, or `locality.json`). The
   fallback still happens: cross-provider fallback stays on by default. A remote stand-in the
   user listed gets the ordinary informational notice instead.
 
@@ -186,9 +193,7 @@ all Pi processes sharing that directory after changing policy. Defaults are:
   "sourceCalls": 4,
   "sourceModels": 2,
   "timeoutMs": 120000,
-  "localTimeoutMs": 300000,
   "sourceTimeMs": 300000,
-  "locality": {},
   "dailyEstimatedUsd": null
 }
 ```
@@ -196,8 +201,8 @@ all Pi processes sharing that directory after changing policy. Defaults are:
 `fallbackModels` optionally contains exact `provider/model-id` strings, in priority order.
 Only models Pi reports available are considered. It does not override the default model
 or configure authentication. `crossProviderFallback: false` confines learning to the active
-model. `locality` maps at most 32 `provider` or `provider/model` keys to `"local"` or
-`"remote"`; `localTimeoutMs` is 1,000-600,000. Invalid policy fails closed with a fixed error, never prints configuration contents.
+model. Invalid policy fails closed with a fixed error, never prints configuration contents.
+Local-model settings live in `locality.json` ([local and hosted models](#local-and-hosted-models)).
 
 Limits apply together:
 

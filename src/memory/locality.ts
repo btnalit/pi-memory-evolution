@@ -27,7 +27,7 @@ function privateV6(address: string): boolean {
 }
 /** Inferred from the provider's endpoint: loopback, private and link-local addresses, CGNAT (often a
  * Tailscale peer), and names that only resolve inside a network. No DNS lookup: a public name that
- * points at a LAN address is `remote` here, and `locality` in recovery.json says otherwise. A model
+ * points at a LAN address is `remote` here, and `locality` in locality.json says otherwise. A model
  * with no endpoint is `remote`, the cautious side for the warning. */
 export function inferLocality(baseUrl: string | undefined): Locality {
  if (!baseUrl) return 'remote';
@@ -41,7 +41,7 @@ export function inferLocality(baseUrl: string | undefined): Locality {
  // A single-label name (`gpu-box`) resolves only on the local network.
  return host.includes('.') ? 'remote' : 'local';
 }
-/** `locality` in recovery.json wins: `provider/model` first, then `provider`, then the endpoint. */
+/** `locality` in locality.json wins: `provider/model` first, then `provider`, then the endpoint. */
 export function localityOf(model: Routable, policy: Pick<RoutingPolicy, 'locality'>): Locality {
  const table = policy.locality ?? {};
  return table[`${model.provider}/${model.id}`] ?? table[model.provider] ?? inferLocality(model.baseUrl);
