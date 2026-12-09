@@ -98,11 +98,16 @@ rename the tool to hide the conflict; an old installation would still run its ho
   Records a model, a tool or you wrote are never touched. `/memory undo` on the capture
   entry restores them, and a host that cannot show the session branch versions nothing
   ([details](dreaming.md#phase-0--summaries-version-their-own-drafts)).
-- A session that ends with at least 6 user turns after its last compaction (or with none at all)
-  files those turns at shutdown: the user's own messages only, the last 24, each clipped to 500
-  bytes. Nothing calls a model at shutdown; the next session's recovery learns from it with one
-  call, as it does from a compaction summary. Without this, a workstream that never compacted left
-  almost no memory ([#85](https://github.com/btnalit/pi-memory-evolution/issues/85)).
+- A session that ends with work after its last compaction (or with none at all) leaves that
+  stretch for the next session to learn: at shutdown it files each of your messages (up to 500
+  bytes) with the assistant's final reply to it (up to 1,000 bytes), newest first within 12,000
+  bytes. Tool output is left out, and a stretch with fewer than 10 tool results is a question
+  answered, not work, so it files nothing. Nothing calls a model at shutdown; the next session's
+  recovery learns from it with one call, keeping stated preferences and decisions and the lasting
+  outcome of the work, not status output or one-off steps. A `/reload` files nothing: the session
+  goes on. Without this, sessions that never compacted left almost no memory: on one real machine,
+  most of three months of desktop configuration
+  ([#85](https://github.com/btnalit/pi-memory-evolution/issues/85)).
 - Explicit user statements containing cues such as `remember`, `prefer`, `记住`,
   `偏好`, `纠正` or `以后` (but not `以后再`, which means "later") also trigger learning,
   without waiting for another compaction. `不对`, `改为` and `不要` are usually how a user
@@ -262,7 +267,8 @@ rename the tool to hide the conflict; an old installation would still run its ho
 - Query coverage, topic naming, evidence-based document frequency, field weights, mild length
   normalization and a relative cutoff reject weak secondary matches. Unseen query words
   no longer receive the highest rarity weight. An exact path or filename you type must match,
-  including case; `/srv/Atlas` and `/srv/atlas` are distinct. A path that arrived inside pasted
+  including case; `/srv/Atlas` and `/srv/atlas` are distinct. A hyphenated name such as
+  `pi-claude-supervisor` is not a path: it matches in any case (`PI-CLAUDE-SUPERVISOR`). A path that arrived inside pasted
   material — a stack-frame line (`at …location:line:col`; a line that merely opens with the word
   `at` is the ask), a diff (a hunk ends where its `@@` header says), fenced code, or
   a `file:line:col` reference — still counts in favour of a record that names it but is not
@@ -346,12 +352,8 @@ Ordinary natural-language corrections continue through automatic model evolution
 
 The model also gets a **read-only `memory_recall` tool** for missing background discovered
 mid-task. It takes an explicit topic and returns up to five relevant claims / 3072 UTF-8
-bytes, using the same lifecycle and quality gates. Older versions of the same subject from the
-same origin give their slot to the newest one; records past their freshness horizon come back
-marked `stale` with their `age`. If more matched than fit, the result says how many; if nothing
-matched, it lists the stored origins (name, count, latest date), so "not stored here" reads
-differently from "missed". A hyphenated name matches by its parts and in any case
-(`hermes` finds `Hermes-Memory-OS`). It does not modify memory, persist a
+bytes, using the same lifecycle and quality gates. Records past their freshness horizon come
+back marked `stale`, and aging ones carry their `age` in days. It does not modify memory, persist a
 query in the memory DB, or make an additional retrieval-model call (normal agent tool
 turns still incur normal usage and appear in the Pi transcript). Automatic per-user-turn
 injection remains the default; the model chooses whether a second lookup is needed.
@@ -413,7 +415,9 @@ store re-redacts what it already holds once on open: raw source evidence, histor
 snapshots, and claims, where a claim whose text changes is forgotten. Work-observation
 evidence is redacted field by field, as it was captured: 0.6.0 treated its one line of JSON
 as a single line, so one credential erased every observation stored beside it. It does not reach
-the Pi session transcript, so revoke a credential that was pasted into a conversation. Do not rely on a regex as a complete DLP system. Sanitized
+the Pi session transcript, so revoke a credential that was pasted into a conversation. Do not rely on a regex as a complete DLP system.
+The filter is for credentials, not personal details: names, email addresses and hostnames that a
+conversation states can be learned like any other fact. Sanitized
 sources and selected existing memories go to the active Pi model provider or an allowed
 already-configured fallback provider, chosen by the kind of failure, the price tier of the
 active model and the replies each route has given (see [adaptive stand-ins](recovery.md#adaptive-stand-ins)).

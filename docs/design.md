@@ -219,7 +219,8 @@ bytes): it is asked for by name, so it can afford more than what is pushed unpro
 The digest contains at most 3 claims within 2,048 UTF-8 bytes, with historical-data trust
 guidance reserved first and an explicit warning that selected matches are not the complete
 inventory. Each JSON row includes ID, kind, status, origin, source ID,
-stored update date, evidence basis/method, aging warning, optional explicit accuracy
+stored update date, evidence basis/method, aging warning (with the `age` in days when set; `stale`
+when dormant, which only an explicit lookup returns), optional explicit accuracy
 assessment, an optional `branch` label and a matching excerpt of up to 400 bytes. The excerpt spends any budget the best
 sentence leaves on its neighbours, which often carry the attribute it only names; they are cut
 from the original text, so sentences keep the space between them. When the
@@ -283,10 +284,6 @@ candidates added about five mostly unrelated candidates to each user-statement c
 Measure on a copy of a store: `node scripts/eval-entity-links.mjs <copy of memory.sqlite> [questions.jsonl]`
 reports the store's names, sample shared names and recall with links off and on (`--synthetic` runs
 the hand-written corpus in `scripts/fixtures`).
-
-Recall health (coverage by origin, freshness, name and newest-state probes, what an empty answer
-shows) on a copy of a store: `node scripts/eval-recall-health.mjs <copy of memory.sqlite> [name ...]`.
-Run it on two checkouts and diff the outputs.
 
 ## Completed-work observations
 

@@ -362,12 +362,13 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			digestBytes: digest ? Buffer.byteLength(digest) : 0 });
 		if (digest) return { systemPrompt: `${event.systemPrompt}\n\n${digest}` };
 	}));
-	pi.on("session_shutdown", async (_event, ctx) => {
+	pi.on("session_shutdown", async (event, ctx) => {
 		// Capture an unsettled turn so the next session's recovery learns from it; nothing calls a model now.
 		if (pendingTurn && ctx && !lifetime.signal.aborted) try { flushTurn(ctx); } catch { /* shutdown proceeds */ }
-		// The stretch of work no compaction summarized; filed for the next session's recovery (#85).
-		if (ctx && !lifetime.signal.aborted) try {
-			const tail = sessionTail(ctx, (id) => !!getStore().sourceContent(id));
+		// The work since the last compaction, filed for the next session's recovery (#85). A reload keeps
+		// the session going, so its stretch is filed when the session really ends.
+		if (ctx && !lifetime.signal.aborted && (event as { reason?: string } | undefined)?.reason !== "reload") try {
+			const tail = sessionTail(ctx, () => getStore().tailAnchors());
 			if (tail) getStore().capture({ ...tail, scope: scopeOf(ctx), kind: "summary" });
 		} catch { /* shutdown proceeds */ }
 		lifetime.abort();
@@ -387,8 +388,6 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		async execute(_id, params, signal, _onUpdate, ctx) {
 			if (lifetime.signal.aborted || signal?.aborted) throw new Error("Memory recall cancelled");
 			try {
-				// Asked for explicitly, so dormancy does not apply: it governs what is pushed into a session
-				// unprompted, not what can be found. Dormant records come back marked `stale` with their age.
 				const result = recall(getStore().readMemories(), params.query, Date.now(), (selected) => inactiveBranch(ctx, selected));
 				return { content: [{ type: "text" as const, text: result.text }], details: { matches: result.selected.length } };
 			} catch { throw new Error("Memory recall failed; inspect /memory status. No memory update was performed."); }

@@ -869,6 +869,11 @@ export class MemoryStore {
 	finishDreamCall(callId: string, outcome: "done" | "failed" | "cancelled", code: FailureCode | "" = "", diagnostic: Diagnostic = {}, now = Date.now()): void {
 		this.transaction(() => finishCall(this.db, callId, 1, outcome, now, code, diagnostic, null));
 	}
+	/** The entry each filed session tail ends at, whichever session filed it: a /clone copies its
+	 * parent's entries, ids included, and must not file the parent's last stretch again. */
+	tailAnchors(): Set<string> {
+		return new Set(this.db.prepare("SELECT id FROM sources WHERE id LIKE 'tail:%'").all().map((row) => String(row.id).split(":").slice(2).join(":")));
+	}
 	sourceContent(id: string): { kind: string; content: string } | undefined {
 		const row = this.db.prepare("SELECT data FROM sources WHERE id=?").get(id);
 		if (!row) return undefined;

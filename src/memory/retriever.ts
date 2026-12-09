@@ -15,7 +15,7 @@ function overlap(text: string, query: Set<string>): number {
 /** Relevance scores are NOT confidence/truth scores. No authority bonus for cwd,
  * legacy labels, source IDs or dates. Metadata can only help an explicit origin query. */
 /** `link: false` turns entity links off; only the evaluation script and tests use it. */
-type RecallOptions = { includeDormant?: boolean; link?: boolean; explicit?: boolean };
+type RecallOptions = { includeDormant?: boolean; link?: boolean };
 type RankedMemory = { memory: DurableMemory; score: number; rankScore: number; quality: ReturnType<typeof memoryQuality>; coverage: number; matches: string[]; reason?: string };
 export interface RecallDiagnostics {
 	mode: string;
@@ -29,8 +29,6 @@ export interface RecallDiagnostics {
 	exclusions?: { id: string; reason: string }[];
 	/** The record added through a shared name, if any: which key, and which asked-about words it supplied. */
 	linked?: { id: string; via: string; supplies: string[] };
-	/** Records that passed every gate but did not fit the limit. */
-	more?: number;
 }
 
 // Shared across calls, so read-only: a caller that mutated one would corrupt every later recall.
@@ -53,7 +51,7 @@ function documentFeatures(memory: DurableMemory): DocumentFeatures {
 	const local = new Map<string, Set<string>>();
 	const tokenize = (text: string) => {
 		let result = local.get(text);
-		if (!result) { result = features(text, false, true, true); local.set(text, result); }
+		if (!result) { result = features(text, false, true); local.set(text, result); }
 		return result;
 	};
 	const mentions = tokenize(memory.content);
@@ -176,11 +174,7 @@ function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: 
 			// An unknown single Han character still marks a lone match as thin. Treating it as grammar
 			// instead injected unrelated records into generic prompts on a real store ("帮我看看这段代码
 			// 有什么问题" matched one alias, 代码, and 段 no longer counted); the bigrams carry the subject.
-			// An explicit lookup (memory_recall) that names its subject - the exact identifier, or one
-			// distinctive word of it - is not refused for the filler around it ("最近什么情况", "项目").
-			// Automatic injection keeps the strict gate: nobody asked, so a thin match is noise there.
-			: (query.size >= 3 && focusMatches < 2 && !(options.explicit && matches.some(word => word.startsWith('literal:') && query.has(word))))
-				|| (focusMatches === 1 && !(options.explicit && matches.some(word => query.has(word) && !word.startsWith('concept:'))) && [...query].some(word => unknown.has(word) && !FACETS.has(word))) ? 'thin-match'
+			: (query.size >= 3 && focusMatches < 2) || (focusMatches === 1 && [...query].some(word => unknown.has(word) && !FACETS.has(word))) ? 'thin-match'
 			: undefined;
 		const quality = qualities.get(memory.id)!;
 		return { memory, score, rankScore: score * quality.factor, quality, coverage, matches, reason };
@@ -249,38 +243,6 @@ export function rankMemories(memories: readonly DurableMemory[], prompt: RecallI
 	return evaluate(memories, prompt, now, options).ranked;
 }
 
-/** Records from the same origin, of the same kind, that answer the ask with the same words are versions
- * of one story, and the newest is the one a reader needs. Their scores say which one is worded closer
- * to the ask, not which one is current: past a few days every project-state record sits at its
- * freshness floor, and a restated fact whose extraction missed `replaces` scores lower just for being
- * longer, then loses its slot to the older one as redundant. Within such a group the slots the group
- * earned are refilled newest first, drawing on records the relative cutoff held back, since they passed
- * every relevance gate. Project state groups on the subject alone: "进度" and "status" are the ask's
- * framing, not what tells two states apart. */
-/** Records that answer the same question from the same origin (same kind, same matched words) are
- * versions of one thing: hand their slots to the newest, so a longer old wording can't outrank or crowd
- * out the current state. Ranking between different subjects is untouched. Pinned still wins ties. */
-function newestFirst(ranked: RankedMemory[], evaluated: readonly RankedMemory[], query: ReadonlySet<string>): RankedMemory[] {
-	const key = (r: RankedMemory) => {
-		const words = r.matches.filter((w) => query.has(w) && (r.memory.kind !== 'project_state' || !FACETS.has(w))).sort();
-		return words.length ? JSON.stringify([r.memory.scope, r.memory.kind, words]) : undefined;
-	};
-	const groups = new Map<string, RankedMemory[]>();
-	for (const r of evaluated) {
-		if (r.reason && r.reason !== 'relative-cutoff') continue;
-		const k = key(r);
-		if (k) (groups.get(k) ?? groups.set(k, []).get(k)!).push(r);
-	}
-	const swap = new Map<RankedMemory, RankedMemory>();
-	for (const group of groups.values()) {
-		if (group.length < 2) continue;
-		const slots = ranked.filter((r) => group.includes(r));
-		const newest = [...group].sort((a, b) => Number(b.memory.layer === 'pinned') - Number(a.memory.layer === 'pinned') || Date.parse(b.memory.updatedAt) - Date.parse(a.memory.updatedAt) || a.memory.id.localeCompare(b.memory.id));
-		slots.forEach((r, i) => swap.set(r, newest[i]));
-	}
-	return swap.size ? ranked.map((r) => swap.get(r) ?? r) : ranked;
-}
-
 function selectRanked(ranked: RankedMemory[], limit: number): DurableMemory[] {
 	if (limit <= 0) return [];
 	const selected: DurableMemory[] = [];
@@ -306,7 +268,7 @@ function selectRanked(ranked: RankedMemory[], limit: number): DurableMemory[] {
 /** One evaluation for both injection and transient diagnostics; never persists queries. */
 export function retrieveMemories(memories: readonly DurableMemory[], prompt: RecallInput, limit = 3, now = Date.now(), options: RecallOptions = {}) {
 	const { ranked, diagnostics, documents, query, unknown, evaluated } = evaluate(memories, prompt, now, options);
-	const selected = selectRanked(newestFirst(ranked, evaluated, query), limit);
+	const selected = selectRanked(ranked, limit);
 	if (options.link !== false && selected.length < limit) {
 		const linked = linkNeighbour(selected, documents, query, unknown, evaluated);
 		if (linked) {
@@ -315,7 +277,6 @@ export function retrieveMemories(memories: readonly DurableMemory[], prompt: Rec
 		}
 	}
 	diagnostics.selected = selected.map(m => clipBytes(redact(m.id), 120));
-	diagnostics.more = Math.max(0, ranked.length - selected.length);
 	for (const item of diagnostics.candidates) if (item.reason === 'eligible') {
 		item.reason = diagnostics.selected.includes(item.id) ? 'selected' : 'selection-limit-or-redundancy';
 	} else if (diagnostics.linked?.id === item.id) item.reason = 'linked';

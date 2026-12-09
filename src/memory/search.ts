@@ -51,15 +51,15 @@ export const LITERALS = /(?<![\p{L}\p{N}_])(?:~?\/|\.\.?\/)[^\s`"'<>，。！？
 /** A `file:line:col` or `file:line` reference, as compilers, linters and stack frames print paths,
  * with the frame's closing parenthesis. Not part of the resource's identity. */
 export const LINE_REFERENCE = /(?::\d+){1,2}\)?$/u;
+const KEBAB = /^[\p{L}\p{N}_]+(?:-[\p{L}\p{N}_]+)+$/u;
 /** The features one raw literal match contributes: the exact resource and, separately, its
  * basename. One definition, so the query side can tell which features a given match produced. */
-const KEBAB = /^[\p{L}\p{N}_]+(?:-[\p{L}\p{N}_]+)+$/u;
 export function literalFeatures(literal: string): [string, string] {
 	// Literal resource identity is case-sensitive, unlike prose. A line reference, a closing
 	// parenthesis and sentence punctuation are what surrounds a path, never part of it.
 	let clean = literal.replace(LINE_REFERENCE, '').replace(/[.:)]+$/u, '');
-	// A hyphenated name (`pi-claude-supervisor`, `Hermes-Memory-OS`) is one identity in any case; a
-	// path or filename keeps its case, since filesystems may not fold it.
+	// A hyphenated name (`pi-claude-supervisor`, `Hermes-Memory-OS`) is one identity in any case, as
+	// people type it; a path or filename keeps its case, since filesystems may not fold it.
 	if (KEBAB.test(clean)) clean = clean.toLowerCase();
 	return [`literal:${clean}`, `literal:${clean.split("/").at(-1)}`];
 }
@@ -80,19 +80,13 @@ export function transformProse(text: string, transform: (prose: string) => strin
  * feature at all. Adjacent pairs inside such a run of single Han characters restore the match. It is
  * off by default because every other caller (containment, versions, dream contracts, progress
  * targets) compares feature SETS by size, and extra pairs would move their thresholds. */
-export function features(text: string, includeSingle = false, hanBigrams = false, nameParts = false): Set<string> {
+export function features(text: string, includeSingle = false, hanBigrams = false): Set<string> {
 	const result = new Set<string>();
 	let prose = redact(text).replace(/\[REDACTED[^\]\n]*\]/gu, " ");
-	const parts: string[] = [];
 	prose = prose.replace(LITERALS, (literal) => {
-		const found = literalFeatures(literal);
-		for (const feature of found) result.add(feature);
-		if (nameParts && KEBAB.test(found[0].slice(8))) parts.push(...found[0].slice(8).split('-'));
+		for (const feature of literalFeatures(literal)) result.add(feature);
 		return " ";
 	});
-	// The distinctive words of a hyphenated name, so `Hermes` finds a record that says `Hermes-Memory-OS`.
-	// A word a concept owns (`memory`) is left out: a repository's name says nothing about memory.
-	for (const part of parts) if (part.length >= 3 && !STOP.has(part) && !CONCEPTS.some(([, p]) => (p.lastIndex = 0, p.test(part)))) result.add(part);
 	// Detect all concepts on the original prose so overlapping phrases such as
 	// 跨会话 contribute session + cross-context, but not duplicated English synonyms.
 	const masked = prose.split("");

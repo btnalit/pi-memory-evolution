@@ -201,9 +201,8 @@ Receipts are audit/deduplication data; forget/undo does not securely erase them.
 `memory_recall({ query })` registers through Pi's public tool API. It is available unless
 a user tool allowlist disables it; the extension never changes that allowlist. The query
 is an explicit topic of 1–512 characters. The tool uses the same global relevance,
-lifecycle and quality policy, returning at most five claims within 3072 UTF-8 bytes (the unprompted digest keeps three /
-2048), newest version of a subject first, with `age`/`stale` labels, a count of further matches and,
-when empty, a short catalog of stored origins.
+lifecycle and quality policy, returning at most five claims within 3072 UTF-8 bytes (the unprompted
+digest keeps three / 2048), with `age`/`stale` labels on aging and dormant records.
 A context-free continuation returns no arbitrary recent fallback. Cancellation and store
 failures produce safe errors, not invented empty-success results.
 
