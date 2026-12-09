@@ -337,7 +337,7 @@ test('the same engagement carries a claim whatever its length or alias count, ho
   const diagnostics = retrieveMemories([...rest, record], resolveRecallQuery(prompt), 3, now).diagnostics;
   assert.deepEqual(diagnostics.selected, [record.id], `${record.id} on: ${prompt.slice(0, 40)}`);
   const candidate = diagnostics.candidates.find(c => c.id === record.id)!;
-  assert.deepEqual(candidate.matches, ['concept:installation', 'dependencies'], 'both claims are engaged on exactly the same two features');
+  assert.deepEqual(candidate.matches, ['concept:installation', 'dependency'], 'both claims are engaged on exactly the same two features (recall folds the plural)');
   assert.ok(candidate.coverage < 0.45, 'and neither prompt is mostly about the record, so the subject side is what carries it');
  }
  // The negative half: length is not what keeps clutter out either. A long note sharing the same two

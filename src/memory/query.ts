@@ -1,5 +1,5 @@
 import { clipBytes, redact } from './privacy.ts';
-import { features, literalFeatures, LINE_REFERENCE, LITERALS, transformProse } from './search.ts';
+import { features, foldPlural, literalFeatures, LINE_REFERENCE, LITERALS, transformProse } from './search.ts';
 import { MAX_HISTORY_TURN_BYTES, MAX_QUERY_BYTES } from './limits.ts';
 
 export interface RecallQuery {
@@ -15,9 +15,11 @@ const FILLER = /为什么|什么|多少|这个|那个|这些|那些|这里|那�
 // These express the act of asking, not a subject. Query-only: stored evidence is intact.
 const DISCOURSE = new Set(`有 无 还 好 也 能 会 要 是 很 都 请 先 再 与 就 对 嗯 哦 啊 说 相关 有关 还有 其他 这里 那里 自动 不会 能够 不能 系统 具体 详细 详情 信息 内容 记录 历史 当时 最近 previously recently still related relevant regarding discussion discussed conversation conversations talked talking said remind reminder reminders details detail information history historical matter matters earlier already exactly know known tell us let's lets please could would does did can you our your about`.split(/\s+/u));
 const WEAK = new Set(['配置', '设置', 'config', 'configuration', 'settings', 'setup']);
+// The same words as the recall-side features() spells them (plurals folded).
+const DISCOURSE_RECALL = new Set([...DISCOURSE].map(foldPlural)), WEAK_RECALL = new Set([...WEAK].map(foldPlural));
 // Facets can refine an established subject; they cannot make a new named subject inherit
 // unrelated context. This is a grammatical/attribute vocabulary, not a domain allowlist.
-export const FACETS = new Set([...features('端口 认证 进度 版本 超时 价格 状态 路径 输出 输入 安装 连接 性能 错误 port auth progress version timeout price status path output input installation connection performance error')]);
+export const FACETS = new Set([...features('端口 认证 进度 版本 超时 价格 状态 路径 输出 输入 安装 连接 性能 错误 port auth progress version timeout price status path output input installation connection performance error')].flatMap(word => [word, foldPlural(word)]));
 // Default budget is the LIVE current-turn prompt's, not a history turn's: see MAX_QUERY_BYTES.
 const clean = (text: string, budget = MAX_QUERY_BYTES) => clipBytes(redact(text), budget).trim();
 
@@ -26,9 +28,9 @@ export function isRecallQuestion(text: string): boolean {
  return /记得|回忆|\b(?:you\s+(?:still\s+)?(?:remember|recall)|remind\s+me|memories\s+(?:about|of|on|related))\b/iu.test(text);
 }
 
-/** `hanBigrams` only for recall ranking (retriever.ts): see features(). Follow-up detection and
+/** `recall` only for recall ranking (retriever.ts): see features(). Follow-up detection and
  * progress nomination keep the plain word set. */
-export function queryFeatures(text: string, hanBigrams = false): Set<string> {
+export function queryFeatures(text: string, recall = false): Set<string> {
  const normalized = transformProse(clean(text), prose => {
   // Remove recall-request framing, not technical subjects such as memory recall systems.
   let value = prose
@@ -42,9 +44,10 @@ export function queryFeatures(text: string, hanBigrams = false): Set<string> {
  });
  // Keep unindexed single-character subjects on the query side as barriers rather
  // than mistaking them for a topic-less continuation. They earn no fragment matches.
- const result = features(normalized, true, hanBigrams);
+ const result = features(normalized, true, recall);
+ const discourse = recall ? DISCOURSE_RECALL : DISCOURSE, weak = recall ? WEAK_RECALL : WEAK;
  for (const word of result) {
-  if (DISCOURSE.has(word) || WEAK.has(word)) result.delete(word);
+  if (discourse.has(word) || weak.has(word)) result.delete(word);
   // A qualified path is one constraint, not a second vote for its shared basename.
   if (word.startsWith('literal:') && word.includes('/')) result.delete(`literal:${word.split('/').at(-1)}`);
  }

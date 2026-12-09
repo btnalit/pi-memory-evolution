@@ -74,13 +74,28 @@ export function transformProse(text: string, transform: (prose: string) => strin
 	return result + transform(text.slice(start));
 }
 
-/** `hanBigrams` is a recall-only option (retriever.ts and its query side): the word segmenter often
- * falls back to single characters for Chinese it has no dictionary entry for (人名, product names, 黑话),
- * and a lone character is too weak to match on, so the record and the prompt that names it share no
- * feature at all. Adjacent pairs inside such a run of single Han characters restore the match. It is
- * off by default because every other caller (containment, versions, dream contracts, progress
- * targets) compares feature SETS by size, and extra pairs would move their thresholds. */
-export function features(text: string, includeSingle = false, hanBigrams = false): Set<string> {
+/** English plural folding for recall: `invoices` and `invoice`, `backups` and `backup`, `policies` and
+ * `policy` meet on one key. Plurals only: folding tenses too (`decided` and `decide`) let the verbs a
+ * question is framed with ("what did we decide on …") match unrelated decisions, and on a real store it
+ * more than doubled the records injected for nothing. Words under four letters and -ss/-us/-is are kept. */
+// Plural-looking words whose singular is a different everyday word: folding `news` into `new` matched
+// "news?" to every record that mentions something new.
+const UNFOLDED = new Set(['news', 'means', 'goods']);
+export function foldPlural(word: string): string {
+	if (!/^[a-z]{4,}$/u.test(word) || /(?:ss|us|is)$/u.test(word) || UNFOLDED.has(word)) return word;
+	if (word.endsWith('ies') && word.length > 4) return `${word.slice(0, -3)}y`;
+	return word.endsWith('s') ? word.slice(0, -1) : word;
+}
+
+/** `recall` is a recall-only option (retriever.ts and its query side), with two effects. The word
+ * segmenter often falls back to single characters for Chinese it has no dictionary entry for (人名,
+ * product names, 黑话), and a lone character is too weak to match on, so the record and the prompt that
+ * names it share no feature at all: adjacent pairs inside such a run of single Han characters restore
+ * the match. English plurals are folded (foldPlural), so "what are the invoice terms" meets a record that
+ * says "Invoices go out …". It is off by default because every other caller (containment, versions,
+ * dream contracts, progress targets) compares feature SETS by size, and extra pairs would move their
+ * thresholds. */
+export function features(text: string, includeSingle = false, recall = false): Set<string> {
 	const result = new Set<string>();
 	let prose = redact(text).replace(/\[REDACTED[^\]\n]*\]/gu, " ");
 	prose = prose.replace(LITERALS, (literal) => {
@@ -103,13 +118,16 @@ export function features(text: string, includeSingle = false, hanBigrams = false
 	// word such as 的 or 是, so a pair never spans a particle.
 	let run: string[] = [];
 	const flush = () => {
-		if (hanBigrams) for (let i = 0; i + 1 < run.length; i++) { const pair = run[i] + run[i + 1]; if (!STOP.has(pair)) result.add(pair); }
+		if (recall) for (let i = 0; i + 1 < run.length; i++) { const pair = run[i] + run[i + 1]; if (!STOP.has(pair)) result.add(pair); }
 		run = [];
 	};
 	for (const word of WORDS.segment(prose)) {
 		if (word.isWordLike && /^\p{Script=Han}$/u.test(word.segment) && !STOP.has(word.segment)) run.push(word.segment); else flush();
 		if (!word.isWordLike || (!includeSingle && word.segment.length < 2) || STOP.has(word.segment)) continue;
-		result.add(word.segment);
+		// A plural whose singular is a stop word stays as written: `checks` (CI checks) is a subject,
+		// `check` is how a request starts, and folding one into the other made it neither.
+		const folded = recall ? foldPlural(word.segment) : word.segment;
+		result.add(STOP.has(folded) ? word.segment : folded);
 	}
 	flush();
 	return result;
