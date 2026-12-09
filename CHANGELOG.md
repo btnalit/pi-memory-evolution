@@ -2,6 +2,19 @@
 
 All notable changes to pi-memory-evolution are documented here.
 
+## [0.11.0](https://github.com/btnalit/pi-memory-evolution/compare/v0.10.0...v0.11.0) (2026-12-09)
+
+
+### Features
+
+* learn from sessions that end without compacting ([#87](https://github.com/btnalit/pi-memory-evolution/issues/87)) ([cfde6b4](https://github.com/btnalit/pi-memory-evolution/commit/cfde6b4d451628bc4d2bc5be52172be324107fc8))
+
+
+### Bug Fixes
+
+* **dream:** while more groups wait than one run handles, the next automatic run may come after a quarter of minHours (6 h by default) instead of a full day. Closes [#86](https://github.com/btnalit/pi-memory-evolution/issues/86). ([cfde6b4](https://github.com/btnalit/pi-memory-evolution/commit/cfde6b4d451628bc4d2bc5be52172be324107fc8))
+* **recall:** a hyphenated name matches in any case, memory_recall returns up to 5 claims within 3072 bytes, and aging or dormant records carry age and stale labels ([cfde6b4](https://github.com/btnalit/pi-memory-evolution/commit/cfde6b4d451628bc4d2bc5be52172be324107fc8))
+
 ## [0.10.0](https://github.com/btnalit/pi-memory-evolution/compare/v0.9.0...v0.10.0) (2026-12-09)
 
 
