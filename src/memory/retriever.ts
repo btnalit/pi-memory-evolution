@@ -1,7 +1,7 @@
 import type { DurableMemory } from "./memory-store.ts";
 import { clipBytes, fingerprint, redact } from "./privacy.ts";
 import { features, featureOffset } from "./search.ts";
-import { entityIndex, entityKeys, keyFeatures, type EntityKey } from "./entities.ts";
+import { entityKeys, hubLimit, type EntityKey } from "./entities.ts";
 import { memoryQuality } from "./quality.ts";
 import { MIN_FOCUS_COVERAGE } from "./limits.ts";
 import { FACETS, pastedLiterals, queryFeatures, resolveRecallQuery, type RecallInput } from "./query.ts";
@@ -54,14 +54,15 @@ function documentFeatures(memory: DurableMemory): DocumentFeatures {
 		if (!result) { result = features(text, false, true); local.set(text, result); }
 		return result;
 	};
+	const mentions = tokenize(memory.content);
 	const computed: DocumentFeatures = {
 		// A quoted question in an incident/replay note is a mention, not its answer.
 		body: tokenize(memory.content.replace(/“[^”\n]*[?？]”|「[^」\n]*[?？]」|"[^"\n]*[?？]"/gu, ' ')),
-		mentions: tokenize(memory.content),
+		mentions,
 		aliases: tokenize(terms),
 		origin: new Set(memory.scope === "legacy" ? [] : [...tokenize(memory.scope),
 			...tokenize(memory.scope.split(/[\\/]/u).at(-1) ?? "")].filter((word) => !word.startsWith("concept:"))),
-		entities: entityKeys(memory),
+		entities: entityKeys(memory, mentions),
 	};
 	if (documentCache.size >= DOCUMENT_CACHE_LIMIT) documentCache.clear();
 	documentCache.set(memory.id, { content: memory.content, terms, scope: memory.scope, features: computed });
@@ -81,7 +82,7 @@ function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: 
 	const diagnostics: RecallDiagnostics = { mode: plan.mode, query: [...query].slice(0, 32), context: [...context].slice(0, 32),
 		eligible: active.length, excluded: memories.length - active.length, matched: 0, selected: [], candidates: [],
 		exclusions: memories.filter(m => excludedReason(m)).slice(0, 10).map(m => ({ id: clipBytes(redact(m.id), 120), reason: excludedReason(m)! })) };
-	if (!query.size) return { ranked: [] as RankedMemory[], diagnostics, documents: [] as Document[], query, evaluated: [] as RankedMemory[] };
+	if (!query.size) return { ranked: [] as RankedMemory[], diagnostics, documents: [] as Document[], query, unknown: new Set<string>(), evaluated: [] as RankedMemory[] };
 	// Segmentation of the stored records is the cost of every recall (Intl.Segmenter over every
 	// record, every prompt), so it is cached across calls - see documentFeatures. Queries are never cached.
 	const documents = active.map((memory) => ({ memory, ...documentFeatures(memory) }));
@@ -188,51 +189,54 @@ function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: 
 	diagnostics.candidates = evaluated.filter(r => r.score > 0).slice(0, 10).map(r => ({ id: clipBytes(redact(r.memory.id), 120),
 		score: Number(r.score.toFixed(3)), rankScore: Number(r.rankScore.toFixed(3)), quality: r.quality,
 		coverage: Number(r.coverage.toFixed(3)), matches: r.matches.slice(0, 16), reason: r.reason ?? 'eligible' }));
-	return { ranked, diagnostics, documents, query, evaluated };
+	return { ranked, diagnostics, documents, query, unknown, evaluated };
 }
 type Document = { memory: DurableMemory } & DocumentFeatures;
 
 /**
- * One hop through a shared name, for a question the selected records answer only half of.
- * "pi-memory-evolution 的发布流程用哪个 token" selects the record that the project publishes through
- * release-please; the token is in a release-please record that never says pi-memory-evolution, so
- * no gate above can reach it. They share a name, and the second supplies a word the question asked.
+ * One hop through a shared name, for a question the selected records answer only in part.
+ * "Hermes 的记忆库端口是多少" selects the record that Hermes keeps its memory in PostgreSQL; the port
+ * is in a PostgreSQL record that never says Hermes, so no gate above can reach it. Both records state
+ * the name PostgreSQL, and the second carries what the first leaves unanswered.
  *
  * Deliberately narrow, because every added record is unasked-for text in the system prompt:
  * - only when fewer than `limit` records were selected, and never from nothing;
  * - only through a key on at most `hubLimit` active records (a category is not a link);
- * - the neighbour must supply a question word that no selected record has and that is not just the
- *   shared name itself - otherwise it adds nothing the digest does not already carry;
+ * - the neighbour must complete the question: carry every question word that some record in the
+ *   store carries and no selected record does. Supplying one such word was not enough on a real
+ *   store: records were added through a review label (`p0`) because they said `next`, and through
+ *   `TOCTOU` because they said `treat`. A question the selection already answers gets nothing;
  * - it is one of the same active records evaluate() saw, so forgotten, conflicted, disputed and (for
  *   injection) dormant records stay out exactly as before;
  * - at most one, placed last, inside the same three-row, 2,048-byte digest.
- * Ties go to the record that supplies more question words, then to the better-ranked one.
+ * Ties go to the better-ranked record, then to the lower id.
  */
 function linkNeighbour(selected: readonly DurableMemory[], documents: readonly Document[], query: ReadonlySet<string>,
-	evaluated: readonly RankedMemory[]): { memory: DurableMemory; via: string; supplies: string[] } | undefined {
-	if (!selected.length) return undefined;
-	const byId = new Map(documents.map((d) => [d.memory.id, d]));
+	unknown: ReadonlySet<string>, evaluated: readonly RankedMemory[]): { memory: DurableMemory; via: string; supplies: string[] } | undefined {
 	const chosen = new Set(selected.map((m) => m.id));
+	const own = documents.filter((d) => chosen.has(d.memory.id));
 	const known = new Set<string>();
-	for (const m of selected) { const d = byId.get(m.id); if (d) for (const set of [d.mentions, d.aliases, d.origin]) for (const word of set) known.add(word); }
-	const index = entityIndex(documents.map((d) => ({ id: d.memory.id, keys: d.entities })), documents.length);
+	for (const d of own) for (const set of [d.mentions, d.aliases, d.origin]) for (const word of set) known.add(word);
+	const missing = [...query].filter((word) => !known.has(word) && !unknown.has(word));
+	if (!own.length || !missing.length) return undefined;
+	// Who states each name a selected record states: one pass over the store, for those names only.
+	const names = new Set(own.flatMap((d) => [...d.entities]));
+	const stating = new Map<EntityKey, Document[]>();
+	for (const d of documents) for (const key of d.entities) if (names.has(key)) (stating.get(key) ?? stating.set(key, []).get(key)!).push(d);
+	const limit = hubLimit(documents.length);
 	const rank = new Map(evaluated.map((r) => [r.memory.id, r.rankScore]));
 	const seen = new Set(selected.map((m) => fingerprint(JSON.stringify([m.scope, m.content]))));
-	let best: { memory: DurableMemory; via: string; supplies: string[] } | undefined;
-	for (const m of selected) for (const key of byId.get(m.id)?.entities ?? []) {
-		const named = keyFeatures(key);
-		for (const id of index.get(key) ?? []) {
-			if (chosen.has(id)) continue;
-			const neighbour = byId.get(id)!;
-			if (seen.has(fingerprint(JSON.stringify([neighbour.memory.scope, neighbour.memory.content])))) continue;
-			const supplies = [...query].filter((word) => (neighbour.body.has(word) || neighbour.aliases.has(word)) && !known.has(word) && !named.has(word));
-			if (!supplies.length) continue;
-			const better = !best || supplies.length > best.supplies.length || (supplies.length === best.supplies.length
-				&& ((rank.get(id) ?? 0) > (rank.get(best.memory.id) ?? 0) || ((rank.get(id) ?? 0) === (rank.get(best.memory.id) ?? 0) && id < best.memory.id)));
-			if (better) best = { memory: neighbour.memory, via: key, supplies };
+	let best: { memory: DurableMemory; via: EntityKey; rank: number } | undefined;
+	for (const [key, records] of stating) {
+		if (records.length > limit) continue;
+		for (const { memory, body, aliases } of records) {
+			if (chosen.has(memory.id) || !missing.every((word) => body.has(word) || aliases.has(word))
+				|| seen.has(fingerprint(JSON.stringify([memory.scope, memory.content])))) continue;
+			const score = rank.get(memory.id) ?? 0;
+			if (!best || score > best.rank || (score === best.rank && memory.id < best.memory.id)) best = { memory, via: key, rank: score };
 		}
 	}
-	return best;
+	return best && { memory: best.memory, via: best.via, supplies: missing };
 }
 
 export function rankMemories(memories: readonly DurableMemory[], prompt: RecallInput, now = Date.now(), options: RecallOptions = {}) {
@@ -263,10 +267,10 @@ function selectRanked(ranked: RankedMemory[], limit: number): DurableMemory[] {
 
 /** One evaluation for both injection and transient diagnostics; never persists queries. */
 export function retrieveMemories(memories: readonly DurableMemory[], prompt: RecallInput, limit = 3, now = Date.now(), options: RecallOptions = {}) {
-	const { ranked, diagnostics, documents, query, evaluated } = evaluate(memories, prompt, now, options);
+	const { ranked, diagnostics, documents, query, unknown, evaluated } = evaluate(memories, prompt, now, options);
 	const selected = selectRanked(ranked, limit);
 	if (options.link !== false && selected.length < limit) {
-		const linked = linkNeighbour(selected, documents, query, evaluated);
+		const linked = linkNeighbour(selected, documents, query, unknown, evaluated);
 		if (linked) {
 			selected.push(linked.memory);
 			diagnostics.linked = { id: clipBytes(redact(linked.memory.id), 120), via: clipBytes(redact(linked.via), 120), supplies: linked.supplies.slice(0, 16) };

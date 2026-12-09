@@ -269,6 +269,13 @@ rename the tool to hide the conflict; an old installation would still run its ho
   Source IDs/cwd have no authority bonus. After relevance gates, host-assigned evidence,
   type-specific freshness and explicit feedback order eligible matches; pin/date break remaining ties.
   Common words such as `没有` or `现在` cannot trigger recall.
+- When the selected records answer only part of a question, one more record can join them
+  through a name both state (`PostgreSQL`, `WireGuard`, a path, or an alias the record's
+  content states): it must carry every question word that the store knows and no selected
+  record carries, and the name must not be on more than max(8, 5%) of active records. "Hermes
+  的记忆库端口是多少" then brings the PostgreSQL port record next to the record that Hermes
+  uses PostgreSQL. At most one is added, inside the same three-claim budget; `/memory explain
+  <query>` shows it as `linked`. See [entity links](design.md#entity-links).
   At most three claims fit within **2048 UTF-8 bytes**, with origin/source labels and
   non-truncatable trust guidance. Fewer matches means fewer claims, not padding with recent
   records. Identical content from different origins retains separate provenance.

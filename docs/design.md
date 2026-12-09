@@ -262,24 +262,26 @@ a Chinese name such as `三奶` becomes one. A name on more than max(8, 5% of ac
 is a category, not a thing, and links nothing (`ENTITY_HUB_MIN`, `ENTITY_HUB_SHARE` in limits.ts).
 A link has no type and no direction; which fact replaced which is already `supersededBy`.
 
-Recall uses a link once. When the gates above select at least one record but fewer than the
-limit, a record that shares a non-hub name with a selected one is added if it carries a word of the
-question that no selected record carries, other than the shared name itself. It is drawn from the
-same active records, so forgotten, conflicted, disputed and (for injection) dormant records stay
-out; at most one is added, last, inside the same three-row, 2,048-byte digest. `/memory explain`
-shows it as `linked` with the name it came through and the question words it supplied. The case it
-serves: "Hermes 的记忆库端口是多少" selects the record that Hermes keeps its memory in PostgreSQL; the
-port is in a PostgreSQL record that never says Hermes.
+A shared name is a candidate, not evidence. On a real store of progress notes, names such as
+`Inspected`, `Added` and `HEAD` start or fill dozens of records, and shared names alone joined 698 of
+790 active records. So recall uses a link once, and only to complete a question. When the gates
+above select at least one record but fewer than the limit, a record that shares a non-hub name with a
+selected one is added if it carries every question word that some record carries and no selected
+record does. One supplied word was not enough: on that store it added a record through a review
+label (`p0`) because it said `next`. The record is drawn from the same active records, so forgotten,
+conflicted, disputed and (for injection) dormant records stay out; at most one is added, last,
+inside the same three-row, 2,048-byte digest. `/memory explain` shows it as `linked` with the name it
+came through and the words it supplied. The case it serves: "Hermes 的记忆库端口是多少" selects the
+record that Hermes keeps its memory in PostgreSQL; the port is in a PostgreSQL record that never says
+Hermes.
 
-Learning uses a link to widen replacement candidates. A correction that rewords a fact ("Redis 的
-maxmemory 提到 4GB 了") shares a name with the record it corrects and little else, so containment
-never showed that record and the new claim was added beside it. Records in the source's origin that
-share a non-hub name the source states are offered after every containment match, each group in
-recency order, inside the same `MAX_CANDIDATES`; containment's own selection is never displaced.
+Learning does not use links. Offering records that share a name with a source as replacement
+candidates added about five mostly unrelated candidates to each user-statement call on that store
+(`HEAD`, `Inspected`), against no correction it would have caught.
 
-Measure before keeping it: `node scripts/eval-entity-links.mjs <copy of memory.sqlite> [questions.jsonl]`
-reports the store's names and sample links, recall with links off and on, and learning candidates
-for given updates (`--synthetic` runs the hand-written corpus in `scripts/fixtures`).
+Measure on a copy of a store: `node scripts/eval-entity-links.mjs <copy of memory.sqlite> [questions.jsonl]`
+reports the store's names, sample shared names and recall with links off and on (`--synthetic` runs
+the hand-written corpus in `scripts/fixtures`).
 
 ## Completed-work observations
 

@@ -1,7 +1,6 @@
 import { openDatabase, type Database } from "./sqlite.ts";
 import { features, mentions } from "./search.ts";
 import { MAX_CANDIDATES, MAX_CLAIMS, RELATED_CONTAINMENT } from "./limits.ts";
-import { namedBy } from "./entities.ts";
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -487,19 +486,8 @@ export class MemoryStore {
 		// be shown again, and therefore never superseded — only accumulated alongside.
 		const vocabulary = source.kind === "progress" ? undefined : features(source.content);
 		const nameable = (m: DurableMemory) => m.layer !== "pinned" && Date.parse(m.updatedAt) <= Date.parse(source.createdAt);
-		const related = vocabulary === undefined ? scoped
-			: scoped.filter((m) => mentions(vocabulary, m.content, m.searchTerms) >= RELATED_CONTAINMENT);
-		// A reworded correction shares a name with the record it corrects and little else
-		// ("WireGuard 换到 51821 了" against "WireGuard 监听 51820, OpenWrt 防火墙放行"), so containment never
-		// showed it and it could only be added beside it. Records that share a non-hub name the source
-		// states (entities.ts) come AFTER every containment match, each group in recency order, so the
-		// existing selection is never displaced: the cap only fills slots containment left empty.
-		const named = vocabulary === undefined ? [] : (() => {
-			const ids = namedBy(source.content, scoped);
-			const shown = new Set(related.map((m) => m.id));
-			return scoped.filter((m) => ids.has(m.id) && !shown.has(m.id));
-		})();
-		const candidates = [...related, ...named].filter(nameable).slice(0, MAX_CANDIDATES);
+		const candidates = (vocabulary === undefined ? scoped
+			: scoped.filter((m) => mentions(vocabulary, m.content, m.searchTerms) >= RELATED_CONTAINMENT)).filter(nameable).slice(0, MAX_CANDIDATES);
 		const recent = scoped.slice(0, MAX_CANDIDATES);
 		const known = new Set(recent.map((m) => m.id));
 		// Older shown records follow the recency window in age order, so this stays recency-ordered.

@@ -1,11 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
-import { entityKeys, entityIndex, hubLimit, namedBy } from "./entities.ts";
+import { entityKeys, hubLimit } from "./entities.ts";
 import { retrieveMemories, selectRelevantMemories } from "./retriever.ts";
-import { MemoryStore } from "./memory-store.ts";
 import type { DurableMemory } from "./memory-store.ts";
 
 const now = Date.parse("2026-12-09T00:00:00Z");
@@ -22,12 +18,8 @@ test("keys are names a record already states: shaped Latin words, capitalized na
 	assert.ok(![...keys].some((key) => key.startsWith("concept:") || key === "端口"), "an alias that is only a curated concept names no thing");
 });
 
-test("a key on more than hubLimit records links nothing", () => {
-	const records = Array.from({ length: 12 }, (_, i) => ({ id: String(i), keys: new Set(["pi", ...(i < 2 ? ["opsevo-x"] : [])]) }));
-	const index = entityIndex(records, 12);
+test("the hub limit is a floor of 8 records or 5% of the active store", () => {
 	assert.equal(hubLimit(12), 8);
-	assert.ok(!index.has("pi"));
-	assert.deepEqual(index.get("opsevo-x"), ["0", "1"]);
 	assert.equal(hubLimit(1000), 50);
 });
 
@@ -74,27 +66,24 @@ test("at most one link, and only when the selection has room", () => {
 	assert.equal(selectRelevantMemories(records, "pi-memory-evolution 发布用的 token 是哪个 secret", 1, now).length, 1, "a full selection is left alone");
 });
 
-test("namedBy finds records that share a stated name with a reworded correction", () => {
-	const records = [memory("wg", "WireGuard 监听 51820，OpenWrt 防火墙放行 UDP。"), memory("other", "打印机在三楼。")];
-	assert.deepEqual([...namedBy("WireGuard 换到 51821 了", records)], ["wg"]);
-	assert.deepEqual([...namedBy("今天下雨", records)], []);
+// The rule that replaced "supplies one question word": on a real store that rule added records through
+// a review label (`p0`) because they said `next`, and through `TOCTOU` because they said `treat`.
+const falcon = [
+	memory("falcon", "Falcon stores its events in ClickHouse.", { searchTerms: ["Falcon", "ClickHouse", "events"] }),
+	memory("retention", "ClickHouse retention is 90 days; older partitions are dropped nightly."),
+	memory("backups", "ClickHouse backups go to the cold bucket every night."),
+	memory("wiki", "Wiki backups and retention follow the company policy."),
+];
+
+test("the neighbour must complete the question, not merely add one of its words", () => {
+	assert.deepEqual(ids(falcon, "What is the retention for Falcon events?"), ["falcon", "retention"]);
+	assert.deepEqual(ids(falcon, "What are the retention and the backups for Falcon events?", false), ["falcon"], "fixture: only the anchor is selected");
+	assert.deepEqual(ids(falcon, "What are the retention and the backups for Falcon events?"), ["falcon"],
+		"each ClickHouse record answers half, so neither is linked");
+	const result = retrieveMemories(falcon, "What is the retention for Falcon events?", 3, now);
+	assert.deepEqual(result.diagnostics.linked, { id: "retention", via: "clickhouse", supplies: ["retention"] });
 });
 
-test("learning shows a record that shares a name with the source after every containment match, never instead of one", () => {
-	const dir = mkdtempSync(join(tmpdir(), "pme-entities-"));
-	const store = new MemoryStore(dir);
-	try {
-		const at = (d: number) => new Date(Date.parse("2026-12-01T00:00:00Z") + d * 86_400_000).toISOString();
-		store.capture({ id: "seed", scope: "/p", kind: "summary", createdAt: at(0),
-			content: "## Critical Context\n- WireGuard 监听 51820，OpenWrt 防火墙放行 UDP 端口。\n- The printer is on floor three." });
-		const wg = store.readMemories().find((m) => m.content.includes("WireGuard"))!;
-		const printer = store.readMemories().find((m) => m.content.includes("printer"))!;
-		store.capture({ id: "fix", scope: "/p", kind: "user", content: "WireGuard 换到 51821 了", createdAt: at(2) });
-		const run = store.beginEvolution("fix")!;
-		assert.ok(run.candidates.some((m) => m.id === wg.id), "the reworded correction is shown the record it corrects");
-		assert.ok(!run.candidates.some((m) => m.id === printer.id));
-		store.capture({ id: "both", scope: "/p", kind: "user", content: "Remember: the printer is on floor three. WireGuard too.", createdAt: at(3) });
-		const second = store.beginEvolution("both")!;
-		assert.equal(second.candidates[0].id, printer.id, "the containment match keeps its place ahead of a name-only match");
-	} finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+test("a word the store never uses is not something a neighbour must supply", () => {
+	assert.deepEqual(ids(falcon, "What is the retention for Falcon events, roughly?"), ["falcon", "retention"]);
 });

@@ -1,5 +1,5 @@
 {
- "note": "Hand-written for the entity-link proposal (2026-12-09). Biased toward two-record chains: a lower bound on false links, an upper bound on gains.",
+ "note": "Two hand-written sets: the proposal's (a*, b*, d*) and an independent one written during review (e*, f*, n*, p*), which adds English chains and progress-note style records that start with a capitalized verb. Both are biased toward two-record chains: a lower bound on false links, an upper bound on gains.",
  "records": [
   {
    "id": "a1",
@@ -235,6 +235,161 @@
   {
    "id": "d20",
    "content": "pi 扩展的 before_agent_start 钩子里不发模型请求。"
+  },
+  {
+   "id": "e1",
+   "content": "Project Falcon stores its events in ClickHouse.",
+   "searchTerms": [
+    "Falcon",
+    "ClickHouse",
+    "events"
+   ]
+  },
+  {
+   "id": "e2",
+   "content": "ClickHouse retention is 90 days; older partitions are dropped nightly."
+  },
+  {
+   "id": "e3",
+   "content": "Grafana dashboards for Falcon live in the ops folder.",
+   "searchTerms": [
+    "Grafana",
+    "Falcon",
+    "dashboards"
+   ]
+  },
+  {
+   "id": "e4",
+   "content": "Grafana admin login uses SSO through Keycloak."
+  },
+  {
+   "id": "e5",
+   "content": "Keycloak realm is called internal and tokens expire after 8 hours."
+  },
+  {
+   "id": "e6",
+   "content": "Mira handles the on-call rotation for the payments team.",
+   "searchTerms": [
+    "Mira",
+    "on-call",
+    "payments"
+   ]
+  },
+  {
+   "id": "e7",
+   "content": "Mira's timezone is UTC+8 and she prefers Slack over email."
+  },
+  {
+   "id": "e8",
+   "content": "The billing service sends invoices through Stripe.",
+   "searchTerms": [
+    "billing",
+    "Stripe",
+    "invoices"
+   ]
+  },
+  {
+   "id": "e9",
+   "content": "Stripe webhooks are verified with the signing secret kept in Vault."
+  },
+  {
+   "id": "e10",
+   "content": "Vault is unsealed manually after every reboot by the infra lead."
+  },
+  {
+   "id": "f1",
+   "content": "家里的 NAS 跑着 Jellyfin 媒体服务。",
+   "searchTerms": [
+    "NAS",
+    "Jellyfin",
+    "媒体服务"
+   ]
+  },
+  {
+   "id": "f2",
+   "content": "Jellyfin 的转码用核显，硬件加速选 QSV。"
+  },
+  {
+   "id": "f3",
+   "content": "阿福是家里的扫地机器人，型号石头 S8。",
+   "searchTerms": [
+    "阿福",
+    "扫地机器人"
+   ]
+  },
+  {
+   "id": "f4",
+   "content": "石头 S8 每周二和周五上午十点自动清扫。"
+  },
+  {
+   "id": "f5",
+   "content": "博客用 Hugo 生成，部署在 Cloudflare Pages。",
+   "searchTerms": [
+    "博客",
+    "Hugo",
+    "Cloudflare Pages"
+   ]
+  },
+  {
+   "id": "f6",
+   "content": "Cloudflare Pages 的构建命令是 hugo --minify，输出目录 public。"
+  },
+  {
+   "id": "f7",
+   "content": "Hugo 主题用的是 PaperMod，改过字体。"
+  },
+  {
+   "id": "n1",
+   "content": "Added a retry to the upload worker; it now backs off for 30 seconds."
+  },
+  {
+   "id": "n2",
+   "content": "Added Chinese translations to the settings page."
+  },
+  {
+   "id": "n3",
+   "content": "Use tabs, not spaces, in the Makefile."
+  },
+  {
+   "id": "n4",
+   "content": "Use the staging bucket for screenshots."
+  },
+  {
+   "id": "n5",
+   "content": "Updated the README with install steps."
+  },
+  {
+   "id": "n6",
+   "content": "Updated Node to 22 on the build machine."
+  },
+  {
+   "id": "n7",
+   "content": "The upload worker was added to the deploy list and its retry delay was updated."
+  },
+  {
+   "id": "n8",
+   "content": "Screenshots older than 30 days are deleted from the staging bucket."
+  },
+  {
+   "id": "n9",
+   "content": "The settings page should load in under one second."
+  },
+  {
+   "id": "p1",
+   "content": "Ming's laptop is a ThinkPad X1 running Fedora.",
+   "searchTerms": [
+    "Ming",
+    "laptop",
+    "ThinkPad"
+   ]
+  },
+  {
+   "id": "p2",
+   "content": "Fedora upgrades are done with dnf system-upgrade, never in place."
+  },
+  {
+   "id": "p3",
+   "content": "The ThinkPad X1 battery is replaced under warranty until 2027."
   }
  ],
  "questions": [
@@ -437,54 +592,213 @@
    "expect": []
   },
   {
-   "kind": "update",
-   "update": "Hermes 那个库的端口改成 5434 了",
-   "target": "b1"
+   "kind": "multi-hop",
+   "prompt": "What is the retention for Falcon's event store?",
+   "expect": [
+    "e2"
+   ],
+   "allow": [
+    "e1"
+   ]
   },
   {
-   "kind": "update",
-   "update": "Redis 的 maxmemory 提到 4GB 了",
-   "target": "b2"
+   "kind": "multi-hop",
+   "prompt": "What is the login method for the Falcon dashboards?",
+   "expect": [
+    "e4"
+   ],
+   "allow": [
+    "e3"
+   ]
   },
   {
-   "kind": "update",
-   "update": "Alertmanager 现在改成发飞书了",
-   "target": "b3"
+   "kind": "multi-hop",
+   "prompt": "When do Grafana login tokens expire?",
+   "expect": [
+    "e5"
+   ],
+   "allow": [
+    "e4"
+   ]
   },
   {
-   "kind": "update",
-   "update": "WireGuard 的 MTU 改成 1380",
-   "target": "b4"
+   "kind": "multi-hop",
+   "prompt": "What timezone is the payments on-call person in?",
+   "expect": [
+    "e7"
+   ],
+   "allow": [
+    "e6"
+   ]
   },
   {
-   "kind": "update",
-   "update": "CI 的 Node 升到 24 了",
-   "target": "b5"
+   "kind": "multi-hop",
+   "prompt": "How is the store for the Stripe signing secret unsealed?",
+   "expect": [
+    "e10"
+   ],
+   "allow": [
+    "e9"
+   ]
   },
   {
-   "kind": "update",
-   "update": "Canva 我已经订阅了 Pro",
-   "target": "b7"
+   "kind": "multi-hop",
+   "prompt": "家里 NAS 上的媒体服务用什么硬件加速？",
+   "expect": [
+    "f2"
+   ],
+   "allow": [
+    "f1"
+   ]
   },
   {
-   "kind": "update",
-   "update": "OpenWrt 升级到 24.10 了",
-   "target": "b8"
+   "kind": "multi-hop",
+   "prompt": "阿福每周哪天打扫？",
+   "expect": [
+    "f4"
+   ],
+   "allow": [
+    "f3"
+   ]
   },
   {
-   "kind": "update",
-   "update": "NAS 备份改到凌晨 2 点，保留 30 天",
-   "target": "a9"
+   "kind": "multi-hop",
+   "prompt": "博客的构建命令是什么？",
+   "expect": [
+    "f6"
+   ],
+   "allow": [
+    "f5"
+   ]
   },
   {
-   "kind": "update",
-   "update": "pi 的最低兼容版本提到 0.86 了",
-   "target": "b10"
+   "kind": "multi-hop",
+   "prompt": "博客用的主题是哪个？",
+   "expect": [
+    "f7"
+   ],
+   "allow": [
+    "f5"
+   ]
   },
   {
-   "kind": "update",
-   "update": "三奶现在改跑在 Hark 上了",
-   "target": "a6"
+   "kind": "multi-hop",
+   "prompt": "How should Ming upgrade his laptop's OS?",
+   "expect": [
+    "p2"
+   ],
+   "allow": [
+    "p1"
+   ]
+  },
+  {
+   "kind": "single-hop",
+   "prompt": "What database does Falcon use for events?",
+   "expect": [
+    "e1"
+   ]
+  },
+  {
+   "kind": "single-hop",
+   "prompt": "Where are the Falcon Grafana dashboards?",
+   "expect": [
+    "e3"
+   ]
+  },
+  {
+   "kind": "single-hop",
+   "prompt": "Who handles payments on-call?",
+   "expect": [
+    "e6"
+   ]
+  },
+  {
+   "kind": "single-hop",
+   "prompt": "阿福是什么型号？",
+   "expect": [
+    "f3"
+   ]
+  },
+  {
+   "kind": "single-hop",
+   "prompt": "博客用什么生成？",
+   "expect": [
+    "f5"
+   ]
+  },
+  {
+   "kind": "single-hop",
+   "prompt": "Which bucket do screenshots go to?",
+   "expect": [
+    "n4"
+   ],
+   "allow": [
+    "n8"
+   ]
+  },
+  {
+   "kind": "single-hop",
+   "prompt": "What is the Makefile indentation rule?",
+   "expect": [
+    "n3"
+   ]
+  },
+  {
+   "kind": "single-hop",
+   "prompt": "How long does the upload worker back off?",
+   "expect": [
+    "n1"
+   ],
+   "allow": [
+    "n7"
+   ]
+  },
+  {
+   "kind": "single-hop",
+   "prompt": "What did we add to the settings page?",
+   "expect": [
+    "n2"
+   ],
+   "allow": [
+    "n9"
+   ]
+  },
+  {
+   "kind": "single-hop",
+   "prompt": "What laptop does Ming use?",
+   "expect": [
+    "p1"
+   ]
+  },
+  {
+   "kind": "unrelated",
+   "prompt": "Write a binary search in Go.",
+   "expect": []
+  },
+  {
+   "kind": "unrelated",
+   "prompt": "Explain how TLS handshakes work.",
+   "expect": []
+  },
+  {
+   "kind": "unrelated",
+   "prompt": "帮我总结一下这篇文章",
+   "expect": []
+  },
+  {
+   "kind": "unrelated",
+   "prompt": "What's a good name for a cat?",
+   "expect": []
+  },
+  {
+   "kind": "unrelated",
+   "prompt": "这个报错是什么意思",
+   "expect": []
+  },
+  {
+   "kind": "unrelated",
+   "prompt": "Refactor this function to be pure.",
+   "expect": []
   }
  ]
 }
