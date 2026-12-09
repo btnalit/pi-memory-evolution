@@ -104,7 +104,11 @@ rename the tool to hide the conflict; an old installation would still run its ho
   steers the step at hand (`不对，第 3 行写反了`, `这次先不要跑测试`), so they count only next to a
   word saying the rule outlives the step: a scope (`今后`, `每次`, `一律`, `所有`, `默认`, `总是`)
   or a standing context (`项目`, `仓库`, `规范`, `要求`, `约定`). `这个仓库不要提交 dist 目录` is
-  learned; `不要给我加 emoji` is not until it says `以后` or `记住`. The English counterparts of `以后`/`不要` count the same way, and
+  learned; `不要给我加 emoji` is not until it says `以后` or `记住`. A reproach that invokes an
+  earlier arrangement is a cue even as a question, because it says a standing expectation was
+  broken: `你不是用 subagent 做独立审查？`, `我不是说过不要用 sed 吗`, `不是说好先备份吗`. A
+  question about a status (`你不是已经修好了吗`) or a claim (`你不是说能跑通吗`) is not.
+  The English counterparts of `以后`/`不要` count the same way, and
   all of them only at the *start of a sentence*: `from now on`, `going forward`,
   `in the future` (or `in future`), `always`, `never`, `don't` or `do not`. Position is
   what separates a standing rule from a question about one — `Always run the tests.` and

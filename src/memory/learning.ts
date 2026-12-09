@@ -10,6 +10,12 @@ const EXPLICIT = /记住|偏好|更正|纠正|应该改成|以后(?!再)|\b(?:re
  * emoji") is no longer learned until the user says 以后 / 记住 / 每次. */
 const STEERING = /不对|改为|不要/u;
 const OUTLIVES_STEP = /今后|从现在起|每次|总是|默认|一律|统一|所有|全部|永远|项目|仓库|规范|要求|约定/u;
+/** A reproach that invokes an earlier arrangement says a standing expectation was just broken:
+ * "你不是用 subagent 做独立审查？", "我不是说过不要用 sed 吗", "不是说好先备份再升级吗". That is exactly
+ * when a rule is worth storing, although it is phrased as a question, so it passes the question gates.
+ * Only forms that name a practice or an earlier agreement count: "你不是已经修好了吗" asks about a
+ * status, "你不是说能跑通吗" about a claim, and "你为什么不用 pnpm" may be a real question. */
+const REPROACH = /你不是(?:(?:一直|每次|总是)|应该|该|用|按|走|通过)|我(?:不是|早就|之前不是)说过|说过多少次|不是说好/u;
 const IMPERATIVE = /(?:^|[.!?。！？]\s*)(?:please\s+)?remember\b|记住|更正|纠正|以后|不要/iu;
 /** The English counterparts of the 以后 / 不要 cues above, which had none: a user writing
  * "From now on use conventional commits." or "Never commit generated files." was stating exactly
@@ -64,17 +70,17 @@ function directive(text: string): boolean {
 export function learningIntent(text: string): { learn: boolean; reason: string } {
  const clean = text.trim();
  if (!clean || /^(?:[>`"“「]|(?:例如|举例|假设|如果我说|example\b|suppose\b|if I say\b))/iu.test(clean)) return { learn: false, reason: 'quoted-or-example' };
- const directed = directive(clean);
- if (isRecallQuestion(clean) && !IMPERATIVE.test(clean) && !directed) return { learn: false, reason: 'recall-question' };
+ const directed = directive(clean), reproach = REPROACH.test(clean);
+ if (isRecallQuestion(clean) && !IMPERATIVE.test(clean) && !directed && !reproach) return { learn: false, reason: 'recall-question' };
  const declaration = /(?:^|[。.!?\n]\s*)(?:(?:我|我们)(?:比较|最|更|主要|特别)?(?:在意|看重|喜欢|不喜欢|偏好|倾向于|决定采用|决定使用)|(?:(?:我的|我们的)?(?:本|这个)?项目的?|我的|我们的)(?:核心)?(?:需求|要求|目标|优先级)\s*(?:是|为|[:：])|(?:I|we)\s+(?:care about|value|like|dislike|want to prioritize|decided to use|decided to adopt)\s+|(?:my|our)\s+(?:priorities|requirements|preferences|goals)\s+(?:are|include)\s+|(?:our|this)\s+(?:project|system)\s+(?:must|needs to|should)\s+)([^\n]+)/iu.exec(clean);
  if (declaration && declaration[1].trim().length >= 1 && !/^(?:什么|哪些|哪种|是否|怎么|如何|what\b|which\b|whether\b)/iu.test(declaration[1].trim())
   && !/^(?:这个|那个|这些|那些|它|this|that|it)[。.!?？]*$/iu.test(declaration[1].trim())) return { learn: true, reason: 'stated-requirement' };
  const durable = /(?:^|[。.!?\n]\s*)(?:我|我们)(?:希望|要求|需要|想要)([^。.!?\n]+)/u.exec(clean);
  if (durable && /项目|系统|长期|以后|默认|每次|总是|功能|需求|优先|自动/u.test(durable[1])
   && !/^(?:什么|哪些|是否|怎么|如何)/u.test(durable[1].trim())) return { learn: true, reason: 'stated-requirement' };
- if (!IMPERATIVE.test(clean) && !directed && /[?？]\s*$/u.test(clean)
+ if (!IMPERATIVE.test(clean) && !directed && !reproach && /[?？]\s*$/u.test(clean)
   && /^(?:你|请问|如何|怎么|为什么|是否|什么|当前|我是否|我应该|what\b|how\b|why\b|should\b|can\b|do\b)/iu.test(clean)) return { learn: false, reason: 'question' };
- if (EXPLICIT.test(clean) || directed || (STEERING.test(clean) && OUTLIVES_STEP.test(clean))) return { learn: true, reason: 'explicit-cue' };
+ if (EXPLICIT.test(clean) || directed || reproach || (STEERING.test(clean) && OUTLIVES_STEP.test(clean))) return { learn: true, reason: 'explicit-cue' };
  if (STEERING.test(clean)) return { learn: false, reason: 'one-off-instruction' };
  return { learn: false, reason: 'no-learning-intent' };
 }

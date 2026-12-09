@@ -23,3 +23,13 @@ test("a project requirement stated through 我们的项目 is a stated requireme
 	for (const text of ["我们的项目要求是所有接口都要有超时", "我的项目目标是先跑通最小闭环", "这个项目的优先级是稳定性"])
 		assert.deepEqual(learningIntent(text), { learn: true, reason: "stated-requirement" }, text);
 });
+
+// Found replaying a real store: "审查你不是用subagent做独立审查？而且模型也要修改为 …" was learned only
+// through 改为, so the guard above lost the standing preference it carried. The reproach is the cue.
+test("a reproach that invokes an earlier arrangement is a standing rule, though it is a question", () => {
+	for (const text of ["审查你不是用subagent做独立审查？而且模型也要修改为 example-model 的来", "你不是用 subagent 做独立审查？",
+		"我不是说过不要用 sed 吗？", "不是说好先备份再升级吗？", "你不是应该先跑测试再提交吗？", "你不是一直用 pnpm 吗", "说过多少次了，提交信息用中文"])
+		assert.deepEqual(learningIntent(text), { learn: true, reason: "explicit-cue" }, text);
+	for (const text of ["你不是已经修好了吗？", "你不是说能跑通吗？", "我说过的那个文件在哪？", "你为什么不用 pnpm？", "你不是在跑测试吗？"])
+		assert.equal(learningIntent(text).learn, false, text);
+});
