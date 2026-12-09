@@ -7,6 +7,11 @@ import { MIN_FOCUS_COVERAGE } from "./limits.ts";
 import { FACETS, pastedLiterals, queryFeatures, resolveRecallQuery, type RecallInput } from "./query.ts";
 export { recallQuery, resolveRecallQuery } from "./query.ts";
 
+/** Question words that frame a short question and name no subject, in the forms the query side keeps
+ * (most question words never reach it: see FILLER and DISCOURSE in query.ts). */
+const QUESTION_WORDS = new Set(['时候', '几点', '几号', '几月', '哪天', '哪里', '哪儿', '哪家', '哪个', '哪些', '多少', '怎么', '怎样', '要注意', '今天', '明天', '昨天',
+	'when', 'where', 'how', 'much', 'time']);
+
 function overlap(text: string, query: Set<string>): number {
 	const tokens = features(text, false, true);
 	return [...query].filter((word) => tokens.has(word)).length;
@@ -125,6 +130,27 @@ function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: 
 	const directNames = [...query].filter(word => !word.startsWith('concept:') && !word.startsWith('literal:') && !/^\d/u.test(word) && !FACETS.has(word));
 	const directFacets = [...query].filter(word => FACETS.has(word) && !['concept:status', 'concept:progress', 'error', '错误'].includes(word));
 	const focusedDirect = !context.size && query.size <= 4 && directNames.length === 1 && directFacets.length > 0;
+	// Words that frame a short question rather than name its subject: a lone Han character (房租怎么交的
+	// has 怎 and 交) and the question words both languages wrap around one subject. They do not make a
+	// question long enough to need two matches; see `thin` below.
+	const framing = (word: string) => /^\p{Script=Han}$/u.test(word) || QUESTION_WORDS.has(word);
+	const subjectWords = [...query].filter(word => !framing(word));
+	// A lone match is thin when the prompt says something the store has never heard of. An unknown
+	// single Han character counts for that, with one exception. Treating such characters as grammar
+	// everywhere injected unrelated records into generic prompts on a real store ("帮我看看这段代码有什么
+	// 问题" matched one model-written alias, 代码, and 段 no longer counted). But a short question whose one
+	// match is a rare word the record's own text states ("房租怎么交的" → 房租, "when is my physical" →
+	// physical) has found its subject; only an unknown subject word, not 怎 or 交 or `when`, can still
+	// make it thin. Measured on a copy of a real store (809 active records): 0 → 12 of 28 short Chinese
+	// and 35 → 56 of 60 short English questions found their record, the 43 real prompts unchanged.
+	const thin = (matches: readonly string[], focusMatches: number, body: ReadonlySet<string>) => {
+		if (subjectWords.length >= 3 && focusMatches < 2) return true;
+		if (focusMatches !== 1) return false;
+		const lone = matches.find(word => query.has(word))!;
+		if (subjectWords.some(word => word !== lone && unknown.has(word) && !FACETS.has(word))) return true;
+		const named = !lone.startsWith('concept:') && lone.length >= 2 && body.has(lone) && rare(lone);
+		return !named && [...query].some(word => unknown.has(word) && !FACETS.has(word));
+	};
 	const evaluated: RankedMemory[] = documents.map(({ memory, body, mentions, aliases, origin }) => {
 		let score = 0, covered = 0, focusMatches = 0, evidenceMatches = 0, topicMatches = 0;
 		const matches: string[] = [];
@@ -147,7 +173,10 @@ function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: 
 		// Mild length normalization rewards focused evidence without erasing useful
 		// long claims or letting brevity overcome a missing subject/constraint.
 		score *= 0.8 + 0.2 * Math.min(1, 12 / Math.max(1, body.size));
-		const coverage = covered / total;
+		// A single Han character that is half of a Han pair this record matched is part of that word
+		// (车险 asked as 车, 险, 车险), not a second subject the record failed to cover.
+		const halves = new Set(matches.filter(word => /^\p{Script=Han}{2}$/u.test(word) && query.has(word)).flatMap(word => [...word]));
+		const coverage = (covered + [...halves].filter(char => query.has(char) && !matches.includes(char)).reduce((sum, char) => sum + weights.get(char)!, 0)) / total;
 		const reason = literals.some(word => !matches.includes(word)) ? 'resource-mismatch'
 			: !focusMatches ? 'no-focus-match'
 			: !evidenceMatches ? 'question-only'
@@ -171,10 +200,7 @@ function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: 
 			// a curated concept synonym, an exact path/filename, or one of the model-written aliases for
 			// this claim. The query side is unaffected: a prompt that really is about a record needs none.
 			: coverage < MIN_FOCUS_COVERAGE && !topicMatches ? 'incidental-overlap'
-			// An unknown single Han character still marks a lone match as thin. Treating it as grammar
-			// instead injected unrelated records into generic prompts on a real store ("帮我看看这段代码
-			// 有什么问题" matched one alias, 代码, and 段 no longer counted); the bigrams carry the subject.
-			: (query.size >= 3 && focusMatches < 2) || (focusMatches === 1 && [...query].some(word => unknown.has(word) && !FACETS.has(word))) ? 'thin-match'
+			: thin(matches, focusMatches, body) ? 'thin-match'
 			: undefined;
 		const quality = qualities.get(memory.id)!;
 		return { memory, score, rankScore: score * quality.factor, quality, coverage, matches, reason };
