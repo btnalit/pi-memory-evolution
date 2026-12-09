@@ -23,3 +23,45 @@ test("a project requirement stated through 我们的项目 is a stated requireme
 	for (const text of ["我们的项目要求是所有接口都要有超时", "我的项目目标是先跑通最小闭环", "这个项目的优先级是稳定性"])
 		assert.deepEqual(learningIntent(text), { learn: true, reason: "stated-requirement" }, text);
 });
+
+// Found replaying a real store: "审查你不是用subagent做独立审查？而且模型也要修改为 …" was learned only
+// through 改为, so the guard above lost the standing preference it carried. The reproach is the cue.
+test("a reproach that invokes an earlier arrangement is a standing rule, though it is a question", () => {
+	for (const text of ["审查你不是用subagent做独立审查？而且模型也要修改为 example-model 的来", "你不是用 subagent 做独立审查？",
+		"我不是说过不要用 sed 吗？", "我不是说过了吗，不要用 sed", "不是说好先备份再升级吗？", "你不是应该先跑测试再提交吗？", "你不是一直用 pnpm 吗",
+		"你不是用 subagent 做独立审查吗", "说过多少次了，提交信息用中文"])
+		assert.deepEqual(learningIntent(text), { learn: true, reason: "explicit-cue" }, text);
+	for (const text of ["你不是已经修好了吗？", "你不是说能跑通吗？", "我说过的那个文件在哪？", "你为什么不用 pnpm？", "你不是在跑测试吗？",
+		// How something was done, or an earlier step of this task, is not a standing rule.
+		"你不是用 npm 装的吗？", "你不是用 sed 改的？", "我不是说过这次先别提交吗"])
+		assert.equal(learningIntent(text).learn, false, text);
+});
+
+// The English counterparts under the same rules: steering words need a scope, a reproach is a cue,
+// and a question about a status or a claim is not.
+test("English: instead and an in-sentence don't steer the step unless a scope says otherwise", () => {
+	for (const text of ["Use map instead of forEach here", "Use fetch instead, not axios", "Ok, don't add a changelog entry"])
+		assert.deepEqual(learningIntent(text), { learn: false, reason: "one-off-instruction" }, text);
+	for (const text of ["Use pnpm instead of npm in this repo", "Read files as UTF-8 by default instead", "This project uses pnpm, don't use npm"])
+		assert.deepEqual(learningIntent(text), { learn: true, reason: "explicit-cue" }, text);
+	for (const text of ["I don't know why the project fails", "The project doesn't build, what's wrong?"])
+		assert.equal(learningIntent(text).learn, false, text);
+});
+test("English: a sentence-initial directive pointing at the step at hand is not a rule", () => {
+	for (const text of ["Don't use sed here", "Do not push to main right now", "Don't write it like this"])
+		assert.equal(learningIntent(text).learn, false, text);
+	for (const text of ["Don't use sed.", "Never auto-push", "Always format dates like this: YYYY-MM-DD", "Never commit dist here in this repo"])
+		assert.equal(learningIntent(text).learn, true, text);
+});
+test("English: a reproach that invokes an earlier arrangement is a rule; a question about a status is not", () => {
+	for (const text of ["Aren't you supposed to use a subagent for independent review?", "Didn't I tell you not to use sed?",
+		"Didn't we agree to back up before upgrading?", "I've already told you: commit messages in English.",
+		"How many times do I have to say it, use pnpm", "How many times have I told you to use pnpm?"])
+		assert.deepEqual(learningIntent(text), { learn: true, reason: "explicit-cue" }, text);
+	for (const text of ["Didn't you say it works?", "Didn't you already fix this?", "How many times does this loop run?",
+		"Aren't you done yet?", "Why don't you use pnpm?", "I told you about the bug yesterday, did you fix it?",
+		// Questions about facts that happen to share a reproach's words, and reproaches about an earlier step.
+		"How many times did I run this?", "How many times do I need to call init()?", "As I said before, the build is broken.",
+		"Don't you usually need to restart after this?", "Didn't I ask you to fix line 3?", "Didn't we agree to back up first?"])
+		assert.equal(learningIntent(text).learn, false, text);
+});

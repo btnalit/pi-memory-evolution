@@ -104,19 +104,34 @@ rename the tool to hide the conflict; an old installation would still run its ho
   steers the step at hand (`不对，第 3 行写反了`, `这次先不要跑测试`), so they count only next to a
   word saying the rule outlives the step: a scope (`今后`, `每次`, `一律`, `所有`, `默认`, `总是`)
   or a standing context (`项目`, `仓库`, `规范`, `要求`, `约定`). `这个仓库不要提交 dist 目录` is
-  learned; `不要给我加 emoji` is not until it says `以后` or `记住`. The English counterparts of `以后`/`不要` count the same way, and
-  all of them only at the *start of a sentence*: `from now on`, `going forward`,
-  `in the future` (or `in future`), `always`, `never`, `don't` or `do not`. Position is
+  learned; `不要给我加 emoji` is not until it says `以后` or `记住`.
+  English follows the same rules. At the *start of a sentence*, `from now on`, `going forward`,
+  `in the future` (or `in future`), `always`, `never`, `don't` and `do not` are cues. Position is
   what separates a standing rule from a question about one — `Always run the tests.` and
   `In the future, always run the tests.` state a rule, while `Do you always run the
   tests?`, `Don't you think we should refactor?` and `Will this work in the future?` stay
   questions and are not learned. Both `'` and `’` are accepted. Two further narrowings keep
   ordinary sentences out: a text ending in `?` or `？` is a question whatever word it opened
   with (`Never seen this error before, what is it?`), and a bare imperative that limits itself
-  to the step at hand — `for now`, `for this`, `this time`, `just` or `yet` after the cue, as in
-  `Don't worry about the tests for now, just make it compile.` — is an instruction, not a
-  rule. The explicit openers are durable by their own words, so `From now on, just run the
-  unit tests.` is still learned.
+  to the step at hand — `for now`, `for this`, `this time`, `just`, `yet`, `here`, `right now` or
+  `like this` after the cue, as in `Don't worry about the tests for now, just make it compile.`
+  or `Don't use sed here` — is an instruction, not a rule (`like this:` introducing the rule's own
+  example still counts, and so does `here` next to a scope word such as `repo`). The explicit
+  openers are durable by their own words, so `From now on,
+  just run the unit tests.` is still learned. Inside a sentence, `instead` and an imperative
+  `don't` are the counterparts of `改为`/`不要`: they count only next to a scope or standing
+  context (`always`, `every time`, `by default`, `project`, `repo`, `codebase`, `convention`,
+  `policy`, `rule`, `requirement`). `Use pnpm instead of npm in this repo` and `This project uses
+  pnpm, don't use npm` are learned; `Use map instead of forEach here` is not.
+  A reproach that invokes an earlier arrangement is a cue even as a question, because it says a
+  standing expectation was broken: `你不是用 subagent 做独立审查？`, `我不是说过不要用 sed 吗`,
+  `不是说好先备份吗`, `Aren't you supposed to use a subagent for independent review?`,
+  `Didn't I tell you not to use sed?`, `Didn't we agree to back up before upgrading?`, `I've
+  already told you …`, `How many times do I have to say it …`. A question about a status, a
+  claim or how something was done is not (`你不是已经修好了吗`, `你不是说能跑通吗`, `你不是用 npm
+  装的吗`, `Didn't you already fix this?`, `How many times did I run this?`), and neither is a
+  reproach about an earlier step of the same task (`Didn't I ask you to fix line 3?`,
+  `我不是说过这次先别提交吗`).
   A directive quoted from a pasted log or document is indistinguishable from your own
   by position alone, so it is learned; this matches the existing `以后`/`不要` behavior. Natural declarations such as `我比较在意的三大功能…`,
   `我们的核心需求是…` or `Our priorities are…` also trigger learning, even if followed
