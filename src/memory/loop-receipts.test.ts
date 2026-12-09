@@ -60,9 +60,11 @@ test('an empty reply to a long source is a receipt of nothing, not a usable repl
 	assert.ok(Number(routeStat(dir, 'primary/model')!.ok) > 0.9);
 }));
 
-test('short sources are not counted: a short source can rightly hold nothing worth keeping', () => using(async (s) => {
+test('short sources and session tails are not counted: either can rightly hold nothing worth keeping', () => using(async (s) => {
 	s.capture(source('short', 'Remember Atlas uses SQLite.'));
 	assert.equal(await evolveRouted(s, 'short', ctxOf(), signal(), empty), true);
+	s.capture({ ...source('tail:session:entry'), kind: 'summary' });
+	assert.equal(await evolveRouted(s, 'tail:session:entry', ctxOf(), signal(), empty), true);
 	assert.equal(s.routeYields().size, 0);
 }));
 
@@ -154,6 +156,7 @@ test('a dream run closes stale conflicts as one undoable event, and an undo is l
 	assert.match(s.routingStatus().split('\n').find((l) => l.startsWith('Loop health:'))!, /conflicts held=0, closed by dreaming in 30d=2/);
 	assert.equal(s.undoDreamRun().undone, 1);
 	for (const m of stale) assert.equal(s.readMemories().find((r) => r.id === m.id)!.status, 'conflicted');
+	assert.match(s.routingStatus().split('\n').find((l) => l.startsWith('Loop health:'))!, /conflicts held=2, closed by dreaming in 30d=0/, 'an undone close is not counted');
 	const again = await runDream(s, host, signal(), { policy: DEFAULT_DREAM_POLICY, manual: true, complete });
 	assert.equal(again.hygiene.conflicts, 0, 'the user said no; the next run does not redo it');
 }));

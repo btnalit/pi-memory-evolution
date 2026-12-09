@@ -709,7 +709,9 @@ export class MemoryStore {
 			// A reply with no claims at all, to a source long enough to hold some, is a receipt that the
 			// route produced nothing: it is not credited as usable, and it counts toward passing the route
 			// over (route-stats.ts). One with claims, even ones the store already held, produced something.
-			const counted = run.source.kind !== "progress" && run.source.content.length >= EMPTY_MIN_CHARS;
+			// A session tail is not counted either: it asks the model to skip status output and one-off
+			// steps, and a stretch of chores rightly yields nothing.
+			const counted = run.source.kind !== "progress" && !run.source.id.startsWith("tail:") && run.source.content.length >= EMPTY_MIN_CHARS;
 			const empty = counted && salvage.total === 0;
 			const now = Date.now();
 			finishCall(this.db, run.source.id, run.attempt, 'done', now, '', diagnostic,
@@ -796,7 +798,10 @@ export class MemoryStore {
 		const n = produced + empty;
 		const passed = [...yields].flatMap(([model, y]) => { const until = emptyUntil(y); return until && until > now ? [`${modelLabel(model)} (retry after ${new Date(until).toISOString()})`] : []; });
 		const held = Number(this.db.prepare("SELECT COUNT(*) AS n FROM memories WHERE json_extract(data,'$.status')='conflicted'").get()!.n);
-		const expired = Number(this.db.prepare(`SELECT COALESCE(SUM(json_array_length(json_extract(data,'$.after'))),0) AS n FROM events WHERE json_extract(data,'$.reason') LIKE 'Dream % hygiene: conflicts=%' AND json_extract(data,'$.at')>?`).get(new Date(now - CONFLICT_EXPIRY_MS).toISOString())!.n);
+		// Closed and still closed: an undone close is not counted (one forgotten again later for another
+		// reason would be; that only moves this count).
+		const expired = Number(this.db.prepare(`SELECT COUNT(DISTINCT m.id) AS n FROM events e, json_each(e.data,'$.after') a JOIN memories m ON m.id=json_extract(a.value,'$.id')
+			WHERE json_extract(e.data,'$.reason') LIKE 'Dream % hygiene: conflicts=%' AND json_extract(e.data,'$.at')>? AND json_extract(m.data,'$.status')='forgotten'`).get(new Date(now - CONFLICT_EXPIRY_MS).toISOString())!.n);
 		return `Loop health: learning yield ${n >= 0.5 ? `${Math.round(100 * produced / n)}% of ${n.toFixed(1)} long sources` : 'no long sources yet'} (decayed, half-life ${ROUTE_STATS_HALF_LIFE_MS / 86_400_000}d)`
 			+ `; passed over for empty replies: ${passed.join(', ') || 'none'}; conflicts held=${held}, closed by dreaming in ${CONFLICT_EXPIRY_MS / 86_400_000}d=${expired}`;
 	}
@@ -820,11 +825,12 @@ export class MemoryStore {
 			const current = latest.get(session);
 			if (!current || at > current.at || (at === current.at && id > current.id)) latest.set(session, { id, at });
 		}
-		// When each record was last written as conflicted, and which of those the user marked. A record keeps
+		// When each record was last written as conflicted, and which of those the user marked. The LIKE only
+		// skips parsing events that cannot match (record() writes compact JSON); json_extract decides. A record keeps
 		// its updatedAt when it is set aside, and that can be the capture time of a source learned late.
 		const userConflicts = new Set<string>(), conflictedAt = new Map<string, number>();
 		for (const row of this.db.prepare(`SELECT json_extract(e.data,'$.at') AS at, json_extract(e.data,'$.actor') AS actor, json_extract(e.data,'$.reason') AS reason,
-			json_extract(a.value,'$.id') AS id FROM events e, json_each(e.data,'$.after') a WHERE json_extract(a.value,'$.status')='conflicted'`).all()) {
+			json_extract(a.value,'$.id') AS id FROM events e, json_each(e.data,'$.after') a WHERE e.data LIKE '%"status":"conflicted"%' AND json_extract(a.value,'$.status')='conflicted'`).all()) {
 			const id = String(row.id), at = Date.parse(String(row.at));
 			if (row.actor === 'manual' && row.reason === 'conflict') userConflicts.add(id);
 			if (!((conflictedAt.get(id) ?? 0) >= at)) conflictedAt.set(id, at);
