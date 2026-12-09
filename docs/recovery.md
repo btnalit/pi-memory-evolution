@@ -41,6 +41,16 @@ seen each route do. No model is named anywhere; only catalog fields and local ou
    are not held against a route; they are short cooldowns (see the table below). When the
    ledger is first created, it is seeded once from the replies the store's history shows were
    applied, so an upgraded store starts from what has worked on this machine.
+
+   A reply with no claims at all to a long source (at least 800 characters, not a progress
+   source) is **not** a usable reply: it is recorded only as an output receipt of nothing. A
+   route that answers 5 such sources in a row, or more than 70% of at least 5 (decayed), is
+   *passed over for learning*: the first stand-in on the primary's own side that does produce
+   and is not demoted is tried before it. The primary keeps its place everywhere else and takes
+   a source again after a day, then 2, 4 and 8 days while it keeps answering with nothing, so a
+   fixed route comes back on its own. With no such stand-in the primary stays first. Short and
+   progress sources are not counted, since nothing new is a fair answer to them. `/memory
+   status` shows the learning yield and any route passed over on its `Loop health` line.
 2. **The same side as the primary.** A stand-in that runs where the primary runs - on the
    user's own machine or network, or at a hosted provider - comes before one on the other side,
    whatever the price ([local and hosted models](#local-and-hosted-models)). Before this, an

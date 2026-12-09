@@ -38,14 +38,14 @@ export interface DreamReport {
 	/** Operations the host set aside, and why, by rule. */
 	setAside: Record<string, number>;
 }
-const emptyReport = (runId: string, manual: boolean): DreamReport => ({ runId, manual, hygiene: { duplicates: 0, contained: 0, fragments: 0 },
+const emptyReport = (runId: string, manual: boolean): DreamReport => ({ runId, manual, hygiene: { duplicates: 0, contained: 0, fragments: 0, conflicts: 0 },
 	groups: 0, merged: 0, mergedAway: 0, retired: 0, rewritten: 0, calls: 0, usd: 0, waiting: 0, models: [], failures: [], events: 0, setAside: {} });
 export const changedSomething = (r: DreamReport): boolean => r.events > 0;
 export function summarize(r: DreamReport): string {
 	if (!r?.hygiene) return "incomplete";
-	const hygiene = r.hygiene.duplicates + r.hygiene.contained + r.hygiene.fragments;
+	const hygiene = r.hygiene.duplicates + r.hygiene.contained + r.hygiene.fragments + (r.hygiene.conflicts ?? 0);
 	return `${r.groups} group(s): merged ${r.merged + r.mergedAway}→${r.merged}, retired ${r.retired}, rewritten ${r.rewritten}; `
-		+ `hygiene retired ${hygiene} (duplicates ${r.hygiene.duplicates}, contained ${r.hygiene.contained}, fragments ${r.hygiene.fragments}); `
+		+ `hygiene retired ${hygiene} (duplicates ${r.hygiene.duplicates}, contained ${r.hygiene.contained}, fragments ${r.hygiene.fragments}, stale conflicts ${r.hygiene.conflicts ?? 0}); `
 		+ `${r.calls} call(s)${r.usd ? `, $${r.usd.toFixed(2)} reported` : ""}${r.failures.length ? `; failed: ${r.failures.join(", ")}` : ""}`
 		+ (Object.keys(r.setAside ?? {}).length ? `; set aside: ${Object.entries(r.setAside).map(([k, n]) => `${n}× ${k}`).join(", ")}` : "");
 }
@@ -112,7 +112,7 @@ export async function runDream(store: MemoryStore, ctx: ExtensionContext, signal
 				expected.set(id, m.revision);
 				changes.push({ ...m, status: "forgotten", revision: m.revision + 1, ...(by ? { supersededBy: by } : {}) });
 			}
-			if (store.applyDream(changes, expected, "local", `Dream ${runId} hygiene: ${plan.rule}=${changes.length}`)) {
+			if (store.applyDream(changes, expected, "local", `Dream ${runId} hygiene: ${plan.rule}=${changes.length}`, plan.rule === "conflicts")) {
 				report.hygiene[plan.rule] += changes.length; report.events++;
 			}
 		}

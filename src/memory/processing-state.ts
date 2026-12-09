@@ -4,7 +4,7 @@ import { CALL_WINDOW_MS, FAILURE_WINDOW_MS, MAX_WINDOW_FAILURES, NOTICE_COOLDOWN
 import { DEFAULT_POLICY, type RoutingPolicy } from './routing-policy.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { MAX_OUTPUT_TOKENS } from './limits.ts';
-import { recordOutcome } from './route-stats.ts';
+import { recordOutcome, recordYield } from './route-stats.ts';
 
 export interface CallPricing { input: number; output: number; cacheRead: number; cacheWrite: number; tiers?: { input: number; output: number; cacheRead: number; cacheWrite: number }[] }
 export interface CallOptions { provider: string; pricing?: CallPricing; outputTokens?: number; promptBytes?: number; /** On the user's own machine or network (locality.ts): the longer per-call ceiling applies. */ local?: boolean }
@@ -44,8 +44,9 @@ export function reserveCall(db: Database, source: string, attempt: number, model
  db.prepare('INSERT INTO model_calls(source_id,attempt,model,provider,at,reserved_usd) VALUES (?,?,?,?,?,?)').run(source, attempt, model, provider, now, reserveUsd);
 }
 /** `kept` is the share of a done reply's claims that survived salvage, credited to the route's record;
- * null credits nothing either way (a reply with no claim the source could have taken). */
-export function finishCall(db: Database, source: string, attempt: number, outcome: 'done' | 'failed' | 'cancelled', now: number, code: FailureCode | '' = '', diagnostic: Diagnostic = {}, kept: number | null = 1): void {
+ * null credits nothing either way (a reply with no claim the source could have taken). `produced`,
+ * when given, is the done reply's produce receipt: whether it held any claim at all (route-stats.ts). */
+export function finishCall(db: Database, source: string, attempt: number, outcome: 'done' | 'failed' | 'cancelled', now: number, code: FailureCode | '' = '', diagnostic: Diagnostic = {}, kept: number | null = 1, produced?: boolean): void {
  const row = db.prepare("SELECT at,model,provider FROM model_calls WHERE source_id=? AND attempt=? AND outcome='running'").get(source, attempt);
  if (!row) return;
  // Zero usage on an error/timeout is not a receipt proving a request was free.
@@ -56,6 +57,7 @@ export function finishCall(db: Database, source: string, attempt: number, outcom
  // A dream reply answers a different contract: whether it parsed says nothing about learning, so it is
  // credited neither way. Refusals are provider facts and still count.
  const dream = source.startsWith('dream:');
+ if (outcome === 'done' && produced !== undefined) recordYield(db, String(row.model), now, produced);
  if (outcome === 'done' && kept !== null) recordOutcome(db, String(row.model), now, { ok: kept, invalid: 1 - kept });
  else if (outcome === 'failed' && !dream && ['invalid_output', 'output_limit'].includes(code)) recordOutcome(db, String(row.model), now, { invalid: 1 });
  else if (outcome === 'failed' && ['auth', 'quota', 'request'].includes(code)) recordOutcome(db, String(row.model), now, { refused: 1 });

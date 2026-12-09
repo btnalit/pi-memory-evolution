@@ -16,10 +16,10 @@ import { rejection, salvageable, type DroppedClaim } from './output.ts';
 import { modelLabel, OUTPUT_PROTOCOL_VERSION, parseDiagnostic, validDiagnostic, type Diagnostic, type DiagnosticReason } from './diagnostics.ts';
 import { SCHEMA_VERSION, SUPPORTED_SCHEMAS } from './limits.ts';
 import { budgetUntil, reserveCall, finishCall, takeNotice, routeUntil, routeCode, estimatedCost, type CallOptions } from './processing-state.ts';
-import { reliability, routeRecords, seedFromHistory, unreliable, ROUTE_STATS_HALF_LIFE_MS, type RouteRecord } from './route-stats.ts';
+import { emptyUntil, reliability, routeRecords, routeYields, seedFromHistory, unreliable, EMPTY_MIN_CHARS, ROUTE_STATS_HALF_LIFE_MS, type RouteRecord, type RouteYield } from './route-stats.ts';
 import { loadRoutingPolicy, type RoutingPolicy } from './routing-policy.ts';
 import { MAX_ANCESTORS, versionDrafts } from './versions.ts';
-import { DREAM_REVERTED, type DreamContext } from './dream-select.ts';
+import { CONFLICT_EXPIRY_MS, DREAM_REVERTED, type DreamContext } from './dream-select.ts';
 
 export type RetryMode = boolean | 'auto' | 'fallback';
 const pausedSQL = (p: RoutingPolicy) => `(${PAUSED_SQL} OR calls>=${p.sourceCalls} OR call_ms>=${p.sourceTimeMs})`;
@@ -172,6 +172,8 @@ export class MemoryStore {
 					this.db.exec('CREATE TABLE route_stats (model TEXT PRIMARY KEY, ok REAL NOT NULL, invalid REAL NOT NULL, refused REAL NOT NULL, at INTEGER NOT NULL)');
 					seedFromHistory(this.db, Date.now());
 				}
+				// Output receipts (route-stats.ts): a new table, which older releases ignore.
+				this.db.exec('CREATE TABLE IF NOT EXISTS route_yield (model TEXT PRIMARY KEY, produced REAL NOT NULL, empty REAL NOT NULL, streak INTEGER NOT NULL, at INTEGER NOT NULL)');
 				if (schema?.value === '6') {
 					// v6 mixed route waits into source backoff. Restore only the known v6 scheduling formula.
 					this.db.exec("UPDATE sources SET retry_at=0 WHERE state='pending'");
@@ -704,8 +706,14 @@ export class MemoryStore {
 			this.reinforce(confirmed, run.source.createdAt);
 			this.db.prepare("UPDATE sources SET state='done',lease=0,failures=0,output_failures=0,retry_at=0,failed_at=0,last_error='',diagnostic=? WHERE id=?")
 				.run(JSON.stringify(diagnostic), run.source.id);
-			finishCall(this.db, run.source.id, run.attempt, 'done', Date.now(), '', diagnostic,
-				considered ? 1 - dropped.length / considered : ignored ? null : 1);
+			// A reply with no claims at all, to a source long enough to hold some, is a receipt that the
+			// route produced nothing: it is not credited as usable, and it counts toward passing the route
+			// over (route-stats.ts). One with claims, even ones the store already held, produced something.
+			const counted = run.source.kind !== "progress" && run.source.content.length >= EMPTY_MIN_CHARS;
+			const empty = counted && salvage.total === 0;
+			const now = Date.now();
+			finishCall(this.db, run.source.id, run.attempt, 'done', now, '', diagnostic,
+				considered ? 1 - dropped.length / considered : ignored || empty ? null : 1, counted ? !empty : undefined);
 			return event;
 		});
 	}
@@ -777,6 +785,21 @@ export class MemoryStore {
 	}
 	/** Each route's decayed output record, for ordering alternatives. */
 	routeRecords(now = Date.now()): Map<string, RouteRecord> { return routeRecords(this.db, now); }
+	/** Each route's decayed record of long sources answered with claims or with nothing. */
+	routeYields(now = Date.now()): Map<string, RouteYield> { return routeYields(this.db, now); }
+	/** One line on whether learning still produces: the share of long sources that gave claims, routes
+	 * passed over for answering with nothing, and conflicts waiting or closed by dreaming. */
+	loopHealth(now = Date.now()): string {
+		const yields = routeYields(this.db, now);
+		let produced = 0, empty = 0;
+		for (const y of yields.values()) { produced += y.produced; empty += y.empty; }
+		const n = produced + empty;
+		const passed = [...yields].flatMap(([model, y]) => { const until = emptyUntil(y); return until && until > now ? [`${modelLabel(model)} (retry after ${new Date(until).toISOString()})`] : []; });
+		const held = Number(this.db.prepare("SELECT COUNT(*) AS n FROM memories WHERE json_extract(data,'$.status')='conflicted'").get()!.n);
+		const expired = Number(this.db.prepare(`SELECT COALESCE(SUM(json_array_length(json_extract(data,'$.after'))),0) AS n FROM events WHERE json_extract(data,'$.reason') LIKE 'Dream % hygiene: conflicts=%' AND json_extract(data,'$.at')>?`).get(new Date(now - CONFLICT_EXPIRY_MS).toISOString())!.n);
+		return `Loop health: learning yield ${n >= 0.5 ? `${Math.round(100 * produced / n)}% of ${n.toFixed(1)} long sources` : 'no long sources yet'} (decayed, half-life ${ROUTE_STATS_HALF_LIFE_MS / 86_400_000}d)`
+			+ `; passed over for empty replies: ${passed.join(', ') || 'none'}; conflicts held=${held}, closed by dreaming in ${CONFLICT_EXPIRY_MS / 86_400_000}d=${expired}`;
+	}
 
 	// ------------------------------------------------------------------ dreaming (see dream.ts)
 	/** What selection must know besides the records: identities in use, recent changes, earlier looks, versions. */
@@ -797,7 +820,10 @@ export class MemoryStore {
 			const current = latest.get(session);
 			if (!current || at > current.at || (at === current.at && id > current.id)) latest.set(session, { id, at });
 		}
-		return { now, pendingTargets, recentlyChanged, seen, latestVersion: new Map([...latest].map(([s, v]) => [s, v.id])) };
+		const userConflicts = new Set<string>();
+		for (const row of this.db.prepare("SELECT data FROM events WHERE json_extract(data,'$.actor')='manual' AND json_extract(data,'$.reason')='conflict'").all())
+			for (const m of (JSON.parse(String(row.data)) as Event).after) userConflicts.add(m.id);
+		return { now, pendingTargets, recentlyChanged, seen, userConflicts, latestVersion: new Map([...latest].map(([s, v]) => [s, v.id])) };
 	}
 	/** Learning has work now: a source waiting, running, or due for a retry. Dreaming yields to it. */
 	learningBusy(now = Date.now()): boolean {
@@ -827,13 +853,14 @@ export class MemoryStore {
 		return { sessions: sessions.size, changes };
 	}
 	/** One group's changes, all or nothing, as one undoable event - only if nothing it names moved since selection. */
-	applyDream(changes: DurableMemory[], expected: ReadonlyMap<string, number>, actor: "local" | "model", reason: string): string | undefined {
+	applyDream(changes: DurableMemory[], expected: ReadonlyMap<string, number>, actor: "local" | "model", reason: string, conflicted = false): string | undefined {
 		if (!changes.length) return undefined;
 		return this.transaction(() => {
 			const nominated = this.dreamContext().pendingTargets;
 			for (const [id, revision] of expected) {
 				const current = this.get(id);
-				if (!current || current.revision !== revision || !active(current) || nominated.has(id)) return undefined;
+				// `conflicted`: hygiene retiring a stale conflict, which is not an active record.
+				if (!current || current.revision !== revision || !(conflicted ? current.status === "conflicted" : active(current)) || nominated.has(id)) return undefined;
 			}
 			return this.record(actor, reason, changes, changes[0]!.scope);
 		});
@@ -927,6 +954,7 @@ export class MemoryStore {
 			`Shared calls/hour=${calls.n}/${this.policy.callsPerHour}; last24h=${totals.n}; catalog-estimated/reported USD=${Number(totals.usd ?? 0).toFixed(4)}; unknown-cost calls=${totals.unknown ?? 0}; estimated daily ceiling=${this.policy.dailyEstimatedUsd ?? 'disabled'}`,
 			...routes.map(r => `${modelLabel(String(r.id))}: ${r.code}; availableAfter=${new Date(Number(r.until)).toISOString()}`),
 			this.learnedStatus(now),
+			this.loopHealth(now),
 			...recent.map(r => `Attempt ${modelLabel(String(r.model))}: ${r.outcome}${r.code ? `/${r.code}` : ''}`)].join('\n');
 	}
 	/** Bounded diagnostics: only fixed codes/times/counts, never provider bodies or source text. */

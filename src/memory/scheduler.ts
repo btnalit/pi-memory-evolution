@@ -4,7 +4,7 @@ import { modelLabel } from './diagnostics.ts';
 import { evolve } from './evolution.ts';
 import { failureCode, type FailureCode } from './recovery.ts';
 import type { MemoryStore, RetryMode } from './memory-store.ts';
-import { EMPTY_RECORD, proven, reliability, unreliable } from './route-stats.ts';
+import { EMPTY_RECORD, proven, reliability, unreliable, yieldsNothing } from './route-stats.ts';
 import { FAILURE_CODES } from './recovery.ts';
 import { localityOf } from './locality.ts';
 
@@ -61,6 +61,8 @@ export function routeCandidates(ctx: ExtensionContext, store: MemoryStore, failu
  if (order.length) return [primary, ...fallback.sort((a, b) => order.indexOf(modelKey(a)) - order.indexOf(modelKey(b))).slice(0, 32)];
  const records = store.routeRecords();
  const record = (m: Model) => records.get(modelKey(m)) ?? EMPTY_RECORD;
+ const now = Date.now(), yields = store.routeYields(now);
+ const empty = (m: Model) => yieldsNothing(yields.get(modelKey(m)), now);
  const reference = failed ?? primary;
  const kind = classOf(failure);
  const same = (m: Model) => m.id === primary.id && !!m.reasoning === !!primary.reasoning
@@ -87,13 +89,28 @@ export function routeCandidates(ctx: ExtensionContext, store: MemoryStore, failu
  // provider - comes before one on the other side, whatever the price: a local model has no catalog
  // price, and its user chose not to send this work out (locality.ts). Never a filter.
  const home = localityOf(primary, store.policy);
- const keys = (m: Model) => [Number(unreliable(record(m))), Number(localityOf(m, store.policy) !== home), Number(!wanted(m)), band(m), Number(!proven(record(m))),
+ const keys = (m: Model) => [Number(unreliable(record(m))), Number(empty(m)), Number(localityOf(m, store.policy) !== home), Number(!wanted(m)), band(m), Number(!proven(record(m))),
   tier === undefined ? 0 : unlike(m), distance(m), unlike(m), -reliability(record(m))];
  const ranked = fallback.map(m => ({ m, k: keys(m) })).sort((a, b) => {
   for (let i = 0; i < a.k.length; i++) if (a.k[i] !== b.k[i]) return a.k[i] - b.k[i];
   return modelKey(a.m).localeCompare(modelKey(b.m));
  });
  return [primary, ...ranked.map(r => r.m).slice(0, 32)];
+}
+/** Learning's order for one source. A primary that keeps answering long sources with nothing (see
+ * `yieldsNothing` in route-stats.ts) is tried after the first stand-in on its own side of the locality
+ * line that is neither doing the same nor unreliable; with none, it stays first. Only the order
+ * changes: the primary keeps its source slot, and it gets a source again when its probe time comes. */
+export function passOverEmpty(store: MemoryStore, candidates: Model[], now = Date.now()): Model[] {
+ const [primary, ...rest] = candidates;
+ if (!primary || !rest.length) return candidates;
+ const yields = store.routeYields(now);
+ if (!yieldsNothing(yields.get(modelKey(primary)), now)) return candidates;
+ const records = store.routeRecords(now);
+ const home = localityOf(primary, store.policy);
+ const i = rest.findIndex(m => localityOf(m, store.policy) === home && !yieldsNothing(yields.get(modelKey(m)), now)
+  && !unreliable(records.get(modelKey(m)) ?? EMPTY_RECORD));
+ return i < 0 ? candidates : [rest[i]!, primary, ...rest.filter((_, j) => j !== i)];
 }
 /** Shared credentials and account quota mean a sibling only helps when the failure was model-specific. */
 const SIBLING_RECOVERABLE: readonly FailureCode[] = ['rate_limit', 'invalid_output', 'output_limit', 'context_limit'];
@@ -123,7 +140,7 @@ export async function evolveRouted(store: MemoryStore, id: string, ctx: Extensio
   // how this source last failed.
   const why = lastCode ?? store.routeCode(modelKey(primary), primary.provider)
    ?? (FAILURE_CODES.includes(info.error as FailureCode) ? info.error as FailureCode : undefined);
-  const candidates = routeCandidates(ctx, store, why, failed);
+  const candidates = passOverEmpty(store, routeCandidates(ctx, store, why, failed));
   const candidate = candidates.find(m => !attempted.has(modelKey(m))
    && !(sibling(m) && !siblingEligible(lastCode))
    && (retry === true || (store.routeAvailable(modelKey(m), m.provider)
