@@ -2,6 +2,14 @@
 
 All notable changes to pi-memory-evolution are documented here.
 
+## [0.10.0](https://github.com/btnalit/pi-memory-evolution/compare/v0.9.0...v0.10.0) (2026-12-09)
+
+
+### Features
+
+* entity links complete a half-answered question in recall ([#83](https://github.com/btnalit/pi-memory-evolution/issues/83)) ([1d4cc5e](https://github.com/btnalit/pi-memory-evolution/commit/1d4cc5e214f6894e34499850643f47414e29d17b))
+* label recalled memories captured on an inactive /tree branch ([#82](https://github.com/btnalit/pi-memory-evolution/issues/82)) ([ca3292c](https://github.com/btnalit/pi-memory-evolution/commit/ca3292cd59d3f7e0c9cb1eebcde5dd051eb8f7d3))
+
 ## [0.9.0](https://github.com/btnalit/pi-memory-evolution/compare/v0.8.0...v0.9.0) (2026-12-09)
 
 
