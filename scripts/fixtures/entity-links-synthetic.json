@@ -1,0 +1,490 @@
+{
+ "note": "Hand-written for the entity-link proposal (2026-12-09). Biased toward two-record chains: a lower bound on false links, an upper bound on gains.",
+ "records": [
+  {
+   "id": "a1",
+   "content": "Hermes 的长期记忆库用 PostgreSQL 16，跑在 NAS 的 Docker 里。",
+   "searchTerms": [
+    "Hermes",
+    "PostgreSQL",
+    "记忆库",
+    "memory store"
+   ]
+  },
+  {
+   "id": "b1",
+   "content": "PostgreSQL 实例对外端口是 5433，数据卷挂在 /volume1/docker/pg。"
+  },
+  {
+   "id": "a2",
+   "content": "NextTime-AI 的 Worker 用 Redis 做任务队列。",
+   "searchTerms": [
+    "NextTime-AI",
+    "Redis",
+    "队列",
+    "queue"
+   ]
+  },
+  {
+   "id": "b2",
+   "content": "Redis 开了 AOF 持久化，maxmemory 内存上限设为 2GB。"
+  },
+  {
+   "id": "a3",
+   "content": "Opsevo-X 的告警统一通过 Alertmanager 发出。",
+   "searchTerms": [
+    "Opsevo-X",
+    "告警",
+    "alerting"
+   ]
+  },
+  {
+   "id": "b3",
+   "content": "Alertmanager 的接收方是 Telegram 机器人，只推送不接收指令。"
+  },
+  {
+   "id": "a4",
+   "content": "家里主路由器 RouterOS 上跑着 WireGuard 服务端。",
+   "searchTerms": [
+    "RouterOS",
+    "路由器",
+    "VPN"
+   ]
+  },
+  {
+   "id": "b4",
+   "content": "WireGuard 的 MTU 设为 1420，监听端口 13231。"
+  },
+  {
+   "id": "a5",
+   "content": "pi-memory-evolution 的 CI 跑在 GitHub Actions 上。",
+   "searchTerms": [
+    "CI",
+    "持续集成"
+   ]
+  },
+  {
+   "id": "b5",
+   "content": "GitHub Actions 里的 Node 版本固定为 22.19。"
+  },
+  {
+   "id": "a6",
+   "content": "三奶（lumi）是跑在 Hermes 上的长期陪伴角色。",
+   "searchTerms": [
+    "三奶",
+    "lumi",
+    "陪伴"
+   ]
+  },
+  {
+   "id": "b6",
+   "content": "Hermes 部署在家里的 mini PC 上，内网地址 192.168.88.20。"
+  },
+  {
+   "id": "a7",
+   "content": "小红书的封面图都在 Canva 里做，文件夹叫小红书第一周。",
+   "searchTerms": [
+    "小红书",
+    "Xiaohongshu",
+    "封面"
+   ]
+  },
+  {
+   "id": "b7",
+   "content": "Canva 免费版每周导出次数有限制，暂时不订阅。"
+  },
+  {
+   "id": "a8",
+   "content": "Router Edge Agent 跑在 OpenWrt 设备上，由 Hermes 控制。",
+   "searchTerms": [
+    "Router Edge Agent",
+    "边缘"
+   ]
+  },
+  {
+   "id": "b8",
+   "content": "OpenWrt 固件版本是 23.05，opkg 源换成了清华镜像。"
+  },
+  {
+   "id": "a9",
+   "content": "NAS 每晚 3 点把数据同步备份到外置硬盘，保留 14 天。",
+   "searchTerms": [
+    "NAS",
+    "备份",
+    "backup"
+   ]
+  },
+  {
+   "id": "b9",
+   "content": "外置硬盘是 8TB 的 WD Red，文件系统格式是 ext4。"
+  },
+  {
+   "id": "a10",
+   "content": "NextTime-AI 的 agent 运行时基于 pi，执行单元叫 Workers。",
+   "searchTerms": [
+    "运行时",
+    "runtime"
+   ]
+  },
+  {
+   "id": "b10",
+   "content": "pi 的最低兼容版本是 0.85.1，开发依赖是 1.8.0。"
+  },
+  {
+   "id": "d1",
+   "content": "Hermes 的记忆治理遵循 observe、propose、validate、execute 的闭环。",
+   "searchTerms": [
+    "Hermes",
+    "治理",
+    "governance"
+   ]
+  },
+  {
+   "id": "d2",
+   "content": "Hermes-Memory-OS 的 V3 加入了内省模块。"
+  },
+  {
+   "id": "d3",
+   "content": "NAS 是群晖 DS920+，四个盘位，组了 SHR。"
+  },
+  {
+   "id": "d4",
+   "content": "NAS 上的容器统一用 docker-compose 管理，重启策略 unless-stopped。"
+  },
+  {
+   "id": "d5",
+   "content": "PostgreSQL 的表主键统一用 UUIDv7，不用自增 id。",
+   "searchTerms": [
+    "主键",
+    "UUID"
+   ]
+  },
+  {
+   "id": "d6",
+   "content": "Redis 只在内网监听，不暴露公网。"
+  },
+  {
+   "id": "d7",
+   "content": "RouterOS 的 NAT 规则统一写在 srcnat 链里。",
+   "searchTerms": [
+    "RouterOS",
+    "NAT"
+   ]
+  },
+  {
+   "id": "d8",
+   "content": "RouterOS 升级前先导出一次配置备份。"
+  },
+  {
+   "id": "d9",
+   "content": "GitHub Actions 发版用 release-please 自动开 PR。"
+  },
+  {
+   "id": "d10",
+   "content": "Telegram 告警手机是那台旧 iPhone。"
+  },
+  {
+   "id": "d11",
+   "content": "Canva 的品牌色用深蓝和橙色。"
+  },
+  {
+   "id": "d12",
+   "content": "NextTime-AI 的仓库这版发布后准备闭源。",
+   "searchTerms": [
+    "闭源",
+    "closed source"
+   ]
+  },
+  {
+   "id": "d13",
+   "content": "Docker 镜像统一推到自建 Harbor，回滚按 tag 拉上一个版本。"
+  },
+  {
+   "id": "d14",
+   "content": "小红书每周三和周六更新，主打 AI Agent 实战。",
+   "searchTerms": [
+    "小红书",
+    "更新频率"
+   ]
+  },
+  {
+   "id": "d15",
+   "content": "Python 脚本的线程池最大 8 个线程。"
+  },
+  {
+   "id": "d16",
+   "content": "域名托管在 Cloudflare，证书用 Origin CA。",
+   "searchTerms": [
+    "域名",
+    "DNS",
+    "证书"
+   ]
+  },
+  {
+   "id": "d17",
+   "content": "密钥统一放 1Password，部署脚本只读环境变量。"
+  },
+  {
+   "id": "d18",
+   "content": "OpenWrt 上不装图形界面，只留 SSH。"
+  },
+  {
+   "id": "d19",
+   "content": "外置硬盘每半年做一次 SMART 检查。"
+  },
+  {
+   "id": "d20",
+   "content": "pi 扩展的 before_agent_start 钩子里不发模型请求。"
+  }
+ ],
+ "questions": [
+  {
+   "kind": "multi-hop",
+   "prompt": "Hermes 的记忆库端口是多少？",
+   "expect": [
+    "b1"
+   ],
+   "allow": [
+    "a1"
+   ]
+  },
+  {
+   "kind": "multi-hop",
+   "prompt": "NextTime-AI 的任务队列内存上限设了多少",
+   "expect": [
+    "b2"
+   ],
+   "allow": [
+    "a2"
+   ]
+  },
+  {
+   "kind": "multi-hop",
+   "prompt": "Opsevo-X 的告警最后发到哪里",
+   "expect": [
+    "b3"
+   ],
+   "allow": [
+    "a3"
+   ]
+  },
+  {
+   "kind": "multi-hop",
+   "prompt": "路由器上那个 VPN 的 MTU 是多少",
+   "expect": [
+    "b4"
+   ],
+   "allow": [
+    "a4"
+   ]
+  },
+  {
+   "kind": "multi-hop",
+   "prompt": "pi-memory-evolution 的 CI 用哪个 Node 版本",
+   "expect": [
+    "b5"
+   ],
+   "allow": [
+    "a5"
+   ]
+  },
+  {
+   "kind": "multi-hop",
+   "prompt": "三奶跑在哪台机器上，内网地址是多少",
+   "expect": [
+    "b6"
+   ],
+   "allow": [
+    "a6"
+   ]
+  },
+  {
+   "kind": "multi-hop",
+   "prompt": "做小红书封面有什么导出限制",
+   "expect": [
+    "b7"
+   ],
+   "allow": [
+    "a7"
+   ]
+  },
+  {
+   "kind": "multi-hop",
+   "prompt": "Router Edge Agent 那台设备的固件版本",
+   "expect": [
+    "b8"
+   ],
+   "allow": [
+    "a8"
+   ]
+  },
+  {
+   "kind": "multi-hop",
+   "prompt": "NAS 备份盘的文件系统格式是什么",
+   "expect": [
+    "b9"
+   ],
+   "allow": [
+    "a9"
+   ]
+  },
+  {
+   "kind": "multi-hop",
+   "prompt": "NextTime-AI 的运行时最低兼容版本是多少",
+   "expect": [
+    "b10"
+   ],
+   "allow": [
+    "a10"
+   ]
+  },
+  {
+   "kind": "single-hop",
+   "prompt": "Hermes 的记忆库用什么数据库",
+   "expect": [
+    "a1"
+   ],
+   "allow": [
+    "b1"
+   ]
+  },
+  {
+   "kind": "single-hop",
+   "prompt": "NextTime-AI 的任务队列用什么",
+   "expect": [
+    "a2"
+   ],
+   "allow": [
+    "b2"
+   ]
+  },
+  {
+   "kind": "single-hop",
+   "prompt": "RouterOS 的 NAT 规则写在哪",
+   "expect": [
+    "d7"
+   ],
+   "allow": []
+  },
+  {
+   "kind": "single-hop",
+   "prompt": "NAS 几点做备份",
+   "expect": [
+    "a9"
+   ],
+   "allow": []
+  },
+  {
+   "kind": "single-hop",
+   "prompt": "PostgreSQL 主键用什么",
+   "expect": [
+    "d5"
+   ],
+   "allow": []
+  },
+  {
+   "kind": "single-hop",
+   "prompt": "小红书每周什么时候更新",
+   "expect": [
+    "d14"
+   ],
+   "allow": []
+  },
+  {
+   "kind": "single-hop",
+   "prompt": "Docker 镜像推到哪里",
+   "expect": [
+    "d13"
+   ],
+   "allow": []
+  },
+  {
+   "kind": "single-hop",
+   "prompt": "域名托管在哪",
+   "expect": [
+    "d16"
+   ],
+   "allow": []
+  },
+  {
+   "kind": "unrelated",
+   "prompt": "帮我写一个快速排序函数",
+   "expect": []
+  },
+  {
+   "kind": "unrelated",
+   "prompt": "这段代码有什么问题",
+   "expect": []
+  },
+  {
+   "kind": "unrelated",
+   "prompt": "今天洛杉矶天气怎么样",
+   "expect": []
+  },
+  {
+   "kind": "unrelated",
+   "prompt": "把这个函数重构得更易读",
+   "expect": []
+  },
+  {
+   "kind": "unrelated",
+   "prompt": "解释一下 TCP 三次握手",
+   "expect": []
+  },
+  {
+   "kind": "unrelated",
+   "prompt": "给我推荐一本小说",
+   "expect": []
+  },
+  {
+   "kind": "update",
+   "update": "Hermes 那个库的端口改成 5434 了",
+   "target": "b1"
+  },
+  {
+   "kind": "update",
+   "update": "Redis 的 maxmemory 提到 4GB 了",
+   "target": "b2"
+  },
+  {
+   "kind": "update",
+   "update": "Alertmanager 现在改成发飞书了",
+   "target": "b3"
+  },
+  {
+   "kind": "update",
+   "update": "WireGuard 的 MTU 改成 1380",
+   "target": "b4"
+  },
+  {
+   "kind": "update",
+   "update": "CI 的 Node 升到 24 了",
+   "target": "b5"
+  },
+  {
+   "kind": "update",
+   "update": "Canva 我已经订阅了 Pro",
+   "target": "b7"
+  },
+  {
+   "kind": "update",
+   "update": "OpenWrt 升级到 24.10 了",
+   "target": "b8"
+  },
+  {
+   "kind": "update",
+   "update": "NAS 备份改到凌晨 2 点，保留 30 天",
+   "target": "a9"
+  },
+  {
+   "kind": "update",
+   "update": "pi 的最低兼容版本提到 0.86 了",
+   "target": "b10"
+  },
+  {
+   "kind": "update",
+   "update": "三奶现在改跑在 Hark 上了",
+   "target": "a6"
+  }
+ ]
+}

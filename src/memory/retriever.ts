@@ -1,6 +1,7 @@
 import type { DurableMemory } from "./memory-store.ts";
 import { clipBytes, fingerprint, redact } from "./privacy.ts";
 import { features, featureOffset } from "./search.ts";
+import { entityIndex, entityKeys, keyFeatures, type EntityKey } from "./entities.ts";
 import { memoryQuality } from "./quality.ts";
 import { MIN_FOCUS_COVERAGE } from "./limits.ts";
 import { FACETS, pastedLiterals, queryFeatures, resolveRecallQuery, type RecallInput } from "./query.ts";
@@ -13,7 +14,8 @@ function overlap(text: string, query: Set<string>): number {
 
 /** Relevance scores are NOT confidence/truth scores. No authority bonus for cwd,
  * legacy labels, source IDs or dates. Metadata can only help an explicit origin query. */
-type RecallOptions = { includeDormant?: boolean };
+/** `link: false` turns entity links off; only the evaluation script and tests use it. */
+type RecallOptions = { includeDormant?: boolean; link?: boolean };
 type RankedMemory = { memory: DurableMemory; score: number; rankScore: number; quality: ReturnType<typeof memoryQuality>; coverage: number; matches: string[]; reason?: string };
 export interface RecallDiagnostics {
 	mode: string;
@@ -25,10 +27,12 @@ export interface RecallDiagnostics {
 	selected: string[];
 	candidates: { id: string; score: number; rankScore: number; quality: ReturnType<typeof memoryQuality>; coverage: number; matches: string[]; reason: string }[];
 	exclusions?: { id: string; reason: string }[];
+	/** The record added through a shared name, if any: which key, and which asked-about words it supplied. */
+	linked?: { id: string; via: string; supplies: string[] };
 }
 
 // Shared across calls, so read-only: a caller that mutated one would corrupt every later recall.
-type DocumentFeatures = { readonly body: ReadonlySet<string>; readonly mentions: ReadonlySet<string>; readonly aliases: ReadonlySet<string>; readonly origin: ReadonlySet<string> };
+type DocumentFeatures = { readonly body: ReadonlySet<string>; readonly mentions: ReadonlySet<string>; readonly aliases: ReadonlySet<string>; readonly origin: ReadonlySet<string>; readonly entities: ReadonlySet<EntityKey> };
 /** Above this many records the cache is dropped and rebuilt; a store this size is far past any measured one. */
 export const DOCUMENT_CACHE_LIMIT = 50_000;
 const documentCache = new Map<string, { content: string; terms: string; scope: string; features: DocumentFeatures }>();
@@ -57,6 +61,7 @@ function documentFeatures(memory: DurableMemory): DocumentFeatures {
 		aliases: tokenize(terms),
 		origin: new Set(memory.scope === "legacy" ? [] : [...tokenize(memory.scope),
 			...tokenize(memory.scope.split(/[\\/]/u).at(-1) ?? "")].filter((word) => !word.startsWith("concept:"))),
+		entities: entityKeys(memory),
 	};
 	if (documentCache.size >= DOCUMENT_CACHE_LIMIT) documentCache.clear();
 	documentCache.set(memory.id, { content: memory.content, terms, scope: memory.scope, features: computed });
@@ -76,7 +81,7 @@ function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: 
 	const diagnostics: RecallDiagnostics = { mode: plan.mode, query: [...query].slice(0, 32), context: [...context].slice(0, 32),
 		eligible: active.length, excluded: memories.length - active.length, matched: 0, selected: [], candidates: [],
 		exclusions: memories.filter(m => excludedReason(m)).slice(0, 10).map(m => ({ id: clipBytes(redact(m.id), 120), reason: excludedReason(m)! })) };
-	if (!query.size) return { ranked: [] as RankedMemory[], diagnostics };
+	if (!query.size) return { ranked: [] as RankedMemory[], diagnostics, documents: [] as Document[], query, evaluated: [] as RankedMemory[] };
 	// Segmentation of the stored records is the cost of every recall (Intl.Segmenter over every
 	// record, every prompt), so it is cached across calls - see documentFeatures. Queries are never cached.
 	const documents = active.map((memory) => ({ memory, ...documentFeatures(memory) }));
@@ -183,7 +188,51 @@ function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: 
 	diagnostics.candidates = evaluated.filter(r => r.score > 0).slice(0, 10).map(r => ({ id: clipBytes(redact(r.memory.id), 120),
 		score: Number(r.score.toFixed(3)), rankScore: Number(r.rankScore.toFixed(3)), quality: r.quality,
 		coverage: Number(r.coverage.toFixed(3)), matches: r.matches.slice(0, 16), reason: r.reason ?? 'eligible' }));
-	return { ranked, diagnostics };
+	return { ranked, diagnostics, documents, query, evaluated };
+}
+type Document = { memory: DurableMemory } & DocumentFeatures;
+
+/**
+ * One hop through a shared name, for a question the selected records answer only half of.
+ * "pi-memory-evolution 的发布流程用哪个 token" selects the record that the project publishes through
+ * release-please; the token is in a release-please record that never says pi-memory-evolution, so
+ * no gate above can reach it. They share a name, and the second supplies a word the question asked.
+ *
+ * Deliberately narrow, because every added record is unasked-for text in the system prompt:
+ * - only when fewer than `limit` records were selected, and never from nothing;
+ * - only through a key on at most `hubLimit` active records (a category is not a link);
+ * - the neighbour must supply a question word that no selected record has and that is not just the
+ *   shared name itself - otherwise it adds nothing the digest does not already carry;
+ * - it is one of the same active records evaluate() saw, so forgotten, conflicted, disputed and (for
+ *   injection) dormant records stay out exactly as before;
+ * - at most one, placed last, inside the same three-row, 2,048-byte digest.
+ * Ties go to the record that supplies more question words, then to the better-ranked one.
+ */
+function linkNeighbour(selected: readonly DurableMemory[], documents: readonly Document[], query: ReadonlySet<string>,
+	evaluated: readonly RankedMemory[]): { memory: DurableMemory; via: string; supplies: string[] } | undefined {
+	if (!selected.length) return undefined;
+	const byId = new Map(documents.map((d) => [d.memory.id, d]));
+	const chosen = new Set(selected.map((m) => m.id));
+	const known = new Set<string>();
+	for (const m of selected) { const d = byId.get(m.id); if (d) for (const set of [d.mentions, d.aliases, d.origin]) for (const word of set) known.add(word); }
+	const index = entityIndex(documents.map((d) => ({ id: d.memory.id, keys: d.entities })), documents.length);
+	const rank = new Map(evaluated.map((r) => [r.memory.id, r.rankScore]));
+	const seen = new Set(selected.map((m) => fingerprint(JSON.stringify([m.scope, m.content]))));
+	let best: { memory: DurableMemory; via: string; supplies: string[] } | undefined;
+	for (const m of selected) for (const key of byId.get(m.id)?.entities ?? []) {
+		const named = keyFeatures(key);
+		for (const id of index.get(key) ?? []) {
+			if (chosen.has(id)) continue;
+			const neighbour = byId.get(id)!;
+			if (seen.has(fingerprint(JSON.stringify([neighbour.memory.scope, neighbour.memory.content])))) continue;
+			const supplies = [...query].filter((word) => (neighbour.body.has(word) || neighbour.aliases.has(word)) && !known.has(word) && !named.has(word));
+			if (!supplies.length) continue;
+			const better = !best || supplies.length > best.supplies.length || (supplies.length === best.supplies.length
+				&& ((rank.get(id) ?? 0) > (rank.get(best.memory.id) ?? 0) || ((rank.get(id) ?? 0) === (rank.get(best.memory.id) ?? 0) && id < best.memory.id)));
+			if (better) best = { memory: neighbour.memory, via: key, supplies };
+		}
+	}
+	return best;
 }
 
 export function rankMemories(memories: readonly DurableMemory[], prompt: RecallInput, now = Date.now(), options: RecallOptions = {}) {
@@ -214,12 +263,19 @@ function selectRanked(ranked: RankedMemory[], limit: number): DurableMemory[] {
 
 /** One evaluation for both injection and transient diagnostics; never persists queries. */
 export function retrieveMemories(memories: readonly DurableMemory[], prompt: RecallInput, limit = 3, now = Date.now(), options: RecallOptions = {}) {
-	const { ranked, diagnostics } = evaluate(memories, prompt, now, options);
+	const { ranked, diagnostics, documents, query, evaluated } = evaluate(memories, prompt, now, options);
 	const selected = selectRanked(ranked, limit);
+	if (options.link !== false && selected.length < limit) {
+		const linked = linkNeighbour(selected, documents, query, evaluated);
+		if (linked) {
+			selected.push(linked.memory);
+			diagnostics.linked = { id: clipBytes(redact(linked.memory.id), 120), via: clipBytes(redact(linked.via), 120), supplies: linked.supplies.slice(0, 16) };
+		}
+	}
 	diagnostics.selected = selected.map(m => clipBytes(redact(m.id), 120));
 	for (const item of diagnostics.candidates) if (item.reason === 'eligible') {
 		item.reason = diagnostics.selected.includes(item.id) ? 'selected' : 'selection-limit-or-redundancy';
-	}
+	} else if (diagnostics.linked?.id === item.id) item.reason = 'linked';
 	return { selected, diagnostics };
 }
 
