@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import memoryEvolution from '../index.ts';
-import { MemoryStore } from '../memory/memory-store.ts';
+import { MemoryStore, type DurableMemory } from '../memory/memory-store.ts';
+import { SessionManager } from '@earendil-works/pi-coding-agent';
+import { inactiveBranch } from './branch.ts';
 const stored = (dir: string) => { const s = new MemoryStore(dir); try { return s.readMemories().some(m => m.content.includes('old column')); } finally { s.close(); } };
 
 // One session file with two branches off r0: A (u1, cA) and B (b1). Pi keeps both in the file.
@@ -13,13 +15,13 @@ const T = Date.now() - 60_000;
 const root = { id: 'r0', type: 'message', message: { role: 'user', timestamp: 1 } };
 const A = [root, { id: 'u1', type: 'message', message: { role: 'user', timestamp: T } }, { id: 'cA', type: 'compaction' }];
 const B = [root, { id: 'b1', type: 'message', message: { role: 'user', timestamp: T + 1 } }];
-async function host(fn: (h: { go: (b: any[]) => void; prompt: (t: string) => Promise<string>; recall: (q: string) => Promise<string>; call: (n: string, e?: any) => Promise<any>; ctx: any; stateDir: string }) => Promise<void>, manager: 'full' | 'old' = 'full', complete: any = async () => ({ model: 'test/active', text: '{"memories":[]}' })) {
+async function host(fn: (h: { go: (b: any[]) => void; prompt: (t: string) => Promise<string>; recall: (q: string) => Promise<string>; call: (n: string, e?: any) => Promise<any>; ctx: any; stateDir: string }) => Promise<void>, manager: 'tree' | 'old' = 'tree', complete: any = async () => ({ model: 'test/active', text: '{"memories":[]}' })) {
 	const dir = mkdtempSync(join(tmpdir(), 'pme-branch-')); const stateDir = join(dir, 'state'); const cwd = join(dir, 'project'); mkdirSync(cwd);
 	const hooks = new Map<string, any>(); const tools = new Map<string, any>();
 	const pi = { on: (e: string, h: any) => hooks.set(e, h), registerTool: (t: any) => tools.set(t.name, t), registerCommand: () => {} } as unknown as ExtensionAPI;
 	let branch: any[] = A;
-	const sessionManager: any = { getSessionId: () => 'S1', getBranch: () => branch };
-	if (manager === 'full') sessionManager.getEntries = () => [...new Map([...A, ...B].map(e => [e.id, e])).values()];
+	const sessionManager: any = { getSessionId: () => 'S1' };
+	if (manager === 'tree') sessionManager.getBranch = () => branch;
 	const ctx = { cwd, hasUI: false, model: { provider: 'test', id: 'active' }, sessionManager, ui: { notify: () => {} } } as unknown as ExtensionContext;
 	await memoryEvolution(pi, { stateDir, complete, timeoutMs: 30, pollMs: 10 });
 	const call = async (n: string, e: any = {}) => { const r = await hooks.get(n)?.(e, ctx); await new Promise(r => setImmediate(r)); return r; };
@@ -60,16 +62,38 @@ test('a user statement is anchored by its message timestamp', () => host(async (
 	assert.match(digest, /old column/u); assert.doesNotMatch(digest, LEFT);
 	go(B);
 	assert.match(await prompt('Atlas migration old column'), LEFT);
-}, 'full', async () => ({ model: 'test/active', text: '{"memories":[{"kind":"decision","content":"The Atlas migration must keep the old column until step 5.","searchTerms":["Atlas","migration","old column"]}]}' })));
-test('records from other session files, and hosts without the tree API, are unchanged', () => host(async ({ go, prompt, call, ctx }) => {
+}, 'tree', async () => ({ model: 'test/active', text: '{"memories":[{"kind":"decision","content":"The Atlas migration must keep the old column until step 5.","searchTerms":["Atlas","migration","old column"]}]}' })));
+test('records from another session are unchanged, even when that session left their branch', () => host(async ({ go, prompt, call, ctx }) => {
 	await capture(call); go(B);
-	ctx.sessionManager.getSessionId = () => 'S2';
-	ctx.sessionManager.getEntries = () => B; // another session file: cA is not in it
+	ctx.sessionManager.getSessionId = () => 'S2'; // read on every prompt: a resumed or forked session is another one
 	const digest = await prompt('Continue the Atlas schema migration');
 	assert.match(digest, /step 2 of 5/u); assert.doesNotMatch(digest, LEFT);
 }));
-test('old Pi without getEntries: no label, no failure', () => host(async ({ go, prompt, call }) => {
+test('a host without getBranch: no label, no failure', () => host(async ({ go, prompt, call }) => {
 	await capture(call); go(B);
 	const digest = await prompt('Continue the Atlas schema migration');
 	assert.match(digest, /step 2 of 5/u); assert.doesNotMatch(digest, LEFT);
 }, 'old'));
+
+// The same rule against Pi's own session tree: compaction keeps earlier entries on the path, and
+// moving the leaf back leaves what was ahead of it on an inactive branch.
+test('real SessionManager: compaction keeps anchors active; /tree back labels what was ahead; returning clears it', () => {
+	const sm = SessionManager.inMemory('/tmp');
+	const user = (text: string, timestamp: number) => { sm.appendMessage({ role: 'user', content: text, timestamp } as any); return timestamp; };
+	const t1 = user('first ask', 1_000), fork = sm.getLeafId()!;
+	sm.appendMessage({ role: 'assistant', content: [{ type: 'text', text: 'ok' }], timestamp: 1_001 } as any);
+	const t2 = user('second ask', 2_000);
+	const compaction = sm.appendCompaction('summary', fork, 100);
+	const t3 = user('after compaction', 3_000), tip = sm.getLeafId()!;
+	const session = sm.getSessionId();
+	const record = (id: string, sourceId: string) => ({ id, sourceEntryId: sourceId }) as unknown as DurableMemory;
+	const records = [record('r1', `user:${session}:${t1}:x`), record('r2', `progress:${session}:${t2}:y`),
+		record('c', `compact:${session}:${compaction}`), record('r3', `user:${session}:${t3}:z`), record('other', `user:another:${t2}:w`)];
+	const ctx = { sessionManager: sm } as unknown as ExtensionContext;
+	assert.deepEqual([...inactiveBranch(ctx, records)], [], 'everything before and after the compaction is on the active path');
+	sm.branch(fork);
+	user('a different second ask', 4_000);
+	assert.deepEqual([...inactiveBranch(ctx, records)].sort(), ['c', 'r2', 'r3'], 'what was ahead of the fork point is on the branch left behind');
+	sm.branch(tip);
+	assert.deepEqual([...inactiveBranch(ctx, records)], []);
+});
