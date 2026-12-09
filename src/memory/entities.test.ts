@@ -60,8 +60,10 @@ test("no link without a selected record, without a supplied question word, or th
 });
 
 test("a link never reaches a record the gates exclude", () => {
-	for (const patch of [{ status: "forgotten" as const }, { status: "conflicted" as const }, { feedback: { accuracy: { verdict: "incorrect" as const, at: "2026-12-02T00:00:00Z" } } as Partial<DurableMemory> }]) {
-		const records = [chain[0], { ...chain[1], ...patch }, chain[2]];
+	const patches: Partial<DurableMemory>[] = [{ status: "forgotten" }, { status: "conflicted" },
+		{ feedback: { accuracy: { verdict: "incorrect", at: "2026-12-02T00:00:00Z", sourceId: "manual:test" } } }];
+	for (const patch of patches) {
+		const records: DurableMemory[] = [chain[0], { ...chain[1], ...patch }, chain[2]];
 		assert.deepEqual(ids(records, "pi-memory-evolution 发布用的 token 是哪个 secret"), ["release"]);
 	}
 });
