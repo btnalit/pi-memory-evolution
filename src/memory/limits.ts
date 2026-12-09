@@ -142,3 +142,10 @@ export const MAX_HISTORY_TURN_BYTES = 2048;
  * full on whatever text is kept, at a two-digit-millisecond cost measured on 100KB input, so this is a
  * pathological-input ceiling a realistic prompt is not expected to reach, not a truncation point. */
 export const MAX_QUERY_BYTES = 65_536;
+
+/** Entity links (entities.ts). A key attached to more records than this names a category, not a
+ * thing: `README.md`, `Claude`, `Pi` in a store about Pi. Such a key links nothing, in recall or in
+ * learning, so a hub cannot pull an unrelated record in. The floor keeps a small store from treating
+ * every key as a hub; the share lets a large store keep its genuinely shared names. */
+export const ENTITY_HUB_MIN = 8;
+export const ENTITY_HUB_SHARE = 0.05;

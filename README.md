@@ -28,6 +28,8 @@ assistant to remember them.
   run.
 - **Inject relevant context.** Select memories by the current topic and recent user
   context. Filter weak or stale matches; no relevant match means no unrelated filler.
+  When the matches answer only part of a question, one record that shares a name with them
+  and answers the rest is added: a service's database record brings that database's port.
 - **Recall across sessions.** Find background from another session or directory.
   A read-only `memory_recall` tool lets the assistant look up missing context mid-task.
 
