@@ -205,11 +205,21 @@ Revisit only with a measurement: on an Anthropic or OpenAI Responses model, comp
 it is adopted later, it should be opt-in, limited to models that report the capability, and
 keep other projects' records out of the persisted section.
 
+A record captured on a `/tree` branch of the current session that is not the active one is
+labeled `"branch":"inactive (left via /tree)"`. The anchor is read from the source ID it already
+carries (the session, then a compaction's entry ID or the timestamp of the user message behind a
+user or progress source), so no field or migration is needed. Pi keeps every branch in one session
+file, so an anchor of this session that is not on `getBranch()` is on a branch the user left. It is
+a label, never a filter: Pi does not roll back files when it moves along the tree, and its own
+branch summary carries the left branch forward, so that state may still hold. Records from other
+sessions (a `/fork` starts a new one), merges, manual edits and hosts without `getBranch()` stay
+unlabeled. `memory_recall` shares the digest and the label.
+
 The digest contains at most 3 claims within 2,048 UTF-8 bytes, with historical-data trust
 guidance reserved first and an explicit warning that selected matches are not the complete
 inventory. Each JSON row includes ID, kind, status, origin, source ID,
 stored update date, evidence basis/method, aging warning, optional explicit accuracy
-assessment and a matching excerpt of up to 400 bytes. The excerpt spends any budget the best
+assessment, an optional `branch` label and a matching excerpt of up to 400 bytes. The excerpt spends any budget the best
 sentence leaves on its neighbours, which often carry the attribute it only names; they are cut
 from the original text, so sentences keep the space between them. When the
 first rows leave less than 400 bytes, a selected record's excerpt shrinks to the room left
