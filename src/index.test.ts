@@ -24,6 +24,18 @@ async function fixture(fn:(f:any)=>Promise<void>,complete?:CompleteMemory,env:No
 	try{await fn({dir,stateDir,cwd,hooks,tools,ctx,notifications,command:(args:string)=>command(args,ctx),call,raw});}
 	finally{await hooks.get('session_shutdown')?.({},ctx);rmSync(dir,{recursive:true,force:true});}
 }
+// A stretch with work and no compaction is filed at shutdown for the next session's recovery (#85);
+// a reload keeps the session going, so it files nothing until the session really ends.
+for (const reason of ['quit','reload'] as const) test(`a session that ends (${reason}) without compacting: ${reason==='quit'?'its work is left pending for the next session':'nothing filed yet'} (#85)`,()=>fixture(async({ctx,hooks,stateDir})=>{
+	let n=0;const message=(m:object)=>({id:`m${++n}`,type:'message',message:{timestamp:Date.now(),...m}});
+	ctx.sessionManager.getBranch=()=>[message({role:'user',content:'Tune the KDE panel layout'}),...Array.from({length:10},()=>message({role:'toolResult',content:'ok'})),message({role:'assistant',content:[{type:'text',text:'Panel moved to the left edge.'}]})];
+	await hooks.get('session_shutdown')({reason},ctx);
+	const s=new MemoryStore(stateDir);try{
+		if(reason==='reload'){assert.equal(s.pending(undefined,'auto'),undefined);return;}
+		assert.equal(s.sourceContent('tail:session-uuid:m12')?.content.split('\n').slice(1).join('\n'),'U: Tune the KDE panel layout\nA: Panel moved to the left edge.\n');
+		assert.equal(s.pending(undefined,'auto'),'tail:session-uuid:m12');assert.deepEqual([...s.tailAnchors()],['m12']);
+	}finally{s.close();}
+}));
 const compact=()=>({compactionEntry:{id:'entry1',timestamp:new Date().toISOString(),summary:'## Critical Context\n- Database port is 5432.'}});
 
 // Pi compaction is iterative, so an earlier summary on the branch is an earlier version of the new one:

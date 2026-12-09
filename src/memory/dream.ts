@@ -54,8 +54,11 @@ export function summarize(r: DreamReport): string {
 export function dreamDue(store: MemoryStore, policy: DreamPolicy, now = Date.now()): { due: boolean; why: string } {
 	if (!policy.enabled) return { due: false, why: "disabled" };
 	const state = store.dreamState();
-	if (state.lastRunAt && now - Date.parse(state.lastRunAt) < policy.minHours * 3_600_000)
-		return { due: false, why: `next after ${new Date(Date.parse(state.lastRunAt) + policy.minHours * 3_600_000).toISOString()}` };
+	// A backlog bigger than one run can clear is worked through four times as often (at least an hour
+	// apart); each run's group and call budget, and the shared spend ceilings, stay as they are (#86).
+	const hours = state.waiting > policy.groupsPerRun ? Math.max(1, policy.minHours / 4) : policy.minHours;
+	if (state.lastRunAt && now - Date.parse(state.lastRunAt) < hours * 3_600_000)
+		return { due: false, why: `next after ${new Date(Date.parse(state.lastRunAt) + hours * 3_600_000).toISOString()}` };
 	if (state.lastRunAt && !state.waiting) {
 		const material = store.dreamMaterial(state);
 		if (material.sessions < policy.minSessions && material.changes < policy.minChanges)

@@ -15,7 +15,8 @@ assistant to remember them.
 ## Features
 
 - **Learn and update automatically.** Capture requirements, corrections and compaction
-  summaries. Update tracked project states from tool observations. A session's newer
+  summaries; a session that ends without compacting leaves its last stretch of work to learn
+  from. Update tracked project states from tool observations. A session's newer
   compaction summary supersedes the outdated progress notes of its earlier versions. Every
   record keeps provenance and history, with gradual decay and evidence-aware ranking.
 - **Dream while idle.** About once a day, when Pi is idle and learning has nothing to do,

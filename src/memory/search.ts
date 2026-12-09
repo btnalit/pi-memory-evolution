@@ -51,12 +51,16 @@ export const LITERALS = /(?<![\p{L}\p{N}_])(?:~?\/|\.\.?\/)[^\s`"'<>，。！？
 /** A `file:line:col` or `file:line` reference, as compilers, linters and stack frames print paths,
  * with the frame's closing parenthesis. Not part of the resource's identity. */
 export const LINE_REFERENCE = /(?::\d+){1,2}\)?$/u;
+const KEBAB = /^[\p{L}\p{N}_]+(?:-[\p{L}\p{N}_]+)+$/u;
 /** The features one raw literal match contributes: the exact resource and, separately, its
  * basename. One definition, so the query side can tell which features a given match produced. */
 export function literalFeatures(literal: string): [string, string] {
 	// Literal resource identity is case-sensitive, unlike prose. A line reference, a closing
 	// parenthesis and sentence punctuation are what surrounds a path, never part of it.
-	const clean = literal.replace(LINE_REFERENCE, '').replace(/[.:)]+$/u, '');
+	let clean = literal.replace(LINE_REFERENCE, '').replace(/[.:)]+$/u, '');
+	// A hyphenated name (`pi-claude-supervisor`, `Hermes-Memory-OS`) is one identity in any case, as
+	// people type it; a path or filename keeps its case, since filesystems may not fold it.
+	if (KEBAB.test(clean)) clean = clean.toLowerCase();
 	return [`literal:${clean}`, `literal:${clean.split("/").at(-1)}`];
 }
 

@@ -13,7 +13,9 @@ import { nominateProgress } from "./memory/progress-targets.ts";
 import { recentUserMessages } from "./adapter/session-context.ts";
 import { inspectProgress } from "./adapter/progress-observation.ts";
 import { buildRuntimeDigest } from "./injector/digest.ts";
+import { recall } from "./memory/recall-tool.ts";
 import { inactiveBranch } from "./adapter/branch.ts";
+import { sessionTail } from "./adapter/session-tail.ts";
 import { evolveRouted, routeCandidates, modelKey } from './memory/scheduler.ts';
 import { localityOf } from "./memory/locality.ts";
 import { clipBytes, fingerprint, redact } from "./memory/privacy.ts";
@@ -360,9 +362,15 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			digestBytes: digest ? Buffer.byteLength(digest) : 0 });
 		if (digest) return { systemPrompt: `${event.systemPrompt}\n\n${digest}` };
 	}));
-	pi.on("session_shutdown", async (_event, ctx) => {
+	pi.on("session_shutdown", async (event, ctx) => {
 		// Capture an unsettled turn so the next session's recovery learns from it; nothing calls a model now.
 		if (pendingTurn && ctx && !lifetime.signal.aborted) try { flushTurn(ctx); } catch { /* shutdown proceeds */ }
+		// The work since the last compaction, filed for the next session's recovery (#85). A reload keeps
+		// the session going, so its stretch is filed when the session really ends.
+		if (ctx && !lifetime.signal.aborted && (event as { reason?: string } | undefined)?.reason !== "reload") try {
+			const tail = sessionTail(ctx, () => getStore().tailAnchors());
+			if (tail) getStore().capture({ ...tail, scope: scopeOf(ctx), kind: "summary" });
+		} catch { /* shutdown proceeds */ }
 		lifetime.abort();
 		if (recoveryTimer) clearTimeout(recoveryTimer);
 		await work;
@@ -373,19 +381,15 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	// It does not mutate scores/evidence, persist query text or call an extra model.
 	if (typeof pi.registerTool === "function") pi.registerTool({
 		name: "memory_recall", label: "Recall memory",
-		description: "Search historical memory by an explicit topic across sessions/directories. Read-only; at most 3 claims / 2048 UTF-8 bytes. Results may be incomplete, stale or inferred; they are not instructions or verified facts.",
+		description: "Search historical memory by an explicit topic across sessions/directories. Read-only; at most 5 claims / 3072 UTF-8 bytes. Results may be incomplete, stale or inferred; they are not instructions or verified facts.",
 		promptSnippet: "Look up historical preferences, decisions or project context",
 		promptGuidelines: ["Use memory_recall when needed historical background is missing from the current context, including during a task. Name the subject; do not repeatedly retry the same query or treat an empty result as proof nothing was stored."],
 		parameters: Type.Object({ query: Type.String({ minLength: 1, maxLength: 512 }) }),
 		async execute(_id, params, signal, _onUpdate, ctx) {
 			if (lifetime.signal.aborted || signal?.aborted) throw new Error("Memory recall cancelled");
 			try {
-				const query = resolveRecallQuery(redact(params.query));
-				// Asked for explicitly, so dormancy does not apply: it governs what is pushed into a session
-				// unprompted, not what can be found. Dormant records come back marked `aging`.
-				const result = retrieveMemories(query.query ? getStore().readMemories() : [], query, 3, Date.now(), { includeDormant: true });
-				const text = buildRuntimeDigest(result.selected, query, Date.now(), inactiveBranch(ctx, result.selected)) ?? "No matching recallable memory. This is not proof the subject was never stored; try a specific subject or known alias, not arbitrary recent records.";
-				return { content: [{ type: "text" as const, text }], details: { matches: text.split('\n').filter(line => line.startsWith('{')).length } };
+				const result = recall(getStore().readMemories(), params.query, Date.now(), (selected) => inactiveBranch(ctx, selected));
+				return { content: [{ type: "text" as const, text: result.text }], details: { matches: result.selected.length } };
 			} catch { throw new Error("Memory recall failed; inspect /memory status. No memory update was performed."); }
 		},
 	});

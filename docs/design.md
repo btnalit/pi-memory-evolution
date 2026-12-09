@@ -213,12 +213,14 @@ file, so an anchor of this session that is not on `getBranch()` is on a branch t
 a label, never a filter: Pi does not roll back files when it moves along the tree, and its own
 branch summary carries the left branch forward, so that state may still hold. Records from other
 sessions (a `/fork` starts a new one), merges, manual edits and hosts without `getBranch()` stay
-unlabeled. `memory_recall` shares the digest and the label.
+unlabeled. `memory_recall` shares the digest and the label, with a larger budget (5 claims / 3072
+bytes): it is asked for by name, so it can afford more than what is pushed unprompted.
 
 The digest contains at most 3 claims within 2,048 UTF-8 bytes, with historical-data trust
 guidance reserved first and an explicit warning that selected matches are not the complete
 inventory. Each JSON row includes ID, kind, status, origin, source ID,
-stored update date, evidence basis/method, aging warning, optional explicit accuracy
+stored update date, evidence basis/method, aging warning (with the `age` in days when set; `stale`
+when dormant, which only an explicit lookup returns), optional explicit accuracy
 assessment, an optional `branch` label and a matching excerpt of up to 400 bytes. The excerpt spends any budget the best
 sentence leaves on its neighbours, which often carry the attribute it only names; they are cut
 from the original text, so sentences keep the space between them. When the

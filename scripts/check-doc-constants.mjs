@@ -10,6 +10,8 @@ import {
 	MAX_SEARCH_TERMS, MAX_SEARCH_TERM_CHARS, MIN_SEARCH_TERM_CHARS, MIN_FOCUS_COVERAGE, MAX_HISTORY_TURN_BYTES, MAX_QUERY_BYTES, SCHEMA_VERSION,
 } from '../src/memory/limits.ts';
 import { AGING } from '../src/memory/quality.ts';
+import { MAX_TAIL_ASK_BYTES, MAX_TAIL_BYTES, MAX_TAIL_REPLY_BYTES, MIN_TAIL_TOOL_RESULTS } from '../src/adapter/session-tail.ts';
+import { RECALL_BUDGET } from '../src/memory/recall-tool.ts';
 
 const files = ['README.md', 'README.cn.md', ...readdirSync('docs').filter(f => f.endsWith('.md')).map(f => join('docs', f))];
 const read = new Map(files.map(f => [f, readFileSync(f, 'utf8')]));
@@ -80,12 +82,17 @@ const BOUNDS = [
 	['docs/design.md', /up to\s+([\d,]+) UTF-8 bytes reach feature extraction, not the ([\d,]+)-byte-per-turn budget/,
 		[group(MAX_QUERY_BYTES), group(MAX_HISTORY_TURN_BYTES)], 'live-prompt vs replayed-history query budgets'],
 	['docs/usage.md', /run up to ([\d,]+) UTF-8 bytes before feature extraction/, [group(MAX_QUERY_BYTES)], 'live-prompt query budget'],
+	['docs/usage.md', /your messages \(up to ([\d,]+)\s+bytes\) with the assistant's final reply to it \(up to ([\d,]+) bytes\), newest first within ([\d,]+)\s+bytes[^]*?fewer than (\d+) tool results/,
+		[group(MAX_TAIL_ASK_BYTES), group(MAX_TAIL_REPLY_BYTES), group(MAX_TAIL_BYTES), MIN_TAIL_TOOL_RESULTS], 'session-tail bounds'],
+	['docs/usage.md', /returns up to (\w+) relevant claims \/ (\d+) UTF-8/, [['zero', 'one', 'two', 'three', 'four', 'five', 'six'][RECALL_BUDGET.rows], RECALL_BUDGET.bytes], 'memory_recall budget'],
+	['docs/core-quality.md', /returning at most (\w+) claims within (\d+) UTF-8 bytes/, [['zero', 'one', 'two', 'three', 'four', 'five', 'six'][RECALL_BUDGET.rows], RECALL_BUDGET.bytes], 'memory_recall budget'],
+	['src/index.ts', /Read-only; at most (\d+) claims \/ (\d+) UTF-8 bytes/, [RECALL_BUDGET.rows, RECALL_BUDGET.bytes], 'memory_recall tool description'],
 	['docs/usage.md', /keeps the smaller\n  ([\d,]+)-byte-per-turn budget/, [group(MAX_HISTORY_TURN_BYTES)], 'replayed-history query budget'],
 	['docs/design.md', /selecting at most 6 user\ntexts of ([\d,]+) UTF-8 bytes each/, [group(MAX_HISTORY_TURN_BYTES)], 'per-turn history scan budget'],
 	['docs/progress-pipeline.md', /retaining at most six sanitized user\ntexts of ([\d,]+) bytes each/, [group(MAX_HISTORY_TURN_BYTES)], 'per-turn history scan budget'],
 ];
 for (const [file, pattern, expected, what] of BOUNDS) {
-	const body = read.get(file);
+	const body = read.get(file) ?? (file.startsWith('src/') ? readFileSync(file, 'utf8') : undefined);
 	assert.ok(body, `${file} is listed in BOUNDS but was not read`);
 	const m = body.match(pattern);
 	assert.ok(m, `${file}: ${what} — anchor ${pattern} no longer matches. The sentence was reworded; update this check with it.`);
@@ -249,9 +256,11 @@ assert.ok(MAX_QUERY_BYTES > MAX_HISTORY_TURN_BYTES, 'the live-prompt budget must
 // forgetting it turns dormancy into silent deletion for anyone trying to find their own record.
 {
 	const index = readFileSync('src/index.ts', 'utf8');
+	const tool = readFileSync('src/memory/recall-tool.ts', 'utf8');
 	// Anchored to the two call sites, not counted: a count is satisfied by moving the option from a
 	// surface that needs it to one that does not, which restores the exact defect it guards.
-	assert.ok(/const result = retrieveMemories\([^\n]*includeDormant: true/u.test(index),
+	assert.ok(/name: "memory_recall"[\s\S]{0,1200}?= recall\(/u.test(index)
+		&& /const result = retrieveMemories\([^\n]*includeDormant: true/u.test(tool),
 		'the memory_recall tool must pass includeDormant: true - it is an explicit request, and\n'
 		+ '    dormancy governs what is pushed unprompted, not what can be found.');
 	assert.ok(/operation === "search"\)[\s\S]{0,240}?includeDormant: true/u.test(index),
