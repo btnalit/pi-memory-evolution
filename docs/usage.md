@@ -161,7 +161,8 @@ rename the tool to hide the conflict; an old installation would still run its ho
 
   A run does two things:
   - It first retires exact duplicates, records another record already says word for word
-    (numbers, versions, negations and status included) and label fragments. This costs nothing.
+    (numbers, versions, negations and status included) and label fragments, and closes
+    conflicts learning set aside that nobody resolved for 30 days. This costs nothing.
   - It then sends up to 24 small groups of related records, at most 6 calls, to the session
     model, which proposes merges, retirements and rewrites. The host checks every operation
     against the records shown: no new numbers, paths or negations; status from the newest

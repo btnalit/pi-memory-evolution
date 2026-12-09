@@ -35,6 +35,10 @@ export interface DreamContext {
 	seen: ReadonlyMap<string, { revision: number; attempts: number }>;
 	/** The newest compaction source id of each session, by capture time. */
 	latestVersion: ReadonlyMap<string, string>;
+	/** Records the user marked conflicted themselves: theirs to resolve, never expired. */
+	userConflicts?: ReadonlySet<string>;
+	/** When each conflicted record was last written as conflicted (event time), which the 30 days count from. */
+	conflictedAt?: ReadonlyMap<string, number>;
 }
 /** A heuristic draft filed from a compaction summary that a later summary of its session superseded. */
 export function earlierVersion(m: DurableMemory, ctx: DreamContext): boolean {
@@ -49,7 +53,11 @@ export const reverted = (m: DurableMemory, ctx: DreamContext): boolean => { cons
 
 // ---------------------------------------------------------------- Phase 1: deterministic hygiene
 
-export type HygieneRule = "duplicates" | "contained" | "fragments";
+export type HygieneRule = "duplicates" | "contained" | "fragments" | "conflicts";
+/** A conflict learning set aside and nobody resolved in this long is closed: the record is already
+ * left out of recall, so this only stops it being counted and shown as open. Calendar days, not days
+ * Pi ran: a conflict about a project's state is stale by date. Undoable like any dreaming change. */
+export const CONFLICT_EXPIRY_MS = 30 * 86_400_000;
 export interface HygienePlan { scope: string; rule: HygieneRule; retire: { id: string; by?: string }[] }
 const HYGIENE_MIN_FEATURES = 5;
 
@@ -101,6 +109,12 @@ export function planHygiene(memories: readonly DurableMemory[], ctx: DreamContex
 		// 3. A heading-heuristic label whose content was the sub-list under it.
 		take("fragments", records.filter((m) => movable(m) && heuristicDraft(m) && /[:：]\s*$/u.test(m.content)).map((m) => ({ id: m.id })));
 	}
+	// 4. Conflicts learning set aside long ago and nobody resolved. Not active, so outside the budget.
+	const stale = new Map<string, { id: string }[]>();
+	for (const m of memories) if (m.status === "conflicted" && !isProtected(m) && !ctx.userConflicts?.has(m.id)
+		&& !ctx.pendingTargets.has(m.id) && !ctx.recentlyChanged.has(m.id) && !reverted(m, ctx)
+		&& ctx.now - Math.max(Date.parse(m.updatedAt), ctx.conflictedAt?.get(m.id) ?? 0) > CONFLICT_EXPIRY_MS) (stale.get(m.scope) ?? stale.set(m.scope, []).get(m.scope)!).push({ id: m.id });
+	for (const [scope, retire] of stale) plans.push({ scope, rule: "conflicts", retire });
 	return plans;
 }
 

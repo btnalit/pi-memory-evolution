@@ -67,3 +67,46 @@ export function seedFromHistory(db: Database, now: number): void {
 		recordOutcome(db, model, now, { ok: decay(1, at, now) });
 	}
 }
+
+/** Produce receipts: whether a route's replies to long sources contained anything at all.
+ * A reply with no claims keeps the output contract, so the record above counts it as usable; on a
+ * real store one route answered every long source it was given with nothing and still showed as the
+ * most reliable stand-in. Kept apart from that record, in its own table so an older release sharing
+ * the store ignores it, and decayed on the same half-life. A short source may honestly hold nothing,
+ * so only sources of at least EMPTY_MIN_CHARS count; progress sources are left out too, because an
+ * unchanged project rightly yields nothing. */
+export const EMPTY_MIN_CHARS = 800;
+/** A route is passed over while either holds: this many counted sources in a row came back empty, or
+ * more than EMPTY_RATE of at least EMPTY_MIN_SAMPLES decayed ones did. On a real store the healthy
+ * routes' longest empty run was 2 and their worst empty share 33%. */
+export const EMPTY_STREAK = 5;
+const EMPTY_RATE = 0.7, EMPTY_MIN_SAMPLES = 5;
+/** A passed-over route takes one source again after a day left alone; each further empty reply doubles
+ * the wait, up to eight days. That retry is how a route that was fixed comes back. */
+const PROBE_AFTER_MS = 86_400_000;
+
+export interface RouteYield { produced: number; empty: number; streak: number; at: number }
+export function recordYield(db: Database, model: string, now: number, produced: boolean): void {
+	const row = db.prepare('SELECT produced,empty,streak,at FROM route_yield WHERE model=?').get(model);
+	const old = (key: 'produced' | 'empty') => row ? decay(Number(row[key]), Number(row.at), now) : 0;
+	const streak = produced ? 0 : Number(row?.streak ?? 0) + 1;
+	db.prepare('INSERT INTO route_yield VALUES (?,?,?,?,?) ON CONFLICT(model) DO UPDATE SET produced=excluded.produced,empty=excluded.empty,streak=excluded.streak,at=excluded.at')
+		.run(model, old('produced') + Number(produced), old('empty') + Number(!produced), streak, Math.max(now, Number(row?.at ?? 0)));
+	db.prepare('DELETE FROM route_yield WHERE at<?').run(now - RETENTION_MS);
+}
+export function routeYields(db: Database, now: number): Map<string, RouteYield> {
+	const yields = new Map<string, RouteYield>();
+	for (const row of db.prepare('SELECT model,produced,empty,streak,at FROM route_yield ORDER BY at DESC LIMIT 256').all()) {
+		const at = Number(row.at);
+		yields.set(String(row.model), { produced: decay(Number(row.produced), at, now), empty: decay(Number(row.empty), at, now), streak: Number(row.streak), at });
+	}
+	return yields;
+}
+/** When a passed-over route may be tried again; undefined while it is not passed over. */
+export function emptyUntil(y: RouteYield | undefined): number | undefined {
+	if (!y) return undefined;
+	const n = y.produced + y.empty;
+	if (y.streak < EMPTY_STREAK && !(n >= EMPTY_MIN_SAMPLES && y.empty / n > EMPTY_RATE)) return undefined;
+	return y.at + PROBE_AFTER_MS * 2 ** Math.min(3, Math.max(0, y.streak - EMPTY_STREAK));
+}
+export const yieldsNothing = (y: RouteYield | undefined, now: number): boolean => (emptyUntil(y) ?? 0) > now;

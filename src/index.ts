@@ -268,7 +268,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 					onUsage: sessionUsage(ctx, "dream", "background dreaming"), timeoutMs: dependencies.timeoutMs,
 					onRoute: announceRoute(ctx, "dreaming") });
 				if (!manual && changedSomething(result) && ctx.hasUI && getStore().takeNotice(`dream:${result.runId}`))
-					notify(ctx, `Memory dreaming (run ${result.runId}) tidied ${result.groups} group(s): merged ${result.merged + result.mergedAway}→${result.merged}, retired ${result.retired}, rewritten ${result.rewritten}, and retired ${result.hygiene.duplicates + result.hygiene.contained + result.hygiene.fragments} duplicate/contained/fragment record(s). /memory dream undo reverts the whole run; /memory history lists each change.`, "info");
+					notify(ctx, `Memory dreaming (run ${result.runId}) tidied ${result.groups} group(s): merged ${result.merged + result.mergedAway}→${result.merged}, retired ${result.retired}, rewritten ${result.rewritten}, retired ${result.hygiene.duplicates + result.hygiene.contained + result.hygiene.fragments} duplicate/contained/fragment record(s), and closed ${result.hygiene.conflicts} conflict(s) unresolved for 30 days. /memory dream undo reverts the whole run; /memory history lists each change.`, "info");
 				return result;
 			} catch (error) {
 				if (!lifetime.signal.aborted) report(ctx, error);
@@ -427,7 +427,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 						const { groups, waiting } = selectGroups(memories, dctx, loaded.policy.groupsPerRun);
 						const byId = new Map(memories.map((m) => [m.id, m]));
 						const count = (rule: string) => hygiene.filter((p) => p.rule === rule).reduce((n, p) => n + p.retire.length, 0);
-						text = [`Dream preview (no model call, nothing changed): hygiene would retire ${count("duplicates")} duplicate(s), ${count("contained")} contained record(s), ${count("fragments")} fragment(s); ${waiting} group(s) worth a model call, the first ${groups.length} this run.`,
+						text = [`Dream preview (no model call, nothing changed): hygiene would retire ${count("duplicates")} duplicate(s), ${count("contained")} contained record(s), ${count("fragments")} fragment(s), close ${count("conflicts")} conflict(s) unresolved for 30 days; ${waiting} group(s) worth a model call, the first ${groups.length} this run.`,
 							...groups.slice(0, 12).map((g, i) => `g${i + 1} [${g.type}, debt ${g.debt}: ${g.reasons.join(", ")}]\n${g.ids.map((gid) => `  ${gid} ${clipBytes(redact(byId.get(gid)!.content), 160)}`).join("\n")}`)].join("\n");
 					} else if (id === "undo") {
 						const result = current.undoDreamRun(value.trim() || undefined);

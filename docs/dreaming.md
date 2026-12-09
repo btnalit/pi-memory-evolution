@@ -182,6 +182,11 @@ These rules run first in every dream run. They need no model call and are record
    lossy case.
 3. **Colon fragments.** Heuristic drafts ending in `:` or `：` are label bullets whose content
    was a sub-list. P4 stops new ones being created; this rule clears the old ones.
+4. **Stale conflicts.** A record learning set aside as conflicting, and nobody resolved for 30
+   calendar days, is closed (status `forgotten`). It was already left out of recall, so this
+   only stops it being counted and shown as open. Records the user marked conflicted with
+   `/memory conflict`, protected records, nominated and recently changed records are never
+   closed. Outside the 25% cap below, since these records are not active.
 
 Safety cap: one run retires at most 25% of an origin's active records in this phase, counted per
 origin and per run. The rest wait for the next run. Measured effect: 2 + 84 + 10 records.
