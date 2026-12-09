@@ -213,7 +213,8 @@ file, so an anchor of this session that is not on `getBranch()` is on a branch t
 a label, never a filter: Pi does not roll back files when it moves along the tree, and its own
 branch summary carries the left branch forward, so that state may still hold. Records from other
 sessions (a `/fork` starts a new one), merges, manual edits and hosts without `getBranch()` stay
-unlabeled. `memory_recall` shares the digest and the label.
+unlabeled. `memory_recall` shares the digest and the label, with a larger budget (5 claims / 3072
+bytes): it is asked for by name, so it can afford more than what is pushed unprompted.
 
 The digest contains at most 3 claims within 2,048 UTF-8 bytes, with historical-data trust
 guidance reserved first and an explicit warning that selected matches are not the complete
@@ -282,6 +283,10 @@ candidates added about five mostly unrelated candidates to each user-statement c
 Measure on a copy of a store: `node scripts/eval-entity-links.mjs <copy of memory.sqlite> [questions.jsonl]`
 reports the store's names, sample shared names and recall with links off and on (`--synthetic` runs
 the hand-written corpus in `scripts/fixtures`).
+
+Recall health (coverage by origin, freshness, name and newest-state probes, what an empty answer
+shows) on a copy of a store: `node scripts/eval-recall-health.mjs <copy of memory.sqlite> [name ...]`.
+Run it on two checkouts and diff the outputs.
 
 ## Completed-work observations
 

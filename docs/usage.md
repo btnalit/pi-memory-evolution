@@ -340,8 +340,13 @@ quotes, questions, assistant/tool text and vague “wrong” do not identify a f
 Ordinary natural-language corrections continue through automatic model evolution.
 
 The model also gets a **read-only `memory_recall` tool** for missing background discovered
-mid-task. It takes an explicit topic and returns up to three relevant claims / 2048 UTF-8
-bytes, using the same lifecycle and quality gates. It does not modify memory, persist a
+mid-task. It takes an explicit topic and returns up to five relevant claims / 3072 UTF-8
+bytes, using the same lifecycle and quality gates. Older versions of the same subject from the
+same origin give their slot to the newest one; records past their freshness horizon come back
+marked `stale` with their `age`. If more matched than fit, the result says how many; if nothing
+matched, it lists the stored origins (name, count, latest date), so "not stored here" reads
+differently from "missed". A hyphenated name matches by its parts and in any case
+(`hermes` finds `Hermes-Memory-OS`). It does not modify memory, persist a
 query in the memory DB, or make an additional retrieval-model call (normal agent tool
 turns still incur normal usage and appear in the Pi transcript). Automatic per-user-turn
 injection remains the default; the model chooses whether a second lookup is needed.

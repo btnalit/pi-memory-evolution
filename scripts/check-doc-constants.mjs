@@ -249,9 +249,11 @@ assert.ok(MAX_QUERY_BYTES > MAX_HISTORY_TURN_BYTES, 'the live-prompt budget must
 // forgetting it turns dormancy into silent deletion for anyone trying to find their own record.
 {
 	const index = readFileSync('src/index.ts', 'utf8');
+	const tool = readFileSync('src/memory/recall-tool.ts', 'utf8');
 	// Anchored to the two call sites, not counted: a count is satisfied by moving the option from a
 	// surface that needs it to one that does not, which restores the exact defect it guards.
-	assert.ok(/const result = retrieveMemories\([^\n]*includeDormant: true/u.test(index),
+	assert.ok(/name: "memory_recall"[\s\S]{0,1200}?= recall\(/u.test(index)
+		&& /const result = retrieveMemories\([^\n]*includeDormant: true/u.test(tool),
 		'the memory_recall tool must pass includeDormant: true - it is an explicit request, and\n'
 		+ '    dormancy governs what is pushed unprompted, not what can be found.');
 	assert.ok(/operation === "search"\)[\s\S]{0,240}?includeDormant: true/u.test(index),
