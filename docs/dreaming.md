@@ -206,7 +206,10 @@ tick, and the tick does nothing else while learning work is pending.
    run counts the backlog. On the measured store, sessions per active day ranged from 1 to 17 and
    changes per active day from 26 to 459, so the either-or keeps quiet users from never dreaming.
 6. The learning queue is drained. No source is pending or due, and this process has nothing queued.
-7. Pi is idle: no turn is running, and at least 5 minutes have passed since this process's last turn.
+7. Pi is idle: the host reports itself idle (`ctx.isIdle()`, so no retry, compaction or queued
+   continuation is running), no prompt is waiting to be read at `agent_settled`, and at least 5
+   minutes have passed since this process's last run. A host without `isIdle` falls back to this
+   process's own view: no run between `agent_start` and `agent_end`.
 8. A SQLite lease is free. It is a metadata row holding the owner and expiry (15 minutes, renewed per
    group), so only one Pi process dreams at a time. A crashed owner's lease simply expires.
 

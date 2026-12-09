@@ -114,7 +114,9 @@ same store by default.
 Learning sends filtered source content to the active model, or an allowed fallback provider,
 and consumes that provider's quota. On Pi 1.8+ that usage appears in Pi's own session totals
 (footer cost, `/session`). Cross-provider fallback is enabled by default; restrict
-its allowlist or disable it in [recovery configuration](docs/recovery.md).
+its allowlist or disable it in [recovery configuration](docs/recovery.md). A local model
+(Ollama, LM Studio, a LAN server) falls back to other local models first, gets a longer
+timeout, and warns once before sending work to a hosted model you have not listed.
 Memories are historical evidence, not independently verified facts. Matching and
 secret filtering are imperfect; verify important claims. See [privacy and storage](docs/usage.md#local-storage-and-provenance).
 

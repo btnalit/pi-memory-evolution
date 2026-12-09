@@ -542,7 +542,9 @@ export class MemoryStore {
 				reserveCall(this.db, id, Number(row.attempt) + 1, model, now, provider, reserve);
 				this.db.prepare('UPDATE sources SET calls=calls+1,call_models=?,corrections=corrections+? WHERE id=?').run(JSON.stringify([...new Set([...priorModels,model])]), Number(correctOutput), id);
 			}
-			timeoutMs = Math.min(timeoutMs, this.policy.timeoutMs, retry === true ? timeoutMs : Math.max(1, this.policy.sourceTimeMs - Number(row.call_ms)));
+			// A local model gets its own, longer ceiling: cut off at the cloud limit it would only be
+			// replaced by a cloud model (locality.ts).
+			timeoutMs = Math.min(timeoutMs, call?.local ? this.policy.localTimeoutMs : this.policy.timeoutMs, retry === true ? timeoutMs : Math.max(1, this.policy.sourceTimeMs - Number(row.call_ms)));
 			this.db.prepare(`UPDATE sources SET state='running', attempt=attempt+1, lease=? WHERE id=?`).run(now + timeoutMs + LEASE_GRACE_MS, id);
 			if (source.id !== id) throw new Error("Invalid source identity");
 			const { memories, candidates } = select();
@@ -914,7 +916,9 @@ export class MemoryStore {
 		const calls = this.db.prepare('SELECT COUNT(*) AS n FROM model_calls WHERE at>?').get(now - 3_600_000)!;
 		const routes = this.db.prepare('SELECT id,until,code FROM route_health WHERE until>? ORDER BY until LIMIT 10').all(now);
 		const recent = this.db.prepare('SELECT model,outcome,code FROM model_calls ORDER BY at DESC,rowid DESC LIMIT 5').all();
-		return [`Routing: default follows Pi; cross-provider fallback=${this.policy.crossProviderFallback}; models/source<=${this.policy.sourceModels}; calls/source<=${this.policy.sourceCalls}; time/source<=${this.policy.sourceTimeMs}ms`,
+		const local = this.policy.localityError ? `${join(this.stateDir, 'locality.json')} is invalid (fix or remove it), so local models use the defaults`
+			: `local-model call deadline=${this.policy.localTimeoutMs}ms; locality overrides=${Object.keys(this.policy.locality).length}`;
+		return [`Routing: default follows Pi; cross-provider fallback=${this.policy.crossProviderFallback}; models/source<=${this.policy.sourceModels}; calls/source<=${this.policy.sourceCalls}; time/source<=${this.policy.sourceTimeMs}ms; ${local}`,
 			`Shared calls/hour=${calls.n}/${this.policy.callsPerHour}; last24h=${totals.n}; catalog-estimated/reported USD=${Number(totals.usd ?? 0).toFixed(4)}; unknown-cost calls=${totals.unknown ?? 0}; estimated daily ceiling=${this.policy.dailyEstimatedUsd ?? 'disabled'}`,
 			...routes.map(r => `${modelLabel(String(r.id))}: ${r.code}; availableAfter=${new Date(Number(r.until)).toISOString()}`),
 			this.learnedStatus(now),

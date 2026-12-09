@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { recallQuery, selectRelevantMemories, excerpt } from "./retriever.ts";
+import { recallQuery, selectRelevantMemories, excerpt, rankMemories, documentCacheSize, DOCUMENT_CACHE_LIMIT } from "./retriever.ts";
 import { features } from "./search.ts";
 import type { DurableMemory } from "./memory-store.ts";
 const now=Date.parse('2026-09-05T00:00:00Z');
@@ -73,4 +73,32 @@ test('release and publish are one bilingual concept; 最近 is not a topic',()=>
 		assert.deepEqual(selectRelevantMemories(records,q,3,now).map(m=>m.id),['pub'],q);
 	assert.deepEqual(selectRelevantMemories(records,'release the database lock',3,now),[]);
 	assert.deepEqual(selectRelevantMemories(records,'最近',3,now),[]);
+});
+// Recall segments every stored record on every prompt; the segmentation is cached across calls per
+// record id (review: module-level tokenize cache). The cache must never change a result: an edited
+// record, a changed alias or scope, or another store's record under the same id reads its own text.
+test('record features are cached across recalls without ever going stale',()=>{
+	documentCacheSize(true);
+	const ranked=(records:DurableMemory[],q:string)=>rankMemories(records,q,now).map(r=>[r.memory.id,r.score]);
+	const records=[memory('port','Database port is 5432.'),memory('audio','蓝牙音响优先使用 USB。',{searchTerms:['speaker']}),memory('ci','CI runs on GitHub Actions.',{scope:'/Alpha'})];
+	const cold=ranked(records,'database port speaker');
+	assert.equal(documentCacheSize(),3);
+	assert.deepEqual(ranked(records,'database port speaker'),cold,'a warm cache gives the same ranking');
+	assert.equal(documentCacheSize(),3,'no growth for unchanged records');
+	// Same id, new content (an edit, a rewrite, a dream merge, or another store): the new text is read.
+	assert.deepEqual(ranked([memory('port','Redis listens on 6380.')],'database port'),[]);
+	assert.equal(ranked([memory('port','Redis listens on 6380.')],'redis')[0][0],'port');
+	// Same content, new alias or new scope: re-read too.
+	assert.equal(ranked([memory('audio','蓝牙音响优先使用 USB。',{searchTerms:['amplifier']})],'amplifier')[0]?.[0],'audio');
+	assert.equal(ranked([memory('ci','CI runs on GitHub Actions.',{scope:'/Beta'})],'Beta CI')[0]?.[0],'ci');
+	// And clearing it changes nothing.
+	documentCacheSize(true);
+	assert.deepEqual(ranked(records,'database port speaker'),cold);
+});
+test('the record feature cache is bounded',()=>{
+	documentCacheSize(true);
+	const many=Array.from({length:DOCUMENT_CACHE_LIMIT+5},(_,i)=>memory(`m${i}`,`note ${i}`));
+	rankMemories(many,'note',now);
+	assert.ok(documentCacheSize()<=DOCUMENT_CACHE_LIMIT,`${documentCacheSize()} cached`);
+	documentCacheSize(true);
 });

@@ -100,7 +100,7 @@ conservatively omitted rather than feeding the extension's own records back as i
 corroboration. This is not a universal detector of indirect self-reference through renamed
 files or custom tools.
 
-There is **no new per-tool disk journal**. Hard kills before `agent_end`, work outside the
+There is **no new per-tool disk journal**. Hard kills before `agent_settled`, work outside the
 bounded scan, lost tool-result pairs, unsupported commands and missing retained context
 remain limitations. Extending those guarantees requires a separate persistence design,
 not calling an interrupted task complete.

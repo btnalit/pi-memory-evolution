@@ -6,6 +6,7 @@ import { failureCode, type FailureCode } from './recovery.ts';
 import type { MemoryStore, RetryMode } from './memory-store.ts';
 import { EMPTY_RECORD, proven, reliability, unreliable } from './route-stats.ts';
 import { FAILURE_CODES } from './recovery.ts';
+import { localityOf } from './locality.ts';
 
 type Model = NonNullable<ExtensionContext['model']>;
 export const modelKey = (model: Model): string => modelLabel(`${model.provider}/${model.id}`);
@@ -31,6 +32,7 @@ const priceOf = (m: Model): number | undefined => {
  * The primary is always the model the user chose in Pi; everything here is about what stands in for
  * it, and nothing names a model. Order, most important first:
  * 1. Routes this store has seen give unusable replies or refuse the request (route-stats.ts) go last.
+ *    Then stand-ins on the other side of the primary's locality (local machine/network vs hosted).
  * 2. The kind of stand-in the failure calls for (`classOf`): the same model by another route - equal
  *    reasoning, no smaller window or output ceiling - when a provider failed; another model when the
  *    reply was unusable; a larger window or ceiling when one was too small.
@@ -81,7 +83,11 @@ export function routeCandidates(ctx: ExtensionContext, store: MemoryStore, failu
  // Within a tier, reasoning like the primary's says more about fitness than a small price gap. With
  // no tier, the order is cheapest first and reasoning only breaks ties.
  const unlike = (m: Model) => Number(!!m.reasoning !== !!primary.reasoning);
- const keys = (m: Model) => [Number(unreliable(record(m))), Number(!wanted(m)), band(m), Number(!proven(record(m))),
+ // A stand-in on the same side as the user's model - their machine or network, or a hosted
+ // provider - comes before one on the other side, whatever the price: a local model has no catalog
+ // price, and its user chose not to send this work out (locality.ts). Never a filter.
+ const home = localityOf(primary, store.policy);
+ const keys = (m: Model) => [Number(unreliable(record(m))), Number(localityOf(m, store.policy) !== home), Number(!wanted(m)), band(m), Number(!proven(record(m))),
   tier === undefined ? 0 : unlike(m), distance(m), unlike(m), -reliability(record(m))];
  const ranked = fallback.map(m => ({ m, k: keys(m) })).sort((a, b) => {
   for (let i = 0; i < a.k.length; i++) if (a.k[i] !== b.k[i]) return a.k[i] - b.k[i];
@@ -99,7 +105,8 @@ export function contextFor(ctx: ExtensionContext, model: Model): ExtensionContex
 }
 /** At most two immediate attempts. Delayed retries are persisted, never sleeping in the queue. */
 export async function evolveRouted(store: MemoryStore, id: string, ctx: ExtensionContext, signal: AbortSignal,
- complete: CompleteMemory = completeMemory, retry: RetryMode = false, timeoutMs = store.policy.timeoutMs): Promise<boolean> {
+ complete: CompleteMemory = completeMemory, retry: RetryMode = false, timeoutMs?: number,
+ onRoute?: (model: Model) => void): Promise<boolean> {
  const initial = routeCandidates(ctx, store);
  // Preserve the single-model/old-host error path and dependency-injected test seam.
  if (!initial.length) return evolve(store, id, ctx, signal, complete, retry, timeoutMs);
@@ -130,7 +137,8 @@ export async function evolveRouted(store: MemoryStore, id: string, ctx: Extensio
   attempted.add(modelKey(candidate));
   try {
    // Only a known route failure justifies bypassing source backoff for an alternate model.
-   const result = await evolve(store, id, contextFor(ctx, candidate), signal, complete, pass ? 'fallback' : retry, timeoutMs);
+   const result = await evolve(store, id, contextFor(ctx, candidate), signal, complete, pass ? 'fallback' : retry, timeoutMs,
+    onRoute && (() => onRoute(candidate)));
    if (result) return true;
    // A concurrent claim, terminal source or shared budget rejection cannot authorize another call.
    break;

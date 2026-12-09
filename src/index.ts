@@ -1,5 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { realpathSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
 import { Type } from "typebox";
 import { memoryQuality, type FeedbackVerdict } from "./memory/quality.ts";
 import { feedbackCue } from "./memory/feedback.ts";
@@ -13,9 +14,10 @@ import { recentUserMessages } from "./adapter/session-context.ts";
 import { inspectProgress } from "./adapter/progress-observation.ts";
 import { buildRuntimeDigest } from "./injector/digest.ts";
 import { evolveRouted, routeCandidates, modelKey } from './memory/scheduler.ts';
+import { localityOf } from "./memory/locality.ts";
 import { clipBytes, fingerprint, redact } from "./memory/privacy.ts";
 import { completeMemory, type CompleteMemory, type UsageSink } from "./adapter/pi-api.ts";
-import { EVOLUTION_TIMEOUT_MS, RECOVERY_POLL_MS, EvolutionError, failureCode } from "./memory/recovery.ts";
+import { RECOVERY_POLL_MS, EvolutionError, failureCode } from "./memory/recovery.ts";
 import { modelLabel } from './memory/diagnostics.ts';
 import { INVALID_POLICY_MESSAGE } from './memory/routing-policy.ts';
 import { archiveLegacyFiles } from './memory/legacy-files.ts';
@@ -37,10 +39,15 @@ export interface MemoryEvolutionDependencies {
 	/** Test-only: how long Pi must be idle before dreaming, and how often its trigger is evaluated. */
 	dreamIdleMs?: number;
 	dreamScanMs?: number;
+	/** Test-only: how often background work re-checks a busy host before its model call. */
+	idlePollMs?: number;
 }
 /** Dreaming waits for Pi to be idle this long, and evaluates its trigger at most this often. */
 const DREAM_IDLE_MS = 5 * 60_000;
 const DREAM_SCAN_MS = 10 * 60_000;
+/** Background model calls wait for the host to go idle, re-checking this often. */
+const IDLE_POLL_MS = 1_000;
+type TurnMessage = Parameters<typeof inspectProgress>[0][number];
 
 /** Capture → automatic memory update → topic-based recall across sessions/directories. */
 /** The stand-ins differ by failure, so status shows both orders rather than one list. */
@@ -121,24 +128,46 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		const lastText = last ? `last run ${new Date(last.startedAt).toISOString()} (${last.id}): ${summarize(last.data as unknown as DreamReport)}` : "never run";
 		return `Dreaming: ${lastText}; ${due.due ? "due once Pi is idle" : due.why}; about ${current.dreamState().waiting} group(s) waiting.`;
 	};
+	/** Cross-provider fallback stays on by default and never blocks a route. But a stand-in that takes
+	 * learning input off the user's own machine or network, to a hosted model they never listed in
+	 * fallbackModels, is said out loud as a warning, once per route pair per notice cooldown, before
+	 * the request goes. */
+	const leavesHome = (ctx: ExtensionContext, model: NonNullable<ExtensionContext["model"]>): boolean => {
+		const primary = ctx.model, store = getStore();
+		return !!primary && modelKey(primary) !== modelKey(model) && !store.policy.fallbackModels.includes(modelKey(model))
+			&& localityOf(primary, store.policy) === "local" && localityOf(model, store.policy) === "remote";
+	};
+	const announceRoute = (ctx: ExtensionContext, work: string) => (model: NonNullable<ExtensionContext["model"]>) => {
+		if (!ctx.hasUI || !ctx.model || !leavesHome(ctx, model)) return;
+		const from = modelKey(ctx.model), to = modelKey(model);
+		if (getStore().takeNotice(`fallback-remote:${from}:${to}`))
+			notify(ctx, `Memory ${work} is falling back from your local model ${from} to the hosted model ${to}, which fallbackModels does not list, so this ${work === "dreaming" ? "batch of memory records" : "learning input"} goes to that provider. Foreground model unchanged. To keep memory work local, set "crossProviderFallback": false in recovery.json or list the allowed stand-ins in "fallbackModels"; if ${to} runs on your own network, mark it "local" in locality.json. /memory status shows routing.`, "warning");
+	};
 	const enqueue = (id: string, ctx: ExtensionContext, retry: RetryMode = false) => {
 		queued++;
 		const task = work.then(async () => {
 			try {
 				if (lifetime.signal.aborted) return "skipped";
+				// Automatic learning is a background model call: it waits until Pi is idle (no retry,
+				// compaction or continuation still running) so it never competes with the user's turn.
+				// An explicit /memory evolve is the user's request and runs now.
+				if (retry !== true) await untilIdle(ctx, lifetime.signal);
+				if (lifetime.signal.aborted) return "skipped";
 				const contextSignal = ctx.signal;
 				// Background recovery is independent of a foreground turn's Esc signal.
-				const timeoutMs = dependencies.timeoutMs ?? EVOLUTION_TIMEOUT_MS;
+				// Undefined in production: the routing policy's ceiling for where each model runs applies.
+				const timeoutMs = dependencies.timeoutMs;
 				const signal = AbortSignal.any([lifetime.signal, ...(retry !== 'auto' && contextSignal ? [contextSignal] : [])]);
 				const primaryModel = ctx.model;
 				const primary = primaryModel ? modelKey(primaryModel) : undefined;
 				const complete = dependencies.complete ?? completeMemory;
 				const onUsage = sessionUsage(ctx, id);
 				const applied = await evolveRouted(getStore(), id, ctx, signal,
-					onUsage ? (c, prompt, input, s) => complete(c, prompt, input, s, onUsage) : complete, retry, timeoutMs);
+					onUsage ? (c, prompt, input, s) => complete(c, prompt, input, s, onUsage) : complete, retry, timeoutMs, announceRoute(ctx, "learning"));
 				if (!applied) return "skipped";
 				const used = getStore().routingInfo(id).model;
-				if (primary && used && used !== primary && ctx.hasUI && getStore().takeNotice(`fallback:${primary}:${used}`))
+				const stand = used && used !== primary ? routeCandidates(ctx, getStore()).find((m) => modelKey(m) === used) : undefined;
+				if (primary && used && used !== primary && ctx.hasUI && !(stand && leavesHome(ctx, stand)) && getStore().takeNotice(`fallback:${primary}:${used}`))
 					notify(ctx, `Memory fallback used ${used}; default ${primary} was unavailable for this attempt. Foreground model unchanged. /memory status shows routing.`, 'info');
 				if (lastErrorSource === id) { lastError = ''; lastErrorSource = undefined; }
 				return "completed";
@@ -154,15 +183,87 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 
 	// Dreaming runs in the same serial chain as learning, so the two never write at once in this process;
 	// the store's lease covers other Pi processes.
-	let turnActive = false, lastTurnAt = Date.now(), lastDreamScan = 0;
+	//
+	// One prompt can take several agent runs before Pi settles: an automatic retry after a provider
+	// error, a retry after overflow compaction, or a continuation an extension asks for before settling
+	// (`agent_before_settle`). Each run ends with its own `agent_end`, and a continuation's messages
+	// start empty - no user message. Reading each `agent_end` alone recorded the failed first run as
+	// interrupted and dropped the run that finished the work as `no-user`. So runs are collected here
+	// and read once, at `agent_settled`, when Pi promises no further run for this prompt.
+	let busy = false, settledSeen = false, lastTurnAt = Date.now(), lastDreamScan = 0;
+	let pendingTurn: { prompt?: { text: string; at: number }; messages: TurnMessage[]; ctx?: ExtensionContext } | undefined;
+	const canAskIdle = (ctx: ExtensionContext) => typeof (ctx as { isIdle?: unknown }).isIdle === "function";
+	// Pi 0.85+ reports idleness itself, covering retries, compaction and queued continuations; a
+	// context without it falls back to this process's own view of the turn.
+	const hostIdle = (ctx: ExtensionContext): boolean => {
+		if (canAskIdle(ctx)) try { return ctx.isIdle(); } catch { /* fall through */ }
+		return !busy;
+	};
+	// Pi reports itself busy for a moment around its own events (it clears `isCompacting` just after
+	// `session_compact`), so the first look comes quickly and later ones back off to the poll interval.
+	const untilIdle = async (ctx: ExtensionContext, signal: AbortSignal): Promise<void> => {
+		const ceiling = dependencies.idlePollMs ?? IDLE_POLL_MS;
+		for (let wait = Math.min(50, ceiling); !signal.aborted && !hostIdle(ctx); wait = Math.min(wait * 2, ceiling)) {
+			try { await sleep(wait, undefined, { signal, ref: false }); } catch { return; }
+		}
+	};
+	const learnFromTurn = (ctx: ExtensionContext, collected: readonly TurnMessage[], prompt?: { text: string; at: number }) => {
+		// A run that threw before any message was kept reports only its failure message, so the user's
+		// prompt (recorded at before_agent_start) stands in for the message Pi did not repeat.
+		const messages: TurnMessage[] = prompt && !collected.some((m) => m.role === "user")
+			? [{ role: "user", content: prompt.text, timestamp: prompt.at } as TurnMessage, ...collected] : [...collected];
+		let capturedStatements = 0;
+		const intents: string[] = [];
+		for (const message of messages) {
+			if (message.role !== "user" || !Number.isFinite(message.timestamp)) continue;
+			const content = typeof message.content === "string" ? message.content : message.content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
+			const feedback = feedbackCue(content);
+			const id = `user:${ctx.sessionManager.getSessionId()}:${message.timestamp}:${fingerprint(redact(content))}`;
+			if (feedback) {
+				getStore().feedback(feedback.id, feedback.verdict, id, new Date(message.timestamp).toISOString());
+				continue;
+			}
+			const intent = learningIntent(content); intents.push(intent.reason);
+			if (!intent.learn) continue;
+			if (getStore().capture({ id, scope: scopeOf(ctx), kind: "user", content, createdAt: new Date(message.timestamp).toISOString() })) {
+				capturedStatements++; void enqueue(id, ctx);
+			}
+		}
+		const inspected = inspectProgress(messages, ctx.sessionManager.getSessionId(), { cwd: ctx.cwd, stateDir });
+		const observed = inspected.observation;
+		const capture = { capturedStatements, intents: intents.slice(-6), observations: inspected.diagnostics };
+		lastLearning = diagnosticText({ ...capture, stage: observed ? 'nominating' : 'skipped-progress' });
+		if (!observed) return;
+		const scope = scopeOf(ctx);
+		const query = resolveRecallQuery(observed.userText, recentUserMessages(ctx));
+		const nomination = nominateProgress(getStore().readMemories(scope), { scope, query, resources: observed.resources });
+		if (!nomination.targets.length) {
+			lastLearning = diagnosticText({ ...capture, stage: 'no-update-targets', nomination: nomination.diagnostics }); return;
+		}
+		const { id, kind, content, createdAt } = observed;
+		const captured = getStore().capture({ id, kind, content, createdAt, scope, targets: nomination.targets });
+		lastLearning = diagnosticText({ ...capture, stage: captured ? 'progress-captured' : 'already-captured', source: id, nomination: nomination.diagnostics });
+		if (captured) void enqueue(id, ctx);
+	};
+	/** Reads the collected runs once. Normally at `agent_settled`; on a host that never sends it, at the
+	 * next prompt, once the host reports itself idle, or at shutdown - late, but never lost. */
+	const flushTurn = (fallback: ExtensionContext) => {
+		const turn = pendingTurn;
+		pendingTurn = undefined;
+		if (!turn?.messages.length) return;
+		learnFromTurn(turn.ctx ?? fallback, turn.messages, turn.prompt);
+	};
 	const enqueueDream = (ctx: ExtensionContext, policy: DreamPolicy, manual: boolean): Promise<DreamReport | undefined> => {
 		queued++;
 		const task = work.then(async () => {
 			try {
 				if (lifetime.signal.aborted) return undefined;
+				if (!manual) await untilIdle(ctx, lifetime.signal);
+				if (lifetime.signal.aborted) return undefined;
 				const signal = AbortSignal.any([lifetime.signal, ...(manual && ctx.signal ? [ctx.signal] : [])]);
 				const result = await runDream(getStore(), ctx, signal, { policy, manual, complete: dependencies.complete,
-					onUsage: sessionUsage(ctx, "dream", "background dreaming"), timeoutMs: dependencies.timeoutMs });
+					onUsage: sessionUsage(ctx, "dream", "background dreaming"), timeoutMs: dependencies.timeoutMs,
+					onRoute: announceRoute(ctx, "dreaming") });
 				if (!manual && changedSomething(result) && ctx.hasUI && getStore().takeNotice(`dream:${result.runId}`))
 					notify(ctx, `Memory dreaming (run ${result.runId}) tidied ${result.groups} group(s): merged ${result.merged + result.mergedAway}→${result.merged}, retired ${result.retired}, rewritten ${result.rewritten}, and retired ${result.hygiene.duplicates + result.hygiene.contained + result.hygiene.fragments} duplicate/contained/fragment record(s). /memory dream undo reverts the whole run; /memory history lists each change.`, "info");
 				return result;
@@ -177,7 +278,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	const maybeDream = async (ctx: ExtensionContext): Promise<void> => {
 		const now = Date.now();
 		if (now - lastDreamScan < (dependencies.dreamScanMs ?? DREAM_SCAN_MS)) return;
-		if (turnActive || now - lastTurnAt < (dependencies.dreamIdleMs ?? DREAM_IDLE_MS)) return;
+		if (pendingTurn || !hostIdle(ctx) || now - lastTurnAt < (dependencies.dreamIdleMs ?? DREAM_IDLE_MS)) return;
 		lastDreamScan = now;
 		const { policy } = loadDreamPolicy(stateDir);
 		if (dreamDue(getStore(), policy, now).due) await enqueueDream(ctx, policy, false);
@@ -185,6 +286,8 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	const recover = async (ctx: ExtensionContext): Promise<void> => {
 		try {
 			if (lifetime.signal.aborted) return;
+			// A host that reports idleness but never sent agent_settled for the last prompt.
+			if (pendingTurn && canAskIdle(ctx) && hostIdle(ctx)) flushTurn(ctx);
 			if (queued === 0) {
 				getStore().recoverExpired();
 				const pending = getStore().pending(undefined, "auto");
@@ -226,46 +329,27 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		if (getStore().capture({ id, scope: scopeOf(ctx), kind: "summary", content: entry.summary, createdAt: entry.timestamp }, { ancestors })) void enqueue(id, ctx);
 	}));
 	pi.on("agent_end", guard((event, ctx) => {
-		turnActive = false; lastTurnAt = Date.now();
-		let capturedStatements = 0;
-		const intents: string[] = [];
-		for (const message of event.messages) {
-			if (message.role !== "user" || !Number.isFinite(message.timestamp)) continue;
-			const content = typeof message.content === "string" ? message.content : message.content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
-			const feedback = feedbackCue(content);
-			const id = `user:${ctx.sessionManager.getSessionId()}:${message.timestamp}:${fingerprint(redact(content))}`;
-			if (feedback) {
-				getStore().feedback(feedback.id, feedback.verdict, id, new Date(message.timestamp).toISOString());
-				continue;
-			}
-			const intent = learningIntent(content); intents.push(intent.reason);
-			if (!intent.learn) continue;
-			if (getStore().capture({ id, scope: scopeOf(ctx), kind: "user", content, createdAt: new Date(message.timestamp).toISOString() })) {
-				capturedStatements++; void enqueue(id, ctx);
-			}
-		}
-		const inspected = inspectProgress(event.messages, ctx.sessionManager.getSessionId(), { cwd: ctx.cwd, stateDir });
-		const observed = inspected.observation;
-		const capture = { capturedStatements, intents: intents.slice(-6), observations: inspected.diagnostics };
-		lastLearning = diagnosticText({ ...capture, stage: observed ? 'nominating' : 'skipped-progress' });
-		if (!observed) return;
-		const scope = scopeOf(ctx);
-		const query = resolveRecallQuery(observed.userText, recentUserMessages(ctx));
-		const nomination = nominateProgress(getStore().readMemories(scope), { scope, query, resources: observed.resources });
-		if (!nomination.targets.length) {
-			lastLearning = diagnosticText({ ...capture, stage: 'no-update-targets', nomination: nomination.diagnostics }); return;
-		}
-		const { id, kind, content, createdAt } = observed;
-		const captured = getStore().capture({ id, kind, content, createdAt, scope, targets: nomination.targets });
-		lastLearning = diagnosticText({ ...capture, stage: captured ? 'progress-captured' : 'already-captured', source: id, nomination: nomination.diagnostics });
-		if (captured) void enqueue(id, ctx);
+		lastTurnAt = Date.now();
+		// Without agent_settled the host gives no later signal that the turn is over.
+		if (!settledSeen) busy = false;
+		const turn = pendingTurn ??= { messages: [] };
+		turn.messages.push(...event.messages);
+		turn.ctx = ctx;
+	}));
+	pi.on("agent_start", guard(() => { busy = true; lastTurnAt = Date.now(); }));
+	pi.on("agent_settled", guard((_event, ctx) => {
+		settledSeen = true; busy = false; lastTurnAt = Date.now();
+		flushTurn(ctx);
 	}));
 	pi.on("before_agent_start", guard((event, ctx) => {
-		turnActive = true; lastTurnAt = Date.now();
+		// A prompt never settled on this host: read it now rather than merge it into this one.
+		if (pendingTurn) flushTurn(ctx);
+		busy = true; lastTurnAt = Date.now();
 		const rawPrompt = 'prompt' in event ? event.prompt : undefined;
 		const promptText = typeof rawPrompt === 'string' ? rawPrompt
 			: Array.isArray(rawPrompt) ? (rawPrompt as { type?: string; text?: string }[]).filter(b => b?.type === 'text' && typeof b?.text === 'string').map(b => b.text).join('\n')
 			: '';
+		pendingTurn = { messages: [], ...(promptText.trim() ? { prompt: { text: promptText, at: Date.now() } } : {}) };
 		if (!promptText.trim()) return;
 		lastRecall = 'Last automatic recall failed before completing; see /memory status.';
 		const query = resolveRecallQuery(promptText, recentUserMessages(ctx));
@@ -275,7 +359,9 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			digestBytes: digest ? Buffer.byteLength(digest) : 0 });
 		if (digest) return { systemPrompt: `${event.systemPrompt}\n\n${digest}` };
 	}));
-	pi.on("session_shutdown", async () => {
+	pi.on("session_shutdown", async (_event, ctx) => {
+		// Capture an unsettled turn so the next session's recovery learns from it; nothing calls a model now.
+		if (pendingTurn && ctx && !lifetime.signal.aborted) try { flushTurn(ctx); } catch { /* shutdown proceeds */ }
 		lifetime.abort();
 		if (recoveryTimer) clearTimeout(recoveryTimer);
 		await work;

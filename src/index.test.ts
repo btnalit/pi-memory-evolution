@@ -8,16 +8,20 @@ import memoryEvolution, { type MemoryEvolutionDependencies } from './index.ts';
 import { Database, openDatabase } from './memory/sqlite.ts';
 import { MemoryStore } from './memory/memory-store.ts';
 import type { CompleteMemory } from './adapter/pi-api.ts';
+import { EvolutionError } from './memory/recovery.ts';
 
-async function fixture(fn:(f:any)=>Promise<void>,complete?:CompleteMemory,env:NodeJS.ProcessEnv={},timing:Pick<MemoryEvolutionDependencies,'pollMs'|'timeoutMs'|'dreamIdleMs'|'dreamScanMs'>={}) {
+async function fixture(fn:(f:any)=>Promise<void>,complete?:CompleteMemory,env:NodeJS.ProcessEnv={},timing:Pick<MemoryEvolutionDependencies,'pollMs'|'timeoutMs'|'dreamIdleMs'|'dreamScanMs'|'idlePollMs'>={}) {
 	const dir=mkdtempSync(join(tmpdir(),'pme-index-v2-'));const stateDir=join(dir,'state');const cwd=join(dir,'project');mkdirSync(cwd);
 	const hooks=new Map<string,any>();const tools=new Map<string,any>();let command:any;const notifications:string[]=[];
 	const pi={on:(event:string,handler:any)=>hooks.set(event,handler),registerTool:(tool:any)=>tools.set(tool.name,tool),registerCommand:(name:string,options:any)=>{assert.equal(name,'memory');command=options.handler;}} as unknown as ExtensionAPI;
 	// A selected model, as a real session has: without one, evolve() leaves every source pending (review F4).
 	const ctx={cwd,hasUI:true,model:{provider:'test',id:'active'},sessionManager:{getSessionId:()=> 'session-uuid'},ui:{notify:(text:string)=>notifications.push(text)}} as unknown as ExtensionContext;
 	await memoryEvolution(pi,{stateDir,env,complete:complete??(async()=>({model:'test/active',text:'{"memories":[]}'})),timeoutMs:30,...timing});
-	const call=async(name:string,event:any={})=>{const result=await hooks.get(name)?.(event,ctx);await new Promise((r)=>setImmediate(r));return result;};
-	try{await fn({dir,stateDir,cwd,hooks,tools,ctx,notifications,command:(args:string)=>command(args,ctx),call});}
+	// `raw` delivers exactly one host event. `call` is a host turn's usual shape: a run that ends with
+	// agent_end and then settles, because no retry or continuation follows it.
+	const raw=async(name:string,event:any={})=>{const result=await hooks.get(name)?.(event,ctx);await new Promise((r)=>setImmediate(r));return result;};
+	const call=async(name:string,event:any={})=>{const result=await raw(name,event);if(name==='agent_end')await raw('agent_settled',{aborted:false});return result;};
+	try{await fn({dir,stateDir,cwd,hooks,tools,ctx,notifications,command:(args:string)=>command(args,ctx),call,raw});}
 	finally{await hooks.get('session_shutdown')?.({},ctx);rmSync(dir,{recursive:true,force:true});}
 }
 const compact=()=>({compactionEntry:{id:'entry1',timestamp:new Date().toISOString(),summary:'## Critical Context\n- Database port is 5432.'}});
@@ -77,9 +81,9 @@ test('dreaming starts by itself only once Pi is idle and learning has nothing to
 		assert.equal(s.dreamRuns(1)[0]!.data.manual,false);
 	}finally{s.close();}
 },async()=>({model:'test/active',text:'{"operations":[]}'}),{},{pollMs:10,dreamIdleMs:30,dreamScanMs:0}));
-test('factory has no filesystem writes; five relevant hooks, no approval/signal machinery',()=>fixture(async({stateDir,hooks})=>{
+test('factory has no filesystem writes; seven relevant hooks, no approval/signal machinery',()=>fixture(async({stateDir,hooks})=>{
 	assert.equal(existsSync(stateDir),false);
-	assert.deepEqual([...hooks.keys()],['session_start','session_compact','agent_end','before_agent_start','session_shutdown']);
+	assert.deepEqual([...hooks.keys()],['session_start','session_compact','agent_end','agent_start','agent_settled','before_agent_start','session_shutdown']);
 }));
 test('subagent factory registers nothing and never creates state',()=>fixture(async({stateDir,hooks})=>{
 	assert.equal(hooks.size,0);assert.equal(existsSync(stateDir),false);
@@ -589,7 +593,9 @@ async function session(stateDir:string,cwd:string,sessionId:string,complete:Comp
 	await memoryEvolution(pi,{stateDir,complete,timeoutMs:2000,pollMs:60_000});
 	return {notifications,ctx,
 		command:async(args:string)=>{await command(args,ctx);return notifications.at(-1) as string;},
-		call:async(name:string,event:any={})=>{const result=await hooks.get(name)?.(event,ctx);await new Promise((r)=>setImmediate(r));return result;},
+		call:async(name:string,event:any={})=>{
+			const deliver=async(n:string,e:any)=>{const result=await hooks.get(n)?.(e,ctx);await new Promise((r)=>setImmediate(r));return result;};
+			const result=await deliver(name,event);if(name==='agent_end')await deliver('agent_settled',{aborted:false});return result;},
 		end:async()=>{await hooks.get('session_shutdown')?.({},ctx);}};
 }
 
@@ -640,7 +646,7 @@ test('background learning usage is recorded in the live session, labeled, and ne
 		let beforeReply=()=>{};
 		const complete:CompleteMemory=async(_ctx,_system,_input,_signal,onUsage)=>{sinks.push(onUsage);beforeReply();onUsage?.({provider:'served',model:'served-model',usage});return {model:'test/active',text:'{"memories":[]}'};};
 		await memoryEvolution(pi,{stateDir,complete,timeoutMs:2000,pollMs:60_000});
-		const call=async(name:string,event:any={})=>{await hooks.get(name)?.(event,ctx);await new Promise((r)=>setTimeout(r,20));};
+		const call=async(name:string,event:any={})=>{await hooks.get(name)?.(event,ctx);if(name==='agent_end')await hooks.get('agent_settled')?.({aborted:false},ctx);await new Promise((r)=>setTimeout(r,20));};
 		return {call,sinks,switchSession:(id:string)=>{sessionId=id;},onReply:(fn:()=>void)=>{beforeReply=fn;},end:()=>hooks.get('session_shutdown')?.({},ctx)};
 	};
 	try {
@@ -672,4 +678,132 @@ test('background learning usage is recorded in the live session, labeled, and ne
 		assert.ok(old.sinks.length>0);assert.ok(old.sinks.every(sink=>sink===undefined));
 		await old.end();
 	} finally { rmSync(dir,{recursive:true,force:true}); }
+});
+
+// A prompt can take several agent runs before Pi settles: an automatic retry after a provider error,
+// a retry after overflow compaction, or a continuation requested before settling. A continuation's
+// agent_end carries only its own new messages - no user message. Each agent_end read alone recorded
+// the failed first run as interrupted and dropped the run that finished the work as `no-user`.
+const retriedWork=(cwd:string,thrown=false)=>{const t=Date.now();return {
+	prompt:'Fix the parser bug and run the tests.',
+	first:{messages:thrown
+		// A run that throws reports only its failure message (pi-agent-core handleRunFailure).
+		?[{role:'assistant',timestamp:t+1,stopReason:'error',errorMessage:'529 overloaded',content:[{type:'text',text:''}]}]
+		:[{role:'user',timestamp:t,content:'Fix the parser bug and run the tests.'},
+			{role:'assistant',timestamp:t+1,stopReason:'toolUse',content:[{type:'toolCall',id:'edit-1',name:'edit',arguments:{path:`${cwd}/src/parser.ts`}}]},
+			{role:'toolResult',timestamp:t+2,toolCallId:'edit-1',toolName:'edit',isError:false,content:[{type:'text',text:'Edited src/parser.ts'}]},
+			{role:'assistant',timestamp:t+3,stopReason:'error',errorMessage:'529 overloaded',content:[]}]},
+	second:{messages:[
+		{role:'assistant',timestamp:t+10,stopReason:'toolUse',content:[{type:'toolCall',id:'test-1',name:'bash',arguments:{command:`cd ${cwd} && npm test`}}]},
+		{role:'toolResult',timestamp:t+11,toolCallId:'test-1',toolName:'bash',isError:false,content:[{type:'text',text:'tests 12 pass 12 fail 0'}]},
+		{role:'assistant',timestamp:t+12,stopReason:'stop',content:[{type:'text',text:'Fixed the parser; all tests pass.'}]}]},
+};};
+for (const thrown of [false,true]) test(`work finished by a retried run is learned once, as completed, with both runs' operations${thrown?' (first run threw)':''}`,()=>{
+	const inputs:any[]=[];return fixture(async({cwd,stateDir,raw,command,notifications})=>{
+		const s=new MemoryStore(stateDir);try{
+			s.capture({id:'old-parser',scope:cwd,kind:'summary',content:'## Progress\n- Parser bug fix pending; tests not yet run.',createdAt:'2020-01-01T00:00:00Z'});
+		}finally{s.close();}
+		const work=retriedWork(cwd,thrown);
+		await raw('before_agent_start',{prompt:work.prompt,systemPrompt:'Base'});
+		await raw('agent_start');await raw('agent_end',work.first);
+		await raw('agent_start');await raw('agent_end',work.second);
+		assert.equal(inputs.length,0,'nothing is read before Pi settles: a retry may still follow');
+		await command('learning');assert.match(notifications.at(-1),/No learning capture attempt/);
+		await raw('agent_settled',{aborted:false});
+		await waitUntil('the progress source to reach the model',()=>inputs.length===1,()=>({inputs:inputs.length}));
+		const source=JSON.parse(inputs[0].source.content);
+		assert.equal(source.completion,'completed');
+		assert.match(source.request,/parser bug/);
+		assert.deepEqual(source.observations.map((o:any)=>o.tool),thrown?['bash']:['edit','bash'],'operations of every run before the settle are kept');
+		assert.match(source.assistantReport,/all tests pass/);
+		await command('learning');assert.match(notifications.at(-1),/"completion": "completed"/);
+	},async(_ctx,_prompt,input)=>{const data=JSON.parse(input);inputs.push(data);
+		return {model:'mock',text:JSON.stringify({memories:[{kind:'project_state',content:'Parser bug fixed; tests pass.',replaces:data.existing[0].id}]})};});
+});
+test('an aborted prompt that settles is still recorded as interrupted, not completed',()=>{
+	const inputs:any[]=[];return fixture(async({cwd,stateDir,raw})=>{
+		const s=new MemoryStore(stateDir);try{s.capture({id:'old-parser',scope:cwd,kind:'summary',content:'## Progress\n- Parser bug fix pending; tests not yet run.',createdAt:'2020-01-01T00:00:00Z'});}finally{s.close();}
+		const work=retriedWork(cwd);
+		await raw('before_agent_start',{prompt:work.prompt,systemPrompt:'Base'});
+		await raw('agent_start');await raw('agent_end',{messages:[...work.first.messages.slice(0,3),{role:'assistant',timestamp:Date.now()+5,stopReason:'aborted',content:[]}]});
+		await raw('agent_settled',{aborted:true});
+		await waitUntil('the progress source to reach the model',()=>inputs.length===1,()=>({inputs:inputs.length}));
+		assert.equal(JSON.parse(inputs[0].source.content).completion,'interrupted');
+	},async(_ctx,_prompt,input)=>{const data=JSON.parse(input);inputs.push(data);return {model:'mock',text:'{"memories":[]}'};});
+});
+test('automatic learning waits for the host to be idle; /memory evolve does not',()=>{
+	let calls=0;return fixture(async({ctx,raw,stateDir,command})=>{
+		let idle=false;ctx.isIdle=()=>idle;
+		await raw('agent_end',{messages:[{role:'user',timestamp:Date.now(),content:'Remember, staging uses port 8443.'}]});
+		await raw('agent_settled',{aborted:false});
+		await new Promise(r=>setTimeout(r,80));
+		assert.equal(calls,0,'Pi is busy (a compaction or the next prompt): no background call yet');
+		const s=new MemoryStore(stateDir);let pending:string|undefined;try{pending=s.pending(undefined,true);}finally{s.close();}
+		assert.ok(pending,'the statement is captured and waiting, not lost');
+		idle=true;
+		await waitUntil('the waiting call once Pi is idle',()=>calls===1,()=>({calls}));
+		idle=false;
+		const s2=new MemoryStore(stateDir);try{s2.capture({id:'user:session-uuid:1:manual',scope:ctx.cwd,kind:'user',content:'Remember, logs rotate daily.',createdAt:new Date().toISOString()});}finally{s2.close();}
+		await command('evolve user:session-uuid:1:manual');
+		assert.equal(calls,2,'an explicit /memory evolve runs even while Pi is busy');
+	},async()=>{calls++;return {model:'test/active',text:'{"memories":[]}'};},{},{idlePollMs:10});
+});
+test('dreaming does not start between a failed run and its retry',()=>fixture(async({stateDir,raw,call})=>{
+	tidy(stateDir);
+	await raw('before_agent_start',{prompt:'Working on something.',systemPrompt:'base'});
+	await raw('agent_start');await raw('agent_end',{messages:[]});
+	await raw('agent_start');// the automatic retry
+	await call('session_start');
+	await new Promise(r=>setTimeout(r,200));
+	const s=new MemoryStore(stateDir);
+	try{
+		assert.equal(s.dreamRuns(1).length,0,'the prompt has not settled: no dream');
+		await raw('agent_end',{messages:[]});await raw('agent_settled',{aborted:false});
+		const deadline=Date.now()+3000;
+		while(!s.dreamRuns(1).length&&Date.now()<deadline)await new Promise(r=>setTimeout(r,20));
+		assert.equal(s.dreamRuns(1).length,1,'settled and idle: it dreams');
+	}finally{s.close();}
+},async()=>({model:'test/active',text:'{"operations":[]}'}),{},{pollMs:10,dreamIdleMs:30,dreamScanMs:0}));
+test('a host that never sends agent_settled still learns from the turn, at the next prompt',()=>fixture(async({raw,command,notifications,cwd})=>{
+	await raw('before_agent_start',{prompt:'Commit fixture changes and push them.',systemPrompt:'Base'});
+	await raw('agent_end',completedWork(cwd));
+	await command('learning');assert.match(notifications.at(-1),/No learning capture attempt/);
+	await raw('before_agent_start',{prompt:'Next task.',systemPrompt:'Base'});
+	await command('learning');assert.match(notifications.at(-1),/"completion": "completed"/);
+}));
+// Review: fallback stays on by default and never blocks, but learning input leaving the user's own
+// machine for a hosted model they never listed is announced as a warning - once, before it goes.
+const localModel={provider:'ollama',id:'qwen3',baseUrl:'http://localhost:11434/v1',api:'openai-completions',input:['text'],reasoning:false,contextWindow:128000,maxTokens:8192,cost:{input:0,output:0,cacheRead:0,cacheWrite:0}};
+const hostedModel={provider:'openrouter',id:'cheap',baseUrl:'https://openrouter.ai/api/v1',api:'openai-completions',input:['text'],reasoning:false,contextWindow:128000,maxTokens:8192,cost:{input:0.5,output:0.5,cacheRead:0.5,cacheWrite:0.5}};
+const busyLocal=(calls:string[])=>async(ctx:any)=>{calls.push(`${ctx.model.provider}/${ctx.model.id}`);
+	if(ctx.model.provider==='ollama')throw new EvolutionError('rate_limit');
+	return {model:`${ctx.model.provider}/${ctx.model.id}`,text:'{"memories":[]}'};};
+test('a local model falling back to an unlisted hosted model warns once, before the input is sent',()=>{
+	const calls:string[]=[];return fixture(async({ctx,call,notifications})=>{
+		ctx.model=localModel;ctx.modelRegistry={getAvailable:()=>[hostedModel]};
+		await call('agent_end',{messages:[{role:'user',timestamp:Date.now(),content:'Remember, staging uses port 8443.'}]});
+		await waitUntil('both routes to be tried',()=>calls.length===2,()=>({calls}));
+		await new Promise(r=>setTimeout(r,20));
+		const fallback=notifications.filter((n:string)=>/fallback/i.test(n));
+		assert.equal(fallback.length,1,JSON.stringify(fallback));
+		assert.match(fallback[0],/^Memory learning is falling back from your local model ollama\/qwen3 to the hosted model openrouter\/cheap/);
+		assert.match(fallback[0],/"crossProviderFallback": false/);
+		await call('agent_end',{messages:[{role:'user',timestamp:Date.now()+1,content:'Remember, logs rotate daily.'}]});
+		// The local route is resting after its rate limit, so the second source goes straight to the stand-in.
+		await waitUntil('the second source',()=>calls.length===3,()=>({calls}));
+		assert.equal(calls[2],'openrouter/cheap');
+		await new Promise(r=>setTimeout(r,20));
+		assert.equal(notifications.filter((n:string)=>/fallback/i.test(n)).length,1,'once per route pair per cooldown');
+	},busyLocal(calls));
+});
+test('a hosted stand-in the user listed in fallbackModels gets the ordinary informational notice',()=>{
+	const calls:string[]=[];return fixture(async({ctx,call,notifications,stateDir})=>{
+		mkdirSync(stateDir,{recursive:true});writeFileSync(join(stateDir,'recovery.json'),JSON.stringify({fallbackModels:['openrouter/cheap']}));
+		ctx.model=localModel;ctx.modelRegistry={getAvailable:()=>[hostedModel]};
+		await call('agent_end',{messages:[{role:'user',timestamp:Date.now(),content:'Remember, staging uses port 8443.'}]});
+		await waitUntil('both routes to be tried',()=>calls.length===2,()=>({calls}));
+		await waitUntil('the notice',()=>notifications.some((n:string)=>/fallback/i.test(n)),()=>({notifications}));
+		const fallback=notifications.filter((n:string)=>/fallback/i.test(n));
+		assert.equal(fallback.length,1);assert.match(fallback[0],/^Memory fallback used openrouter\/cheap/);
+	},busyLocal(calls));
 });

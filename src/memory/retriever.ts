@@ -27,6 +27,42 @@ export interface RecallDiagnostics {
 	exclusions?: { id: string; reason: string }[];
 }
 
+// Shared across calls, so read-only: a caller that mutated one would corrupt every later recall.
+type DocumentFeatures = { readonly body: ReadonlySet<string>; readonly mentions: ReadonlySet<string>; readonly aliases: ReadonlySet<string>; readonly origin: ReadonlySet<string> };
+/** Above this many records the cache is dropped and rebuilt; a store this size is far past any measured one. */
+export const DOCUMENT_CACHE_LIMIT = 50_000;
+const documentCache = new Map<string, { content: string; terms: string; scope: string; features: DocumentFeatures }>();
+/** Test hook: the cache is a pure function of the record text, so clearing it changes no result. */
+export function documentCacheSize(clear = false): number { if (clear) documentCache.clear(); return documentCache.size; }
+/** A record's search features. `features()` is a pure function of its text, so the result is kept
+ * per record id for the life of the process and reused while the content, aliases and scope are the
+ * same strings - checked on every read, so an edit, a rewrite, a dream merge or another store's
+ * record with the same id never sees stale features, whatever its revision says. Only stored record
+ * text is cached, never a user query. */
+function documentFeatures(memory: DurableMemory): DocumentFeatures {
+	const terms = (memory.searchTerms ?? []).join(" ");
+	const hit = documentCache.get(memory.id);
+	if (hit && hit.content === memory.content && hit.terms === terms && hit.scope === memory.scope) return hit.features;
+	// Within one record, the body and mention texts are often identical: segment them once.
+	const local = new Map<string, Set<string>>();
+	const tokenize = (text: string) => {
+		let result = local.get(text);
+		if (!result) { result = features(text); local.set(text, result); }
+		return result;
+	};
+	const computed: DocumentFeatures = {
+		// A quoted question in an incident/replay note is a mention, not its answer.
+		body: tokenize(memory.content.replace(/“[^”\n]*[?？]”|「[^」\n]*[?？]」|"[^"\n]*[?？]"/gu, ' ')),
+		mentions: tokenize(memory.content),
+		aliases: tokenize(terms),
+		origin: new Set(memory.scope === "legacy" ? [] : [...tokenize(memory.scope),
+			...tokenize(memory.scope.split(/[\\/]/u).at(-1) ?? "")].filter((word) => !word.startsWith("concept:"))),
+	};
+	if (documentCache.size >= DOCUMENT_CACHE_LIMIT) documentCache.clear();
+	documentCache.set(memory.id, { content: memory.content, terms, scope: memory.scope, features: computed });
+	return computed;
+}
+
 function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: number, options: RecallOptions) {
 	const plan = typeof prompt === 'string' ? resolveRecallQuery(prompt) : prompt;
 	const query = queryFeatures(plan.query);
@@ -41,21 +77,9 @@ function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: 
 		eligible: active.length, excluded: memories.length - active.length, matched: 0, selected: [], candidates: [],
 		exclusions: memories.filter(m => excludedReason(m)).slice(0, 10).map(m => ({ id: clipBytes(redact(m.id), 120), reason: excludedReason(m)! })) };
 	if (!query.size) return { ranked: [] as RankedMemory[], diagnostics };
-	// Repeated origins/aliases (and duplicate legacy text) need segmentation only once
-	// per query. No persistent cache of user queries or credential-bearing input.
-	const cache = new Map<string, Set<string>>();
-	const tokenize = (text: string) => {
-		let result = cache.get(text);
-		if (!result) { result = features(text); cache.set(text, result); }
-		return result;
-	};
-	const documents = active.map((memory) => ({ memory,
-		// A quoted question in an incident/replay note is a mention, not its answer.
-		body: tokenize(memory.content.replace(/“[^”\n]*[?？]”|「[^」\n]*[?？]」|"[^"\n]*[?？]"/gu, ' ')),
-		mentions: tokenize(memory.content),
-		aliases: tokenize((memory.searchTerms ?? []).join(" ")),
-		origin: new Set(memory.scope === "legacy" ? [] : [...tokenize(memory.scope),
-			...tokenize(memory.scope.split(/[\\/]/u).at(-1) ?? "")].filter((word) => !word.startsWith("concept:"))) }));
+	// Segmentation of the stored records is the cost of every recall (Intl.Segmenter over every
+	// record, every prompt), so it is cached across calls - see documentFeatures. Queries are never cached.
+	const documents = active.map((memory) => ({ memory, ...documentFeatures(memory) }));
 	const unknown = new Set<string>();
 	const frequency = new Map<string, number>();
 	const weights = new Map([...query, ...context].map((word) => {

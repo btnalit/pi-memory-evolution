@@ -327,6 +327,13 @@ try {
 
 	// A persisted failure is picked up on startup, then a malformed response retries
 	// on the real recurring timer with no user prompt or /memory evolve command.
+	// Background learning waits for Pi to report itself idle, so the second compaction's source may
+	// still be in flight here. Stopping Pi now would cancel it and replay it first on the next start,
+	// one source per tick, ahead of the fixture this step times; let the queue drain first.
+	await waitFor(() => {
+		const db = openDatabase(join(stateDir, 'memory.sqlite'));
+		try { return Number(db.prepare("SELECT COUNT(*) AS n FROM sources WHERE state IN ('pending','running')").get().n) === 0; } finally { db.close(); }
+	}, 'background learning to finish before the restart');
 	await stopChild();
 	store.capture({ id: 'recovery-fixture', kind: 'user', scope: '/other-origin', content: 'Remember SQLite storage.', createdAt: new Date().toISOString() });
 	store.failEvolution(store.beginEvolution('recovery-fixture'), 'timeout', Date.now() - 120_000);

@@ -165,7 +165,8 @@ rename the tool to hide the conflict; an old installation would still run its ho
 - Valid additions/replacements commit immediately, with provenance and before/after
   history. Inferred memories remain labeled `provisional`, but are recallable without
   approval. Pinned memories cannot be automatically replaced.
-- Replayed source events are idempotent. Calls have a **120-second deadline** and send
+- Replayed source events are idempotent. Calls have a **120-second deadline** (300 seconds
+  for a model on the user's own machine or network, see [local and hosted models](recovery.md#local-and-hosted-models)) and send
   **the active model's own output limit** as the cap, never a smaller one: a ceiling is
   consumed by the model's reasoning before it writes an answer, so an invented one can
   leave a thinking model with nothing to say. Cost is governed by the routing policy
@@ -193,7 +194,8 @@ rename the tool to hide the conflict; an old installation would still run its ho
   output contract is corrected and retried like any other invalid output. `/memory status`
   explains routes, budgets and actual outcomes. `/memory evolve` overrides source limits
   for one attempt, never shared ceilings or settled jobs. [Full policy/configuration](recovery.md).
-- A job lease lasts **150 seconds** (120-second deadline plus 30-second grace). The timer
+- A job lease lasts the call's deadline plus a 30-second grace: **150 seconds** for a
+  hosted model, 330 for a local one. The timer
   detects expired running jobs and schedules them with the same bounded backoff. Shutdown/
   reload cancellation returns work to pending without consuming the failure budget.
   Timers stop at shutdown and do not keep a print-mode process alive. Recovery resumes
@@ -333,6 +335,7 @@ State lives under Pi's public agent directory (`getAgentDir()`). By default:
 ├── memory.sqlite-wal   # SQLite-managed when open
 ├── memory.sqlite-shm
 ├── dream.json          # optional dreaming settings (see dreaming.md)
+├── locality.json       # optional local-model settings (see recovery.md)
 ├── backups/            # /memory backup (private, created on first use)
 └── exports/            # /memory export (private, created on first use)
 ```
@@ -379,7 +382,8 @@ sources and selected existing memories go to the active Pi model provider or an 
 already-configured fallback provider, chosen by the kind of failure, the price tier of the
 active model and the replies each route has given (see [adaptive stand-ins](recovery.md#adaptive-stand-ins)).
 Fallback is enabled by default; restrict the model allowlist or disable it in
-[recovery configuration](recovery.md) to constrain data sharing.
+[recovery configuration](recovery.md) to constrain data sharing. A local model falling back to a
+hosted one you have not listed is announced as a warning before the request is sent.
 
 ## Commands
 

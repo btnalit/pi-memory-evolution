@@ -16,12 +16,23 @@ or automatic changes to project files, system configuration, skills or extension
    local claims, versioning the heading-extracted state drafts of earlier summaries on the
    same branch ([Phase 0](dreaming.md#phase-0--summaries-version-their-own-drafts));
    enqueue semantic consolidation.
-3. `agent_end`: capture explicit cues and natural user requirements/preferences,
+3. `agent_start`/`agent_end`/`agent_settled`: one prompt can take several agent runs (an
+   automatic retry after a provider error, a retry after overflow compaction, a continuation
+   requested before settling), and a continuation's `agent_end` carries only its own new
+   messages. So each run's messages are collected and read once, at `agent_settled`; a host
+   that never sends it is read at the next prompt, when the host reports itself idle, or at
+   shutdown. When no run kept the user's message (a run that throws reports only its failure),
+   the prompt recorded at `before_agent_start` stands in for it. Then
+   capture explicit cues and natural user requirements/preferences,
    distinguishing recall questions from new statements. For work with linked operation
    results, capture a bounded `progress` source, including operations completed before an
    interrupted final response. Mixed statements/work use separate serialized sources;
    assistant/tool text never becomes a user preference. Pure memory lookup/inspection
-   without a recognized work operation cannot trigger progress learning.
+   without a recognized work operation cannot trigger progress learning. The background
+   model call for a captured source waits until Pi reports itself idle (`ctx.isIdle()`;
+   without it, until this process sees no run in flight), so it never competes with a
+   retry, a compaction or the next prompt. `/memory evolve` is an explicit request and
+   runs at once.
 4. Recovery tick, with no source due and Pi idle: background consolidation ("dreaming") when
    its trigger is due ([dreaming](dreaming.md)), in the same serial chain as learning.
 5. `before_agent_start`: resolve the current topic, search the whole memory database and
@@ -157,6 +168,34 @@ learning input. Selection is not a guarantee of model understanding.
 These are precision-oriented heuristics, not semantic verification or universal
 translation. Word segmentation can vary with the runtime's ICU version; uncommon
 languages, short/ambiguous queries and unannotated old records may still be missed.
+Each stored record's segmentation is cached in the process by record id and reused while its
+content, aliases and scope are the same strings (dropped past 50,000 entries), so a prompt
+segments only itself and the records that changed; queries are never cached.
+
+### Why the digest is appended to `systemPrompt`, not a prompt section
+
+Pi 1.8 also lets `before_agent_start` edit `systemPromptOptions.sections`, which become
+`SystemMessage.sections` in the transcript; on models that accept a system message mid
+conversation, only the changed section is sent, so the earlier prompt stays in the provider's
+prompt cache. That is a real saving for the digest, which changes on most prompts. It is not
+adopted (assessed for 0.8.x), for four reasons:
+
+1. **Persistence.** A section is written into the session file as part of a system message,
+   so every recalled claim, including other projects' records (origins are a hint, not a
+   boundary), would be kept in session files and in anything exported or shared from them.
+   An appended `systemPrompt` lives for one request.
+2. **Accumulation.** Each prompt with a different recall adds another system message to the
+   transcript of a long session, which then grows and is replayed.
+3. **No gain where it matters most here.** Pi collapses system messages for any model
+   without `supportsMidConvoSystemMessages` (the default), which covers OpenAI-compatible
+   endpoints and most local models, so the cache benefit is zero there.
+4. **One opaque `systemPrompt` from any other extension makes the prompt opaque**, and the
+   saving is lost anyway.
+
+Revisit only with a measurement: on an Anthropic or OpenAI Responses model, compare
+`cacheRead` tokens in `/session` over the same long session with and without the change. If
+it is adopted later, it should be opt-in, limited to models that report the capability, and
+keep other projects' records out of the persisted section.
 
 The digest contains at most 3 claims within 2,048 UTF-8 bytes, with historical-data trust
 guidance reserved first and an explicit warning that selected matches are not the complete
@@ -225,7 +264,7 @@ One qualified work source may add one background call. A mixed statement/work tu
 add a separate user-source call, serialized with progress to retain their distinct authority.
 There is no assistant-only/ordinary-chat polling or startup transcript replay. Interrupted
 work that was durably captured can recover with the existing retry mechanism. Hard kills
-before agent_end, unknown commands and sources outside the scan/selection budgets remain
+before agent_settled, unknown commands and sources outside the scan/selection budgets remain
 limits; there is no new disk-backed per-tool work journal. `/memory learning` reports
 capture/nomination decisions, while status/history expose processed-versus-changed outcomes.
 See [progress-pipeline.md](progress-pipeline.md) for policy details and validation.
