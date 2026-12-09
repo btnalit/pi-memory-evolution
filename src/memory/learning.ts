@@ -16,19 +16,36 @@ const OUTLIVES_STEP = /今后|从现在起|每次|总是|默认|一律|统一|�
  * a clause break and not followed by a pronoun, so "I don't know why the project fails" is not a
  * cue. A sentence-initial "Don't …" is the DIRECTIVE cue below, with its own one-off markers. */
 const STEERING_EN = /\binstead\b|(?:[,;:，；]\s*|\b(?:and|but|so|please)\s+)(?:don['’]?t|do not)\s+(?!(?:you|we|i|they|he|she|it)\b)/iu;
-const OUTLIVES_STEP_EN = /\b(?:always|every ?time|everywhere|by default|from now on|going forward|in (?:the )?future|project|repo|repository|codebase|convention|policy|rule|standard|requirement)\b/iu;
+const SCOPE_EN = /\b(?:every ?time|everywhere|by default|project|repo|repository|codebase|convention|policy|rule|standard|requirement)\b/iu;
+const OUTLIVES_STEP_EN = new RegExp(`${SCOPE_EN.source}|\\b(?:always|from now on|going forward|in (?:the )?future)\\b`, 'iu');
 /** A reproach that invokes an earlier arrangement says a standing expectation was just broken:
  * "你不是用 subagent 做独立审查？", "我不是说过不要用 sed 吗", "不是说好先备份再升级吗". That is exactly
  * when a rule is worth storing, although it is phrased as a question, so it passes the question gates.
  * Only forms that name a practice or an earlier agreement count: "你不是已经修好了吗" asks about a
  * status, "你不是说能跑通吗" about a claim, and "你为什么不用 pnpm" may be a real question. */
-const REPROACH = /你不是(?:(?:一直|每次|总是)|应该|该|用|按|走|通过)|我(?:不是|早就|之前不是)说过|说过多少次|不是说好/u;
+const REPROACH = /你不是(?:一直|每次|总是|应该|该|用|按|走|通过)|我(?:不是|早就|之前不是)说过|说过多少次|不是说好/gu;
+/** "你不是用 npm 装的吗？" asks how something was done, like "你不是说能跑通吗" asks about a claim. */
+const HOW_DONE = /了|过|的(?=[吗呢啊吧]?\s*$)/u;
 /** The same reproach in English: "Aren't you supposed to use a subagent for independent review?",
- * "Didn't I tell you not to use sed?", "Didn't we agree to back up first?", "I've already told you …",
- * "How many times do I have to say it …", "As I said before, …". As in Chinese, a question about a
- * status or a claim is not one: "Didn't you already fix this?", "Didn't you say it works?",
- * "How many times does this loop run?", "Aren't you done yet?". */
-const REPROACH_EN = /\b(?:didn['’]?t|did not) (?:I|we) (?:tell|ask|say|agree|decide)\b|\bI(?:['’]ve| have)? already (?:told|asked) you\b|\bI(?:['’]ve| have) (?:told|asked) you\b|\bhow many times (?:do|have|must|did|will) I\b|\bas I (?:said|told you|mentioned) (?:before|earlier)\b|\b(?:aren['’]?t|weren['’]?t) you supposed to\b|\b(?:are|were) you not supposed to\b|\b(?:don['’]?t|do not) you (?:always|usually|normally)\b|\bwe (?:agreed|decided) (?:to|that|on)\b/iu;
+ * "Didn't I tell you not to use sed?", "I've already told you …", "How many times do I have to say
+ * it …". As in Chinese, a question about a status, a claim or a fact is not one: "Didn't you already
+ * fix this?", "Didn't you say it works?", "How many times did I run this?", "Don't you usually need
+ * to restart?", "Aren't you done yet?". */
+const REPROACH_EN = /\b(?:didn['’]?t|did not) (?:I|we) (?:tell|ask|say|agree|decide)\b|\bI(?:['’]ve| have)? already (?:told|asked) you\b|\bI(?:['’]ve| have) (?:told|asked) you\b|\bhow many times (?:do I (?:have to|need to|must) |must I |have I )(?:say|tell|ask|repeat|remind|said|told|asked|repeated|reminded)\b|\b(?:aren['’]?t|weren['’]?t) you supposed to\b|\b(?:are|were) you not supposed to\b|\bwe (?:agreed|decided) (?:to|that|on)\b/giu;
+/** A reproach about an earlier step of the same task is not a standing rule: "Didn't I ask you to fix
+ * line 3?", "Didn't we agree to back up first?", "我不是说过这次先别提交吗". */
+const STEP_ZH = /这次|这里|刚才|第\s*\d+\s*行/u;
+const STEP_EN = /\b(?:first|this time|for now|yet|here|right now|line \d+|this (?:file|function|line|step|PR|commit|branch))\b/iu;
+function reproached(text: string): boolean {
+ const clause = (at: number) => { const rest = text.slice(at); const end = rest.search(/[.!?。！？\n]/u); return end < 0 ? rest : rest.slice(0, end); };
+ for (const m of text.matchAll(REPROACH)) {
+  const rest = clause(m.index + m[0].length);
+  if ((/^你不是(?:用|按|走|通过)$/u.test(m[0]) && HOW_DONE.test(rest)) || STEP_ZH.test(rest)) continue;
+  return true;
+ }
+ for (const m of text.matchAll(REPROACH_EN)) if (!STEP_EN.test(clause(m.index + m[0].length))) return true;
+ return false;
+}
 const IMPERATIVE = /(?:^|[.!?。！？]\s*)(?:please\s+)?remember\b|记住|更正|纠正|以后|不要/iu;
 /** The English counterparts of the 以后 / 不要 cues above, which had none: a user writing
  * "From now on use conventional commits." or "Never commit generated files." was stating exactly
@@ -60,10 +77,12 @@ const DIRECTIVES = new RegExp(DIRECTIVE.source, `${DIRECTIVE.flags}g`);
  * a weaker model will then act on. These are looked for after the cue, inside its own sentence.
  * An opener that says in its own words that it is durable ("from now on", "going forward", "in the
  * future") is not cancelled by them: there "just" means "only", not "this once". */
-// `here`, `right now` and `like this` point at the step at hand ("Don't use sed here", "Do not push to
-// main right now", "Don't write it like this"); `like this:` introduces the rule's own example
-// ("Always format dates like this: YYYY-MM-DD"), so it does not count.
-const ONE_OFF = /\b(?:for now|for this|this time|just|yet|here|right now|like (?:this|that)(?!\s*[:：]))\b/iu;
+const ONE_OFF = /\b(?:for now|for this|this time|just|yet)\b/iu;
+/** `here`, `right now` and `like this` point at the step at hand ("Don't use sed here", "Do not push to
+ * main right now", "Don't write it like this"). `like this:` introduces the rule's own example ("Always
+ * format dates like this: YYYY-MM-DD"), and a scope word says what `here` means ("Never commit dist
+ * here in this repo"), so neither is cancelled. */
+const AT_HAND = /\b(?:here|right now|like (?:this|that)(?!\s*[:：]))\b/iu;
 const DURABLE_OPENER = /\b(?:from now on|going forward|in (?:the )?future)\b/iu;
 /** Whether the text states a standing rule by a DIRECTIVE cue. Position separates a rule from a
  * question about one, but it does not make a question a rule: a text that ends in a question mark
@@ -75,7 +94,8 @@ function directive(text: string): boolean {
   if (DURABLE_OPENER.test(match[0])) return true;
   const rest = text.slice(match.index + match[0].length);
   const end = rest.search(/[.!?。！？\n]/u);
-  if (!ONE_OFF.test(end < 0 ? rest : rest.slice(0, end))) return true;
+  const own = end < 0 ? rest : rest.slice(0, end);
+  if (!ONE_OFF.test(own) && (!AT_HAND.test(own) || SCOPE_EN.test(own))) return true;
  }
  return false;
 }
@@ -86,7 +106,7 @@ function directive(text: string): boolean {
 export function learningIntent(text: string): { learn: boolean; reason: string } {
  const clean = text.trim();
  if (!clean || /^(?:[>`"“「]|(?:例如|举例|假设|如果我说|example\b|suppose\b|if I say\b))/iu.test(clean)) return { learn: false, reason: 'quoted-or-example' };
- const directed = directive(clean), reproach = REPROACH.test(clean) || REPROACH_EN.test(clean);
+ const directed = directive(clean), reproach = reproached(clean);
  if (isRecallQuestion(clean) && !IMPERATIVE.test(clean) && !directed && !reproach) return { learn: false, reason: 'recall-question' };
  const declaration = /(?:^|[。.!?\n]\s*)(?:(?:我|我们)(?:比较|最|更|主要|特别)?(?:在意|看重|喜欢|不喜欢|偏好|倾向于|决定采用|决定使用)|(?:(?:我的|我们的)?(?:本|这个)?项目的?|我的|我们的)(?:核心)?(?:需求|要求|目标|优先级)\s*(?:是|为|[:：])|(?:I|we)\s+(?:care about|value|like|dislike|want to prioritize|decided to use|decided to adopt)\s+|(?:my|our)\s+(?:priorities|requirements|preferences|goals)\s+(?:are|include)\s+|(?:our|this)\s+(?:project|system)\s+(?:must|needs to|should)\s+)([^\n]+)/iu.exec(clean);
  if (declaration && declaration[1].trim().length >= 1 && !/^(?:什么|哪些|哪种|是否|怎么|如何|what\b|which\b|whether\b)/iu.test(declaration[1].trim())
