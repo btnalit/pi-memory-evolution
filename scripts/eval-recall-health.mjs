@@ -49,6 +49,9 @@ console.log('\n# Coverage by origin (active records, sessions they came from, re
 for (const [scope, o] of [...origins].sort((a, b) => b[1].n - a[1].n).slice(0, 20))
 	console.log(`  ${base(scope).padEnd(28)} ${String(o.n).padStart(5)} ${pct(o.n, active.length).padStart(4)}  sessions ${o.sessions.size ? String(o.sessions.size).padStart(3) : '  -'}  ${o.sessions.size ? (o.n / o.sessions.size).toFixed(1).padStart(5) : '    -'}/session  latest ${day(o.latest)}  ${Object.entries(o.kinds).map(([k, n]) => `${k}:${n}`).join(' ')}`);
 if (origins.size > 20) console.log(`  … ${origins.size - 20} more origins`);
+const channels = {};
+for (const m of active) { const id = String(m.evidence?.sourceId ?? m.sourceEntryId), c = id.includes(':') ? id.split(':')[0] : 'other'; channels[c] = (channels[c] ?? 0) + 1; }
+console.log(`  by capture channel: ${Object.entries(channels).sort((x, y) => y[1] - x[1]).map(([c, n]) => `${c} ${n} (${pct(n, active.length)})`).join(', ')}  (tail = sessions that ended without compacting, #85)`);
 
 // 2. Freshness: what share of each kind is aging or dormant, and how old the newest project state of
 // each origin is. A dormant state is not injected but is still returned by memory_recall.

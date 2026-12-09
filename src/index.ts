@@ -15,6 +15,7 @@ import { inspectProgress } from "./adapter/progress-observation.ts";
 import { buildRuntimeDigest } from "./injector/digest.ts";
 import { recall } from "./memory/recall-tool.ts";
 import { inactiveBranch } from "./adapter/branch.ts";
+import { sessionTail } from "./adapter/session-tail.ts";
 import { evolveRouted, routeCandidates, modelKey } from './memory/scheduler.ts';
 import { localityOf } from "./memory/locality.ts";
 import { clipBytes, fingerprint, redact } from "./memory/privacy.ts";
@@ -364,6 +365,11 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	pi.on("session_shutdown", async (_event, ctx) => {
 		// Capture an unsettled turn so the next session's recovery learns from it; nothing calls a model now.
 		if (pendingTurn && ctx && !lifetime.signal.aborted) try { flushTurn(ctx); } catch { /* shutdown proceeds */ }
+		// The stretch of work no compaction summarized; filed for the next session's recovery (#85).
+		if (ctx && !lifetime.signal.aborted) try {
+			const tail = sessionTail(ctx, (id) => !!getStore().sourceContent(id));
+			if (tail) getStore().capture({ ...tail, scope: scopeOf(ctx), kind: "summary" });
+		} catch { /* shutdown proceeds */ }
 		lifetime.abort();
 		if (recoveryTimer) clearTimeout(recoveryTimer);
 		await work;

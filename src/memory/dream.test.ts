@@ -246,6 +246,12 @@ test('one dreamer at a time; an automatic run yields to learning; the trigger wa
 	assert.ok(yielded.waiting > 0);
 	s.finishEvolution(s.beginEvolution('user:s9:1')!, [], 'fake/model');
 	assert.match(dreamDue(s, DEFAULT_DREAM_POLICY).why, /^next after /u, 'ran within the last 24 hours');
+	// A backlog bigger than one run clears is worked through every 6 hours instead of every 24 (#86).
+	const waiting = s.dreamState().waiting, later = Date.now() + 7 * 3_600_000;
+	assert.ok(waiting > 0);
+	assert.match(dreamDue(s, { ...DEFAULT_DREAM_POLICY, groupsPerRun: waiting }, later).why, /^next after /u, 'one run can clear it: daily');
+	assert.equal(dreamDue(s, { ...DEFAULT_DREAM_POLICY, groupsPerRun: waiting - 1 }, later).due, true, 'a backlog: sooner');
+	assert.match(dreamDue(s, { ...DEFAULT_DREAM_POLICY, groupsPerRun: waiting - 1 }, Date.now() + 5 * 3_600_000).why, /^next after /u);
 }));
 
 // An undo is the user saying no. Without this the next idle run would redo the same changes.

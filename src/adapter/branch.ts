@@ -5,7 +5,7 @@ type Entry = { id: string; type: string; message?: { role?: string; timestamp?: 
 
 /** Records captured on a /tree branch of the current session that is not the active one. The anchor is
  * read from the source id a record already carries: a compaction names its entry
- * (`compact:<session>:<entry>`), a user or progress source the timestamp of the user message it came
+ * (`compact:<session>:<entry>`), as does a session tail (`tail:<session>:<entry>`), a user or progress source the timestamp of the user message it came
  * from (`user:<session>:<timestamp>:…`). Pi keeps every branch in the one session file, so an anchor
  * of this session that is not on the active path is on a branch the user moved away from.
  *
@@ -20,8 +20,9 @@ export function inactiveBranch(ctx: ExtensionContext | undefined, memories: read
 		const session = manager.getSessionId();
 		const anchored = memories.flatMap((m) => {
 			const [kind, owner, ...rest] = (m.evidence?.sourceId ?? m.sourceEntryId).split(":");
-			const anchor = kind === "compact" ? rest.join(":") : kind === "user" || kind === "progress" ? rest[0] : undefined;
-			return owner === session && anchor ? [{ id: m.id, compaction: kind === "compact", anchor }] : [];
+			const entry = kind === "compact" || kind === "tail";
+			const anchor = entry ? rest.join(":") : kind === "user" || kind === "progress" ? rest[0] : undefined;
+			return owner === session && anchor ? [{ id: m.id, compaction: entry, anchor }] : [];
 		});
 		if (!anchored.length) return left;
 		const path = manager.getBranch();

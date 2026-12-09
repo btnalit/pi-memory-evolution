@@ -98,6 +98,11 @@ rename the tool to hide the conflict; an old installation would still run its ho
   Records a model, a tool or you wrote are never touched. `/memory undo` on the capture
   entry restores them, and a host that cannot show the session branch versions nothing
   ([details](dreaming.md#phase-0--summaries-version-their-own-drafts)).
+- A session that ends with at least 6 user turns after its last compaction (or with none at all)
+  files those turns at shutdown: the user's own messages only, the last 24, each clipped to 500
+  bytes. Nothing calls a model at shutdown; the next session's recovery learns from it with one
+  call, as it does from a compaction summary. Without this, a workstream that never compacted left
+  almost no memory ([#85](https://github.com/btnalit/pi-memory-evolution/issues/85)).
 - Explicit user statements containing cues such as `remember`, `prefer`, `记住`,
   `偏好`, `纠正` or `以后` (but not `以后再`, which means "later") also trigger learning,
   without waiting for another compaction. `不对`, `改为` and `不要` are usually how a user
@@ -146,7 +151,7 @@ rename the tool to hide the conflict; an old installation would still run its ho
   Internal `memory_recall` results and observations referencing this extension's own
   state directory are excluded from this evidence path.
 - **Dreaming** tidies the records about once a day ([design](dreaming.md)). It needs all of:
-  24 hours since the last run; new material (5 sessions or 40 changes, or groups left
+  24 hours since the last run (6 hours while more groups wait than one run handles); new material (5 sessions or 40 changes, or groups left
   waiting); an empty learning queue; Pi idle for 5 minutes; and no other Pi process dreaming.
 
   A run does two things:

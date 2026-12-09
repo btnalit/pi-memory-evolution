@@ -24,6 +24,11 @@ async function fixture(fn:(f:any)=>Promise<void>,complete?:CompleteMemory,env:No
 	try{await fn({dir,stateDir,cwd,hooks,tools,ctx,notifications,command:(args:string)=>command(args,ctx),call,raw});}
 	finally{await hooks.get('session_shutdown')?.({},ctx);rmSync(dir,{recursive:true,force:true});}
 }
+test('a session that ends without compacting leaves its user turns pending for the next session (#85)',()=>fixture(async({ctx,hooks,stateDir})=>{
+	ctx.sessionManager.getBranch=()=>Array.from({length:6},(_,i)=>({id:`u${i}`,type:'message',message:{role:'user',content:`Tune the KDE panel layout, step ${i}`,timestamp:Date.now()}}));
+	await hooks.get('session_shutdown')({},ctx);
+	const s=new MemoryStore(stateDir);try{assert.match(s.sourceContent('tail:session-uuid:u5')?.content??'',/step 0[\s\S]*step 5/u);assert.equal(s.pending(undefined,'auto'),'tail:session-uuid:u5');}finally{s.close();}
+}));
 const compact=()=>({compactionEntry:{id:'entry1',timestamp:new Date().toISOString(),summary:'## Critical Context\n- Database port is 5432.'}});
 
 // Pi compaction is iterative, so an earlier summary on the branch is an earlier version of the new one:

@@ -200,6 +200,9 @@ tick, and the tick does nothing else while learning work is pending.
 1. Dreaming is enabled. The default is enabled.
 2. The store is ready, and this is not a subagent process (`PI_SUBAGENT_AGENT_ID`).
 3. At least `minHours` (24) have passed since the last completed run, or there has never been one.
+   While more groups wait than one run handles (`groupsPerRun`), a quarter of that (6 hours, never
+   under 1): a burst of captures otherwise took weeks of daily runs to work through. Each run's group
+   and call budget and the shared spend ceilings stay the same ([#86](https://github.com/btnalit/pi-memory-evolution/issues/86)).
 4. The trigger has not been evaluated in the last 10 minutes.
 5. There is new material since the last run: at least `minSessions` (5) distinct Pi sessions
    among captured source ids, **or** at least `minChanges` (40) memory changes in history. A first
