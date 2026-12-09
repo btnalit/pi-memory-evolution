@@ -51,3 +51,18 @@ test("a bigram never spans a single-character stop word or punctuation", () => {
 	for (const pair of ["器的", "的网", "关线"]) assert.ok(!pairs.has(pair), pair);
 	for (const pair of ["路由", "由器", "线程", "程池"]) assert.ok(pairs.has(pair), pair);
 });
+
+// Found on a real store (764 active records, mostly English, with model-written Chinese aliases):
+// a generic prompt that shares one alias word with a record must not inject it. An unknown single
+// character in the prompt (段, 怎) is what marks such a lone match as thin.
+test("a generic prompt sharing one alias word with an unrelated record injects nothing", () => {
+	const store = [
+		{ ...memory("workflow", "Merge regular PRs directly after CI is green and an independent reviewer approves."), searchTerms: ["自动闭环", "代码审查"] },
+		{ ...memory("roadmap", "The supervisor roadmap stops unfinished sessions on shutdown and requires write roots at startup."), searchTerms: ["路线图决策", "权限策略"] },
+		memory("quota", "用户要求取消额度限制；配置修改后由用户手动重载一次。"),
+	];
+	for (const prompt of ["帮我看看这段代码有什么问题", "sudo 权限怎么处理？", "这段代码哪里写错了"])
+		assert.deepEqual(selectRelevantMemories(store, prompt, 3, now).map(m => m.id), [], prompt);
+	// A subject the segmenter splits is still found by its pairs.
+	assert.deepEqual(selectRelevantMemories(store, "额度限制怎么配置？", 3, now).map(m => m.id), ["quota"]);
+});

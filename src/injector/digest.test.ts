@@ -34,3 +34,12 @@ test('the excerpt keeps the neighbouring sentence that carries the attribute',()
 	assert.ok(Buffer.byteLength(content)>400);
 	assert.match(buildRuntimeDigest([{...memory(1),content}],'Hermes 记忆库的端口是多少')!,/5433/);
 });
+test('neighbouring sentences keep the space between them, and Chinese stays unspaced',()=>{
+	const filler='Background notes that pad the record so it is longer than the excerpt budget. '.repeat(6);
+	const english=filler+'The Hermes store runs PostgreSQL 16 on the NAS. Its port is 5433. Backups run nightly at 3 am.';
+	const text=JSON.parse(buildRuntimeDigest([{...memory(1),content:english}],'Hermes store port')!.split('\n').find(l=>l.startsWith('{'))!).text;
+	assert.match(text,/NAS\. Its port is 5433\./);assert.doesNotMatch(text,/\.[A-Z]/,'no sentence glued to the next');
+	const chinese='背景说明，用来把记录拉长到超过摘录预算。'.repeat(12)+'Hermes 的记忆库部署在 NAS 上。端口是 5433。每晚 3 点备份。';
+	const zh=JSON.parse(buildRuntimeDigest([{...memory(1),content:chinese}],'Hermes 记忆库端口')!.split('\n').find(l=>l.startsWith('{'))!).text;
+	assert.match(zh,/NAS 上。端口是 5433。/);
+});

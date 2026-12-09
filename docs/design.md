@@ -171,8 +171,9 @@ languages, short/ambiguous queries and unannotated old records may still be miss
 Chinese the segmenter has no dictionary entry for (`路由器`, `线程池`, a person's name, a
 product name) comes out as single characters. For recall ranking only, both the record and the
 prompt also carry the adjacent pairs inside such a run (`路由`, `由器`), never across a
-single-character stop word such as `的` or punctuation, and a single Han character the store has
-never seen is treated as grammar rather than a missing subject. Every other comparison
+single-character stop word such as `的` or punctuation. An unknown single character in the prompt
+still marks a one-word match as thin, so a generic prompt that shares one alias word with an
+unrelated record (`帮我看看这段代码有什么问题` and an alias `代码审查`) injects nothing. Every other comparison
 (containment, versions, dream contracts, progress nomination) keeps the plain word set, because
 it measures set sizes against fixed thresholds.
 Each stored record's segmentation is cached in the process by record id and reused while its
@@ -209,7 +210,8 @@ guidance reserved first and an explicit warning that selected matches are not th
 inventory. Each JSON row includes ID, kind, status, origin, source ID,
 stored update date, evidence basis/method, aging warning, optional explicit accuracy
 assessment and a matching excerpt of up to 400 bytes. The excerpt spends any budget the best
-sentence leaves on its neighbours, which often carry the attribute it only names. When the
+sentence leaves on its neighbours, which often carry the attribute it only names; they are cut
+from the original text, so sentences keep the space between them. When the
 first rows leave less than 400 bytes, a selected record's excerpt shrinks to the room left
 (down to 80 bytes) rather than the record being dropped. The source label uses the current
 evidence source when known (including manual corrections), otherwise the original source ID. Oversized metadata labels

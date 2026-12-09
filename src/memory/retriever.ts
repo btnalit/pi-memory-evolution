@@ -118,11 +118,6 @@ function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: 
 	// Generic status/progress words describe the request, not a required answer token.
 	const directNames = [...query].filter(word => !word.startsWith('concept:') && !word.startsWith('literal:') && !/^\d/u.test(word) && !FACETS.has(word));
 	const directFacets = [...query].filter(word => FACETS.has(word) && !['concept:status', 'concept:progress', 'error', '错误'].includes(word));
-	// A single Han character the store has never seen is grammar the FILLER list missed (要, 用, 跑),
-	// not a subject: it neither counts toward the 3-word floor below nor marks the match as thin.
-	// Single characters the store DOES contain still count. Bigrams (features()) carry the subject.
-	const han = (w: string) => /^\p{Script=Han}$/u.test(w);
-	const fillerChars = [...query].filter(w => unknown.has(w) && han(w)).length;
 	const focusedDirect = !context.size && query.size <= 4 && directNames.length === 1 && directFacets.length > 0;
 	const evaluated: RankedMemory[] = documents.map(({ memory, body, mentions, aliases, origin }) => {
 		let score = 0, covered = 0, focusMatches = 0, evidenceMatches = 0, topicMatches = 0;
@@ -170,7 +165,10 @@ function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: 
 			// a curated concept synonym, an exact path/filename, or one of the model-written aliases for
 			// this claim. The query side is unaffected: a prompt that really is about a record needs none.
 			: coverage < MIN_FOCUS_COVERAGE && !topicMatches ? 'incidental-overlap'
-			: (query.size - fillerChars >= 3 && focusMatches < 2) || (focusMatches === 1 && [...query].some(word => unknown.has(word) && !FACETS.has(word) && !han(word))) ? 'thin-match'
+			// An unknown single Han character still marks a lone match as thin. Treating it as grammar
+			// instead injected unrelated records into generic prompts on a real store ("帮我看看这段代码
+			// 有什么问题" matched one alias, 代码, and 段 no longer counted); the bigrams carry the subject.
+			: (query.size >= 3 && focusMatches < 2) || (focusMatches === 1 && [...query].some(word => unknown.has(word) && !FACETS.has(word))) ? 'thin-match'
 			: undefined;
 		const quality = qualities.get(memory.id)!;
 		return { memory, score, rankScore: score * quality.factor, quality, coverage, matches, reason };
@@ -244,11 +242,16 @@ export function excerpt(content: string, prompt: RecallInput, budget = 400): str
 		// The best sentence often only NAMES the subject ("Hermes 的记忆库用 PostgreSQL") while the
 		// attribute asked about sits next to it ("端口是 5433。"). Spend the rest of the budget on the
 		// neighbours, one at a time, after before before, keeping room for both ellipses (3 bytes each).
+		// Neighbours are cut from the original text, so the space after an English full stop survives
+		// ("feature. As of", not "feature.As of"); any run of whitespace, line breaks included, reads as one space.
+		const starts: number[] = [];
+		for (let i = 0, from = 0; i < sentences.length; i++) { starts.push(clean.indexOf(sentences[i], from)); from = starts[i] + sentences[i].length; }
+		const span = (a: number, b: number) => clean.slice(starts[a], starts[b] + sentences[b].length).replace(/\s+/gu, " ");
 		let lo = top, hi = top, text = best;
 		for (let grew = true; grew;) {
 			grew = false;
-			if (hi + 1 < sentences.length && Buffer.byteLength(text + sentences[hi + 1]) + 6 <= budget) { text += sentences[++hi]; grew = true; }
-			if (lo > 0 && Buffer.byteLength(sentences[lo - 1] + text) + 6 <= budget) { text = sentences[--lo] + text; grew = true; }
+			if (hi + 1 < sentences.length && Buffer.byteLength(span(lo, hi + 1)) + 6 <= budget) { text = span(lo, ++hi); grew = true; }
+			if (lo > 0 && Buffer.byteLength(span(lo - 1, hi)) + 6 <= budget) { text = span(--lo, hi); grew = true; }
 		}
 		return (lo > 0 ? "…" : "") + text + (hi < sentences.length - 1 ? "…" : "");
 	}
