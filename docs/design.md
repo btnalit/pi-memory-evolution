@@ -171,9 +171,17 @@ languages, short/ambiguous queries and unannotated old records may still be miss
 Chinese the segmenter has no dictionary entry for (`路由器`, `线程池`, a person's name, a
 product name) comes out as single characters. For recall ranking only, both the record and the
 prompt also carry the adjacent pairs inside such a run (`路由`, `由器`), never across a
-single-character stop word such as `的` or punctuation. An unknown single character in the prompt
-still marks a one-word match as thin, so a generic prompt that shares one alias word with an
-unrelated record (`帮我看看这段代码有什么问题` and an alias `代码审查`) injects nothing. Every other comparison
+single-character stop word such as `的` or punctuation. A single character (`怎`, `交`) and a
+question word (`时候`, `怎么`, `when`, `how`) frame a short question; they do not name a second
+subject. So `房租怎么交的` finds the record that states 房租, provided its own text says the word
+and the word is rare in the store. A one-word match is still thin beside a subject word the
+store has never seen, or when it comes only from a model-written alias and the prompt carries any
+unknown word. So a generic prompt that shares one alias word with an unrelated record
+(`帮我看看这段代码有什么问题` and an alias `代码审查`) injects nothing. A single character that is half of
+a matched pair (`车`, `险` beside `车险`) counts as covered. English plurals are folded on both sides
+for recall (`invoices` and `invoice`, `policies` and `policy`). Words under four letters, `-ss`,
+`-us`, `-is`, `news`, and plurals whose singular is a stop word (`checks`) are left alone. Tenses
+are not folded: question verbs (`decide`, `handle`) then matched unrelated records. Every other comparison
 (containment, versions, dream contracts, progress nomination) keeps the plain word set, because
 it measures set sizes against fixed thresholds.
 Each stored record's segmentation is cached in the process by record id and reused while its

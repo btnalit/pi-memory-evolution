@@ -266,7 +266,9 @@ rename the tool to hide the conflict; an old installation would still run its ho
   2,048-byte-per-turn budget.
 - Query coverage, topic naming, evidence-based document frequency, field weights, mild length
   normalization and a relative cutoff reject weak secondary matches. Unseen query words
-  no longer receive the highest rarity weight. An exact path or filename you type must match,
+  no longer receive the highest rarity weight. Short questions work in both languages: the
+  framing (`怎么`, a single character such as `交`, `when`, `how`) is not a second subject, and an
+  English plural matches its singular (`invoice terms` finds `Invoices go out …`). An exact path or filename you type must match,
   including case; `/srv/Atlas` and `/srv/atlas` are distinct. A hyphenated name such as
   `pi-claude-supervisor` is not a path: it matches in any case (`PI-CLAUDE-SUPERVISOR`). A path that arrived inside pasted
   material — a stack-frame line (`at …location:line:col`; a line that merely opens with the word
