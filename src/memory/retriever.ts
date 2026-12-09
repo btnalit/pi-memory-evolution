@@ -237,9 +237,21 @@ export function excerpt(content: string, prompt: RecallInput, budget = 400): str
 	const query = queryFeatures(typeof prompt === 'string' ? prompt : prompt.query, true);
 	const context = queryFeatures(typeof prompt === 'string' ? '' : prompt.context ?? '', true);
 	const sentences = clean.split(/(?<=[。！？!?])\s*|(?<=\.)\s+|\n+/u).filter(Boolean);
-	sentences.sort((a,b) => overlap(b, query)-overlap(a, query) || overlap(b, context)-overlap(a, context));
-	const best = sentences[0] ?? clean;
-	if (Buffer.byteLength(best) <= budget - 3) return best + "…";
+	const order = sentences.map((_, i) => i).sort((a,b) => overlap(sentences[b], query)-overlap(sentences[a], query) || overlap(sentences[b], context)-overlap(sentences[a], context) || a-b);
+	const top = order[0] ?? 0;
+	const best = sentences[top] ?? clean;
+	if (Buffer.byteLength(best) <= budget - 3) {
+		// The best sentence often only NAMES the subject ("Hermes 的记忆库用 PostgreSQL") while the
+		// attribute asked about sits next to it ("端口是 5433。"). Spend the rest of the budget on the
+		// neighbours, one at a time, after before before, keeping room for both ellipses (3 bytes each).
+		let lo = top, hi = top, text = best;
+		for (let grew = true; grew;) {
+			grew = false;
+			if (hi + 1 < sentences.length && Buffer.byteLength(text + sentences[hi + 1]) + 6 <= budget) { text += sentences[++hi]; grew = true; }
+			if (lo > 0 && Buffer.byteLength(sentences[lo - 1] + text) + 6 <= budget) { text = sentences[--lo] + text; grew = true; }
+		}
+		return (lo > 0 ? "…" : "") + text + (hi < sentences.length - 1 ? "…" : "");
+	}
 	const positions = [...query].map((word) => featureOffset(best, word)).filter((index) => index >= 0);
 	const offset = positions.length ? Math.min(...positions) : 0;
 	// Keep a little preceding context, cutting only at code-point boundaries.

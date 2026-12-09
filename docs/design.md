@@ -208,7 +208,10 @@ The digest contains at most 3 claims within 2,048 UTF-8 bytes, with historical-d
 guidance reserved first and an explicit warning that selected matches are not the complete
 inventory. Each JSON row includes ID, kind, status, origin, source ID,
 stored update date, evidence basis/method, aging warning, optional explicit accuracy
-assessment and a matching excerpt of up to 400 bytes. The source label uses the current
+assessment and a matching excerpt of up to 400 bytes. The excerpt spends any budget the best
+sentence leaves on its neighbours, which often carry the attribute it only names. When the
+first rows leave less than 400 bytes, a selected record's excerpt shrinks to the room left
+(down to 80 bytes) rather than the record being dropped. The source label uses the current
 evidence source when known (including manual corrections), otherwise the original source ID. Oversized metadata labels
 are clipped with an ellipsis/hash suffix. Origins are provenance hints, not evidence
 that another project's fact applies here. Identical content is deduplicated only within
