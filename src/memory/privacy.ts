@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 
-const KEY = String.raw`["']?(?:api[_ -]?key|access[_ -]?token|refresh[_ -]?token|token|password|passwd|secret|credentials?|authorization|密码|口令|密钥)["']?\s*[:=：]`;
+// A label may be joined to its colon by a copula: "密码是：…", "密钥为：…", "the password is: …". Without
+// the colon nothing is redacted ("密码是多少", "token 是什么意思"): that is a question, not a value. 密匙 is
+// a common writing of 密钥.
+const KEY = String.raw`["']?(?:api[_ -]?key|access[_ -]?token|refresh[_ -]?token|token|password|passwd|secret|credentials?|authorization|密码|口令|密钥|密匙)["']?\s*(?:(?:is|是|为)\s*)?[:=：]`;
 const ASSIGNMENT = new RegExp(KEY, "iu");
 const QUOTED_VALUE = new RegExp(`${KEY}\\s*(?:"(?:\\\\[\\s\\S]|[^"\\\\])*(?:"|$)|'(?:\\\\[\\s\\S]|[^'\\\\])*(?:'|$))`, "giu");
 const SECRET = /\bbearer\s+\S|\b(?:gh[opsu]_|github_pat_|sk-)[A-Za-z0-9_-]+|:\/\/[^\s/@]+:[^\s/@]+@|--(?:password|token|api-key|secret)\s+\S/iu;
@@ -9,7 +12,7 @@ const SECRET = /\bbearer\s+\S|\b(?:gh[opsu]_|github_pat_|sk-)[A-Za-z0-9_-]+|:\/\
 // length keeps ordinary identifiers such as `npm_config_registry` or `hf_hub` out of it.
 const TOKEN = /\b(?:npm_[A-Za-z0-9]{36}|glpat-[A-Za-z0-9_-]{20,}|xox[abeprs]-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[0-9A-Za-z_-]{35}|hf_[A-Za-z0-9]{30,}|[rs]k_live_[A-Za-z0-9]{20,}|pypi-[A-Za-z0-9_-]{50,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})/u;
 /** Bump whenever `redact` learns to suppress more, so stores written before re-redact once on open. */
-export const REDACTION_VERSION = 2;
+export const REDACTION_VERSION = 3;
 
 /** Conservative block/line suppression, shared by ingestion, edits and recall. */
 export function redact(content: string): string {
