@@ -33,3 +33,29 @@ test("a reproach that invokes an earlier arrangement is a standing rule, though 
 	for (const text of ["你不是已经修好了吗？", "你不是说能跑通吗？", "我说过的那个文件在哪？", "你为什么不用 pnpm？", "你不是在跑测试吗？"])
 		assert.equal(learningIntent(text).learn, false, text);
 });
+
+// The English counterparts under the same rules: steering words need a scope, a reproach is a cue,
+// and a question about a status or a claim is not.
+test("English: instead and an in-sentence don't steer the step unless a scope says otherwise", () => {
+	for (const text of ["Use map instead of forEach here", "Use fetch instead, not axios", "Ok, don't add a changelog entry"])
+		assert.deepEqual(learningIntent(text), { learn: false, reason: "one-off-instruction" }, text);
+	for (const text of ["Use pnpm instead of npm in this repo", "Read files as UTF-8 by default instead", "This project uses pnpm, don't use npm"])
+		assert.deepEqual(learningIntent(text), { learn: true, reason: "explicit-cue" }, text);
+	for (const text of ["I don't know why the project fails", "The project doesn't build, what's wrong?"])
+		assert.equal(learningIntent(text).learn, false, text);
+});
+test("English: a sentence-initial directive pointing at the step at hand is not a rule", () => {
+	for (const text of ["Don't use sed here", "Do not push to main right now", "Don't write it like this"])
+		assert.equal(learningIntent(text).learn, false, text);
+	for (const text of ["Don't use sed.", "Never auto-push", "Always format dates like this: YYYY-MM-DD"])
+		assert.equal(learningIntent(text).learn, true, text);
+});
+test("English: a reproach that invokes an earlier arrangement is a rule; a question about a status is not", () => {
+	for (const text of ["Aren't you supposed to use a subagent for independent review?", "Didn't I tell you not to use sed?",
+		"Didn't we agree to back up before upgrading?", "I've already told you: commit messages in English.",
+		"How many times do I have to say it, use pnpm", "Don't you always run the linter first?", "As I said before, reviewers stay read-only."])
+		assert.deepEqual(learningIntent(text), { learn: true, reason: "explicit-cue" }, text);
+	for (const text of ["Didn't you say it works?", "Didn't you already fix this?", "How many times does this loop run?",
+		"Aren't you done yet?", "Why don't you use pnpm?", "I told you about the bug yesterday, did you fix it?"])
+		assert.equal(learningIntent(text).learn, false, text);
+});

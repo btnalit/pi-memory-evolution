@@ -1,6 +1,6 @@
 import { isRecallQuestion } from './query.ts';
 
-const EXPLICIT = /记住|偏好|更正|纠正|应该改成|以后(?!再)|\b(?:remember|prefer|correction|instead)\b/iu;
+const EXPLICIT = /记住|偏好|更正|纠正|应该改成|以后(?!再)|\b(?:remember|prefer|correction)\b/iu;
 /** 不对 / 改为 / 不要 are what a user says to steer THIS step ("不对，第 3 行写反了", "把超时改为 30 秒",
  * "这次先不要跑测试"), so on their own they are not a cue: each one used to spend a learning call and,
  * worse, could store the correction as a standing rule. They are a cue only next to a word that says
@@ -10,12 +10,25 @@ const EXPLICIT = /记住|偏好|更正|纠正|应该改成|以后(?!再)|\b(?:re
  * emoji") is no longer learned until the user says 以后 / 记住 / 每次. */
 const STEERING = /不对|改为|不要/u;
 const OUTLIVES_STEP = /今后|从现在起|每次|总是|默认|一律|统一|所有|全部|永远|项目|仓库|规范|要求|约定/u;
+/** The English counterparts, under the same rule. `instead` ("Use map instead of forEach here") and an
+ * imperative don't inside a sentence ("This project uses pnpm, don't use npm") steer the step unless
+ * a scope or a standing context says the rule outlives it. Only an imperative don't counts: one after
+ * a clause break and not followed by a pronoun, so "I don't know why the project fails" is not a
+ * cue. A sentence-initial "Don't …" is the DIRECTIVE cue below, with its own one-off markers. */
+const STEERING_EN = /\binstead\b|(?:[,;:，；]\s*|\b(?:and|but|so|please)\s+)(?:don['’]?t|do not)\s+(?!(?:you|we|i|they|he|she|it)\b)/iu;
+const OUTLIVES_STEP_EN = /\b(?:always|every ?time|everywhere|by default|from now on|going forward|in (?:the )?future|project|repo|repository|codebase|convention|policy|rule|standard|requirement)\b/iu;
 /** A reproach that invokes an earlier arrangement says a standing expectation was just broken:
  * "你不是用 subagent 做独立审查？", "我不是说过不要用 sed 吗", "不是说好先备份再升级吗". That is exactly
  * when a rule is worth storing, although it is phrased as a question, so it passes the question gates.
  * Only forms that name a practice or an earlier agreement count: "你不是已经修好了吗" asks about a
  * status, "你不是说能跑通吗" about a claim, and "你为什么不用 pnpm" may be a real question. */
 const REPROACH = /你不是(?:(?:一直|每次|总是)|应该|该|用|按|走|通过)|我(?:不是|早就|之前不是)说过|说过多少次|不是说好/u;
+/** The same reproach in English: "Aren't you supposed to use a subagent for independent review?",
+ * "Didn't I tell you not to use sed?", "Didn't we agree to back up first?", "I've already told you …",
+ * "How many times do I have to say it …", "As I said before, …". As in Chinese, a question about a
+ * status or a claim is not one: "Didn't you already fix this?", "Didn't you say it works?",
+ * "How many times does this loop run?", "Aren't you done yet?". */
+const REPROACH_EN = /\b(?:didn['’]?t|did not) (?:I|we) (?:tell|ask|say|agree|decide)\b|\bI(?:['’]ve| have)? already (?:told|asked) you\b|\bI(?:['’]ve| have) (?:told|asked) you\b|\bhow many times (?:do|have|must|did|will) I\b|\bas I (?:said|told you|mentioned) (?:before|earlier)\b|\b(?:aren['’]?t|weren['’]?t) you supposed to\b|\b(?:are|were) you not supposed to\b|\b(?:don['’]?t|do not) you (?:always|usually|normally)\b|\bwe (?:agreed|decided) (?:to|that|on)\b/iu;
 const IMPERATIVE = /(?:^|[.!?。！？]\s*)(?:please\s+)?remember\b|记住|更正|纠正|以后|不要/iu;
 /** The English counterparts of the 以后 / 不要 cues above, which had none: a user writing
  * "From now on use conventional commits." or "Never commit generated files." was stating exactly
@@ -47,7 +60,10 @@ const DIRECTIVES = new RegExp(DIRECTIVE.source, `${DIRECTIVE.flags}g`);
  * a weaker model will then act on. These are looked for after the cue, inside its own sentence.
  * An opener that says in its own words that it is durable ("from now on", "going forward", "in the
  * future") is not cancelled by them: there "just" means "only", not "this once". */
-const ONE_OFF = /\b(?:for now|for this|this time|just|yet)\b/iu;
+// `here`, `right now` and `like this` point at the step at hand ("Don't use sed here", "Do not push to
+// main right now", "Don't write it like this"); `like this:` introduces the rule's own example
+// ("Always format dates like this: YYYY-MM-DD"), so it does not count.
+const ONE_OFF = /\b(?:for now|for this|this time|just|yet|here|right now|like (?:this|that)(?!\s*[:：]))\b/iu;
 const DURABLE_OPENER = /\b(?:from now on|going forward|in (?:the )?future)\b/iu;
 /** Whether the text states a standing rule by a DIRECTIVE cue. Position separates a rule from a
  * question about one, but it does not make a question a rule: a text that ends in a question mark
@@ -70,7 +86,7 @@ function directive(text: string): boolean {
 export function learningIntent(text: string): { learn: boolean; reason: string } {
  const clean = text.trim();
  if (!clean || /^(?:[>`"“「]|(?:例如|举例|假设|如果我说|example\b|suppose\b|if I say\b))/iu.test(clean)) return { learn: false, reason: 'quoted-or-example' };
- const directed = directive(clean), reproach = REPROACH.test(clean);
+ const directed = directive(clean), reproach = REPROACH.test(clean) || REPROACH_EN.test(clean);
  if (isRecallQuestion(clean) && !IMPERATIVE.test(clean) && !directed && !reproach) return { learn: false, reason: 'recall-question' };
  const declaration = /(?:^|[。.!?\n]\s*)(?:(?:我|我们)(?:比较|最|更|主要|特别)?(?:在意|看重|喜欢|不喜欢|偏好|倾向于|决定采用|决定使用)|(?:(?:我的|我们的)?(?:本|这个)?项目的?|我的|我们的)(?:核心)?(?:需求|要求|目标|优先级)\s*(?:是|为|[:：])|(?:I|we)\s+(?:care about|value|like|dislike|want to prioritize|decided to use|decided to adopt)\s+|(?:my|our)\s+(?:priorities|requirements|preferences|goals)\s+(?:are|include)\s+|(?:our|this)\s+(?:project|system)\s+(?:must|needs to|should)\s+)([^\n]+)/iu.exec(clean);
  if (declaration && declaration[1].trim().length >= 1 && !/^(?:什么|哪些|哪种|是否|怎么|如何|what\b|which\b|whether\b)/iu.test(declaration[1].trim())
@@ -80,8 +96,9 @@ export function learningIntent(text: string): { learn: boolean; reason: string }
   && !/^(?:什么|哪些|是否|怎么|如何)/u.test(durable[1].trim())) return { learn: true, reason: 'stated-requirement' };
  if (!IMPERATIVE.test(clean) && !directed && !reproach && /[?？]\s*$/u.test(clean)
   && /^(?:你|请问|如何|怎么|为什么|是否|什么|当前|我是否|我应该|what\b|how\b|why\b|should\b|can\b|do\b)/iu.test(clean)) return { learn: false, reason: 'question' };
- if (EXPLICIT.test(clean) || directed || reproach || (STEERING.test(clean) && OUTLIVES_STEP.test(clean))) return { learn: true, reason: 'explicit-cue' };
- if (STEERING.test(clean)) return { learn: false, reason: 'one-off-instruction' };
+ if (EXPLICIT.test(clean) || directed || reproach || (STEERING.test(clean) && OUTLIVES_STEP.test(clean))
+  || (STEERING_EN.test(clean) && OUTLIVES_STEP_EN.test(clean))) return { learn: true, reason: 'explicit-cue' };
+ if (STEERING.test(clean) || STEERING_EN.test(clean)) return { learn: false, reason: 'one-off-instruction' };
  return { learn: false, reason: 'no-learning-intent' };
 }
 export function learningCue(text: string): boolean { return learningIntent(text).learn; }
