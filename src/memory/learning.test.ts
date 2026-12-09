@@ -1,0 +1,25 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { learningIntent } from "./learning.ts";
+
+test("不对 / 改为 / 不要 that steer the current step are not learned", () => {
+	for (const text of ["先不要提交，等我看完", "不对，第 3 行写反了", "把这个函数改为 async", "这次先不要跑测试",
+		"不要动 package-lock.json，就改 src", "改为用 fetch，不要 axios", "当前分支先不要 rebase", "不要重构，只修 bug", "不要这样写"])
+		assert.deepEqual(learningIntent(text), { learn: false, reason: "one-off-instruction" }, text);
+});
+
+test("the same words next to a scope or a standing context are still a rule", () => {
+	for (const text of ["这个仓库不要提交 dist 目录", "这个项目统一用 pnpm，不要用 npm", "不要在代码里写死密钥，这是硬性要求",
+		"改为默认用 UTF-8 读文件", "不要用 any，这是项目规范", "今后提交前不要跳过 lint", "每次都不要自动 push"])
+		assert.equal(learningIntent(text).learn, true, text);
+});
+
+test("以后 means from now on, 以后再 means later", () => {
+	assert.equal(learningIntent("以后提交信息都用中文").learn, true);
+	assert.equal(learningIntent("这个以后再说").learn, false);
+});
+
+test("a project requirement stated through 我们的项目 is a stated requirement", () => {
+	for (const text of ["我们的项目要求是所有接口都要有超时", "我的项目目标是先跑通最小闭环", "这个项目的优先级是稳定性"])
+		assert.deepEqual(learningIntent(text), { learn: true, reason: "stated-requirement" }, text);
+});
