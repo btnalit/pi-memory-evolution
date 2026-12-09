@@ -168,6 +168,13 @@ learning input. Selection is not a guarantee of model understanding.
 These are precision-oriented heuristics, not semantic verification or universal
 translation. Word segmentation can vary with the runtime's ICU version; uncommon
 languages, short/ambiguous queries and unannotated old records may still be missed.
+Chinese the segmenter has no dictionary entry for (`路由器`, `线程池`, a person's name, a
+product name) comes out as single characters. For recall ranking only, both the record and the
+prompt also carry the adjacent pairs inside such a run (`路由`, `由器`), never across a
+single-character stop word such as `的` or punctuation, and a single Han character the store has
+never seen is treated as grammar rather than a missing subject. Every other comparison
+(containment, versions, dream contracts, progress nomination) keeps the plain word set, because
+it measures set sizes against fixed thresholds.
 Each stored record's segmentation is cached in the process by record id and reused while its
 content, aliases and scope are the same strings (dropped past 50,000 entries), so a prompt
 segments only itself and the records that changed; queries are never cached.

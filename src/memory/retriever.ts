@@ -7,7 +7,7 @@ import { FACETS, pastedLiterals, queryFeatures, resolveRecallQuery, type RecallI
 export { recallQuery, resolveRecallQuery } from "./query.ts";
 
 function overlap(text: string, query: Set<string>): number {
-	const tokens = features(text);
+	const tokens = features(text, false, true);
 	return [...query].filter((word) => tokens.has(word)).length;
 }
 
@@ -47,7 +47,7 @@ function documentFeatures(memory: DurableMemory): DocumentFeatures {
 	const local = new Map<string, Set<string>>();
 	const tokenize = (text: string) => {
 		let result = local.get(text);
-		if (!result) { result = features(text); local.set(text, result); }
+		if (!result) { result = features(text, false, true); local.set(text, result); }
 		return result;
 	};
 	const computed: DocumentFeatures = {
@@ -65,8 +65,8 @@ function documentFeatures(memory: DurableMemory): DocumentFeatures {
 
 function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: number, options: RecallOptions) {
 	const plan = typeof prompt === 'string' ? resolveRecallQuery(prompt) : prompt;
-	const query = queryFeatures(plan.query);
-	const context = queryFeatures(plan.context ?? '');
+	const query = queryFeatures(plan.query, true);
+	const context = queryFeatures(plan.context ?? '', true);
 	for (const word of query) context.delete(word);
 	const qualities = new Map(memories.map(m => [m.id, memoryQuality(m, now)]));
 	const excludedReason = (m: DurableMemory) => ["forgotten", "conflicted"].includes(m.status) ? m.status
@@ -118,6 +118,11 @@ function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: 
 	// Generic status/progress words describe the request, not a required answer token.
 	const directNames = [...query].filter(word => !word.startsWith('concept:') && !word.startsWith('literal:') && !/^\d/u.test(word) && !FACETS.has(word));
 	const directFacets = [...query].filter(word => FACETS.has(word) && !['concept:status', 'concept:progress', 'error', '错误'].includes(word));
+	// A single Han character the store has never seen is grammar the FILLER list missed (要, 用, 跑),
+	// not a subject: it neither counts toward the 3-word floor below nor marks the match as thin.
+	// Single characters the store DOES contain still count. Bigrams (features()) carry the subject.
+	const han = (w: string) => /^\p{Script=Han}$/u.test(w);
+	const fillerChars = [...query].filter(w => unknown.has(w) && han(w)).length;
 	const focusedDirect = !context.size && query.size <= 4 && directNames.length === 1 && directFacets.length > 0;
 	const evaluated: RankedMemory[] = documents.map(({ memory, body, mentions, aliases, origin }) => {
 		let score = 0, covered = 0, focusMatches = 0, evidenceMatches = 0, topicMatches = 0;
@@ -165,7 +170,7 @@ function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: 
 			// a curated concept synonym, an exact path/filename, or one of the model-written aliases for
 			// this claim. The query side is unaffected: a prompt that really is about a record needs none.
 			: coverage < MIN_FOCUS_COVERAGE && !topicMatches ? 'incidental-overlap'
-			: (query.size >= 3 && focusMatches < 2) || (focusMatches === 1 && [...query].some(word => unknown.has(word) && !FACETS.has(word))) ? 'thin-match'
+			: (query.size - fillerChars >= 3 && focusMatches < 2) || (focusMatches === 1 && [...query].some(word => unknown.has(word) && !FACETS.has(word) && !han(word))) ? 'thin-match'
 			: undefined;
 		const quality = qualities.get(memory.id)!;
 		return { memory, score, rankScore: score * quality.factor, quality, coverage, matches, reason };
@@ -229,8 +234,8 @@ export function excerpt(content: string, prompt: RecallInput, budget = 400): str
 	const clean = redact(content).trim();
 	if (Buffer.byteLength(clean) <= budget) return clean;
 	if (budget <= 3) return clipBytes(clean, Math.max(0, budget));
-	const query = queryFeatures(typeof prompt === 'string' ? prompt : prompt.query);
-	const context = queryFeatures(typeof prompt === 'string' ? '' : prompt.context ?? '');
+	const query = queryFeatures(typeof prompt === 'string' ? prompt : prompt.query, true);
+	const context = queryFeatures(typeof prompt === 'string' ? '' : prompt.context ?? '', true);
 	const sentences = clean.split(/(?<=[。！？!?])\s*|(?<=\.)\s+|\n+/u).filter(Boolean);
 	sentences.sort((a,b) => overlap(b, query)-overlap(a, query) || overlap(b, context)-overlap(a, context));
 	const best = sentences[0] ?? clean;
