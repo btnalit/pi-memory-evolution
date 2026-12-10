@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { extractStructuredMemories } from "./extractor.ts";
+import { extractStructuredMemories, isPlaceholder } from "./extractor.ts";
 import { redact, clipBytes, fingerprint } from "./privacy.ts";
 
 test("extracts headings into bounded claims without approval",()=>{
@@ -43,4 +43,14 @@ test("a label bullet that only introduces a list is not a claim; its items are",
 	assert.deepEqual(claims.map((c)=>c.content),["[done] Issues: none, open or closed.","[Done] #45 bumps pi-coding-agent to 1.4.0.","[Done] #46 bumps fast-xml-parser.","[done] Root cause found."]);
 	// Not followed by sub-items: a sibling or prose may complete it, so it stays.
 	assert.deepEqual(extractStructuredMemories("## Critical Context\n- Blocked on:\n- the network outage.\n- Port:\nstill 5432").map((c)=>c.content),["Blocked on:","the network outage.","Port:"]);
+});
+test("an empty section's placeholder is not a claim, and leaves room under the cap for real ones",()=>{
+	const summary="## Constraints & Preferences\n- (none)\n## Progress\n### Done\n- [x] Run tests\n### In Progress\n- [ ] (none)\n### Blocked\n- None.\n## Key Decisions\n- **None**\n## Next Steps\n1. N/A\n## Critical Context\n- 暂无。\n- None identified.\n- None of the tests fail on Node 22.";
+	assert.deepEqual(extractStructuredMemories(summary).map((c)=>c.content),["[done] Run tests","None of the tests fail on Node 22."]);
+	const padded="## Critical Context\n"+Array.from({length:20},()=>"- (none)").join("\n")+"\n- SQLite is available.";
+	assert.deepEqual(extractStructuredMemories(padded,1).map((c)=>c.content),["SQLite is available."]);
+});
+test("placeholder test: the whole bullet must be the marker; a status tag is ignored",()=>{
+	for(const yes of ["(none)","（无）","[Blocked] (none)","[In Progress] none yet","Nothing to report.","n/a","**None**"])assert.ok(isPlaceholder(yes),yes);
+	for(const no of ["None of the tests fail","none needed: offline","无需重启","Continue tomorrow","[Blocked] Waiting on network","n/a: skip"])assert.ok(!isPlaceholder(no),no);
 });

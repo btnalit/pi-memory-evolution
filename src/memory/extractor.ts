@@ -58,6 +58,7 @@ export function extractStructuredMemories(summary: string, limit = 16): Claim[] 
 			const state = bullet[1]?.toLowerCase() === "x" ? "done" : bullet[1] === " " ? "pending" : section.task;
 			if (state) content = `[${state}] ${content}`;
 		}
+		if (isPlaceholder(content)) continue;
 		if (content.includes("[REDACTED") || content.length < MIN_CLAIM_CHARS || content.length > MAX_CLAIM_CHARS) continue;
 		if (/[:：]$/u.test(bullet[2].trim()) && introducesList(lines, index)) continue;
 		const key = fingerprint(`${section.kind}:${content}`);
@@ -65,6 +66,17 @@ export function extractStructuredMemories(summary: string, limit = 16): Claim[] 
 		if (claims.length >= limit) break;
 	}
 	return claims;
+}
+
+/** What a summary writes under a heading it has nothing for. Pi's own compaction prompt asks for
+ * "(none)"; models also write "None.", "None identified.", "N/A" or "无". Only a bullet that is the
+ * marker and nothing else counts: "None of the tests fail" is a claim. A leading status tag such as
+ * "[Blocked]" is ignored, so the same test finds the drafts filed before this check existed. */
+const PLACEHOLDER = /^(?:none(?: (?:yet|so far|identified|mentioned|noted|reported|known))?|nothing(?: (?:yet|so far|to report))?|n\/a|not applicable|无|暂无|尚无|没有)$/iu;
+export function isPlaceholder(content: string): boolean {
+	const text = content.replace(/^\s*\[[^\]\n]{1,40}\]\s*/u, "").replace(/[*_`]/gu, "").trim()
+		.replace(/[.。!！;；,，]+$/u, "").trim().replace(/^[(（\[]\s*(.*?)\s*[)）\]]$/u, "$1").replace(/\s+/gu, " ");
+	return PLACEHOLDER.test(text);
 }
 
 /** "Open PRs, all from dependabot:" says nothing by itself: its content is the list under it. Such a

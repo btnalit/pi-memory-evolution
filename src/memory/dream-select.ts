@@ -2,6 +2,7 @@ import type { DurableMemory } from "./memory-store.ts";
 import { containment, features } from "./search.ts";
 import { evidencePriority } from "./quality.ts";
 import { criticalTokens, heuristicDraft, openWork, statusTag } from "./versions.ts";
+import { isPlaceholder } from "./extractor.ts";
 
 /** Records dreaming never edits, merges or retires: they can only stand as the record another one
  * defers to. Pinned, confirmed or assessed records, the user's own statements and corrections, and
@@ -106,8 +107,9 @@ export function planHygiene(memories: readonly DurableMemory[], ctx: DreamContex
 			if (cover) contained.push({ id: a.id, by: cover.id });
 		}
 		take("contained", contained);
-		// 3. A heading-heuristic label whose content was the sub-list under it.
-		take("fragments", records.filter((m) => movable(m) && heuristicDraft(m) && /[:：]\s*$/u.test(m.content)).map((m) => ({ id: m.id })));
+		// 3. A heading-heuristic label whose content was the sub-list under it, or an empty section's
+		// placeholder ("[Blocked] (none)") filed before the extractor skipped them.
+		take("fragments", records.filter((m) => movable(m) && heuristicDraft(m) && (/[:：]\s*$/u.test(m.content) || isPlaceholder(m.content))).map((m) => ({ id: m.id })));
 	}
 	// 4. Conflicts learning set aside long ago and nobody resolved. Not active, so outside the budget.
 	const stale = new Map<string, { id: string }[]>();

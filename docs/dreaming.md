@@ -180,8 +180,10 @@ These rules run first in every dream run. They need no model call and are record
 
    A record that adds only "0.4.3" to an otherwise contained text therefore stays. That is the
    lossy case.
-3. **Colon fragments.** Heuristic drafts ending in `:` or `：` are label bullets whose content
-   was a sub-list. P4 stops new ones being created; this rule clears the old ones.
+3. **Colon fragments and empty-section placeholders.** Heuristic drafts ending in `:` or `：`
+   are label bullets whose content was a sub-list; drafts that are only an empty section's
+   placeholder (`[Blocked] (none)`, `None.`, `N/A`, `暂无`) say nothing at all. The extractor no
+   longer creates either; this rule clears the ones filed before it.
 4. **Stale conflicts.** A record learning set aside as conflicting, and nobody resolved for 30
    calendar days, is closed (status `forgotten`). It was already left out of recall, so this
    only stops it being counted and shown as open. Records the user marked conflicted with
