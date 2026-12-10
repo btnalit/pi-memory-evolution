@@ -62,3 +62,49 @@ says automatic runs are disabled by the host when the host turned them off. A ma
 
 Without `policy`, the files are read as before: `recovery.json` and `locality.json` once
 when a session opens the store, `dream.json` on every dreaming check.
+
+## Where the digest goes
+
+By default the recall digest for each prompt is appended to the system prompt
+([why](design.md#why-the-digest-is-appended-to-systemprompt-not-a-prompt-section)). The digest changes on most
+prompts, so a host that relies on prompt caching can take it instead:
+
+```ts
+export default createMemoryEvolution({
+	stateDir,
+	onDigest: ({ text, ids, prompt }) => { /* place text where the host wants it */ },
+});
+```
+
+With `onDigest`, the system prompt is never changed. The callback runs once per non-empty
+prompt, before the model call: `text` is exactly what would have been appended (undefined when
+nothing applies, so the host can drop an earlier digest), `ids` are the full ids of the records it
+shows, and `prompt` is the prompt it answers. The callback may be async: its promise is awaited
+before the model call. Where the text goes is up to the host; if the callback throws or its promise
+rejects, the turn goes on without memory. `memory_recall` answers as a tool
+result and is not affected.
+
+## Filtering what the agent sees
+
+```ts
+export default createMemoryEvolution({
+	stateDir,
+	filter: (memory, use) => memory.kind !== 'fact' || use === 'recall',
+});
+```
+
+`filter` is called for each stored record before recall ranks them, with `use` set to `"digest"`
+for the automatic digest and `"recall"` for `memory_recall`. A record it does not return `true`
+for, including when it throws, is treated as absent for that use: it is not shown and does not
+take a place another record could have had. The filter must be synchronous (a promise is not
+`true`, so an async filter hides everything). The filter can only remove records; it cannot add or
+change one, and filtering changes nothing in the store. `/memory` commands are the user's own view
+and are not filtered; a host that does not want the agent's user to see a record should not expose
+those commands for that user.
+
+The filter governs what the agent sees, not what the background learning and dreaming models
+read. Those still work over the whole store, and dreaming may merge a hidden record with a
+visible one from the same origin into a new record with a new id, which the filter then judges
+on its own. A host that must keep a record away from every model should keep it in another
+store.
+

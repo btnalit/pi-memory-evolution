@@ -213,6 +213,10 @@ Revisit only with a measurement: on an Anthropic or OpenAI Responses model, comp
 it is adopted later, it should be opt-in, limited to models that report the capability, and
 keep other projects' records out of the persisted section.
 
+A host application that embeds the extension can take the digest through `onDigest` and keep the
+system prompt unchanged ([embedding](embedding.md#where-the-digest-goes)); where it puts the
+digest, and what that persists, is then the host's decision.
+
 A record captured on a `/tree` branch of the current session that is not the active one is
 labeled `"branch":"inactive (left via /tree)"`. The anchor is read from the source ID it already
 carries (the session, then a compaction's entry ID or the timestamp of the user message behind a
