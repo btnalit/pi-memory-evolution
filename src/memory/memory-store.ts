@@ -112,9 +112,11 @@ export class MemoryStore {
 	private cache = new Map<string, { version: number; memories: DurableMemory[] }>();
 	readonly stateDir: string;
 	readonly policy: RoutingPolicy;
-	constructor(stateDir: string) {
+	/** `policy`: a host-set routing policy (routing-policy.ts `hostRoutingPolicy`). Given, recovery.json
+	 * and locality.json are not read. Absent, the files apply as they always have. */
+	constructor(stateDir: string, options: { policy?: RoutingPolicy } = {}) {
 		this.stateDir = stateDir;
-		this.policy = loadRoutingPolicy(stateDir);
+		this.policy = options.policy ?? loadRoutingPolicy(stateDir);
 		mkdirSync(stateDir, { recursive: true, mode: 0o700 });
 		const file = join(stateDir, "memory.sqlite");
 		try { const fd = openSync(file, "wx", 0o600); closeSync(fd); }

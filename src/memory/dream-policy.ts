@@ -21,6 +21,19 @@ const BOUNDS: Record<Exclude<keyof DreamPolicy, "enabled">, [number, number]> = 
 /** Fixed and safe to show: it names the file, never its contents. */
 export const INVALID_DREAM_POLICY = "Invalid dream.json";
 
+/** The checks dream.json must pass, shared with a host-set policy. Undefined when invalid. */
+function checkDreamPolicy(value: unknown): DreamPolicy | undefined {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+	if (Object.keys(value).some((k) => !Object.hasOwn(DEFAULT_DREAM_POLICY, k))) return undefined;
+	const p = { ...DEFAULT_DREAM_POLICY, ...value } as DreamPolicy;
+	if (typeof p.enabled !== "boolean") return undefined;
+	for (const [key, [min, max]] of Object.entries(BOUNDS)) {
+		const n = p[key as keyof typeof BOUNDS];
+		if (!Number.isSafeInteger(n) || n < min || n > max) return undefined;
+	}
+	return p;
+}
+
 /** Missing file: defaults. Invalid file: dreaming off and the reason shown; memory itself unaffected. */
 export function loadDreamPolicy(dir: string): { policy: DreamPolicy; error?: string } {
 	let value: unknown;
@@ -32,14 +45,14 @@ export function loadDreamPolicy(dir: string): { policy: DreamPolicy; error?: str
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return { policy: { ...DEFAULT_DREAM_POLICY } };
 		return { policy: { ...DEFAULT_DREAM_POLICY, enabled: false }, error: INVALID_DREAM_POLICY };
 	}
-	const invalid = { policy: { ...DEFAULT_DREAM_POLICY, enabled: false }, error: INVALID_DREAM_POLICY };
-	if (!value || typeof value !== "object" || Array.isArray(value)) return invalid;
-	if (Object.keys(value).some((k) => !Object.hasOwn(DEFAULT_DREAM_POLICY, k))) return invalid;
-	const p = { ...DEFAULT_DREAM_POLICY, ...value } as DreamPolicy;
-	if (typeof p.enabled !== "boolean") return invalid;
-	for (const [key, [min, max]] of Object.entries(BOUNDS)) {
-		const n = p[key as keyof typeof BOUNDS];
-		if (!Number.isSafeInteger(n) || n < min || n > max) return invalid;
-	}
-	return { policy: p };
+	const policy = checkDreamPolicy(value);
+	return policy ? { policy } : { policy: { ...DEFAULT_DREAM_POLICY, enabled: false }, error: INVALID_DREAM_POLICY };
+}
+
+/** Dreaming settings set by the host that embeds this extension, over the defaults. dream.json is
+ * then never read. Invalid: thrown at load, as the host's own configuration error. */
+export function hostDreamPolicy(value: Partial<DreamPolicy> = {}): DreamPolicy {
+	const policy = checkDreamPolicy(value);
+	if (!policy) throw new Error("Invalid host dream policy: an unknown key, or a value outside the bounds dream.json accepts");
+	return policy;
 }
