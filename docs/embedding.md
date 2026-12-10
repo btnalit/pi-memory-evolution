@@ -153,7 +153,10 @@ mean verified). `quality` gives the numbers recall ranks by: `freshness`, `dorma
 
 One admin works on the whole store, every scope in it: `list` and `clear` take a scope, but `get`,
 `correct`, `forget`, `undo` and the dream calls act on any id they are given. A host that keeps
-several projects in one store checks an id's `scope` before it calls them.
+several projects in one store and acts for one of them opens the admin with that scope,
+`openMemoryAdmin({ stateDir, scope })`. Then `list`, `search` and `clear` see only that scope,
+ids and event ids from another scope read as unknown, and the store-wide `export` and `undoDream`
+throw. Without `scope` nothing changes.
 
 `clear` is `forget` for every record: it also stops pending learning of those texts and keeps the
 same texts from being learned again in that scope. `undo` brings the records back, not the learning

@@ -1066,6 +1066,12 @@ export class MemoryStore {
 		});
 	}
 	/** Every event that changed one record, newest first: what a detail view shows as its history. */
+	/** The scope an event was recorded in, or undefined for an unknown id. */
+	eventScope(id: string): string | undefined {
+		const row = this.db.prepare("SELECT scope FROM events WHERE id=?").get(id) as { scope: string } | undefined;
+		return row?.scope;
+	}
+
 	memoryHistory(id: string, limit = 20): Event[] {
 		return this.db.prepare("SELECT id,scope,data FROM events WHERE EXISTS (SELECT 1 FROM json_each(data,'$.after') WHERE json_extract(value,'$.id')=?) ORDER BY rowid DESC LIMIT ?")
 			.all(id, limit).map((row) => parseEvent(row.data, row.id, row.scope));

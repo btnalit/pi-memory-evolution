@@ -113,19 +113,28 @@ const state = (m: DurableMemory) => ({ status: m.status, layer: m.layer, content
  * through the same operations `/memory` uses, so every change is recorded in history and undoable.
  * It runs no model and reads no policy file. It is safe beside a running Pi on the same store (SQLite
  * WAL, the same as two Pi processes). Nothing here is used unless a host calls it. */
-export function openMemoryAdmin(options: { stateDir: string }): MemoryAdmin {
+export function openMemoryAdmin(options: { stateDir: string; scope?: string }): MemoryAdmin {
 	if (!options || typeof options.stateDir !== "string" || !options.stateDir) throw new Error("openMemoryAdmin needs a stateDir");
+	if (options.scope !== undefined && (typeof options.scope !== "string" || !options.scope)) throw new Error("openMemoryAdmin scope must be a non-empty string");
 	const store = new MemoryStore(options.stateDir, { policy: hostRoutingPolicy() });
-	const byId = (id: string) => store.readMemories().find((m) => m.id === id);
+	const bound = options.scope;
+	// With a bound scope, ids from another scope read as unknown and store-wide calls are refused.
+	const within = (scope?: string) => {
+		if (bound !== undefined && scope !== undefined && scope !== bound) throw new CommandError("Scope is outside this admin");
+		return bound ?? scope;
+	};
+	const byId = (id: string) => store.readMemories(bound).find((m) => m.id === id);
+	const own = (id: string) => { if (bound !== undefined && !byId(id)) throw new CommandError("Unknown memory id"); return id; };
+	const storeWide = <T>(run: () => T): T => { if (bound !== undefined) throw new CommandError("Not available to an admin bound to one scope"); return run(); };
 	return {
 		list({ scope, include = "active" } = {}) {
 			const now = Date.now();
-			return store.readMemories(scope).filter((m) => include === "all" || m.status !== "forgotten")
+			return store.readMemories(within(scope)).filter((m) => include === "all" || m.status !== "forgotten")
 				.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || a.id.localeCompare(b.id)).map((m) => view(m, now));
 		},
 		search(query, limit = 10) {
 			const now = Date.now();
-			return selectRelevantMemories(store.readMemories(), recallQuery(query), limit, now, { includeDormant: true }).map((m) => view(m, now));
+			return selectRelevantMemories(store.readMemories(bound), recallQuery(query), limit, now, { includeDormant: true }).map((m) => view(m, now));
 		},
 		get(id) {
 			const m = byId(id);
@@ -134,19 +143,23 @@ export function openMemoryAdmin(options: { stateDir: string }): MemoryAdmin {
 				changes: e.after.map((after, i) => ({ id: after.id, before: e.before[i] ? state(e.before[i]!) : null, after: state(after) })) }));
 			return { ...view(m, Date.now()), history };
 		},
-		correct: (id, content) => ({ eventId: store.act(id, "correct", content) }),
-		forget: (id) => ({ eventId: store.act(id, "forget") }),
-		pin: (id) => ({ eventId: store.act(id, "pin") }),
-		unpin: (id) => ({ eventId: store.act(id, "unpin") }),
+		correct: (id, content) => ({ eventId: store.act(own(id), "correct", content) }),
+		forget: (id) => ({ eventId: store.act(own(id), "forget") }),
+		pin: (id) => ({ eventId: store.act(own(id), "pin") }),
+		unpin: (id) => ({ eventId: store.act(own(id), "unpin") }),
 		clear({ scope } = {}) {
+			scope = within(scope);
 			const forgotten = store.readMemories(scope).filter((m) => m.status !== "forgotten").length;
 			return { eventIds: store.forgetAll(scope), forgotten };
 		},
-		undo: (eventId) => ({ eventId: store.undo(eventId) }),
-		export: (target) => store.export(target),
+		undo(eventId) {
+			if (bound !== undefined && store.eventScope(eventId) !== bound) throw new CommandError("Unknown event id");
+			return { eventId: store.undo(eventId) };
+		},
+		export: (target) => storeWide(() => store.export(target)),
 		dreamRuns: (limit = 10) => store.dreamRuns(limit).map((r) => ({ id: r.id, startedAt: new Date(r.startedAt).toISOString(),
 			finishedAt: new Date(r.finishedAt).toISOString(), summary: r.data })),
-		undoDream: (runId) => store.undoDreamRun(runId),
+		undoDream: (runId) => storeWide(() => store.undoDreamRun(runId)),
 		close: () => store.close(),
 	};
 }

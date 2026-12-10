@@ -125,3 +125,27 @@ test('records handed out are copies', () => {
 		assert.equal(again.evidence!.basis, 'summary'); assert.notEqual(again.content, 'changed');
 	} finally { f.close(); }
 });
+
+test('an admin bound to a scope cannot read or change another scope', () => {
+	const f = fixture(['/project-a', '/project-b']);
+	const a = openMemoryAdmin({ stateDir: f.stateDir, scope: '/project-a' });
+	try {
+		const other = f.admin.list({ scope: '/project-b' })[0]!;
+		const mine = a.list()[0]!;
+		assert.equal(a.list().length, 3); assert.ok(a.list().every((m) => m.scope === '/project-a'));
+		assert.ok(a.search('database port').every((m) => m.scope === '/project-a'));
+		assert.equal(a.get(other.id), undefined);
+		for (const call of [() => a.forget(other.id), () => a.pin(other.id), () => a.correct(other.id, 'The database port is 6432 now.'),
+			() => a.list({ scope: '/project-b' }), () => a.clear({ scope: '/project-b' }), () => a.export(), () => a.undoDream()])
+			assert.throws(call, MemoryAdminError);
+		const otherEvent = f.admin.forget(other.id).eventId;
+		assert.throws(() => a.undo(otherEvent), MemoryAdminError);
+		const event = a.forget(mine.id).eventId;
+		assert.equal(a.get(mine.id)!.status, 'forgotten');
+		a.undo(event); assert.notEqual(a.get(mine.id)!.status, 'forgotten');
+		const cleared = a.clear();
+		assert.equal(cleared.eventIds.length, 1); assert.equal(cleared.forgotten, 3);
+		assert.equal(f.admin.list({ scope: '/project-b' }).length, 2);
+		assert.throws(() => openMemoryAdmin({ stateDir: f.stateDir, scope: '' }), /scope/u);
+	} finally { a.close(); f.close(); }
+});
