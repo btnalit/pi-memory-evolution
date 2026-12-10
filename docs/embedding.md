@@ -124,7 +124,9 @@ set to `"learning"` or `"dreaming"`. The user's own turns never carry these head
 are added on top of the provider's own, including any in `models.json`; a name the provider also
 sets is overridden. Entries that are not valid header names or values are dropped (a value must be
 ASCII or Latin-1, so percent-encode anything else, such as Chinese text), and if the
-function throws the call goes out without them, so tagging never stops learning. Each call is
+function throws the call goes out without them, so tagging never stops learning. The same headers
+go to whichever provider serves the call, including a fallback model on another provider, so
+put no secret in them unless `crossProviderFallback` is off. Each call is
 also recorded as a session usage entry of kind `memory-evolution`, as before.
 
 ## Managing a user's memory from the host
