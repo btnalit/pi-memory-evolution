@@ -148,7 +148,16 @@ Each record carries `provenance`, read from its evidence: `stated` (the user sai
 `corrected` (set by hand) or `unknown` (written before evidence was recorded, which does not
 mean verified). `quality` gives the numbers recall ranks by: `freshness`, `dormant`, `aging`,
 `confirmedAt` and the combined `factor`. Content passes the same secret filter as
-`/memory show`.
+`/memory show`. A `stated` record came from the user's own message; when its `evidence.method` is
+`model`, a model extracted and worded it from that message, so a page can show that.
+
+One admin works on the whole store, every scope in it: `list` and `clear` take a scope, but `get`,
+`correct`, `forget`, `undo` and the dream calls act on any id they are given. A host that keeps
+several projects in one store checks an id's `scope` before it calls them.
+
+`clear` is `forget` for every record: it also stops pending learning of those texts and keeps the
+same texts from being learned again in that scope. `undo` brings the records back, not the learning
+that was stopped. For a fresh start, delete the store directory instead.
 
 A refused operation (an unknown id, a correction that is too short or too long, an undo of a
 record that changed since) throws `MemoryAdminError` with a message that can be shown to the

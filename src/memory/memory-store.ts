@@ -376,8 +376,10 @@ export class MemoryStore {
 		this.cache.clear();
 		return event.id;
 	}
-	/** `superseded`: the record is being replaced by a successor (`supersededBy`), not retracted. */
-	private block(memory: DurableMemory, keepSource?: string, superseded = false): void {
+	/** `superseded`: the record is being replaced by a successor (`supersededBy`), not retracted.
+	 * `claimHashes`: a cache of each pending source's extracted claim hashes, for a caller that blocks many
+	 * records in one transaction (`forgetAll`); without it every record re-parsed every pending source. */
+	private block(memory: DurableMemory, keepSource?: string, superseded = false, claimHashes?: Map<string, Set<string>>): void {
 		const hash = fingerprint(memory.content);
 		this.db.prepare("INSERT OR IGNORE INTO blocked VALUES (?,?)").run(memory.scope, hash);
 		const original = this.db.prepare("SELECT data FROM sources WHERE id=?").get(memory.sourceEntryId);
@@ -395,7 +397,8 @@ export class MemoryStore {
 			// the user (forget, correct, feedback, undo) still cancels it, as before.
 			if (superseded && source.kind === "progress") continue;
 			if (source.id === memory.sourceEntryId || source.targets?.includes(memory.id) || source.content === body || source.content.includes(memory.content)
-				|| extractStructuredMemories(source.content, Infinity).some((claim) => fingerprint(claim.content) === hash)) {
+				|| (claimHashes ? cachedClaimHashes(claimHashes, source).has(hash)
+					: extractStructuredMemories(source.content, Infinity).some((claim) => fingerprint(claim.content) === hash))) {
 				finishCall(this.db, source.id, Number(row.attempt), 'cancelled', Date.now(), 'cancelled');
 				this.db.prepare("UPDATE sources SET state='done',lease=0 WHERE id=?").run(source.id);
 			}
@@ -1073,9 +1076,10 @@ export class MemoryStore {
 		return this.transaction(() => {
 			const at = new Date().toISOString();
 			const byScope = new Map<string, DurableMemory[]>();
+			const claimHashes = new Map<string, Set<string>>();
 			for (const old of this.readMemories(scope)) {
 				if (old.status === "forgotten") continue;
-				this.block(old);
+				this.block(old, undefined, false, claimHashes);
 				const next: DurableMemory = { ...old, status: "forgotten", updatedAt: at, revision: old.revision + 1,
 					suppressedHashes: [...new Set([...(old.suppressedHashes ?? []), fingerprint(old.content)])] };
 				byScope.set(old.scope, [...(byScope.get(old.scope) ?? []), next]);
@@ -1190,6 +1194,13 @@ const fileStamp = () => new Date().toISOString().replace(/[:.]/gu, "-");
 /** Created empty, exclusively and private before anything is written: an existing file is never
  * overwritten, and the content never exists under looser permissions. A directory target receives
  * the default name; the default directory is private to the user. */
+function cachedClaimHashes(cache: Map<string, Set<string>>, source: Source): Set<string> {
+	const cached = cache.get(source.id);
+	if (cached) return cached;
+	const hashes = new Set(extractStructuredMemories(source.content, Infinity).map((claim) => fingerprint(claim.content)));
+	cache.set(source.id, hashes);
+	return hashes;
+}
 function privateFile(target: string | undefined, directory: string, name: string): string {
 	let file: string;
 	if (target === undefined) {
