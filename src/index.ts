@@ -25,15 +25,29 @@ import { modelLabel } from './memory/diagnostics.ts';
 import { INVALID_POLICY_MESSAGE } from './memory/routing-policy.ts';
 import { archiveLegacyFiles } from './memory/legacy-files.ts';
 import { CommandError } from './memory/command-error.ts';
-import { loadDreamPolicy, type DreamPolicy } from './memory/dream-policy.ts';
+import { hostDreamPolicy, loadDreamPolicy, type DreamPolicy } from './memory/dream-policy.ts';
+import { hostRoutingPolicy, type HostRoutingPolicy } from './memory/routing-policy.ts';
 import { changedSomething, dreamDue, runDream, summarize, type DreamReport } from './memory/dream.ts';
 import { planHygiene, selectGroups } from './memory/dream-select.ts';
 
 /** The `kind` of the session usage entries background learning calls are recorded under. */
 export const USAGE_KIND = "memory-evolution";
 
-export interface MemoryEvolutionDependencies {
+/** Settings for a host that embeds this extension in its own product (docs/embedding.md). A plain Pi
+ * install passes none of them, and then behaves exactly as it always has. */
+export interface HostOptions {
+	/** Where the memory store lives. Default: the `PI_MEMORY_EVOLUTION_DIR` environment variable when
+	 * set, else `<Pi agent dir>/agent-suite/memory-evolution`. */
 	stateDir?: string;
+	/** Host-owned policy. When given, even as `{}`, recovery.json, locality.json and dream.json in the
+	 * store directory are never read: these values over the defaults apply, and nothing that can
+	 * write the store directory can change them. Invalid values throw when the extension loads. */
+	policy?: { routing?: HostRoutingPolicy; dream?: Partial<DreamPolicy> };
+}
+/** The environment variable that moves the store without code; `HostOptions.stateDir` wins over it. */
+export const STATE_DIR_ENV = "PI_MEMORY_EVOLUTION_DIR";
+
+export interface MemoryEvolutionDependencies extends HostOptions {
 	env?: NodeJS.ProcessEnv;
 	complete?: CompleteMemory;
 	/** Test-only timing overrides; production uses the bounded recovery policy. */
@@ -62,12 +76,25 @@ function standIns(ctx: ExtensionContext, store: MemoryStore): string {
 	return `${modelKey(primary)} first; if its provider fails: ${show(byRoute)}; if its reply is unusable: ${show(routeCandidates(ctx, store, 'invalid_output').slice(1))}`;
 }
 
+/** The extension a host registers instead of the package's default entry, with its own settings:
+ * `pi.extensions` (or Pi's SDK) points at a file whose default export is `createMemoryEvolution({...})`. */
+export function createMemoryEvolution(options: HostOptions = {}): (pi: ExtensionAPI) => Promise<void> {
+	const { stateDir, policy } = options;
+	return (pi) => memoryEvolution(pi, { ...(stateDir !== undefined ? { stateDir } : {}), ...(policy !== undefined ? { policy } : {}) });
+}
+
 export default async function memoryEvolution(pi: ExtensionAPI, dependencies: MemoryEvolutionDependencies = {}): Promise<void> {
-	if (!pi || typeof pi.on !== "function" || isSubagentProcess(dependencies.env ?? process.env)) return;
+	const env = dependencies.env ?? process.env;
+	if (!pi || typeof pi.on !== "function" || isSubagentProcess(env)) return;
+	// A host's policy is checked before anything else: a misconfigured host fails at load, loudly.
+	const hostRouting = dependencies.policy ? hostRoutingPolicy(dependencies.policy.routing) : undefined;
+	const hostDream = dependencies.policy ? hostDreamPolicy(dependencies.policy.dream) : undefined;
+	const dreamPolicy = (): { policy: DreamPolicy; error?: string } => hostDream ? { policy: { ...hostDream } } : loadDreamPolicy(stateDir);
 	// Resolve Pi's public path only in the host, not in isolated dependency-injected tests.
-	const stateDir = dependencies.stateDir ?? join((await import("@earendil-works/pi-coding-agent")).getAgentDir(), "agent-suite", "memory-evolution");
+	const stateDir = dependencies.stateDir ?? (env[STATE_DIR_ENV] ? resolve(env[STATE_DIR_ENV]!)
+		: join((await import("@earendil-works/pi-coding-agent")).getAgentDir(), "agent-suite", "memory-evolution"));
 	let store: MemoryStore | undefined;
-	const getStore = () => store ??= new MemoryStore(stateDir);
+	const getStore = () => store ??= new MemoryStore(stateDir, hostRouting ? { policy: hostRouting } : {});
 	const lifetime = new AbortController();
 	let work = Promise.resolve();
 	let queued = 0;
@@ -123,9 +150,9 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		};
 	};
 	const dreamStatus = (current: MemoryStore): string => {
-		const loaded = loadDreamPolicy(stateDir);
+		const loaded = dreamPolicy();
 		if (loaded.error) return `Dreaming: disabled; ${join(stateDir, "dream.json")} is invalid (fix or remove it).`;
-		if (!loaded.policy.enabled) return "Dreaming: disabled in dream.json.";
+		if (!loaded.policy.enabled) return hostDream ? "Dreaming: automatic runs disabled by the host." : "Dreaming: disabled in dream.json.";
 		const last = current.dreamRuns(1)[0];
 		const due = dreamDue(current, loaded.policy);
 		const lastText = last ? `last run ${new Date(last.startedAt).toISOString()} (${last.id}): ${summarize(last.data as unknown as DreamReport)}` : "never run";
@@ -144,7 +171,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		if (!ctx.hasUI || !ctx.model || !leavesHome(ctx, model)) return;
 		const from = modelKey(ctx.model), to = modelKey(model);
 		if (getStore().takeNotice(`fallback-remote:${from}:${to}`))
-			notify(ctx, `Memory ${work} is falling back from your local model ${from} to the hosted model ${to}, which fallbackModels does not list, so this ${work === "dreaming" ? "batch of memory records" : "learning input"} goes to that provider. Foreground model unchanged. To keep memory work local, set "crossProviderFallback": false in recovery.json or list the allowed stand-ins in "fallbackModels"; if ${to} runs on your own network, mark it "local" in locality.json. /memory status shows routing.`, "warning");
+			notify(ctx, `Memory ${work} is falling back from your local model ${from} to the hosted model ${to}, which fallbackModels does not list, so this ${work === "dreaming" ? "batch of memory records" : "learning input"} goes to that provider. Foreground model unchanged. ${hostRouting ? "Memory routing is set by the host application." : `To keep memory work local, set "crossProviderFallback": false in recovery.json or list the allowed stand-ins in "fallbackModels"; if ${to} runs on your own network, mark it "local" in locality.json.`} /memory status shows routing.`, "warning");
 	};
 	const enqueue = (id: string, ctx: ExtensionContext, retry: RetryMode = false) => {
 		queued++;
@@ -283,7 +310,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		if (now - lastDreamScan < (dependencies.dreamScanMs ?? DREAM_SCAN_MS)) return;
 		if (pendingTurn || !hostIdle(ctx) || now - lastTurnAt < (dependencies.dreamIdleMs ?? DREAM_IDLE_MS)) return;
 		lastDreamScan = now;
-		const { policy } = loadDreamPolicy(stateDir);
+		const { policy } = dreamPolicy();
 		if (dreamDue(getStore(), policy, now).due) await enqueueDream(ctx, policy, false);
 	};
 	const recover = async (ctx: ExtensionContext): Promise<void> => {
@@ -406,7 +433,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				if (operation === "status") {
 					// No model is not a route: captured sources wait, unclaimed, until Pi has one selected.
 					const model = ctx.model ? modelLabel(`${ctx.model.provider}/${ctx.model.id}`) : undefined;
-					text = `${current.status()}\nCurrent model: ${model ?? 'none selected; captured sources wait until one is'}\nRoutes: ${standIns(ctx, current)} (at most ${current.policy.sourceModels} models per source)\n${model ? current.budgetStatus(model, Date.now(), { provider: ctx.model!.provider, pricing: ctx.model!.cost }) : 'Shared model budget: no model selected.'}\n${dreamStatus(current)}\nCapture origin: ${scope}\nRecall: all origins, topic-based\nRecovery polling: every ${(dependencies.pollMs ?? RECOVERY_POLL_MS) / 1000}s while Pi is running`;
+					text = `${current.status()}\nCurrent model: ${model ?? 'none selected; captured sources wait until one is'}\nRoutes: ${standIns(ctx, current)} (at most ${current.policy.sourceModels} models per source)\n${model ? current.budgetStatus(model, Date.now(), { provider: ctx.model!.provider, pricing: ctx.model!.cost }) : 'Shared model budget: no model selected.'}\n${dreamStatus(current)}\nCapture origin: ${scope}\nRecall: all origins, topic-based\nRecovery polling: every ${(dependencies.pollMs ?? RECOVERY_POLL_MS) / 1000}s while Pi is running${hostRouting ? "\nPolicy: set by the host; recovery.json, locality.json and dream.json are not read" : ""}`;
 				}
 				else if (operation === "learning") text = `Last learning capture (transient, not proof of updates):\n${lastLearning}\n${current.processingStatus()}`;
 				else if (operation === "explain") {
@@ -419,7 +446,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 					text = result === "completed" ? "Memory evolution completed." : result === "failed" ? lastError
 						: result === "skipped" ? "No update applied here: source already processed/claimed/cancelled, or waiting for a route/shared budget. /memory status shows routing and budgets." : "No eligible source.";
 				} else if (operation === "dream") {
-					const loaded = loadDreamPolicy(stateDir);
+					const loaded = dreamPolicy();
 					if (id === "preview") {
 						if (value) throw new CommandError("Usage: /memory dream [preview|undo [run-id]]");
 						const memories = current.readMemories(), dctx = current.dreamContext();
