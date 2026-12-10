@@ -46,11 +46,13 @@ export interface HostOptions {
 	/** Receives the recall digest for each prompt instead of the system prompt. When set, the system
 	 * prompt is never changed, so a host can keep it stable for prompt caching and place the digest
 	 * where it chooses. Called once per non-empty prompt, with `text` undefined when nothing applies.
-	 * What the host does with it, and any error it throws, are the host's. */
-	onDigest?: (digest: HostDigest) => void;
+	 * It may return a promise, which is awaited before the model call. What the host does with it,
+	 * and any error it throws or rejects with, are the host's: the turn goes on without memory. */
+	onDigest?: (digest: HostDigest) => unknown;
 	/** Narrows what the agent can see: a record for which this returns false is left out of the
 	 * automatic digest (`use` "digest") and of memory_recall ("recall") as if it were not stored. It
-	 * can only remove records, never add or change one. A record for which it throws is left out.
+	 * can only remove records, never add or change one. It must be synchronous: a record for which it
+	 * throws or returns anything but `true` (a promise included) is left out.
 	 * `/memory` commands are the user's own view and are not filtered. */
 	filter?: (memory: Readonly<DurableMemory>, use: "digest" | "recall") => boolean;
 }
@@ -118,7 +120,14 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	const visible = (memories: DurableMemory[], use: "digest" | "recall"): DurableMemory[] => {
 		const keep = dependencies.filter;
 		if (!keep) return memories;
-		return memories.filter((m) => { try { return keep(m, use) === true; } catch { return false; } });
+		return memories.filter((m) => {
+			try {
+				const kept: unknown = keep(m, use);
+				// An async filter is a host mistake; its promise must not reject unhandled and end the process.
+				if (typeof (kept as { then?: unknown } | null)?.then === "function") (kept as Promise<unknown>).then(undefined, () => {});
+				return kept === true;
+			} catch { return false; }
+		});
 	};
 	let store: MemoryStore | undefined;
 	const getStore = () => store ??= new MemoryStore(stateDir, hostRouting ? { policy: hostRouting } : {});
@@ -398,7 +407,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		settledSeen = true; busy = false; lastTurnAt = Date.now();
 		flushTurn(ctx);
 	}));
-	pi.on("before_agent_start", guard((event, ctx) => {
+	pi.on("before_agent_start", guard(async (event, ctx) => {
 		// A prompt never settled on this host: read it now rather than merge it into this one.
 		if (pendingTurn) flushTurn(ctx);
 		busy = true; lastTurnAt = Date.now();
@@ -419,8 +428,8 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		lastRecall = diagnosticText({ ...diagnostics, injected, digestBytes: digest ? Buffer.byteLength(digest) : 0,
 			...(dependencies.filter ? { hostFiltered: all.length - shown.length } : {}), ...(dependencies.onDigest ? { delivery: 'host' } : {}) });
 		if (dependencies.onDigest) {
-			try { dependencies.onDigest({ text: digest, ids, prompt: promptText }); }
-			catch { /* The host's callback; the turn proceeds without memory rather than fail. */ }
+			try { await dependencies.onDigest({ text: digest, ids, prompt: promptText }); }
+			catch { /* The host's callback, sync or async; the turn proceeds without memory rather than fail. */ }
 			return;
 		}
 		if (digest) return { systemPrompt: `${event.systemPrompt}\n\n${digest}` };

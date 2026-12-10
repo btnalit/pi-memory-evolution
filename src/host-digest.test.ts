@@ -84,3 +84,18 @@ test('the host filter removes records from the digest and from memory_recall, ne
 		} finally { await g.close(); }
 	}
 });
+
+test('an async onDigest is awaited before the model call, and an async rejection does not end the process', async () => {
+	let placed = false;
+	const f = await load({ onDigest: async () => { await new Promise((r) => setTimeout(r, 20)); placed = true; } }, true);
+	try { assert.equal(await f.prompt('SQLite 数据库端口是多少？'), undefined); assert.ok(placed, 'host work done before the turn goes on'); } finally { await f.close(); }
+	const g = await load({ onDigest: async () => { throw new Error('host async bug'); } }, true);
+	try { assert.equal(await g.prompt('SQLite 数据库端口是多少？'), undefined); } finally { await g.close(); }
+	// An async filter is a mistake: its promise is not `true`, so it hides the record, and a rejection is not left unhandled.
+	const h = await load({ filter: (async () => { throw new Error('host async filter'); }) as unknown as () => boolean }, true);
+	try {
+		assert.equal(await h.prompt('SQLite 数据库端口是多少？'), undefined);
+		assert.doesNotMatch(await h.recall('SQLite port'), /5432/u);
+		await new Promise((r) => setTimeout(r, 20));
+	} finally { await h.close(); }
+});

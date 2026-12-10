@@ -79,8 +79,9 @@ export default createMemoryEvolution({
 With `onDigest`, the system prompt is never changed. The callback runs once per non-empty
 prompt, before the model call: `text` is exactly what would have been appended (undefined when
 nothing applies, so the host can drop an earlier digest), `ids` are the full ids of the records it
-shows, and `prompt` is the prompt it answers. Where the text goes, and what happens if the
-callback throws, is up to the host; the turn goes on either way. `memory_recall` answers as a tool
+shows, and `prompt` is the prompt it answers. The callback may be async: its promise is awaited
+before the model call. Where the text goes is up to the host; if the callback throws or its promise
+rejects, the turn goes on without memory. `memory_recall` answers as a tool
 result and is not affected.
 
 ## Filtering what the agent sees
@@ -95,7 +96,8 @@ export default createMemoryEvolution({
 `filter` is called for each stored record before recall ranks them, with `use` set to `"digest"`
 for the automatic digest and `"recall"` for `memory_recall`. A record it does not return `true`
 for, including when it throws, is treated as absent for that use: it is not shown and does not
-take a place another record could have had. The filter can only remove records; it cannot add or
+take a place another record could have had. The filter must be synchronous (a promise is not
+`true`, so an async filter hides everything). The filter can only remove records; it cannot add or
 change one, and filtering changes nothing in the store. `/memory` commands are the user's own view
 and are not filtered; a host that does not want the agent's user to see a record should not expose
 those commands for that user.
