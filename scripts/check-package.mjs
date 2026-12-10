@@ -12,6 +12,7 @@ const lock = JSON.parse(readFileSync(new URL('../package-lock.json', import.meta
 assert.equal(lock.version, manifest.version, 'lockfile package version drift');
 assert.deepEqual(lock.packages[''].peerDependencies, manifest.peerDependencies, 'lockfile peer declaration drift');
 assert.deepEqual(manifest.pi.extensions, ['./src/index.ts'], 'Pi must discover the current entry point');
+assert.equal(manifest.main, './src/index.ts', 'a host imports createMemoryEvolution from the package name (docs/embedding.md)');
 assert.ok(manifest.keywords.includes('pi-package'), 'Pi Gallery discovery requires the pi-package keyword');
 assert.equal(manifest.pi.image, 'https://raw.githubusercontent.com/btnalit/pi-memory-evolution/main/assets/overview.png');
 assert.deepEqual(manifest.publishConfig, { access: 'public', registry: 'https://registry.npmjs.org/' }, 'publication must target the public npm registry');
