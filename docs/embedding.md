@@ -21,7 +21,9 @@ The store directory is chosen in this order:
 Pi creates a fresh extension instance for each new, resumed or forked session, so a store
 outside a temporary agent directory is what makes memory outlive a session. The directory
 holds one SQLite database (WAL mode), safe for several Pi processes at once. Give each user
-their own directory: there is no per-user partition inside one database. Deleting a user's
+their own directory: there is no per-user partition inside one database. Pass an absolute
+path: a relative one resolves against the working directory of the Pi process, which changes
+with the project the user opens. Deleting a user's
 directory erases their memory entirely; `/memory forget` retires a record but keeps it in
 history.
 
@@ -46,8 +48,13 @@ writes into the store directory therefore cannot reopen fallback, raise budgets 
 dreaming on, and an invalid file cannot switch memory off. `routing` takes the keys of
 `recovery.json` and `locality.json` ([recovery](recovery.md#optional-configuration)); `dream`
 takes the keys of `dream.json` ([dreaming](dreaming.md)). The bounds are the same as for the
-files. An unknown key or a value out of bounds throws when the extension loads, so a host
-finds a mistake at startup instead of running with a policy it did not intend.
+files. An unknown key or a value out of bounds throws when the extension loads. Pi reports
+that on stderr and runs the session without memory, so a host should check its startup output
+rather than expect a crash; it never runs with a policy it did not intend.
+
+The policy lock covers the policy files, not the database. An agent that can write to the
+store directory can still change `memory.sqlite` itself, so keep the directory outside what
+the agent's tools may write, for example outside its working directory and sandbox mounts.
 
 `/memory status` ends with a line saying the policy is set by the host, and its dreaming line
 says automatic runs are disabled by the host when the host turned them off. A manual
