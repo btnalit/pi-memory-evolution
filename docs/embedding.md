@@ -102,3 +102,9 @@ change one, and filtering changes nothing in the store. `/memory` commands are t
 and are not filtered; a host that does not want the agent's user to see a record should not expose
 those commands for that user.
 
+The filter governs what the agent sees, not what the background learning and dreaming models
+read. Those still work over the whole store, and dreaming may merge a hidden record with a
+visible one from the same origin into a new record with a new id, which the filter then judges
+on its own. A host that must keep a record away from every model should keep it in another
+store.
+
