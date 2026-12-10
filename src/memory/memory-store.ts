@@ -1062,6 +1062,27 @@ export class MemoryStore {
 			return this.record("manual", type, [...changes, next], next.scope);
 		});
 	}
+	/** Every event that changed one record, newest first: what a detail view shows as its history. */
+	memoryHistory(id: string, limit = 20): Event[] {
+		return this.db.prepare("SELECT id,scope,data FROM events WHERE EXISTS (SELECT 1 FROM json_each(data,'$.after') WHERE json_extract(value,'$.id')=?) ORDER BY rowid DESC LIMIT ?")
+			.all(id, limit).map((row) => parseEvent(row.data, row.id, row.scope));
+	}
+	/** Forget every record not already forgotten, one event per scope so each stays undoable as a whole.
+	 * Like `forget`, this is a tombstone: content stays in history and backups until the store is deleted. */
+	forgetAll(scope?: string): string[] {
+		return this.transaction(() => {
+			const at = new Date().toISOString();
+			const byScope = new Map<string, DurableMemory[]>();
+			for (const old of this.readMemories(scope)) {
+				if (old.status === "forgotten") continue;
+				this.block(old);
+				const next: DurableMemory = { ...old, status: "forgotten", updatedAt: at, revision: old.revision + 1,
+					suppressedHashes: [...new Set([...(old.suppressedHashes ?? []), fingerprint(old.content)])] };
+				byScope.set(old.scope, [...(byScope.get(old.scope) ?? []), next]);
+			}
+			return [...byScope].map(([s, changes]) => this.record("manual", "clear", changes, s));
+		});
+	}
 	history(scope?: string): Event[] {
 		return this.db.prepare(scope ? "SELECT id,scope,data FROM events WHERE scope=? ORDER BY rowid DESC LIMIT 10" : "SELECT id,scope,data FROM events ORDER BY rowid DESC LIMIT 10")
 			.all(...(scope ? [scope] : [])).map((row) => parseEvent(row.data, row.id, row.scope));

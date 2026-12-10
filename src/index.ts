@@ -30,6 +30,8 @@ import { hostRoutingPolicy, type HostRoutingPolicy } from './memory/routing-poli
 import { changedSomething, dreamDue, runDream, summarize, type DreamReport } from './memory/dream.ts';
 import { planHygiene, selectGroups } from './memory/dream-select.ts';
 
+export { openMemoryAdmin, provenanceOf, MemoryAdminError, type MemoryAdmin, type AdminMemory, type AdminMemoryDetail, type AdminEvent, type AdminChange, type AdminQuality, type Provenance } from "./admin.ts";
+
 /** The `kind` of the session usage entries background learning calls are recorded under. */
 export const USAGE_KIND = "memory-evolution";
 
