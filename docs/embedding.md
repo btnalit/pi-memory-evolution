@@ -108,3 +108,64 @@ visible one from the same origin into a new record with a new id, which the filt
 on its own. A host that must keep a record away from every model should keep it in another
 store.
 
+## Managing a user's memory from the host
+
+```ts
+import { openMemoryAdmin } from 'pi-memory-evolution';
+
+const admin = openMemoryAdmin({ stateDir });
+try {
+	const records = admin.list();             // JSON-safe objects, newest change first
+	const one = admin.get(records[0].id);     // plus evidence, quality and history
+	const { eventId } = admin.forget(one.id);
+	admin.undo(eventId);
+} finally { admin.close(); }
+```
+
+The package ships TypeScript source, which Pi loads directly. A host process outside Pi needs
+a TypeScript loader for it, because plain `node` refuses to strip types under `node_modules`:
+import through [jiti](https://github.com/unjs/jiti) (the loader Pi itself uses), `tsx`, or the
+host's bundler, for example `await createJiti(import.meta.url).import('pi-memory-evolution')`.
+It needs Node 22.19 or later, like the extension.
+
+The admin interface is for a host's own settings page: the same operations as `/memory`,
+returning plain objects instead of text. It runs no model, reads none of the policy files, and
+is safe to open beside a running Pi on the same store, the way two Pi processes share one.
+
+| Method | Returns |
+|---|---|
+| `list({ scope?, include? })` | records; forgotten ones only with `include: "all"` |
+| `search(query, limit?)` | the `/memory search` match, dormant records included |
+| `get(id)` | one record with `history` (events that changed it, newest first) |
+| `correct(id, content)`, `forget(id)`, `pin(id)`, `unpin(id)` | `{ eventId }` |
+| `clear({ scope? })` | `{ eventIds, forgotten }`: every record forgotten, one event per scope |
+| `undo(eventId)` | reverts one event, including one the automatic loop recorded |
+| `export(target?)` | a private JSON file, as `/memory export` |
+| `dreamRuns(limit?)`, `undoDream(runId?)` | dreaming's run log and its undo |
+
+Each record carries `provenance`, read from its evidence: `stated` (the user said it),
+`inferred` (taken from a summary of the work), `observed` (a tool result showed it),
+`corrected` (set by hand) or `unknown` (written before evidence was recorded, which does not
+mean verified). `quality` gives the numbers recall ranks by: `freshness`, `dormant`, `aging`,
+`confirmedAt` and the combined `factor`. Content passes the same secret filter as
+`/memory show`. A `stated` record came from the user's own message; when its `evidence.method` is
+`model`, a model extracted and worded it from that message, so a page can show that.
+
+One admin works on the whole store, every scope in it: `list` and `clear` take a scope, but `get`,
+`correct`, `forget`, `undo` and the dream calls act on any id they are given. A host that keeps
+several projects in one store and acts for one of them opens the admin with that scope,
+`openMemoryAdmin({ stateDir, scope })`. Then `list`, `search` and `clear` see only that scope,
+ids and event ids from another scope read as unknown, and the store-wide `export` and `undoDream`
+throw. `dreamRuns` stays store-wide; it returns run times, counts, cost, models and failure
+codes, not record text. Without `scope` nothing changes.
+
+`clear` is `forget` for every record: it also stops pending learning of those texts and keeps the
+same texts from being learned again in that scope. `undo` brings the records back, not the learning
+that was stopped. For a fresh start, delete the store directory instead.
+
+A refused operation (an unknown id, a correction that is too short or too long, an undo of a
+record that changed since) throws `MemoryAdminError` with a message that can be shown to the
+user. `forget` and `clear` retire records; the text stays in history and backups. To erase a
+user's memory for good, delete their store directory while no Pi process is using it.
+
+The host `filter` does not apply here: this is the host's own view.

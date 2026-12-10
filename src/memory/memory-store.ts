@@ -376,8 +376,10 @@ export class MemoryStore {
 		this.cache.clear();
 		return event.id;
 	}
-	/** `superseded`: the record is being replaced by a successor (`supersededBy`), not retracted. */
-	private block(memory: DurableMemory, keepSource?: string, superseded = false): void {
+	/** `superseded`: the record is being replaced by a successor (`supersededBy`), not retracted.
+	 * `claimHashes`: a cache of each pending source's extracted claim hashes, for a caller that blocks many
+	 * records in one transaction (`forgetAll`); without it every record re-parsed every pending source. */
+	private block(memory: DurableMemory, keepSource?: string, superseded = false, claimHashes?: Map<string, Set<string>>): void {
 		const hash = fingerprint(memory.content);
 		this.db.prepare("INSERT OR IGNORE INTO blocked VALUES (?,?)").run(memory.scope, hash);
 		const original = this.db.prepare("SELECT data FROM sources WHERE id=?").get(memory.sourceEntryId);
@@ -395,7 +397,8 @@ export class MemoryStore {
 			// the user (forget, correct, feedback, undo) still cancels it, as before.
 			if (superseded && source.kind === "progress") continue;
 			if (source.id === memory.sourceEntryId || source.targets?.includes(memory.id) || source.content === body || source.content.includes(memory.content)
-				|| extractStructuredMemories(source.content, Infinity).some((claim) => fingerprint(claim.content) === hash)) {
+				|| (claimHashes ? cachedClaimHashes(claimHashes, source).has(hash)
+					: extractStructuredMemories(source.content, Infinity).some((claim) => fingerprint(claim.content) === hash))) {
 				finishCall(this.db, source.id, Number(row.attempt), 'cancelled', Date.now(), 'cancelled');
 				this.db.prepare("UPDATE sources SET state='done',lease=0 WHERE id=?").run(source.id);
 			}
@@ -1062,6 +1065,33 @@ export class MemoryStore {
 			return this.record("manual", type, [...changes, next], next.scope);
 		});
 	}
+	/** The scope an event was recorded in, or undefined for an unknown id. */
+	eventScope(id: string): string | undefined {
+		const row = this.db.prepare("SELECT scope FROM events WHERE id=?").get(id) as { scope: string } | undefined;
+		return row?.scope;
+	}
+	/** Every event that changed one record, newest first: what a detail view shows as its history. */
+	memoryHistory(id: string, limit = 20): Event[] {
+		return this.db.prepare("SELECT id,scope,data FROM events WHERE EXISTS (SELECT 1 FROM json_each(data,'$.after') WHERE json_extract(value,'$.id')=?) ORDER BY rowid DESC LIMIT ?")
+			.all(id, limit).map((row) => parseEvent(row.data, row.id, row.scope));
+	}
+	/** Forget every record not already forgotten, one event per scope so each stays undoable as a whole.
+	 * Like `forget`, this is a tombstone: content stays in history and backups until the store is deleted. */
+	forgetAll(scope?: string): string[] {
+		return this.transaction(() => {
+			const at = new Date().toISOString();
+			const byScope = new Map<string, DurableMemory[]>();
+			const claimHashes = new Map<string, Set<string>>();
+			for (const old of this.readMemories(scope)) {
+				if (old.status === "forgotten") continue;
+				this.block(old, undefined, false, claimHashes);
+				const next: DurableMemory = { ...old, status: "forgotten", updatedAt: at, revision: old.revision + 1,
+					suppressedHashes: [...new Set([...(old.suppressedHashes ?? []), fingerprint(old.content)])] };
+				byScope.set(old.scope, [...(byScope.get(old.scope) ?? []), next]);
+			}
+			return [...byScope].map(([s, changes]) => this.record("manual", "clear", changes, s));
+		});
+	}
 	history(scope?: string): Event[] {
 		return this.db.prepare(scope ? "SELECT id,scope,data FROM events WHERE scope=? ORDER BY rowid DESC LIMIT 10" : "SELECT id,scope,data FROM events ORDER BY rowid DESC LIMIT 10")
 			.all(...(scope ? [scope] : [])).map((row) => parseEvent(row.data, row.id, row.scope));
@@ -1169,6 +1199,13 @@ const fileStamp = () => new Date().toISOString().replace(/[:.]/gu, "-");
 /** Created empty, exclusively and private before anything is written: an existing file is never
  * overwritten, and the content never exists under looser permissions. A directory target receives
  * the default name; the default directory is private to the user. */
+function cachedClaimHashes(cache: Map<string, Set<string>>, source: Source): Set<string> {
+	const cached = cache.get(source.id);
+	if (cached) return cached;
+	const hashes = new Set(extractStructuredMemories(source.content, Infinity).map((claim) => fingerprint(claim.content)));
+	cache.set(source.id, hashes);
+	return hashes;
+}
 function privateFile(target: string | undefined, directory: string, name: string): string {
 	let file: string;
 	if (target === undefined) {
