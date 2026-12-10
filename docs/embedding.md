@@ -156,7 +156,8 @@ One admin works on the whole store, every scope in it: `list` and `clear` take a
 several projects in one store and acts for one of them opens the admin with that scope,
 `openMemoryAdmin({ stateDir, scope })`. Then `list`, `search` and `clear` see only that scope,
 ids and event ids from another scope read as unknown, and the store-wide `export` and `undoDream`
-throw. Without `scope` nothing changes.
+throw. `dreamRuns` stays store-wide; it returns run times, counts, cost, models and failure
+codes, not record text. Without `scope` nothing changes.
 
 `clear` is `forget` for every record: it also stops pending learning of those texts and keeps the
 same texts from being learned again in that scope. `undo` brings the records back, not the learning
