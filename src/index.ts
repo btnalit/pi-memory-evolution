@@ -57,6 +57,11 @@ export interface HostOptions {
 	 * throws or returns anything but `true` (a promise included) is left out.
 	 * `/memory` commands are the user's own view and are not filtered. */
 	filter?: (memory: Readonly<DurableMemory>, use: "digest" | "recall") => boolean;
+	/** Extra HTTP headers for this extension's own background model calls, so a host can tell them
+	 * apart from the user's turns in its gateway or billing. Called once per call with what the call
+	 * is for; the foreground conversation is never touched. Entries that are not valid header names
+	 * and values are dropped, and a throw sends the call without them: tagging never decides a call. */
+	requestHeaders?: (purpose: "learning" | "dreaming") => Record<string, string>;
 }
 
 /** One prompt's recall, for `HostOptions.onDigest`. */
@@ -70,6 +75,8 @@ export interface HostDigest {
 }
 /** The environment variable that moves the store without code; `HostOptions.stateDir` wins over it. */
 export const STATE_DIR_ENV = "PI_MEMORY_EVOLUTION_DIR";
+/** An HTTP header name (RFC 9110 token). */
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u;
 
 export interface MemoryEvolutionDependencies extends HostOptions {
 	env?: NodeJS.ProcessEnv;
@@ -103,9 +110,9 @@ function standIns(ctx: ExtensionContext, store: MemoryStore): string {
 /** The extension a host registers instead of the package's default entry, with its own settings:
  * `pi.extensions` (or Pi's SDK) points at a file whose default export is `createMemoryEvolution({...})`. */
 export function createMemoryEvolution(options: HostOptions = {}): (pi: ExtensionAPI) => Promise<void> {
-	const { stateDir, policy, onDigest, filter } = options;
+	const { stateDir, policy, onDigest, filter, requestHeaders } = options;
 	return (pi) => memoryEvolution(pi, { ...(stateDir !== undefined ? { stateDir } : {}), ...(policy !== undefined ? { policy } : {}),
-		...(onDigest ? { onDigest } : {}), ...(filter ? { filter } : {}) });
+		...(onDigest ? { onDigest } : {}), ...(filter ? { filter } : {}), ...(requestHeaders ? { requestHeaders } : {}) });
 }
 
 export default async function memoryEvolution(pi: ExtensionAPI, dependencies: MemoryEvolutionDependencies = {}): Promise<void> {
@@ -130,6 +137,20 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				return kept === true;
 			} catch { return false; }
 		});
+	};
+	/** The host's tags for one background call, when it asked for any. */
+	const tagged = (complete: CompleteMemory, purpose: "learning" | "dreaming"): CompleteMemory => {
+		const tag = dependencies.requestHeaders;
+		if (!tag) return complete;
+		return (c, prompt, input, s, onUsage, extras) => {
+			let headers: Record<string, string> = {};
+			try {
+				const value: unknown = tag(purpose);
+				if (value && typeof value === "object" && !Array.isArray(value))
+					headers = Object.fromEntries(Object.entries(value).filter(([k, v]) => HEADER_NAME.test(k) && typeof v === "string" && !/[\r\n\0]/u.test(v)));
+			} catch { /* tagging is the host's; it never decides the call */ }
+			return complete(c, prompt, input, s, onUsage, { ...extras, headers: { ...headers, ...extras?.headers } });
+		};
 	};
 	let store: MemoryStore | undefined;
 	const getStore = () => store ??= new MemoryStore(stateDir, hostRouting ? { policy: hostRouting } : {});
@@ -228,7 +249,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				const signal = AbortSignal.any([lifetime.signal, ...(retry !== 'auto' && contextSignal ? [contextSignal] : [])]);
 				const primaryModel = ctx.model;
 				const primary = primaryModel ? modelKey(primaryModel) : undefined;
-				const complete = dependencies.complete ?? completeMemory;
+				const complete = tagged(dependencies.complete ?? completeMemory, "learning");
 				const onUsage = sessionUsage(ctx, id);
 				const applied = await evolveRouted(getStore(), id, ctx, signal,
 					onUsage ? (c, prompt, input, s) => complete(c, prompt, input, s, onUsage) : complete, retry, timeoutMs, announceRoute(ctx, "learning"));
@@ -329,7 +350,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				if (!manual) await untilIdle(ctx, lifetime.signal);
 				if (lifetime.signal.aborted) return undefined;
 				const signal = AbortSignal.any([lifetime.signal, ...(manual && ctx.signal ? [ctx.signal] : [])]);
-				const result = await runDream(getStore(), ctx, signal, { policy, manual, complete: dependencies.complete,
+				const result = await runDream(getStore(), ctx, signal, { policy, manual, complete: dependencies.requestHeaders ? tagged(dependencies.complete ?? completeMemory, "dreaming") : dependencies.complete,
 					onUsage: sessionUsage(ctx, "dream", "background dreaming"), timeoutMs: dependencies.timeoutMs,
 					onRoute: announceRoute(ctx, "dreaming") });
 				if (!manual && changedSomething(result) && ctx.hasUI && getStore().takeNotice(`dream:${result.runId}`))

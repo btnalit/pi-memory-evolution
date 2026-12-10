@@ -35,14 +35,16 @@ export interface UsageReport { provider: string; model: string; usage: ReportedU
 /** Receives the provider-reported usage of every call that reached a provider and came back with
  * it, whatever the outcome: a truncated or contract-breaking reply was billed just the same. */
 export type UsageSink = (report: UsageReport) => void;
-export type CompleteMemory = (ctx: ExtensionContext, systemPrompt: string, input: string, signal: AbortSignal, onUsage?: UsageSink) => Promise<Completion>;
+/** Per-call request options a host may add; see `HostOptions.requestHeaders`. */
+export interface CallExtras { headers?: Record<string, string> }
+export type CompleteMemory = (ctx: ExtensionContext, systemPrompt: string, input: string, signal: AbortSignal, onUsage?: UsageSink, extras?: CallExtras) => Promise<Completion>;
 
 /** The provider SDK's own request timeout, set above every policy ceiling (routing-policy.ts:
  * localTimeoutMs is at most 600 s). The caller's abort signal enforces the real per-call limit,
  * which depends on where the model runs; a fixed 120 s here cut slow local models off early. */
 export const SDK_TIMEOUT_MS = 600_000;
 /** Pi's public model facade (0.85+) reuses the active model, provider composition and auth. */
-export const completeMemory: CompleteMemory = async (ctx, systemPrompt, input, signal, onUsage) => {
+export const completeMemory: CompleteMemory = async (ctx, systemPrompt, input, signal, onUsage, extras) => {
 	const model = ctx.model;
 	if (!model) throw new EvolutionError("unavailable");
 	const modelId = modelLabel(`${model.provider}/${model.id}`);
@@ -61,7 +63,7 @@ export const completeMemory: CompleteMemory = async (ctx, systemPrompt, input, s
 		const response = await registry.complete(model, {
 			systemPrompt,
 			messages: [{ role: "user", content: input, timestamp: Date.now() }],
-		}, { signal, ...(maxTokens === undefined ? {} : { maxTokens }), timeoutMs: SDK_TIMEOUT_MS, maxRetries: 0, cacheRetention: "none", sessionId: randomUUID(),
+		}, { signal, ...(extras?.headers ? { headers: extras.headers } : {}), ...(maxTokens === undefined ? {} : { maxTokens }), timeoutMs: SDK_TIMEOUT_MS, maxRetries: 0, cacheRetention: "none", sessionId: randomUUID(),
 			...(OBSERVABLE_HTTP_APIS.has(model.api) ? { fetch: diagnosticFetch(diagnostic, signal) } : {}),
 			// A request-local HTTP path exposes failed statuses; the foreground transport is unchanged.
 			...(model.api === 'openai-codex-responses' ? { transport: 'sse' as const } : {}),
