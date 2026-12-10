@@ -49,8 +49,11 @@ test("an empty section's placeholder is not a claim, and leaves room under the c
 	assert.deepEqual(extractStructuredMemories(summary).map((c)=>c.content),["[done] Run tests","None of the tests fail on Node 22."]);
 	const padded="## Critical Context\n"+Array.from({length:20},()=>"- (none)").join("\n")+"\n- SQLite is available.";
 	assert.deepEqual(extractStructuredMemories(padded,1).map((c)=>c.content),["SQLite is available."]);
+	// The status tag comes from the heading, so a long heading must not hide the marker.
+	const long="## Progress\n### Blocked on upstream review and the pending security sign-off\n- (none)\n- [None]\n- Waiting on review.";
+	assert.deepEqual(extractStructuredMemories(long).map((c)=>c.content),["[Blocked on upstream review and the pending security sign-off] Waiting on review."]);
 });
 test("placeholder test: the whole bullet must be the marker; a status tag is ignored",()=>{
-	for(const yes of ["(none)","（无）","[Blocked] (none)","[In Progress] none yet","Nothing to report.","n/a","**None**"])assert.ok(isPlaceholder(yes),yes);
+	for(const yes of ["(none)","（无）","[Blocked] (none)","[In Progress] none yet","Nothing to report.","n/a","**None**","[None]","[暂无]","[Blocked] [N/A]"])assert.ok(isPlaceholder(yes),yes);
 	for(const no of ["None of the tests fail","none needed: offline","无需重启","Continue tomorrow","[Blocked] Waiting on network","n/a: skip"])assert.ok(!isPlaceholder(no),no);
 });
