@@ -6,7 +6,7 @@ import { memoryQuality, type FeedbackVerdict } from "./memory/quality.ts";
 import { feedbackCue } from "./memory/feedback.ts";
 import { join, resolve } from "node:path";
 import { isSubagentProcess } from "./child-process.ts";
-import { MemoryStore, type MemoryAction, type RetryMode } from "./memory/memory-store.ts";
+import { MemoryStore, type DurableMemory, type MemoryAction, type RetryMode } from "./memory/memory-store.ts";
 import { recallQuery, resolveRecallQuery, retrieveMemories, selectRelevantMemories } from "./memory/retriever.ts";
 import { learningIntent } from "./memory/learning.ts";
 import { nominateProgress } from "./memory/progress-targets.ts";
@@ -43,6 +43,26 @@ export interface HostOptions {
 	 * store directory are never read: these values over the defaults apply, and nothing that can
 	 * write the store directory can change them. Invalid values throw when the extension loads. */
 	policy?: { routing?: HostRoutingPolicy; dream?: Partial<DreamPolicy> };
+	/** Receives the recall digest for each prompt instead of the system prompt. When set, the system
+	 * prompt is never changed, so a host can keep it stable for prompt caching and place the digest
+	 * where it chooses. Called once per non-empty prompt, with `text` undefined when nothing applies.
+	 * What the host does with it, and any error it throws, are the host's. */
+	onDigest?: (digest: HostDigest) => void;
+	/** Narrows what the agent can see: a record for which this returns false is left out of the
+	 * automatic digest (`use` "digest") and of memory_recall ("recall") as if it were not stored. It
+	 * can only remove records, never add or change one. A record for which it throws is left out.
+	 * `/memory` commands are the user's own view and are not filtered. */
+	filter?: (memory: Readonly<DurableMemory>, use: "digest" | "recall") => boolean;
+}
+
+/** One prompt's recall, for `HostOptions.onDigest`. */
+export interface HostDigest {
+	/** The same text the extension would append to the system prompt; undefined when nothing applies. */
+	text: string | undefined;
+	/** Full ids of the records the text shows, in order. */
+	ids: string[];
+	/** The prompt the recall answered. */
+	prompt: string;
 }
 /** The environment variable that moves the store without code; `HostOptions.stateDir` wins over it. */
 export const STATE_DIR_ENV = "PI_MEMORY_EVOLUTION_DIR";
@@ -79,8 +99,9 @@ function standIns(ctx: ExtensionContext, store: MemoryStore): string {
 /** The extension a host registers instead of the package's default entry, with its own settings:
  * `pi.extensions` (or Pi's SDK) points at a file whose default export is `createMemoryEvolution({...})`. */
 export function createMemoryEvolution(options: HostOptions = {}): (pi: ExtensionAPI) => Promise<void> {
-	const { stateDir, policy } = options;
-	return (pi) => memoryEvolution(pi, { ...(stateDir !== undefined ? { stateDir } : {}), ...(policy !== undefined ? { policy } : {}) });
+	const { stateDir, policy, onDigest, filter } = options;
+	return (pi) => memoryEvolution(pi, { ...(stateDir !== undefined ? { stateDir } : {}), ...(policy !== undefined ? { policy } : {}),
+		...(onDigest ? { onDigest } : {}), ...(filter ? { filter } : {}) });
 }
 
 export default async function memoryEvolution(pi: ExtensionAPI, dependencies: MemoryEvolutionDependencies = {}): Promise<void> {
@@ -93,6 +114,12 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	// Resolve Pi's public path only in the host, not in isolated dependency-injected tests.
 	const stateDir = dependencies.stateDir ?? (env[STATE_DIR_ENV] ? resolve(env[STATE_DIR_ENV]!)
 		: join((await import("@earendil-works/pi-coding-agent")).getAgentDir(), "agent-suite", "memory-evolution"));
+	/** What the agent may see for one use: everything, unless the host filters. */
+	const visible = (memories: DurableMemory[], use: "digest" | "recall"): DurableMemory[] => {
+		const keep = dependencies.filter;
+		if (!keep) return memories;
+		return memories.filter((m) => { try { return keep(m, use) === true; } catch { return false; } });
+	};
 	let store: MemoryStore | undefined;
 	const getStore = () => store ??= new MemoryStore(stateDir, hostRouting ? { policy: hostRouting } : {});
 	const lifetime = new AbortController();
@@ -383,10 +410,19 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		if (!promptText.trim()) return;
 		lastRecall = 'Last automatic recall failed before completing; see /memory status.';
 		const query = resolveRecallQuery(promptText, recentUserMessages(ctx));
-		const { selected, diagnostics } = retrieveMemories(query.query ? getStore().readMemories() : [], query);
-		const digest = buildRuntimeDigest(selected, query, Date.now(), inactiveBranch(ctx, selected));
-		lastRecall = diagnosticText({ ...diagnostics, injected: digest?.split('\n').filter(line => line.startsWith('{')).length ?? 0,
-			digestBytes: digest ? Buffer.byteLength(digest) : 0 });
+		const all = query.query ? getStore().readMemories() : [];
+		const shown = visible(all, "digest");
+		const { selected, diagnostics } = retrieveMemories(shown, query);
+		const ids: string[] = [];
+		const digest = buildRuntimeDigest(selected, query, Date.now(), inactiveBranch(ctx, selected), undefined, ids);
+		const injected = ids.length;
+		lastRecall = diagnosticText({ ...diagnostics, injected, digestBytes: digest ? Buffer.byteLength(digest) : 0,
+			...(dependencies.filter ? { hostFiltered: all.length - shown.length } : {}), ...(dependencies.onDigest ? { delivery: 'host' } : {}) });
+		if (dependencies.onDigest) {
+			try { dependencies.onDigest({ text: digest, ids, prompt: promptText }); }
+			catch { /* The host's callback; the turn proceeds without memory rather than fail. */ }
+			return;
+		}
 		if (digest) return { systemPrompt: `${event.systemPrompt}\n\n${digest}` };
 	}));
 	pi.on("session_shutdown", async (event, ctx) => {
@@ -415,7 +451,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		async execute(_id, params, signal, _onUpdate, ctx) {
 			if (lifetime.signal.aborted || signal?.aborted) throw new Error("Memory recall cancelled");
 			try {
-				const result = recall(getStore().readMemories(), params.query, Date.now(), (selected) => inactiveBranch(ctx, selected));
+				const result = recall(visible(getStore().readMemories(), "recall"), params.query, Date.now(), (selected) => inactiveBranch(ctx, selected));
 				return { content: [{ type: "text" as const, text: result.text }], details: { matches: result.selected.length } };
 			} catch { throw new Error("Memory recall failed; inspect /memory status. No memory update was performed."); }
 		},
