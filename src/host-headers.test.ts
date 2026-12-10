@@ -56,7 +56,7 @@ test('requestHeaders tags learning and dreaming calls with their purpose', async
 });
 
 test('bad header entries are dropped and a throwing host never stops the call', async () => {
-	const bad = await run({ requestHeaders: () => ({ 'X-Ok': 'yes', 'Bad Name': 'x', 'X-Split': 'a\r\nInjected: 1', 'X-Num': 3 as unknown as string }) });
+	const bad = await run({ requestHeaders: () => ({ 'X-Ok': 'yes', 'Bad Name': 'x', 'X-Split': 'a\r\nInjected: 1', 'X-Num': 3 as unknown as string, 'X-Name': '学习', 'X-Ctl': 'a\u0001b' }) });
 	for (const c of bad) assert.deepEqual(c.extras?.headers, { 'X-Ok': 'yes' });
 	const thrown = await run({ requestHeaders: () => { throw new Error('host bug'); } });
 	assert.ok(thrown.some((c) => c.purpose === 'learning') && thrown.some((c) => c.purpose === 'dreaming'));

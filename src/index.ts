@@ -77,6 +77,9 @@ export interface HostDigest {
 export const STATE_DIR_ENV = "PI_MEMORY_EVOLUTION_DIR";
 /** An HTTP header name (RFC 9110 token). */
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u;
+/** A header value fetch will send: tab, visible ASCII, space and Latin-1 (RFC 9110 field-value).
+ * Anything else, such as Chinese text or a control character, makes fetch refuse the whole request. */
+const HEADER_VALUE = /^[\t\x20-\x7e\x80-\xff]*$/u;
 
 export interface MemoryEvolutionDependencies extends HostOptions {
 	env?: NodeJS.ProcessEnv;
@@ -147,7 +150,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			try {
 				const value: unknown = tag(purpose);
 				if (value && typeof value === "object" && !Array.isArray(value))
-					headers = Object.fromEntries(Object.entries(value).filter(([k, v]) => HEADER_NAME.test(k) && typeof v === "string" && !/[\r\n\0]/u.test(v)));
+					headers = Object.fromEntries(Object.entries(value).filter(([k, v]) => HEADER_NAME.test(k) && typeof v === "string" && HEADER_VALUE.test(v)));
 			} catch { /* tagging is the host's; it never decides the call */ }
 			return complete(c, prompt, input, s, onUsage, { ...extras, headers: { ...headers, ...extras?.headers } });
 		};
