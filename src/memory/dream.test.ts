@@ -72,6 +72,20 @@ test('hygiene retires only what another record already says, keeping every numbe
 	assert.equal(planHygiene([strong, same, contained, fragment], context(), 0.25).flatMap((p) => p.retire).length, 1);
 });
 
+test('hygiene retires empty-section placeholders filed as drafts, never a stated or model record', () => {
+	const drafts = ['[Blocked] (none)', '[In Progress] (none)', '[Blocked] None.'].map((c) => record(c));
+	const pref = record('(none)', { kind: 'preference' });
+	const real = record('[Blocked] None of the CI runners have Node 24');
+	const userSaid = record('[Blocked] N/A', { evidence: { basis: 'user_statement', method: 'model', sourceId: 'u', at: day(1) } });
+	const modelSaid = record('[Blocked] Nothing yet.', { evidence: { basis: 'summary', method: 'model', sourceId: 's', at: day(1) } });
+	const plans = planHygiene([...drafts, pref, real, userSaid, modelSaid], context(), 1);
+	const retired = new Map(plans.flatMap((p) => p.retire.map((r) => [r.id, p.rule])));
+	// "(none)" and "None." fold to the same text, so one may go as the other's duplicate; none survives.
+	for (const m of [...drafts, pref]) assert.ok(['fragments', 'duplicates'].includes(retired.get(m.id)!), m.content);
+	assert.equal(retired.get(pref.id), 'fragments');
+	for (const kept of [real, userSaid, modelSaid]) assert.ok(!retired.has(kept.id), kept.content);
+});
+
 test('selection: only changed, related, untidy records reach a model, and identities in use stay out', () => {
 	const a = record('[done] Atlas release notes drafted for version 2 rollout plan');
 	const b = record('[done] Atlas release notes drafted for version 2 rollout plan and reviewed');
