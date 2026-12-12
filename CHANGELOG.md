@@ -2,6 +2,13 @@
 
 All notable changes to pi-memory-evolution are documented here.
 
+## [0.12.1](https://github.com/btnalit/pi-memory-evolution/compare/v0.12.0...v0.12.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **memory:** skip empty-section placeholders in compaction summaries ([#92](https://github.com/btnalit/pi-memory-evolution/issues/92)) ([e2a3c38](https://github.com/btnalit/pi-memory-evolution/commit/e2a3c3891cf386ebb74ce6556478fcd427bd3426))
+
 ## [0.12.0](https://github.com/btnalit/pi-memory-evolution/compare/v0.11.0...v0.12.0) (2026-12-09)
 
 
