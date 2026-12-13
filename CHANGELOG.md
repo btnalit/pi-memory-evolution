@@ -2,6 +2,13 @@
 
 All notable changes to pi-memory-evolution are documented here.
 
+## [0.12.2](https://github.com/btnalit/pi-memory-evolution/compare/v0.12.1...v0.12.2) (2026-12-13)
+
+
+### Bug Fixes
+
+* **learning:** give heading-filed drafts aliases and let one-language sources reach bilingual records ([#98](https://github.com/btnalit/pi-memory-evolution/issues/98)) ([5b6eab3](https://github.com/btnalit/pi-memory-evolution/commit/5b6eab3cfdb37c48bedd2e227eda70e504cfafb2))
+
 ## [0.12.1](https://github.com/btnalit/pi-memory-evolution/compare/v0.12.0...v0.12.1) (2026-12-12)
 
 
