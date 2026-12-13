@@ -69,9 +69,9 @@ export const MAX_CANDIDATES = 32;
 // Every claim at its character cap. CJK costs roughly one token per character, so characters
 // are the conservative token unit. This is the claims' text, not every byte a parser would accept:
 // each claim's own searchTerms and the JSON around it are not reserved. Reserving those too (about
-// 5,900 tokens more) would have cost a 32k-window model a large share of the records it is shown
-// and left a 16k one unable to learn at all, for replies no real model wrote: on a real store the
-// largest of 28 learning replies estimated 4,572 tokens. A reply that does run past a provider's
+// 5,900 tokens more) would, on a real store, have cut what a 32k-window model is shown by about one
+// record in eight and left a 16k one unable to learn at all, for replies no real model wrote: the
+// largest of 28 real learning replies estimated 4,572 tokens. A reply that does run past a provider's
 // own default ends as output_limit and gets the one correction attempt, like any other overrun.
 export const MAX_OUTPUT_TOKENS = MAX_CLAIMS * MAX_CLAIM_CHARS;
 /** What one record-alias entry adds to a reply: an id at its cap and a full term set, with the
