@@ -85,6 +85,9 @@ export interface EvolutionRun {
 	previousDiagnostic: Diagnostic;
 	timeoutMs: number;
 	correctOutput: boolean;
+	/** Set by evolve when the model's context left room to ask about fewer records than
+	 * MAX_ALIAS_RECORDS: the reply is asked about this many and aliases for no others are taken. */
+	aliasLimit?: number;
 }
 interface Event {
 	id: string;
@@ -99,17 +102,17 @@ export type MemoryAction = "correct" | "forget" | "pin" | "unpin" | "conflict" |
 export const MEMORY_KINDS = new Set<MemoryKind>(["fact", "preference", "decision", "project_state"]);
 const active = (m: DurableMemory) => m.status !== "forgotten" && m.status !== "conflicted";
 /** The shown records a reply is asked to give aliases: active, not pinned and with none yet; the
- * drafts this very source filed first, then the rest in the order shown, at most MAX_ALIAS_RECORDS.
- * The call that learns a summary is the one certain to show the drafts that summary filed, so they
+ * drafts this very source filed first, then the rest in the order shown, at most MAX_ALIAS_RECORDS
+ * (fewer when a tight context leaves room for fewer: the run's aliasLimit, set by evolve). The call that learns a summary is the one certain to show the drafts that summary filed, so they
  * go first; an older draft takes a place left over whenever a later source shows it again, which is
  * how a backlog fills in without a call of its own. Evolution lists these in the payload and
  * finishEvolution takes aliases for these and no others, so what is asked and what is taken cannot
  * drift apart. A progress source only updates its nominated records and is asked for none. */
-export function aliasRequests(run: Pick<EvolutionRun, "source" | "candidates">): string[] {
+export function aliasRequests(run: Pick<EvolutionRun, "source" | "candidates" | "aliasLimit">): string[] {
 	if (run.source.kind === "progress") return [];
 	const open = run.candidates.filter((m) => active(m) && m.layer !== "pinned" && !m.searchTerms?.length);
 	return [...open.filter((m) => m.sourceEntryId === run.source.id), ...open.filter((m) => m.sourceEntryId !== run.source.id)]
-		.slice(0, MAX_ALIAS_RECORDS).map((m) => m.id);
+		.slice(0, Math.min(MAX_ALIAS_RECORDS, run.aliasLimit ?? MAX_ALIAS_RECORDS)).map((m) => m.id);
 }
 /** Records changed this recently may be in flight in another process; dreaming leaves them for later. */
 const DREAM_SETTLE_MS = 10 * 60_000;
@@ -552,7 +555,9 @@ export class MemoryStore {
 				if (retry !== true && routeUntil(this.db, model, provider, now) > now) return undefined;
 				const bytes = Buffer.byteLength(JSON.stringify(source)) + select().candidates
 					.reduce((sum,m) => sum + Buffer.byteLength(JSON.stringify(m)), 0);
-				const reserve = estimatedCost(bytes, call);
+				// The output estimate includes the room evolution reserves for each record this reply is
+				// asked to give aliases, counted on the untrimmed list, so it can only overstate.
+				const reserve = estimatedCost(bytes, call, aliasRequests({ source, candidates: select().candidates }).length);
 				if (budgetUntil(this.db, model, now, this.policy, reserve) > now) return undefined;
 				reserveCall(this.db, id, Number(row.attempt) + 1, model, now, provider, reserve);
 				this.db.prepare('UPDATE sources SET calls=calls+1,call_models=?,corrections=corrections+? WHERE id=?').run(JSON.stringify([...new Set([...priorModels,model])]), Number(correctOutput), id);

@@ -30,6 +30,8 @@ export const MAX_ALIAS_RECORDS = MAX_CLAIMS;
 export const MAX_ALIAS_ID_CHARS = 64;
 export const MIN_SEARCH_TERM_CHARS = 2;
 export const MAX_SEARCH_TERM_CHARS = 64;
+/** One claim's or one record's whole term set, measured as its JSON (search.ts validSearchTerms). */
+export const MAX_SEARCH_TERMS_BYTES = 1024;
 
 /** Which existing records may be offered to the model as replacement candidates.
  * A record qualifies when the source mentions this share of its vocabulary — containment,
@@ -65,8 +67,19 @@ export const MAX_CANDIDATES = 32;
  * leave a thinking model with no room to answer. How long a model thinks is the provider's
  * business; spend is governed per call, per source and per day by the routing policy. */
 // Every claim at its character cap. CJK costs roughly one token per character, so characters
-// are the conservative token unit; JSON punctuation and aliases fit in the caller's slack term.
+// are the conservative token unit. This is the claims' text, not every byte a parser would accept:
+// each claim's own searchTerms and the JSON around it are not reserved. Reserving those too (about
+// 5,900 tokens more) would have cost a 32k-window model a large share of the records it is shown
+// and left a 16k one unable to learn at all, for replies no real model wrote: on a real store the
+// largest of 28 learning replies estimated 4,572 tokens. A reply that does run past a provider's
+// own default ends as output_limit and gets the one correction attempt, like any other overrun.
 export const MAX_OUTPUT_TOKENS = MAX_CLAIMS * MAX_CLAIM_CHARS;
+/** What one record-alias entry adds to a reply: an id at its cap and a full term set, with the
+ * quotes, colon and comma around them, at three bytes per token, the most estimateTokens counts.
+ * Reserved beside MAX_OUTPUT_TOKENS for each record a reply is actually asked about, and only when
+ * the model declares no ceiling of its own: a declared one already bounds the whole reply. A call
+ * that asks about no record therefore reserves exactly what it did before aliases existed. */
+export const ALIAS_ENTRY_TOKENS = Math.ceil((MAX_ALIAS_ID_CHARS + MAX_SEARCH_TERMS_BYTES + 4) / 3);
 /** The output ceiling for one call: the model's own limit, or nothing when it declares none.
  * Defined once because the number sent to the provider and the number reserved locally for
  * context arithmetic and spend MUST be the same. Reserving less than is asked for lets a payload
@@ -79,7 +92,8 @@ export function answerCeiling(modelMaxTokens: unknown, contextWindow?: unknown):
 	// model among them), not a number that can be reserved: reserved in full it leaves no room for
 	// any input, so every attempt failed locally as context_limit before a request was ever sent.
 	// It is treated exactly like a model declaring no limit — nothing is sent, the provider's own
-	// default applies, and MAX_OUTPUT_TOKENS is reserved — which keeps "reserve what is sent" intact.
+	// default applies, and MAX_OUTPUT_TOKENS (with ALIAS_ENTRY_TOKENS for each record a reply is asked
+	// to give aliases) is reserved — which keeps "reserve what is sent" intact.
 	if (Number.isSafeInteger(contextWindow) && (contextWindow as number) > 0 && (modelMaxTokens as number) >= (contextWindow as number)) return undefined;
 	return modelMaxTokens as number;
 }
@@ -95,8 +109,8 @@ export function estimateTokens(text: string): number {
 	return cjk + Math.ceil((Buffer.byteLength(text) - cjkBytes) / 3);
 }
 const CJK = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]$/u;
-// Worst legal learning reply on the wire (~74 KB: MAX_CLAIMS x (MAX_CLAIM_BYTES + the 1024-byte
-// alias budget), MAX_ALIAS_RECORDS x (an id and a 1024-byte alias set), plus punctuation), rounded
+// Worst legal learning reply on the wire (~74 KB: MAX_CLAIMS x (MAX_CLAIM_BYTES + MAX_SEARCH_TERMS_BYTES),
+// MAX_ALIAS_RECORDS x (an id and MAX_SEARCH_TERMS_BYTES of aliases), plus punctuation), rounded
 // up so pretty-printed but legal output is not rejected.
 export const MAX_OUTPUT_BYTES = 80_000;
 /** A dream reply's own bound. It has no record-alias map, so it keeps the bound it always had. */

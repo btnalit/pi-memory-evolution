@@ -6,7 +6,7 @@ import type { Claim } from "./extractor.ts";
 import { clipBytes, redact, redactEvidence } from "./privacy.ts";
 import { localityOf } from "./locality.ts";
 // The prompt states these to the model and the parser judges its reply by them: one source only.
-import { answerCeiling, estimateTokens, MAX_CLAIMS, MAX_CLAIM_BYTES, MAX_CLAIM_CHARS, MIN_CLAIM_CHARS, MAX_OUTPUT_TOKENS, MAX_SEARCH_TERMS, MAX_SEARCH_TERM_CHARS, MIN_SEARCH_TERM_CHARS } from './limits.ts';
+import { ALIAS_ENTRY_TOKENS, answerCeiling, estimateTokens, MAX_CLAIMS, MAX_CLAIM_BYTES, MAX_CLAIM_CHARS, MIN_CLAIM_CHARS, MAX_OUTPUT_TOKENS, MAX_SEARCH_TERMS, MAX_SEARCH_TERM_CHARS, MIN_SEARCH_TERM_CHARS } from './limits.ts';
 import { parseMemoryOutput, rejection } from './output.ts';
 import { modelLabel, OUTPUT_PROTOCOL_VERSION, type Diagnostic } from './diagnostics.ts';
 
@@ -53,12 +53,17 @@ export async function evolve(store: MemoryStore, sourceId: string, ctx: Extensio
 	// Exactly what the adapter will ask the provider for, so context arithmetic and the spend estimate
 	// cannot promise less room than the request permits. A model declaring no limit — or its whole
 	// window, which is the catalog's way of saying the same — is sent none, and the provider's own
-	// default applies; this contract's worst legal reply is the estimate for that.
+	// default applies; every claim at its character cap is the estimate for that (limits.ts says
+	// what it leaves out and why).
 	const answerReserve = answerCeiling(selectedModel.maxTokens, selectedModel.contextWindow) ?? MAX_OUTPUT_TOKENS;
+	// That estimate covers the claims, so a model sent no ceiling also gets room for each record the
+	// reply is asked to give aliases (limits.ts), per record actually asked: a call that asks about
+	// none reserves what it always did. A declared ceiling already bounds the whole reply, aliases included.
+	const aliasReserve = answerCeiling(selectedModel.maxTokens, selectedModel.contextWindow) === undefined ? ALIAS_ENTRY_TOKENS : 0;
 	// Without an explicit limit, the policy's ceiling for where this model runs applies (beginEvolution).
 	const run = store.beginEvolution(sourceId, retry, timeoutMs ?? Number.MAX_SAFE_INTEGER, Date.now(), model, {
 		local: localityOf(selectedModel, store.policy) === "local", provider: selectedModel.provider, pricing: selectedModel.cost,
-		outputTokens: answerReserve, promptBytes: Buffer.byteLength(PROMPT) + 1200,
+		outputTokens: answerReserve, aliasTokens: aliasReserve, promptBytes: Buffer.byteLength(PROMPT) + 1200,
 	});
 	if (!run) return false;
 	// The call is claimed and will be sent: the host may now say where it is going.
@@ -77,16 +82,24 @@ export async function evolve(store: MemoryStore, sourceId: string, ctx: Extensio
 			// The shown records to give aliases (aliasRequests): left out when there are none.
 			aliasesFor: undefined as string[] | undefined,
 		};
-		const ask = () => { const ids = aliasRequests({ source: run.source, candidates: run.candidates.slice(0, payload.existing.length) }); payload.aliasesFor = ids.length ? ids : undefined; };
+		const ask = () => { const ids = aliasRequests({ source: run.source, candidates: run.candidates.slice(0, payload.existing.length), aliasLimit: run.aliasLimit }); payload.aliasesFor = ids.length ? ids : undefined; };
 		ask();
 		// Conservative token estimate (limits.ts: one per CJK character, at most three bytes per token
 		// elsewhere), never cut a progress JSON payload or a fact in half. Bytes are not tokens: counted
 		// byte-for-byte, a source that fit a tight window with room to spare was refused unsent.
 		const capacity = selectedModel.contextWindow;
 		if (Number.isSafeInteger(capacity) && capacity! > 0) {
-			const available = capacity! - answerReserve - estimateTokens(PROMPT) - CONTEXT_SLACK_TOKENS;
-			while (payload.existing.length && estimateTokens(JSON.stringify(payload)) > available) { payload.existing.pop(); ask(); }
-			if (estimateTokens(JSON.stringify(payload)) > available) throw new EvolutionError('context_limit');
+			const fits = () => estimateTokens(JSON.stringify(payload)) + answerReserve + (payload.aliasesFor?.length ?? 0) * aliasReserve
+				<= capacity! - estimateTokens(PROMPT) - CONTEXT_SLACK_TOKENS;
+			// Where each alias request carries reserved room, requests go before any candidate, the last
+			// asked first: a candidate is what the model may correct, an alias only a recall hint that a
+			// later source showing the record can still give. So that room never costs a record the call
+			// would have shown without it, and this source's own drafts, asked first, keep theirs longest.
+			// Under a declared ceiling a request costs only its id, so candidates go first as they always
+			// did, taking their aliases with them.
+			while (!fits() && payload.aliasesFor && aliasReserve) { run.aliasLimit = payload.aliasesFor.length - 1; ask(); }
+			while (!fits() && payload.existing.length) { payload.existing.pop(); ask(); }
+			if (!fits()) throw new EvolutionError('context_limit');
 			run.candidates = run.candidates.slice(0, payload.existing.length);
 		}
 		const input = JSON.stringify(payload);

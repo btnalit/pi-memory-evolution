@@ -7,15 +7,19 @@ import { MAX_OUTPUT_TOKENS } from './limits.ts';
 import { recordOutcome, recordYield } from './route-stats.ts';
 
 export interface CallPricing { input: number; output: number; cacheRead: number; cacheWrite: number; tiers?: { input: number; output: number; cacheRead: number; cacheWrite: number }[] }
-export interface CallOptions { provider: string; pricing?: CallPricing; outputTokens?: number; promptBytes?: number; /** On the user's own machine or network (locality.ts): the longer per-call ceiling applies. */ local?: boolean }
-export function estimatedCost(inputBytes: number, options?: CallOptions): number | null {
+export interface CallOptions { provider: string; pricing?: CallPricing; outputTokens?: number; promptBytes?: number; /** On the user's own machine or network (locality.ts): the longer per-call ceiling applies. */ local?: boolean
+ /** Output tokens reserved for each record the reply is asked to give aliases. Set only when the model
+  * declares no ceiling (evolution.ts): a declared one already bounds the whole reply, aliases included. */
+ aliasTokens?: number }
+/** `aliasesAsked`: how many records the reply is asked to give aliases (aliasRequests); 0 for a dream. */
+export function estimatedCost(inputBytes: number, options?: CallOptions, aliasesAsked = 0): number | null {
  const rates = options?.pricing ? [options.pricing, ...(options.pricing.tiers ?? [])] : [];
  if (!rates.length || rates.some(r => ![r.input,r.output,r.cacheRead,r.cacheWrite].every(n => Number.isFinite(n) && n >= 0))) return null;
  const input = Math.max(...rates.flatMap(r => [r.input,r.cacheRead,r.cacheWrite]));
  const output = Math.max(...rates.map(r => r.output));
  // All-zero custom catalog pricing is frequently missing, not proof of a free account.
  if (!input && !output) return null;
- return ((inputBytes + (options?.promptBytes ?? 20_000)) * input + (options?.outputTokens ?? MAX_OUTPUT_TOKENS) * output) / 1_000_000;
+ return ((inputBytes + (options?.promptBytes ?? 20_000)) * input + ((options?.outputTokens ?? MAX_OUTPUT_TOKENS) + aliasesAsked * (options?.aliasTokens ?? 0)) * output) / 1_000_000;
 }
 /** Atomic callers share the hard request ceiling across models/providers and Pi processes. */
 export function budgetUntil(db: Database, model: string, now: number, policy: RoutingPolicy = DEFAULT_POLICY, reserveUsd?: number | null): number {

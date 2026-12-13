@@ -413,10 +413,18 @@ usage is recorded, so a starved reply is distinguishable from a broken one. Spen
 governed per call, per source and per day by the routing policy. Context reservation and the
 spend estimate reserve **exactly the ceiling that will be sent**, so neither can admit a payload
 that leaves no room for the reply the request permits, nor admit a call as cheaper than it may
-bill. A model declaring no limit is reserved 12,800 tokens, this contract's worst legal reply.
+bill. A model declaring no limit is reserved 12,800 tokens, every claim at its character cap,
+plus 364 for each record the reply is asked to give aliases (an id and a full term set). The
+claims' own search terms and JSON punctuation are deliberately not reserved: about 5,900 tokens
+more would cut what a small window can be shown, for replies no real model wrote (the largest of
+28 real learning replies estimated 4,572 tokens), and a reply that runs past a provider's default
+ends as `output_limit` with its one correction attempt. When such a model's window is tight,
+alias requests are dropped, the last asked first, before any candidate, so the alias room never
+costs a call a record it would have shown without it; the spend estimate counts that room as output.
+Under a declared ceiling a request costs only its id, and candidates are trimmed as before.
 A catalog entry whose `maxTokens` is no smaller than its `contextWindow` — the catalog's convention
 for "may use the whole window", true of every first-party Mistral, Moonshot and xAI model — is treated
-the same way: sent no ceiling and reserved the worst legal reply, because reserving the whole window
+the same way: sent no ceiling and reserved as above, because reserving the whole window
 left no room for any input and refused every call unsent. Context arithmetic counts tokens, not
 bytes: one per CJK character and at most three bytes per token elsewhere, a deliberate overestimate.
 A 120-second per-attempt deadline bounds waiting even when a provider ignores abort;
