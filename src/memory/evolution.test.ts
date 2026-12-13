@@ -252,6 +252,34 @@ test('the spend estimate counts alias room only for a model sent no ceiling, and
 	}
 }));
 
+test('a ceiling that reaches the window is reserved as no ceiling, in context and in the spend estimate',async()=>{await aliasScenario(async(store)=>{
+	// The catalog's "may use the whole window" (maxTokens >= contextWindow, every first-party Mistral and
+	// xAI model among them) sends nothing and bounds nothing, so the reply may hold the full alias map
+	// exactly as for a model that declares no limit: same room asked, same candidates, same estimate.
+	const {payload:roomy,prompt}=await sent(store,'s2',tight(400000));
+	const half=MAX_ALIAS_RECORDS/2;
+	const window=payloadTokens(roomy,half)+MAX_OUTPUT_TOKENS+half*ALIAS_ENTRY_TOKENS+prompt+SLACK;
+	const none=(await sent(store,'s2',tight(window))).payload;
+	assert.deepEqual(none.aliasesFor,roomy.aliasesFor.slice(0,half),'fixture: this window keeps half the aliases with no ceiling');
+	for(const maxTokens of [window,window+1]){
+		const {payload}=await sent(store,'s2',tight(window,maxTokens));
+		assert.deepEqual(payload,none,`maxTokens ${maxTokens===window?'equal to':'above'} the window: the payload a model with no ceiling is sent`);
+	}
+});await aliasScenario(async(store,dir)=>{
+	// A fresh store: the source above has spent its per-source calls.
+	const cost={input:1,output:2,cacheRead:1,cacheWrite:1};
+	const reserved=()=>{const db=new DatabaseSync(join(dir,'memory.sqlite'),{readOnly:true});
+		try{return Number((db.prepare("SELECT reserved_usd FROM model_calls WHERE source_id='s2' ORDER BY attempt DESC LIMIT 1").get() as any).reserved_usd);}finally{db.close();}};
+	await sent(store,'s2',tight(400000,undefined,cost));
+	const noCeiling=reserved();
+	await sent(store,'s2',tight(400000,MAX_OUTPUT_TOKENS,cost));
+	assert.ok(Math.abs(noCeiling-reserved()-MAX_ALIAS_RECORDS*ALIAS_ENTRY_TOKENS*cost.output/1e6)<1e-12,'fixture: a real ceiling of the same size differs only by the alias room');
+	for(const maxTokens of [400000,400001]){
+		await sent(store,'s2',tight(400000,maxTokens,cost));
+		assert.ok(Math.abs(reserved()-noCeiling)<1e-12,`maxTokens ${maxTokens===400000?'equal to':'above'} the window: the estimate of a model with no ceiling`);
+	}
+});});
+
 // The same arithmetic counted every byte as a token. A 24 KB ASCII source is about 8,000 tokens,
 // which fits a 20,000-token window beside a 4,000-token answer with room to spare; counted as 24,000
 // tokens it did not, so the call was refused locally on a model that would have taken it.
