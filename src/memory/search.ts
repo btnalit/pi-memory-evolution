@@ -145,10 +145,33 @@ export function containment(source: Set<string>, memory: Set<string>): number {
 /** How much a source talks about one record, counting the aliases stored to widen its recall.
  * Content and aliases are scored separately and the better one wins, rather than unioned: a
  * union would enlarge the denominator and let a record with many aliases fall below the bar it
- * used to clear. Aliases may only bring a record into consideration, never push one out. */
+ * used to clear. Aliases may only bring a record into consideration, never push one out.
+ *
+ * A source that names a record by two of its aliases, each one whole, talks about it, whatever
+ * share of the rest it covers. Aliases are written in English AND Chinese, so a source in one
+ * language can cover at most about half of the joined set: on a real store, a Chinese correction
+ * that named an English record by its aliases still fell short of the bar. One alias alone is
+ * not enough; an everyday alias would then carry unrelated records into the candidates. Nor is a
+ * pair that says one thing twice: `database` and `数据库` are one concept feature, so an alias
+ * counts only when it adds a feature the aliases named before it did not cover. */
 export function mentions(source: Set<string>, content: string, searchTerms?: readonly string[]): number {
+	if (searchTerms && namedBy(source, searchTerms) >= 2) return 1;
 	return Math.max(containment(source, features(content)),
 		searchTerms?.length ? containment(source, features(searchTerms.join(" "))) : 0);
+}
+/** How many aliases appear in the source whole (every feature of the alias, not a share of them),
+ * each adding a feature the ones before it did not cover. Counting stops at the two that matter. */
+function namedBy(source: Set<string>, searchTerms: readonly string[]): number {
+	const covered = new Set<string>();
+	let named = 0;
+	for (const term of searchTerms) {
+		const words = [...features(term)];
+		if (!words.length || !words.every((word) => source.has(word))) continue;
+		const adds = words.some((word) => !covered.has(word));
+		for (const word of words) covered.add(word);
+		if (adds && ++named === 2) break;
+	}
+	return named;
 }
 
 export function featureOffset(text: string, feature: string): number {

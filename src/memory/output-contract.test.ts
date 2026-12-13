@@ -71,3 +71,23 @@ test('the claim length cap leaves headroom for verbose models and still bounds o
   catch (e: any) { assert.equal(e.diagnostic.reason, 'content_length'); assert.equal(e.diagnostic.actual, n); }
  }
 });
+
+test('an aliases map for shown records is optional, shares the claim slots and never breaks a reply', () => {
+ const map = { a1: ['SQLite', '数据库', 'token=secret'], a2: 'SQLite', a3: [] };
+ const result = parseMemoryOutput(JSON.stringify({ memories: [fact], aliases: map }));
+ assert.deepEqual(result.claims, [fact]);
+ assert.deepEqual(result.aliases, [{ id: 'a1', searchTerms: ['SQLite', '数据库'] }]);
+ assert.equal(result.diagnostic.ignoredAliases, 2);
+ assert.deepEqual(parseMemoryOutput('{"memories":[]}').aliases, []);
+ // A malformed map is set aside alone: aliases are hints, not part of what the reply claims.
+ for (const aliases of [null, ['a1'], 'a1']) {
+  const kept = parseMemoryOutput(JSON.stringify({ memories: [fact], aliases }));
+  assert.deepEqual(kept.claims, [fact]); assert.deepEqual(kept.aliases, []); assert.equal(kept.diagnostic.ignoredAliases, 1);
+ }
+ // Claims come first; entries past the shared limit are dropped, so the reply's size bounds still hold.
+ const many = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`id${i}`, ['SQLite', '数据库']]));
+ const full = parseMemoryOutput(JSON.stringify({ memories: Array.from({ length: 10 }, () => fact), aliases: many }));
+ assert.equal(full.claims.length + full.aliases.length, 16);
+ assert.equal(full.diagnostic.ignoredAliases, 14);
+ assert.throws(() => parseClaims(JSON.stringify({ memories: [], aliases: {}, command: 'bash' })));
+});

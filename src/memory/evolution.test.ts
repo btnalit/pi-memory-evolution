@@ -603,3 +603,53 @@ test('model output that redacts to a placeholder stops the source instead of bei
 	// Nothing about the masked content may reach the persisted diagnostic either.
 	assert.ok(!store.status().includes('hunter2'));
 }));
+
+// A heading-filed draft gains aliases only from a claim that repeats it word for word, and models
+// do not copy a record out to annotate it: on a real store 93.7% of the drafts a summary showed were
+// left standing without any. The aliases map lets a reply name what it left standing.
+test('a reply gives aliases to a shown record it leaves standing, without making them evidence',()=>using(async(store)=>{
+	const draft=store.readMemories().find(m=>m.content==='Database uses SQLite.')!;
+	assert.equal(draft.evidence?.method,'local','fixture: a heading-filed draft');
+	assert.ok(!draft.searchTerms?.length,'fixture: born without aliases');
+	const count=store.readMemories().length;
+	await evolve(store,'s1',host,AbortSignal.timeout(1000),async(_ctx,system,input)=>{
+		assert.match(system,/optional key aliases/);
+		assert.ok(JSON.parse(input).existing.some((m:{id:string})=>m.id===draft.id),'fixture: the draft is shown to its own source');
+		return {model:'fake/model',text:JSON.stringify({memories:[],aliases:{[draft.id]:['SQLite','数据库'],unshown:['Atlas','阿特拉斯']}})};});
+	const after=store.readMemories().find(m=>m.id===draft.id)!;
+	assert.deepEqual(after.searchTerms,['SQLite','数据库']);
+	assert.equal(after.updatedAt,draft.updatedAt,'aliases refresh nothing');
+	assert.deepEqual(after.evidence,draft.evidence);
+	assert.equal(store.readMemories().length,count,'an id the reply was not shown writes nothing');
+
+	// Aliases already there are kept: the map only fills a record that has none.
+	store.capture({id:'s2',scope:'/project',kind:'summary',createdAt:new Date(Date.now()+1000).toISOString(),
+		content:'## Critical Context\n- Database uses SQLite with WAL mode.'});
+	await evolve(store,'s2',host,AbortSignal.timeout(1000),async()=>({model:'fake/model',
+		text:JSON.stringify({memories:[],aliases:{[draft.id]:['storage','存储']}})}));
+	assert.deepEqual(store.readMemories().find(m=>m.id===draft.id)!.searchTerms,['SQLite','数据库']);
+}));
+
+test('a record the reply replaces takes none of the aliases the map names for it',()=>using(async(store)=>{
+	const draft=store.readMemories().find(m=>m.content==='Database uses SQLite.')!;
+	await evolve(store,'s1',host,AbortSignal.timeout(1000),async()=>({model:'fake/model',text:JSON.stringify({
+		memories:[{kind:'fact',content:'The project database is SQLite.',replaces:draft.id}],aliases:{[draft.id]:['SQLite','数据库']}})}));
+	const old=store.readMemories().find(m=>m.id===draft.id)!;
+	assert.equal(old.status,'forgotten');
+	assert.ok(!old.searchTerms?.length);
+}));
+
+// Aliases are written in English AND Chinese, so a source in one language covers at most about half
+// of the joined set. Two whole aliases, each adding something, are enough; one alias, or a pair that
+// is the same concept in two languages, is not.
+test('a source in one language reaches a record it names by two of its aliases',()=>{
+	const terms=['SQLite','WAL mode','session records','data directory','数据库','预写日志','会话记录','数据目录'];
+	const content='The Atlas service keeps every session record in a local SQLite file under the data directory, in WAL mode.';
+	const named=features('更正：Atlas 的会话记录现在不放数据目录了，改存到云端。');
+	assert.ok(Math.max(...[content,terms.join(' ')].map(t=>{const f=features(t);return [...f].filter(w=>named.has(w)).length/f.size;}))<RELATED_CONTAINMENT,
+		'fixture: neither the content nor the joined aliases clear the bar');
+	assert.equal(mentions(named,content,terms),1);
+	assert.ok(mentions(features('更正：Atlas 的会话记录改存到云端了。'),content,terms)<RELATED_CONTAINMENT,'one alias alone is not enough');
+	assert.ok(mentions(features('database 和数据库都是这个词'),'The office printer sits on floor three.',['database','数据库','office printer','办公室打印机','floor three','三楼'])<RELATED_CONTAINMENT,
+		'one concept said in two languages is one alias, not two');
+});

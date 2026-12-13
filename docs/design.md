@@ -347,8 +347,12 @@ Each input contains a sanitized source (at most 32,000 bytes) and up to 32 exist
 **from that source origin that the source actually mentions**, each capped at 2,400 bytes
 (`MAX_CLAIM_BYTES`, i.e. `MAX_CLAIM_CHARS * 3`). A record qualifies when the source mentions at
 least 0.4 of its vocabulary, or of the aliases stored to widen its recall — containment, not
-Jaccard, because a source is orders of magnitude longer than a claim. A progress source instead
-uses exactly the records nominated in `targets`.
+Jaccard, because a source is orders of magnitude longer than a claim — or when it names the record
+by two of those aliases, each whole and each adding a feature the other does not. Aliases are
+written in English and Chinese, so a source in one language covers at most about half of the
+joined set; without that rule a Chinese correction that named an English record by its aliases
+could not reach it. One alias is not enough, nor one concept said in both languages. A progress
+source instead uses exactly the records nominated in `targets`.
 
 This is a **filter, never a ranking**, and the qualifying records keep the original recency order.
 The cap applies **after** the filter, not before: capping by recency first meant a scope holding more
@@ -371,7 +375,12 @@ preservation of project/resource qualifications; matching cwd alone is not ident
 Output is validated JSON (an outer Markdown fence is tolerated), at most 64,000 bytes
 and 16 claims of 4–800 UTF-16 code units each. Fields are restricted to `kind`, `content`,
 optional `replaces` and `searchTerms`. Aliases are at most 8 sanitized strings of 2–64
-characters, with total JSON <=1024 bytes. A malformed claim is dropped alone when at most a
+characters, with total JSON <=1024 bytes. Beside `memories`, a reply may carry `aliases`, a map
+from the id of a shown record it neither replaces nor repeats to that record's aliases: the way a
+heading-filed draft gets them, since a model does not copy a record out word for word to annotate
+it. Only a record that has none takes them, they refresh nothing, and an id the reply was not
+shown is skipped. Its entries share the claim limit, claims first, so the reply's bounds hold; a
+malformed map or an entry past the limit is set aside and counted, never fatal. A malformed claim is dropped alone when at most a
 quarter of a reply of four or more claims is malformed; otherwise it rejects the batch, and
 identity errors (unknown/duplicate/cyclic targets) always do (see [recovery](recovery.md)).
 The prompt asks for concise Chinese/English aliases, never added facts. Existing text

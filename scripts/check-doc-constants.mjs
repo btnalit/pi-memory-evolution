@@ -104,6 +104,7 @@ for (const [file, pattern, expected, what] of BOUNDS) {
 const prompt = readFileSync('src/memory/evolution.ts', 'utf8');
 for (const [needle, what] of [
 	[`At most \${MAX_CLAIMS} claims, each \${MIN_CLAIM_CHARS}-\${MAX_CLAIM_CHARS} characters.`, 'claim bounds'],
+	[`so memories and aliases together hold at most \${MAX_CLAIMS} entries`, 'shared claim and alias slots'],
 	[`up to \${MAX_SEARCH_TERMS} concise English AND Chinese searchTerms per claim (\${MIN_SEARCH_TERM_CHARS}-\${MAX_SEARCH_TERM_CHARS} characters each)`, 'search-term bounds'],
 ]) assert.ok(prompt.includes(needle), `evolution.ts PROMPT no longer interpolates its ${what}; a literal number there can drift from the validator`);
 

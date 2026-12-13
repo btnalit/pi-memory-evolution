@@ -12,7 +12,7 @@ import { validSearchTerms } from "./search.ts";
 import { sourceEvidence, validEvidence, validFeedback, mayReplace, FEEDBACK_VERDICTS, type Evidence, type MemoryFeedback, type FeedbackVerdict } from "./quality.ts";
 import { EVOLUTION_TIMEOUT_MS, LEASE_GRACE_MS, MAX_FAILURES, MAX_OUTPUT_FAILURES, PAUSED_SQL, FAILURE_CODES, EvolutionError, retryAt, type FailureCode } from "./recovery.ts";
 import { CommandError } from "./command-error.ts";
-import { rejection, salvageable, type DroppedClaim } from './output.ts';
+import { rejection, salvageable, type DroppedClaim, type RecordAliases } from './output.ts';
 import { modelLabel, OUTPUT_PROTOCOL_VERSION, parseDiagnostic, validDiagnostic, type Diagnostic, type DiagnosticReason } from './diagnostics.ts';
 import { SCHEMA_VERSION, SUPPORTED_SCHEMAS } from './limits.ts';
 import { budgetUntil, reserveCall, finishCall, takeNotice, routeUntil, routeCode, estimatedCost, type CallOptions } from './processing-state.ts';
@@ -558,7 +558,8 @@ export class MemoryStore {
 		});
 	}
 	finishEvolution(run: EvolutionRun, claims: Claim[], model: string, diagnostic: Diagnostic = {},
-		salvage: { indices: number[]; dropped: DroppedClaim[]; total: number } = { indices: claims.map((_, i) => i), dropped: [], total: claims.length }): string {
+		salvage: { indices: number[]; dropped: DroppedClaim[]; total: number } = { indices: claims.map((_, i) => i), dropped: [], total: claims.length },
+		aliases: readonly RecordAliases[] = []): string {
 		if (!validDiagnostic(diagnostic)) throw new Error('Invalid memory diagnostics');
 		return this.transaction(() => {
 			const job = this.db.prepare("SELECT state,attempt FROM sources WHERE id=?").get(run.source.id);
@@ -600,10 +601,10 @@ export class MemoryStore {
 			// call and, since invalid_output is sibling-eligible, to another provider. One exposure then
 			// a stop is the cheap outcome; re-sending a secret to a second vendor is not. It stays a bare
 			// Error, and therefore write_rejected, deliberately.
-			const annotate = (memory: DurableMemory | undefined, claim: Claim) => {
-				if (!memory || !claim.searchTerms || memory.layer === "pinned") return;
+			const annotate = (memory: DurableMemory | undefined, terms: readonly string[] | undefined) => {
+				if (!memory || !terms || memory.layer === "pinned") return;
 				const current = after.get(memory.id) ?? memory;
-				const searchTerms = [...new Set(claim.searchTerms)];
+				const searchTerms = [...new Set(terms)];
 				if (active(current) && JSON.stringify(current.searchTerms) !== JSON.stringify(searchTerms))
 					after.set(memory.id, { ...current, searchTerms, revision: memory.revision + 1 });
 			};
@@ -644,7 +645,7 @@ export class MemoryStore {
 						reaffirmed.add(old.id);
 						if (run.source.kind !== "summary" && mayReplace(old, incoming)) after.set(old.id, { ...old, sourceEntryId: run.source.id,
 							updatedAt: run.source.createdAt, evidence: incoming, status: "provisional", revision: old.revision + 1 });
-						annotate(old, claim); continue;
+						annotate(old, claim.searchTerms); continue;
 					}
 					// Reclassified word for word: the text is not superseded, only filed anew, so it is neither
 					// blocked nor taken for a duplicate of the record it replaces.
@@ -672,13 +673,23 @@ export class MemoryStore {
 						&& Date.parse(existing.updatedAt) <= Date.parse(run.source.createdAt)) {
 						after.set(existing.id, { ...existing, sourceEntryId: run.source.id, updatedAt: run.source.createdAt,
 							evidence: incoming, feedback: undefined, status: "provisional", revision: existing.revision + 1 });
-						annotate(existing, claim);
-					} else annotate(existing, claim);
+						annotate(existing, claim.searchTerms);
+					} else annotate(existing, claim.searchTerms);
 				} else {
 					const next = this.claim(run.source, claim, "model");
 					if (next) stage(next);
-					else annotate(run.memories.find((m) => m.kind === claim.kind && fingerprint(m.content) === fingerprint(claim.content)), claim);
+					else annotate(run.memories.find((m) => m.kind === claim.kind && fingerprint(m.content) === fingerprint(claim.content)), claim.searchTerms);
 				}
+			}
+			// Aliases for a shown record the reply left standing. The only other way a record gains them
+			// is a claim that repeats its content word for word, and models do not copy a record out to
+			// annotate it: on a real store 93.7% of the heading-filed drafts a summary showed were left
+			// as they were, without aliases, so a cross-language correction could never reach them. Only a
+			// record with none takes these, so aliases a claim wrote are never overwritten; they are
+			// recall hints, never evidence, so nothing is refreshed and nothing is confirmed by them.
+			for (const { id, searchTerms } of aliases) {
+				const shown = run.candidates.find((m) => m.id === id);
+				if (shown && !(after.get(id) ?? shown).searchTerms?.length) annotate(shown, searchTerms);
 			}
 			// Shown, measured to be mentioned by this source, and either left standing or explicitly
 			// replaced by identical content: the model saw the record beside fresh evidence about the same
