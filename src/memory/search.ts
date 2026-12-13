@@ -1,5 +1,5 @@
 import { redact } from "./privacy.ts";
-import { MAX_SEARCH_TERMS, MAX_SEARCH_TERM_CHARS, MIN_SEARCH_TERM_CHARS } from './limits.ts';
+import { MAX_SEARCH_TERMS, MAX_SEARCH_TERMS_BYTES, MAX_SEARCH_TERM_CHARS, MIN_SEARCH_TERM_CHARS } from './limits.ts';
 
 // Small, explicit bilingual bootstrap for existing records, not a general translator.
 // New model-derived searchTerms extend recall beyond this vocabulary without model calls
@@ -145,10 +145,46 @@ export function containment(source: Set<string>, memory: Set<string>): number {
 /** How much a source talks about one record, counting the aliases stored to widen its recall.
  * Content and aliases are scored separately and the better one wins, rather than unioned: a
  * union would enlarge the denominator and let a record with many aliases fall below the bar it
- * used to clear. Aliases may only bring a record into consideration, never push one out. */
+ * used to clear. Aliases may only bring a record into consideration, never push one out.
+ *
+ * A source that names a record by two of its aliases, each one whole, talks about it, whatever
+ * share of the rest it covers. Aliases are written in English AND Chinese, so a source in one
+ * language can cover at most about half of the joined set: on a real store, a Chinese correction
+ * that named an English record by its aliases still fell short of the bar. One alias alone is
+ * not enough; an everyday alias would then carry unrelated records into the candidates. Nor is a
+ * pair that says one thing twice: `database` and `数据库` are one concept feature, so an alias
+ * counts only when it adds a feature the aliases named before it did not cover. */
 export function mentions(source: Set<string>, content: string, searchTerms?: readonly string[]): number {
+	if (searchTerms && namedBy(source, searchTerms) >= 2) return 1;
 	return Math.max(containment(source, features(content)),
 		searchTerms?.length ? containment(source, features(searchTerms.join(" "))) : 0);
+}
+/** How many aliases appear in the source whole (every feature of the alias, not a share of them),
+ * each adding a feature the ones before it did not cover. Counting stops at the two that matter. */
+function namedBy(source: Set<string>, searchTerms: readonly string[]): number {
+	const covered = new Set<string>();
+	let named = 0;
+	for (const term of searchTerms) {
+		const words = [...features(term)];
+		if (!specific(words) || !words.every((word) => source.has(word))) continue;
+		const adds = words.some((word) => !covered.has(word));
+		for (const word of words) covered.add(word);
+		if (adds && ++named === 2) break;
+	}
+	return named;
+}
+
+/** Whether an alias says enough to name one record. Two words do, and so does one word that is
+ * an identifier, a concept, holds a digit or is long enough to be particular: four Latin letters, or
+ * two Han characters, which carry about as much. One short Latin word does not: on a real store, `PR`
+ * with `合并` (merged) named two different pull requests' records at once. Asking three Han characters
+ * of a lone Chinese word lost two real targets and three records stating the same stale fact to spare
+ * two unrelated ones, and treating a lone concept as everyday lost a target per language, so neither does. */
+export function specific(words: readonly string[]): boolean {
+	if (words.length !== 1) return words.length > 1;
+	const [word] = words;
+	if (word.startsWith("literal:") || word.startsWith("concept:") || /\p{N}/u.test(word)) return true;
+	return /\p{Script=Han}/u.test(word) ? [...word].length >= 2 : word.length >= 4;
 }
 
 export function featureOffset(text: string, feature: string): number {
@@ -167,5 +203,5 @@ export function validSearchTerms(value: unknown): value is string[] | undefined 
 	return value === undefined || (Array.isArray(value) && value.length <= MAX_SEARCH_TERMS && value.every((term) =>
 		typeof term === "string" && term.trim() === term && term.length >= MIN_SEARCH_TERM_CHARS && term.length <= MAX_SEARCH_TERM_CHARS
 		&& !term.includes("[REDACTED") && redact(term) === term && !/[\r\n]/u.test(term))
-		&& Buffer.byteLength(JSON.stringify(value)) <= 1024);
+		&& Buffer.byteLength(JSON.stringify(value)) <= MAX_SEARCH_TERMS_BYTES);
 }

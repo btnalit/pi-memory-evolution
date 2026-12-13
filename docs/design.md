@@ -347,8 +347,15 @@ Each input contains a sanitized source (at most 32,000 bytes) and up to 32 exist
 **from that source origin that the source actually mentions**, each capped at 2,400 bytes
 (`MAX_CLAIM_BYTES`, i.e. `MAX_CLAIM_CHARS * 3`). A record qualifies when the source mentions at
 least 0.4 of its vocabulary, or of the aliases stored to widen its recall — containment, not
-Jaccard, because a source is orders of magnitude longer than a claim. A progress source instead
-uses exactly the records nominated in `targets`.
+Jaccard, because a source is orders of magnitude longer than a claim — or when it names the record
+by two of those aliases, each whole and each adding a feature the other does not. Aliases are
+written in English and Chinese, so a source in one language covers at most about half of the
+joined set; without that rule a Chinese correction that named an English record by its aliases
+could not reach it. One alias is not enough, nor one concept said in both languages, nor an alias
+that is one short Latin word: only two words, an identifier, a concept, a number or a word of
+at least four Latin letters or two Han characters names anything. On a real store `PR` and
+`合并` (merged) otherwise named the records of two different pull requests at once. A progress
+source instead uses exactly the records nominated in `targets`.
 
 This is a **filter, never a ranking**, and the qualifying records keep the original recency order.
 The cap applies **after** the filter, not before: capping by recency first meant a scope holding more
@@ -368,10 +375,20 @@ limits automatic replacement authority, **not recall eligibility**. One origin c
 multiple projects. The prompt requires an explicitly identifiable same subject/fact and
 preservation of project/resource qualifications; matching cwd alone is not identity.
 
-Output is validated JSON (an outer Markdown fence is tolerated), at most 64,000 bytes
+Output is validated JSON (an outer Markdown fence is tolerated), at most 80,000 bytes
 and 16 claims of 4–800 UTF-16 code units each. Fields are restricted to `kind`, `content`,
 optional `replaces` and `searchTerms`. Aliases are at most 8 sanitized strings of 2–64
-characters, with total JSON <=1024 bytes. A malformed claim is dropped alone when at most a
+characters, with total JSON <=1024 bytes. Beside `memories`, a reply may carry `aliases`, a map
+from the id of a shown record it neither replaces nor repeats to that record's aliases: the way a
+heading-filed draft gets them, since a model does not copy a record out word for word to annotate
+it. The host lists the records it asks about in `aliasesFor`: shown, active, not pinned and still
+without aliases, the drafts this very source filed first, then the rest in the order shown, at most
+16 (`MAX_ALIAS_RECORDS`). The learning call is the one certain to show a summary's own drafts; an
+older draft takes a place left over whenever a later source shows it again. The map has its own
+room beside the claims and never takes a claim's place: sharing the claim limit cost real replies
+two to four claims each. Only a listed record that has none takes them and they refresh nothing;
+any other entry, a malformed map or an entry past the room is set aside and counted in the
+diagnostic's `ignoredAliases`, never fatal. A malformed claim is dropped alone when at most a
 quarter of a reply of four or more claims is malformed; otherwise it rejects the batch, and
 identity errors (unknown/duplicate/cyclic targets) always do (see [recovery](recovery.md)).
 The prompt asks for concise Chinese/English aliases, never added facts. Existing text
@@ -396,10 +413,18 @@ usage is recorded, so a starved reply is distinguishable from a broken one. Spen
 governed per call, per source and per day by the routing policy. Context reservation and the
 spend estimate reserve **exactly the ceiling that will be sent**, so neither can admit a payload
 that leaves no room for the reply the request permits, nor admit a call as cheaper than it may
-bill. A model declaring no limit is reserved 12,800 tokens, this contract's worst legal reply.
+bill. A model declaring no limit is reserved 12,800 tokens, every claim at its character cap,
+plus 364 for each record the reply is asked to give aliases (an id and a full term set). The
+claims' own search terms and JSON punctuation are deliberately not reserved: about 5,900 tokens
+more would cut what a small window can be shown, for replies no real model wrote (the largest of
+28 real learning replies estimated 4,572 tokens), and a reply that runs past a provider's default
+ends as `output_limit` with its one correction attempt. When such a model's window is tight,
+alias requests are dropped, the last asked first, before any candidate, so the alias room never
+costs a call a record it would have shown without it; the spend estimate counts that room as output.
+Under a declared ceiling a request costs only its id, and candidates are trimmed as before.
 A catalog entry whose `maxTokens` is no smaller than its `contextWindow` — the catalog's convention
 for "may use the whole window", true of every first-party Mistral, Moonshot and xAI model — is treated
-the same way: sent no ceiling and reserved the worst legal reply, because reserving the whole window
+the same way: sent no ceiling and reserved as above, because reserving the whole window
 left no room for any input and refused every call unsent. Context arithmetic counts tokens, not
 bytes: one per CJK character and at most three bytes per token elsewhere, a deliberate overestimate.
 A 120-second per-attempt deadline bounds waiting even when a provider ignores abort;

@@ -6,7 +6,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import {
-	MAX_CANDIDATES, MAX_CLAIMS, MAX_CLAIM_BYTES, MAX_CLAIM_CHARS, MIN_CLAIM_CHARS, MAX_OUTPUT_BYTES, MAX_OUTPUT_TOKENS, RELATED_CONTAINMENT,
+	ALIAS_ENTRY_TOKENS, MAX_ALIAS_ID_CHARS, MAX_ALIAS_RECORDS, MAX_SEARCH_TERMS_BYTES, MAX_CANDIDATES, MAX_CLAIMS, MAX_CLAIM_BYTES, MAX_CLAIM_CHARS, MIN_CLAIM_CHARS, MAX_DREAM_OUTPUT_BYTES, MAX_OUTPUT_BYTES, MAX_OUTPUT_TOKENS, RELATED_CONTAINMENT,
 	MAX_SEARCH_TERMS, MAX_SEARCH_TERM_CHARS, MIN_SEARCH_TERM_CHARS, MIN_FOCUS_COVERAGE, MAX_HISTORY_TURN_BYTES, MAX_QUERY_BYTES, SCHEMA_VERSION,
 } from '../src/memory/limits.ts';
 import { AGING } from '../src/memory/quality.ts';
@@ -78,7 +78,10 @@ const BOUNDS = [
 	['docs/design.md', /be \*\*>=([\d.]+)\*\*; that is the right measure for a recall question/, [MIN_FOCUS_COVERAGE], 'focus coverage floor'],
 	['docs/design.md', /a claim may run to (\d+) characters and carry (\d+) bilingual aliases/, [MAX_CLAIM_CHARS, MAX_SEARCH_TERMS], 'why the subject side has no share floor'],
 	['docs/design.md', /validated JSON \(an outer Markdown fence is tolerated\), at most ([\d,]+) bytes/, [group(MAX_OUTPUT_BYTES)], 'output size guard'],
+	['docs/dreaming.md', /At most 24 operations and ([\d,]+) bytes/, [group(MAX_DREAM_OUTPUT_BYTES)], 'dream output size guard'],
 	['docs/design.md', /declaring no limit is reserved ([\d,]+) tokens/, [group(MAX_OUTPUT_TOKENS)], 'reserved answer budget'],
+	['docs/design.md', /plus ([\d,]+) for each record the reply is asked to give aliases/, [group(ALIAS_ENTRY_TOKENS)], 'reserved alias room'],
+	['docs/design.md', /characters, with total JSON <=([\d,]+) bytes/, [MAX_SEARCH_TERMS_BYTES], 'search-term JSON budget'],
 	['docs/design.md', /up to\s+([\d,]+) UTF-8 bytes reach feature extraction, not the ([\d,]+)-byte-per-turn budget/,
 		[group(MAX_QUERY_BYTES), group(MAX_HISTORY_TURN_BYTES)], 'live-prompt vs replayed-history query budgets'],
 	['docs/usage.md', /run up to ([\d,]+) UTF-8 bytes before feature extraction/, [group(MAX_QUERY_BYTES)], 'live-prompt query budget'],
@@ -104,6 +107,7 @@ for (const [file, pattern, expected, what] of BOUNDS) {
 const prompt = readFileSync('src/memory/evolution.ts', 'utf8');
 for (const [needle, what] of [
 	[`At most \${MAX_CLAIMS} claims, each \${MIN_CLAIM_CHARS}-\${MAX_CLAIM_CHARS} characters.`, 'claim bounds'],
+	[`Write the claims exactly as you would if input.aliasesFor were absent`, 'claims never give way to aliases'],
 	[`up to \${MAX_SEARCH_TERMS} concise English AND Chinese searchTerms per claim (\${MIN_SEARCH_TERM_CHARS}-\${MAX_SEARCH_TERM_CHARS} characters each)`, 'search-term bounds'],
 ]) assert.ok(prompt.includes(needle), `evolution.ts PROMPT no longer interpolates its ${what}; a literal number there can drift from the validator`);
 
@@ -210,9 +214,10 @@ assert.ok(!/mentions\([\s\S]{0,200}?\.sort\(/u.test(readFileSync('src/memory/mem
 	assert.ok(/\.sort\(\(a,b\) => Date\.parse\(b\.updatedAt\)-Date\.parse\(a\.updatedAt\)\)/u.test(body),
 		`${RANKING}\n    The one sort must be exactly the recency comparator, with nothing else in it.`);
 }
-assert.ok(MAX_OUTPUT_BYTES >= MAX_CLAIMS * (MAX_CLAIM_BYTES + 1024),
-	'MAX_OUTPUT_BYTES must still admit the worst reply the claim and alias caps allow');
+assert.ok(MAX_OUTPUT_BYTES >= MAX_CLAIMS * (MAX_CLAIM_BYTES + MAX_SEARCH_TERMS_BYTES) + MAX_ALIAS_RECORDS * (MAX_ALIAS_ID_CHARS + MAX_SEARCH_TERMS_BYTES),
+	'MAX_OUTPUT_BYTES must still admit the worst reply the claim, search-term and record-alias caps allow');
 assert.ok(MAX_OUTPUT_TOKENS === MAX_CLAIMS * MAX_CLAIM_CHARS, 'MAX_OUTPUT_TOKENS must stay derived from the claim contract');
+assert.ok(ALIAS_ENTRY_TOKENS * 3 >= MAX_ALIAS_ID_CHARS + MAX_SEARCH_TERMS_BYTES + 4, 'ALIAS_ENTRY_TOKENS must still cover an id and a full term set at three bytes per token');
 assert.ok(MAX_CLAIM_BYTES === MAX_CLAIM_CHARS * 3, 'MAX_CLAIM_BYTES must stay worst-case UTF-8 for MAX_CLAIM_CHARS');
 assert.ok(MAX_SEARCH_TERM_CHARS > MIN_SEARCH_TERM_CHARS && MAX_CLAIM_CHARS > MIN_CLAIM_CHARS, 'bounds inverted');
 assert.ok(MAX_QUERY_BYTES > MAX_HISTORY_TURN_BYTES, 'the live-prompt budget must stay larger than the replayed-history budget, or the live prompt is clipped back down to one turn\'s bound');

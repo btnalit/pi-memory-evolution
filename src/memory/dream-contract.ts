@@ -1,5 +1,5 @@
 import { MEMORY_KINDS, type DurableMemory, type MemoryKind } from "./memory-store.ts";
-import { MAX_CLAIM_BYTES, MAX_CLAIM_CHARS, MAX_OUTPUT_BYTES, MAX_SEARCH_TERMS, MAX_SEARCH_TERM_CHARS, MIN_CLAIM_CHARS, MIN_SEARCH_TERM_CHARS } from "./limits.ts";
+import { MAX_CLAIM_BYTES, MAX_CLAIM_CHARS, MAX_DREAM_OUTPUT_BYTES, MAX_SEARCH_TERMS, MAX_SEARCH_TERM_CHARS, MIN_CLAIM_CHARS, MIN_SEARCH_TERM_CHARS } from "./limits.ts";
 import { clipBytes, redact } from "./privacy.ts";
 import { containment, features, validSearchTerms } from "./search.ts";
 import { EvolutionError } from "./recovery.ts";
@@ -76,7 +76,7 @@ export function judgeDream(text: string, labels: ReadonlyMap<string, DreamGroup>
 	const fail = (reason: DiagnosticReason, field = "result", actual?: number): never => {
 		throw new EvolutionError("invalid_output", { ...diagnostic, reason, field, ...(actual === undefined ? {} : { actual }) });
 	};
-	if (diagnostic.outputBytes! > MAX_OUTPUT_BYTES) fail("output_too_large");
+	if (diagnostic.outputBytes! > MAX_DREAM_OUTPUT_BYTES) fail("output_too_large");
 	const value = jsonValue(text, fail);
 	if (!value || typeof value !== "object" || Array.isArray(value)) fail("result_shape");
 	const root = value as Record<string, unknown>;

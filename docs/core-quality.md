@@ -25,7 +25,8 @@ Literal `/memory correct` creates `manual_correction/manual` evidence. Manual ac
 identifiers and their actual before/after states are retained in event history; they do
 not imply a separate raw-summary row.
 
-The model's allowed output fields remain kind/content/replaces/searchTerms. It cannot
+The model's allowed output fields remain kind/content/replaces/searchTerms, plus an optional
+`aliases` map for shown records it leaves standing (recall hints only, never evidence). It cannot
 set evidence, confidence, verification, utility or feedback. Existing evidence/feedback
 is supplied to the background model as historical data, and store guards enforce the
 write policy regardless of its interpretation.

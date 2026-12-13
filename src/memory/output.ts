@@ -1,5 +1,5 @@
 import { type Claim } from './extractor.ts';
-import { MAX_CLAIMS, MAX_CLAIM_CHARS, MAX_OUTPUT_BYTES, MIN_CLAIM_CHARS } from './limits.ts';
+import { MAX_ALIAS_ID_CHARS, MAX_ALIAS_RECORDS, MAX_CLAIMS, MAX_CLAIM_CHARS, MAX_OUTPUT_BYTES, MIN_CLAIM_CHARS } from './limits.ts';
 import { MEMORY_KINDS } from './memory-store.ts';
 import { EvolutionError } from './recovery.ts';
 import { OUTPUT_PROTOCOL_VERSION, type Diagnostic, type DiagnosticReason } from './diagnostics.ts';
@@ -48,7 +48,9 @@ export function jsonValue(text: string, fail: (reason: DiagnosticReason) => neve
 
 /** A claim-local mistake the parser found: that claim is unusable, the others may still be sound. */
 export interface DroppedClaim { index: number; reason: DiagnosticReason; field: string; actual?: number }
-export interface ParsedOutput { claims: Claim[]; diagnostic: Diagnostic; indices: number[]; dropped: DroppedClaim[]; total: number }
+/** Recall hints for a shown record the reply neither replaced nor repeated: never a claim, never evidence. */
+export interface RecordAliases { id: string; searchTerms: string[] }
+export interface ParsedOutput { claims: Claim[]; diagnostic: Diagnostic; indices: number[]; dropped: DroppedClaim[]; total: number; aliases: RecordAliases[] }
 
 export function parseMemoryOutput(text: string): ParsedOutput {
  const diagnostic: Diagnostic = { protocol: OUTPUT_PROTOCOL_VERSION, outputBytes: Buffer.byteLength(text) };
@@ -59,11 +61,21 @@ export function parseMemoryOutput(text: string): ParsedOutput {
  const value = jsonValue(text, fail);
  if (!value || typeof value !== 'object' || Array.isArray(value)) fail('result_shape');
  const root = value as Record<string, unknown>;
- if (Object.keys(root).some(k => k !== 'memories')) fail('unknown_field');
+ if (Object.keys(root).some(k => k !== 'memories' && k !== 'aliases')) fail('unknown_field');
  if (!Array.isArray(root.memories)) fail('result_shape', 'memories');
  const memories = root.memories as unknown[];
  if (memories.length > MAX_CLAIMS) fail('too_many_claims', 'memories', memories.length);
  let ignoredAliases = 0;
+ // Aliases are optional recall hints, never authority. Drop, don't repair or echo, invalid values.
+ const terms = (value: unknown): string[] => {
+  const kept: string[] = [];
+  if (!Array.isArray(value)) { ignoredAliases++; return kept; }
+  for (const term of value) {
+   if (!validSearchTerms([term]) || !validSearchTerms([...kept, term])) { ignoredAliases++; continue; }
+   if (!kept.includes(term as string)) kept.push(term as string);
+  }
+  return kept;
+ };
  const claims: Claim[] = [], indices: number[] = [], dropped: DroppedClaim[] = [];
  // Whole-reply rules above stay fatal. Below, a mistake confined to one claim drops that claim only;
  // the store decides whether what is left is enough to keep (see `salvageable` there).
@@ -78,22 +90,27 @@ export function parseMemoryOutput(text: string): ParsedOutput {
   const content = (c.content as string).trim();
   if (content.length < MIN_CLAIM_CHARS || content.length > MAX_CLAIM_CHARS) { drop('content_length', `${field}.content`, content.length); continue; }
   if (c.replaces !== undefined && (typeof c.replaces !== 'string' || !c.replaces.trim())) { drop('invalid_replaces', `${field}.replaces`); continue; }
-  // Aliases are optional recall hints, never authority. Drop, don't repair or echo, invalid values.
-  const searchTerms: string[] = [];
-  if (c.searchTerms !== undefined) {
-   if (!Array.isArray(c.searchTerms)) ignoredAliases++;
-   else for (const term of c.searchTerms) {
-    if (!validSearchTerms([term]) || !validSearchTerms([...searchTerms, term])) { ignoredAliases++; continue; }
-    if (!searchTerms.includes(term as string)) searchTerms.push(term as string);
-   }
-  }
+  const searchTerms = c.searchTerms === undefined ? [] : terms(c.searchTerms);
   claims.push({ kind: c.kind as Claim['kind'], content,
    ...(c.replaces === undefined ? {} : { replaces: c.replaces as string }),
    ...(searchTerms.length ? { searchTerms } : {}) });
   indices.push(index);
  }
+ // Aliases for records already shown have their own room beside the claims, never a claim's slot:
+ // sharing the 16 slots cost real replies three claims each. They are hints, so a malformed map or
+ // an entry past MAX_ALIAS_RECORDS is set aside and counted, never fatal; the store counts in the
+ // same field an id it did not ask about.
+ const aliases: RecordAliases[] = [];
+ if (root.aliases !== undefined) {
+  if (!root.aliases || typeof root.aliases !== 'object' || Array.isArray(root.aliases)) ignoredAliases++;
+  else for (const [id, value] of Object.entries(root.aliases as Record<string, unknown>)) {
+   if (aliases.length >= MAX_ALIAS_RECORDS || !id.trim() || id.length > MAX_ALIAS_ID_CHARS) { ignoredAliases++; continue; }
+   const searchTerms = terms(value);
+   if (searchTerms.length) aliases.push({ id, searchTerms });
+  }
+ }
  if (ignoredAliases) diagnostic.ignoredAliases = ignoredAliases;
- return { claims, diagnostic, indices, dropped, total: memories.length };
+ return { claims, diagnostic, indices, dropped, total: memories.length, aliases };
 }
 
 /** Kept when the mistakes stay a small part of a real reply: at most a quarter of its claims, and

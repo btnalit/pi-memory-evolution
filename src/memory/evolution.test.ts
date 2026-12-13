@@ -1,14 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { MemoryStore } from './memory-store.ts';
+import { aliasRequests, MemoryStore } from './memory-store.ts';
 import { evolve, parseClaims } from './evolution.ts';
 import { MAX_CLAIM_CHARS, MIN_CLAIM_CHARS } from './extractor.ts';
-import { MAX_CANDIDATES, MAX_OUTPUT_TOKENS, RELATED_CONTAINMENT, estimateTokens } from './limits.ts';
-import { features, mentions } from './search.ts';
+import { ALIAS_ENTRY_TOKENS, MAX_ALIAS_RECORDS, MAX_CANDIDATES, MAX_OUTPUT_BYTES, MAX_OUTPUT_TOKENS, MAX_SEARCH_TERMS, RELATED_CONTAINMENT, estimateTokens } from './limits.ts';
+import { estimatedCost, type CallOptions } from './processing-state.ts';
+import { features, mentions, specific } from './search.ts';
 import { memoryQuality } from './quality.ts';
 import { retrieveMemories } from './retriever.ts';
 import type { CompleteMemory } from '../adapter/pi-api.ts';
@@ -32,7 +34,11 @@ test('automatically applies valid model output, no approval and one call per sou
 test('large valid bilingual output fits the new byte budget while oversized output is rejected',()=>{
 	const text=JSON.stringify({memories:Array.from({length:16},()=>({kind:'fact',content:'中'.repeat(480),searchTerms:Array.from({length:8},(_,i)=>`关键词${i}`+'中'.repeat(20))}))});
 	assert.ok(Buffer.byteLength(text)>24000);assert.equal(parseClaims(text).length,16);
-	assert.throws(()=>parseClaims(' '.repeat(64001)),(e:any)=>e.code==='invalid_output'&&e.diagnostic.reason==='output_too_large');
+	// Record aliases have their own room beside the claims, so a reply that fills both still fits.
+	const terms=Array.from({length:MAX_SEARCH_TERMS},(_,i)=>`别名${i}`+'中'.repeat(30));
+	const both=JSON.stringify({...JSON.parse(text),aliases:Object.fromEntries(Array.from({length:MAX_ALIAS_RECORDS},(_,i)=>[`m${String(i).padStart(23,'0')}`,terms]))});
+	assert.ok(Buffer.byteLength(both)>Buffer.byteLength(text)+MAX_ALIAS_RECORDS*700);assert.equal(parseClaims(both).length,16);
+	assert.throws(()=>parseClaims(' '.repeat(MAX_OUTPUT_BYTES+1)),(e:any)=>e.code==='invalid_output'&&e.diagnostic.reason==='output_too_large');
 });
 test('provider, parse and transaction failures have distinct persisted categories',()=>using(async(store)=>{
 	// A pinned record is withheld from the model altogether, so a reply that names one can only be
@@ -139,6 +145,140 @@ test('a model declaring its whole window as its ceiling is treated as declaring 
 	assert.match(store.status(),/done=1/);
 	assert.ok(!store.status().includes('context_limit'));
 }));
+
+// MAX_OUTPUT_TOKENS is every claim at its character cap. A reply asked to give aliases may add an id
+// and a full term set for each record asked, which a model sent no ceiling may well write: counted
+// nowhere, a tight window could be packed with no room for them, and the spend estimate understated
+// the reply. Each test starts from what a roomy window sent, then sets a window exactly at the
+// boundary the reserve should draw. Every call but the last fails, so the source can be retried.
+const SLACK=400;
+const tight=(contextWindow:number,maxTokens?:number,cost?:object)=>({model:{provider:'p',id:'m',contextWindow,...(maxTokens===undefined?{}:{maxTokens}),...(cost?{cost}:{})}}) as unknown as ExtensionContext;
+/** What the model is sent for `id` on `ctx`; the call then fails, unless `reply` answers it. */
+async function sent(store:MemoryStore,id:string,ctx:ExtensionContext,reply?:(payload:any)=>object){
+	let system='',payload:any;
+	const done=evolve(store,id,ctx,AbortSignal.timeout(1000),async(_ctx,s,input)=>{system=s;payload=JSON.parse(input);
+		if(!reply)throw new Error('provider down');return {model:'p/m',text:JSON.stringify(reply(payload))};},true);
+	if(reply)await done;else await assert.rejects(done,(e:{code?:string})=>e.code==='provider');
+	return {payload,prompt:estimateTokens(system)};
+}
+/** Tokens the payload costs with the first `aliases` records asked and the first `shown` candidates. */
+const payloadTokens=(payload:any,aliases:number,shown=payload.existing.length)=>estimateTokens(JSON.stringify({...payload,
+	existing:payload.existing.slice(0,shown),aliasesFor:aliases?payload.aliasesFor.slice(0,aliases):undefined}));
+/** A summary that files MAX_ALIAS_RECORDS drafts, shown beside one older draft: the full count is asked. */
+async function aliasScenario(fn:(store:MemoryStore,dir:string)=>Promise<void>){
+	const dir=mkdtempSync(join(tmpdir(),'pme-reserve-'));const store=new MemoryStore(dir);
+	try{
+		store.capture({id:'old',scope:'/project',kind:'summary',content:'## Critical Context\n- Database uses SQLite for every table.',createdAt:new Date(Date.now()-60_000).toISOString()});
+		store.capture({id:'s2',scope:'/project',kind:'summary',createdAt:new Date().toISOString(),
+			content:'## Critical Context\n'+Array.from({length:MAX_ALIAS_RECORDS},(_,i)=>`- Database uses SQLite for table t${i}.`).join('\n')});
+		await fn(store,dir);
+	}finally{store.close();rmSync(dir,{recursive:true,force:true});}
+}
+
+test('a model sent no ceiling reserves room for each record its reply is asked to alias, and gives up aliases before any record shown',()=>aliasScenario(async(store)=>{
+	const {payload:roomy,prompt}=await sent(store,'s2',tight(400000));
+	const asked=roomy.aliasesFor as string[];
+	assert.equal(asked.length,MAX_ALIAS_RECORDS,'fixture: the full count is asked');
+	assert.ok(roomy.existing.length>MAX_ALIAS_RECORDS,'fixture: an older draft is shown beside this source\'s own');
+	// Exactly enough room for the claims and half the aliases: the other half is not asked, and every
+	// candidate the roomy call showed is still shown.
+	const half=MAX_ALIAS_RECORDS/2;
+	const {payload}=await sent(store,'s2',tight(payloadTokens(roomy,half)+MAX_OUTPUT_TOKENS+half*ALIAS_ENTRY_TOKENS+prompt+SLACK),
+		()=>({memories:[],aliases:{[asked[0]]:['SQLite','数据库'],[asked[half]]:['SQLite','数据库']}}));
+	assert.deepEqual(payload.aliasesFor,asked.slice(0,half),'the last asked go first, so this source\'s own drafts keep theirs longest');
+	assert.equal(payload.existing.length,roomy.existing.length,'no candidate is cut while an alias request can go instead');
+	// What is asked and what is taken cannot drift apart: a record past the cut takes nothing.
+	const after=new Map(store.readMemories().map(m=>[m.id,m]));
+	assert.deepEqual(after.get(asked[0])!.searchTerms,['SQLite','数据库']);
+	assert.ok(!after.get(asked[half])!.searchTerms?.length,'a record the reply was no longer asked about takes no aliases');
+}));
+
+test('a tight window drops every alias request before cutting a candidate, and still refuses what cannot fit',()=>aliasScenario(async(store)=>{
+	const {payload:roomy,prompt}=await sent(store,'s2',tight(400000));
+	const shown=roomy.existing.length;
+	// No alias asked and one candidate fewer: the payload this call had before aliases existed.
+	const {payload}=await sent(store,'s2',tight(payloadTokens(roomy,0,shown-1)+MAX_OUTPUT_TOKENS+prompt+SLACK));
+	assert.equal(payload.aliasesFor,undefined,'no alias is asked while a candidate has to go');
+	assert.equal(payload.existing.length,shown-1);
+	// One token short of the source alone: refused before a paid call, as it always was.
+	await assert.rejects(evolve(store,'s2',tight(payloadTokens(roomy,0,0)+MAX_OUTPUT_TOKENS+prompt+SLACK-1),AbortSignal.timeout(1000),
+		async()=>({model:'p/m',text:'{"memories":[]}'}),true),(error:{code?:string})=>error.code==='context_limit');
+}));
+
+test('a declared ceiling is the whole reserve, however many records the reply is asked to alias',()=>aliasScenario(async(store)=>{
+	const maxTokens=8192;
+	const {payload:roomy,prompt}=await sent(store,'s2',tight(400000,maxTokens));
+	// Room for the full payload beside the declared ceiling and not a token more: every alias is still asked.
+	const {payload}=await sent(store,'s2',tight(payloadTokens(roomy,MAX_ALIAS_RECORDS)+maxTokens+prompt+SLACK,maxTokens));
+	assert.equal(payload.aliasesFor.length,MAX_ALIAS_RECORDS);
+	assert.equal(payload.existing.length,roomy.existing.length);
+	// One candidate short of that: a request costs only its id here, so the oldest candidate goes and
+	// every alias stays, exactly as before this reserve existed.
+	const shown=roomy.existing.length;
+	const cut=await sent(store,'s2',tight(payloadTokens(roomy,MAX_ALIAS_RECORDS,shown-1)+maxTokens+prompt+SLACK,maxTokens));
+	assert.equal(cut.payload.existing.length,shown-1);
+	assert.equal(cut.payload.aliasesFor.length,MAX_ALIAS_RECORDS);
+}));
+
+test('a call that asks no record for aliases reserves exactly the claims, as before aliases existed',()=>using(async(store)=>{
+	const draft=store.readMemories()[0];
+	await evolve(store,'s1',host,AbortSignal.timeout(1000),async()=>({model:'p/m',text:JSON.stringify({memories:[],aliases:{[draft.id]:['SQLite','数据库']}})}));
+	store.capture({id:'u',scope:'/project',kind:'user',createdAt:new Date(Date.now()+1000).toISOString(),content:'The database uses SQLite and I want it kept that way.'});
+	const {payload:roomy,prompt}=await sent(store,'u',tight(400000));
+	assert.equal(roomy.aliasesFor,undefined,'fixture: the only shown record already has aliases');
+	assert.equal(roomy.existing.length,1,'fixture: it is shown');
+	const exact=payloadTokens(roomy,0)+MAX_OUTPUT_TOKENS+prompt+SLACK;
+	assert.equal((await sent(store,'u',tight(exact))).payload.existing.length,1,'the claims reserve alone, not a token more');
+	assert.equal((await sent(store,'u',tight(exact-1))).payload.existing.length,0);
+}));
+
+test('the spend estimate counts alias room only for a model sent no ceiling, and only for the records asked',()=>aliasScenario(async(store,dir)=>{
+	const cost={input:1,output:2,cacheRead:1,cacheWrite:1};
+	const seen:{call?:CallOptions;source:any;candidates:any[]}[]=[];
+	const begin=store.beginEvolution.bind(store);
+	(store as unknown as {beginEvolution:unknown}).beginEvolution=(...args:Parameters<typeof begin>)=>{const run=begin(...args);if(run)seen.push({call:args[5],source:run.source,candidates:[...run.candidates]});return run;};
+	const reserved=()=>{const db=new DatabaseSync(join(dir,'memory.sqlite'),{readOnly:true});
+		try{return Number((db.prepare("SELECT reserved_usd FROM model_calls WHERE source_id='s2' ORDER BY attempt DESC LIMIT 1").get() as any).reserved_usd);}finally{db.close();}};
+	for(const [maxTokens,aliasTokens] of [[undefined,ALIAS_ENTRY_TOKENS],[64000,0]] as const){
+		await sent(store,'s2',tight(400000,maxTokens,cost));
+		const {call,source,candidates}=seen.at(-1)!;
+		assert.equal(call?.outputTokens,maxTokens??MAX_OUTPUT_TOKENS);
+		assert.equal(call?.aliasTokens,aliasTokens,'room per alias only when no ceiling bounds the reply');
+		const asked=aliasRequests({source,candidates}).length;
+		assert.equal(asked,MAX_ALIAS_RECORDS,'fixture: the full count is asked');
+		const bytes=Buffer.byteLength(JSON.stringify(source))+candidates.reduce((sum,m)=>sum+Buffer.byteLength(JSON.stringify(m)),0);
+		assert.ok(Math.abs(reserved()-estimatedCost(bytes,call,asked)!)<1e-12,'the recorded estimate is the one with the alias room');
+		assert.ok(Math.abs(estimatedCost(bytes,call,asked)!-estimatedCost(bytes,call)!-asked*aliasTokens*cost.output/1e6)<1e-12);
+	}
+}));
+
+test('a ceiling that reaches the window is reserved as no ceiling, in context and in the spend estimate',async()=>{await aliasScenario(async(store)=>{
+	// The catalog's "may use the whole window" (maxTokens >= contextWindow, every first-party Mistral and
+	// xAI model among them) sends nothing and bounds nothing, so the reply may hold the full alias map
+	// exactly as for a model that declares no limit: same room asked, same candidates, same estimate.
+	const {payload:roomy,prompt}=await sent(store,'s2',tight(400000));
+	const half=MAX_ALIAS_RECORDS/2;
+	const window=payloadTokens(roomy,half)+MAX_OUTPUT_TOKENS+half*ALIAS_ENTRY_TOKENS+prompt+SLACK;
+	const none=(await sent(store,'s2',tight(window))).payload;
+	assert.deepEqual(none.aliasesFor,roomy.aliasesFor.slice(0,half),'fixture: this window keeps half the aliases with no ceiling');
+	for(const maxTokens of [window,window+1]){
+		const {payload}=await sent(store,'s2',tight(window,maxTokens));
+		assert.deepEqual(payload,none,`maxTokens ${maxTokens===window?'equal to':'above'} the window: the payload a model with no ceiling is sent`);
+	}
+});await aliasScenario(async(store,dir)=>{
+	// A fresh store: the source above has spent its per-source calls.
+	const cost={input:1,output:2,cacheRead:1,cacheWrite:1};
+	const reserved=()=>{const db=new DatabaseSync(join(dir,'memory.sqlite'),{readOnly:true});
+		try{return Number((db.prepare("SELECT reserved_usd FROM model_calls WHERE source_id='s2' ORDER BY attempt DESC LIMIT 1").get() as any).reserved_usd);}finally{db.close();}};
+	await sent(store,'s2',tight(400000,undefined,cost));
+	const noCeiling=reserved();
+	await sent(store,'s2',tight(400000,MAX_OUTPUT_TOKENS,cost));
+	assert.ok(Math.abs(noCeiling-reserved()-MAX_ALIAS_RECORDS*ALIAS_ENTRY_TOKENS*cost.output/1e6)<1e-12,'fixture: a real ceiling of the same size differs only by the alias room');
+	for(const maxTokens of [400000,400001]){
+		await sent(store,'s2',tight(400000,maxTokens,cost));
+		assert.ok(Math.abs(reserved()-noCeiling)<1e-12,`maxTokens ${maxTokens===400000?'equal to':'above'} the window: the estimate of a model with no ceiling`);
+	}
+});});
 
 // The same arithmetic counted every byte as a token. A 24 KB ASCII source is about 8,000 tokens,
 // which fits a 20,000-token window beside a 4,000-token answer with room to spare; counted as 24,000
@@ -603,3 +743,127 @@ test('model output that redacts to a placeholder stops the source instead of bei
 	// Nothing about the masked content may reach the persisted diagnostic either.
 	assert.ok(!store.status().includes('hunter2'));
 }));
+
+// A heading-filed draft gains aliases only from a claim that repeats it word for word, and models
+// do not copy a record out to annotate it: on a real store 93.7% of the drafts a summary showed were
+// left standing without any. The aliases map lets a reply name what it left standing.
+test('a reply gives aliases to a shown record it leaves standing, without making them evidence',()=>using(async(store)=>{
+	const draft=store.readMemories().find(m=>m.content==='Database uses SQLite.')!;
+	assert.equal(draft.evidence?.method,'local','fixture: a heading-filed draft');
+	assert.ok(!draft.searchTerms?.length,'fixture: born without aliases');
+	const count=store.readMemories().length;
+	await evolve(store,'s1',host,AbortSignal.timeout(1000),async(_ctx,system,input)=>{
+		assert.match(system,/optional key aliases/);
+		assert.ok(JSON.parse(input).existing.some((m:{id:string})=>m.id===draft.id),'fixture: the draft is shown to its own source');
+		assert.deepEqual(JSON.parse(input).aliasesFor,[draft.id],'the host lists the records it asks aliases for');
+		return {model:'fake/model',text:JSON.stringify({memories:[],aliases:{[draft.id]:['SQLite','数据库'],unshown:['Atlas','阿特拉斯']}})};});
+	const after=store.readMemories().find(m=>m.id===draft.id)!;
+	assert.deepEqual(after.searchTerms,['SQLite','数据库']);
+	assert.equal(after.updatedAt,draft.updatedAt,'aliases refresh nothing');
+	assert.deepEqual(after.evidence,draft.evidence);
+	assert.equal(store.readMemories().length,count,'an id the reply was not shown writes nothing');
+
+	// Aliases already there are kept: the map only fills a record that has none.
+	store.capture({id:'s2',scope:'/project',kind:'summary',createdAt:new Date(Date.now()+1000).toISOString(),
+		content:'## Critical Context\n- Database uses SQLite with WAL mode.'});
+	await evolve(store,'s2',host,AbortSignal.timeout(1000),async()=>({model:'fake/model',
+		text:JSON.stringify({memories:[],aliases:{[draft.id]:['storage','存储']}})}));
+	assert.deepEqual(store.readMemories().find(m=>m.id===draft.id)!.searchTerms,['SQLite','数据库']);
+}));
+
+// Aliases have their own room: sharing the claim limit cost real replies about three claims each.
+// The host, not the model, decides which shown records may take them: the drafts this very source
+// filed come first, since its own learning is the one call certain to show them, and an older draft
+// takes a place left over whenever a later source shows it again.
+test('the host names the records a reply may alias: this source\'s drafts first, then the rest, capped',()=>{
+	const rec=(id:string,sourceEntryId:string,extra:object={})=>({id,kind:'fact',content:'x',layer:'working',scope:'/p',status:'provisional',sourceEntryId,...extra}) as any;
+	const older=Array.from({length:10},(_,i)=>rec(`o${i}`,'old'));
+	const own=Array.from({length:10},(_,i)=>rec(`n${i}`,'s1'));
+	const shown=[...older,rec('t','old',{searchTerms:['SQLite']}),rec('p','old',{layer:'pinned'}),rec('f','old',{status:'forgotten'}),...own];
+	const ids=aliasRequests({source:{id:'s1',kind:'summary'} as any,candidates:shown});
+	assert.equal(ids.length,MAX_ALIAS_RECORDS);
+	assert.deepEqual(ids.slice(0,own.length),own.map(m=>m.id));
+	assert.deepEqual(ids.slice(own.length),older.slice(0,MAX_ALIAS_RECORDS-own.length).map(m=>m.id));
+	assert.deepEqual(aliasRequests({source:{id:'s1',kind:'progress'} as any,candidates:shown}),[],'a progress source is asked for none');
+});
+
+test('an alias for a record the host did not ask about is set aside and counted, never written',async()=>{
+	const dir=mkdtempSync(join(tmpdir(),'pme-alias-'));const store=new MemoryStore(dir);
+	try{
+		store.capture({id:'s1',scope:'/project',kind:'summary',content:'## Critical Context\n- Database uses SQLite.',createdAt:new Date().toISOString()});
+		await evolve(store,'s1',host,AbortSignal.timeout(1000),async()=>({model:'fake/model',
+			text:JSON.stringify({memories:[{kind:'fact',content:'Atlas stores its cache in Redis.',searchTerms:['Redis','缓存']}]})}));
+		const aliased=store.readMemories().find(m=>m.content==='Atlas stores its cache in Redis.')!;
+		const draft=store.readMemories().find(m=>m.content==='Database uses SQLite.')!;
+		store.capture({id:'s2',scope:'/project',kind:'summary',createdAt:new Date(Date.now()+1000).toISOString(),
+			content:'## Critical Context\n- Atlas keeps the Redis cache; the database uses SQLite.'});
+		let asked:string[]|undefined;
+		await evolve(store,'s2',host,AbortSignal.timeout(1000),async(_ctx,_system,input)=>{
+			const payload=JSON.parse(input);asked=payload.aliasesFor;
+			assert.ok(payload.existing.some((m:{id:string})=>m.id===aliased.id),'fixture: the aliased record is shown');
+			return {model:'fake/model',text:JSON.stringify({memories:[],aliases:{[draft.id]:['SQLite','数据库'],[aliased.id]:['cache','缓存服务'],never:['Atlas','阿特拉斯']}})};});
+		assert.ok(asked?.includes(draft.id)&&!asked.includes(aliased.id),'a record with aliases is not asked again');
+		assert.deepEqual(store.readMemories().find(m=>m.id===draft.id)!.searchTerms,['SQLite','数据库'],'an older draft fills in when shown again');
+		assert.deepEqual(store.readMemories().find(m=>m.id===aliased.id)!.searchTerms,['Redis','缓存']);
+		assert.ok(!store.readMemories().some(m=>m.id==='never'));
+		const db=new DatabaseSync(join(dir,'memory.sqlite'),{readOnly:true});
+		try{assert.equal(JSON.parse(String((db.prepare('SELECT diagnostic FROM sources WHERE id=?').get('s2') as any).diagnostic)).ignoredAliases,2);}finally{db.close();}
+	}finally{store.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('when this source\'s own drafts fill the alias room, a shown older draft waits for a later call',()=>using(async(store)=>{
+	const draft=store.readMemories().find(m=>m.content==='Database uses SQLite.')!;
+	store.capture({id:'s2',scope:'/project',kind:'summary',createdAt:new Date(Date.now()+1000).toISOString(),
+		content:'## Critical Context\n'+Array.from({length:MAX_ALIAS_RECORDS},(_,i)=>`- Database uses SQLite for table t${i}.`).join('\n')});
+	await evolve(store,'s2',host,AbortSignal.timeout(1000),async(_ctx,_system,input)=>{
+		const payload=JSON.parse(input);
+		assert.ok(payload.existing.some((m:{id:string})=>m.id===draft.id),'fixture: the older draft is shown');
+		assert.equal(payload.aliasesFor.length,MAX_ALIAS_RECORDS);assert.ok(!payload.aliasesFor.includes(draft.id));
+		return {model:'fake/model',text:JSON.stringify({memories:[],aliases:{[draft.id]:['SQLite','数据库']}})};});
+	assert.ok(!store.readMemories().find(m=>m.id===draft.id)!.searchTerms?.length);
+}));
+
+test('a record a claim in the same reply repeats keeps that claim\'s aliases, not the map\'s',()=>using(async(store)=>{
+	const draft=store.readMemories().find(m=>m.content==='Database uses SQLite.')!;
+	await evolve(store,'s1',host,AbortSignal.timeout(1000),async()=>({model:'fake/model',text:JSON.stringify({
+		memories:[{kind:draft.kind,content:draft.content,searchTerms:['SQLite','嵌入式数据库']}],aliases:{[draft.id]:['storage','存储']}})}));
+	assert.deepEqual(store.readMemories().find(m=>m.id===draft.id)!.searchTerms,['SQLite','嵌入式数据库']);
+}));
+
+test('a record the reply replaces takes none of the aliases the map names for it',()=>using(async(store)=>{
+	const draft=store.readMemories().find(m=>m.content==='Database uses SQLite.')!;
+	await evolve(store,'s1',host,AbortSignal.timeout(1000),async()=>({model:'fake/model',text:JSON.stringify({
+		memories:[{kind:'fact',content:'The project database is SQLite.',replaces:draft.id}],aliases:{[draft.id]:['SQLite','数据库']}})}));
+	const old=store.readMemories().find(m=>m.id===draft.id)!;
+	assert.equal(old.status,'forgotten');
+	assert.ok(!old.searchTerms?.length);
+}));
+
+// Aliases are written in English AND Chinese, so a source in one language covers at most about half
+// of the joined set. Two whole aliases, each adding something, are enough; one alias, or a pair that
+// is the same concept in two languages, is not.
+test('a source in one language reaches a record it names by two of its aliases',()=>{
+	const terms=['SQLite','WAL mode','session records','data directory','数据库','预写日志','会话记录','数据目录'];
+	const content='The Atlas service keeps every session record in a local SQLite file under the data directory, in WAL mode.';
+	const named=features('更正：Atlas 的会话记录现在不放数据目录了，改存到云端。');
+	assert.ok(Math.max(...[content,terms.join(' ')].map(t=>{const f=features(t);return [...f].filter(w=>named.has(w)).length/f.size;}))<RELATED_CONTAINMENT,
+		'fixture: neither the content nor the joined aliases clear the bar');
+	assert.equal(mentions(named,content,terms),1);
+	assert.ok(mentions(features('更正：Atlas 的会话记录改存到云端了。'),content,terms)<RELATED_CONTAINMENT,'one alias alone is not enough');
+	assert.ok(mentions(features('database 和数据库都是这个词'),'The office printer sits on floor three.',['database','数据库','office printer','办公室打印机','floor three','三楼'])<RELATED_CONTAINMENT,
+		'one concept said in two languages is one alias, not two');
+});
+
+// On a real store, aliases `PR` and `合并` (merged) let a correction about PR-9 name the record of
+// PR-2: PR-2 and PR-9 share every feature but the digit, which is too short to be one. An alias that
+// is one short everyday word says too little to name a record; two words, an identifier, a number or
+// a particular word still do.
+test('short everyday aliases do not name a record; specific ones still do',()=>{
+	for(const words of [['pr'],['ci'],['api'],[]])assert.equal(specific(words),false,JSON.stringify(words));
+	for(const words of [['importer'],['合并'],['导入任务'],['literal:v0.12.1'],['v2'],['concept:database'],['ci','门禁']])assert.equal(specific(words),true,JSON.stringify(words));
+	const content='The nightly importer job for PR-2 finished its migration and was merged into main last Tuesday.';
+	const correction=features('更正：PR-9 已合并。');
+	assert.ok(mentions(correction,content)<RELATED_CONTAINMENT,'fixture: the content alone does not reach it');
+	assert.ok(mentions(correction,content,['PR-2','已合并','nightly import','夜间导入'])<RELATED_CONTAINMENT,'PR names nothing, and 合并 alone is one alias');
+	assert.equal(mentions(features('更正：nightly import 的 CI 门禁改了。'),content,['nightly import','CI 门禁','PR-2','已合并']),1,'two specific aliases still name it');
+});
