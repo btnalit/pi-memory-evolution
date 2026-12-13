@@ -1,6 +1,6 @@
 import { openDatabase, type Database } from "./sqlite.ts";
 import { features, mentions } from "./search.ts";
-import { MAX_CANDIDATES, MAX_CLAIMS, RELATED_CONTAINMENT } from "./limits.ts";
+import { MAX_ALIAS_RECORDS, MAX_CANDIDATES, MAX_CLAIMS, RELATED_CONTAINMENT } from "./limits.ts";
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -98,6 +98,19 @@ interface Event {
 export type MemoryAction = "correct" | "forget" | "pin" | "unpin" | "conflict" | "resolve" | "adopt";
 export const MEMORY_KINDS = new Set<MemoryKind>(["fact", "preference", "decision", "project_state"]);
 const active = (m: DurableMemory) => m.status !== "forgotten" && m.status !== "conflicted";
+/** The shown records a reply is asked to give aliases: active, not pinned and with none yet; the
+ * drafts this very source filed first, then the rest in the order shown, at most MAX_ALIAS_RECORDS.
+ * The call that learns a summary is the one certain to show the drafts that summary filed, so they
+ * go first; an older draft takes a place left over whenever a later source shows it again, which is
+ * how a backlog fills in without a call of its own. Evolution lists these in the payload and
+ * finishEvolution takes aliases for these and no others, so what is asked and what is taken cannot
+ * drift apart. A progress source only updates its nominated records and is asked for none. */
+export function aliasRequests(run: Pick<EvolutionRun, "source" | "candidates">): string[] {
+	if (run.source.kind === "progress") return [];
+	const open = run.candidates.filter((m) => active(m) && m.layer !== "pinned" && !m.searchTerms?.length);
+	return [...open.filter((m) => m.sourceEntryId === run.source.id), ...open.filter((m) => m.sourceEntryId !== run.source.id)]
+		.slice(0, MAX_ALIAS_RECORDS).map((m) => m.id);
+}
 /** Records changed this recently may be in flight in another process; dreaming leaves them for later. */
 const DREAM_SETTLE_MS = 10 * 60_000;
 const DREAM_LEASE_MS = 15 * 60_000;
@@ -685,12 +698,19 @@ export class MemoryStore {
 			// is a claim that repeats its content word for word, and models do not copy a record out to
 			// annotate it: on a real store 93.7% of the heading-filed drafts a summary showed were left
 			// as they were, without aliases, so a cross-language correction could never reach them. Only a
-			// record with none takes these, so aliases a claim wrote are never overwritten; they are
-			// recall hints, never evidence, so nothing is refreshed and nothing is confirmed by them.
+			// record the reply was asked about takes them, and only while it still has none, so aliases a
+			// claim in this reply wrote are never overwritten. They are recall hints, never evidence, so
+			// nothing is refreshed and nothing is confirmed by them. Any other entry is set aside and
+			// counted beside the parser's, so a model naming records it was not asked about shows up.
+			const asked = new Set(aliasRequests(run));
+			let aliasesSetAside = 0;
 			for (const { id, searchTerms } of aliases) {
-				const shown = run.candidates.find((m) => m.id === id);
-				if (shown && !(after.get(id) ?? shown).searchTerms?.length) annotate(shown, searchTerms);
+				const shown = asked.has(id) ? run.candidates.find((m) => m.id === id) : undefined;
+				const current = shown && (after.get(id) ?? shown);
+				if (shown && current && active(current) && !current.searchTerms?.length) annotate(shown, searchTerms);
+				else aliasesSetAside++;
 			}
+			if (aliasesSetAside) diagnostic = { ...diagnostic, ignoredAliases: (diagnostic.ignoredAliases ?? 0) + aliasesSetAside };
 			// Shown, measured to be mentioned by this source, and either left standing or explicitly
 			// replaced by identical content: the model saw the record beside fresh evidence about the same
 			// terms and did not contradict it. That is "not disputed by evidence that mentioned it", not

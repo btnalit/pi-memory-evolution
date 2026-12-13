@@ -6,7 +6,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import {
-	MAX_CANDIDATES, MAX_CLAIMS, MAX_CLAIM_BYTES, MAX_CLAIM_CHARS, MIN_CLAIM_CHARS, MAX_OUTPUT_BYTES, MAX_OUTPUT_TOKENS, RELATED_CONTAINMENT,
+	MAX_ALIAS_ID_CHARS, MAX_ALIAS_RECORDS, MAX_CANDIDATES, MAX_CLAIMS, MAX_CLAIM_BYTES, MAX_CLAIM_CHARS, MIN_CLAIM_CHARS, MAX_DREAM_OUTPUT_BYTES, MAX_OUTPUT_BYTES, MAX_OUTPUT_TOKENS, RELATED_CONTAINMENT,
 	MAX_SEARCH_TERMS, MAX_SEARCH_TERM_CHARS, MIN_SEARCH_TERM_CHARS, MIN_FOCUS_COVERAGE, MAX_HISTORY_TURN_BYTES, MAX_QUERY_BYTES, SCHEMA_VERSION,
 } from '../src/memory/limits.ts';
 import { AGING } from '../src/memory/quality.ts';
@@ -78,6 +78,7 @@ const BOUNDS = [
 	['docs/design.md', /be \*\*>=([\d.]+)\*\*; that is the right measure for a recall question/, [MIN_FOCUS_COVERAGE], 'focus coverage floor'],
 	['docs/design.md', /a claim may run to (\d+) characters and carry (\d+) bilingual aliases/, [MAX_CLAIM_CHARS, MAX_SEARCH_TERMS], 'why the subject side has no share floor'],
 	['docs/design.md', /validated JSON \(an outer Markdown fence is tolerated\), at most ([\d,]+) bytes/, [group(MAX_OUTPUT_BYTES)], 'output size guard'],
+	['docs/dreaming.md', /At most 24 operations and ([\d,]+) bytes/, [group(MAX_DREAM_OUTPUT_BYTES)], 'dream output size guard'],
 	['docs/design.md', /declaring no limit is reserved ([\d,]+) tokens/, [group(MAX_OUTPUT_TOKENS)], 'reserved answer budget'],
 	['docs/design.md', /up to\s+([\d,]+) UTF-8 bytes reach feature extraction, not the ([\d,]+)-byte-per-turn budget/,
 		[group(MAX_QUERY_BYTES), group(MAX_HISTORY_TURN_BYTES)], 'live-prompt vs replayed-history query budgets'],
@@ -104,7 +105,7 @@ for (const [file, pattern, expected, what] of BOUNDS) {
 const prompt = readFileSync('src/memory/evolution.ts', 'utf8');
 for (const [needle, what] of [
 	[`At most \${MAX_CLAIMS} claims, each \${MIN_CLAIM_CHARS}-\${MAX_CLAIM_CHARS} characters.`, 'claim bounds'],
-	[`so memories and aliases together hold at most \${MAX_CLAIMS} entries`, 'shared claim and alias slots'],
+	[`Write the claims exactly as you would if input.aliasesFor were absent`, 'claims never give way to aliases'],
 	[`up to \${MAX_SEARCH_TERMS} concise English AND Chinese searchTerms per claim (\${MIN_SEARCH_TERM_CHARS}-\${MAX_SEARCH_TERM_CHARS} characters each)`, 'search-term bounds'],
 ]) assert.ok(prompt.includes(needle), `evolution.ts PROMPT no longer interpolates its ${what}; a literal number there can drift from the validator`);
 
@@ -211,8 +212,8 @@ assert.ok(!/mentions\([\s\S]{0,200}?\.sort\(/u.test(readFileSync('src/memory/mem
 	assert.ok(/\.sort\(\(a,b\) => Date\.parse\(b\.updatedAt\)-Date\.parse\(a\.updatedAt\)\)/u.test(body),
 		`${RANKING}\n    The one sort must be exactly the recency comparator, with nothing else in it.`);
 }
-assert.ok(MAX_OUTPUT_BYTES >= MAX_CLAIMS * (MAX_CLAIM_BYTES + 1024),
-	'MAX_OUTPUT_BYTES must still admit the worst reply the claim and alias caps allow');
+assert.ok(MAX_OUTPUT_BYTES >= MAX_CLAIMS * (MAX_CLAIM_BYTES + 1024) + MAX_ALIAS_RECORDS * (MAX_ALIAS_ID_CHARS + 1024),
+	'MAX_OUTPUT_BYTES must still admit the worst reply the claim, search-term and record-alias caps allow');
 assert.ok(MAX_OUTPUT_TOKENS === MAX_CLAIMS * MAX_CLAIM_CHARS, 'MAX_OUTPUT_TOKENS must stay derived from the claim contract');
 assert.ok(MAX_CLAIM_BYTES === MAX_CLAIM_CHARS * 3, 'MAX_CLAIM_BYTES must stay worst-case UTF-8 for MAX_CLAIM_CHARS');
 assert.ok(MAX_SEARCH_TERM_CHARS > MIN_SEARCH_TERM_CHARS && MAX_CLAIM_CHARS > MIN_CLAIM_CHARS, 'bounds inverted');

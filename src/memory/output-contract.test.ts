@@ -5,6 +5,7 @@ import { completeMemory } from '../adapter/pi-api.ts';
 import { parseClaims } from './evolution.ts';
 import { parseMemoryOutput } from './output.ts';
 import { MAX_CLAIM_CHARS } from './extractor.ts';
+import { MAX_ALIAS_ID_CHARS, MAX_ALIAS_RECORDS, MAX_CLAIMS } from './limits.ts';
 
 const fact = { kind: 'fact', content: 'Atlas uses SQLite.' };
 const json = JSON.stringify({ memories: [fact] });
@@ -72,7 +73,7 @@ test('the claim length cap leaves headroom for verbose models and still bounds o
  }
 });
 
-test('an aliases map for shown records is optional, shares the claim slots and never breaks a reply', () => {
+test('an aliases map for shown records is optional, has its own room beside the claims and never breaks a reply', () => {
  const map = { a1: ['SQLite', '数据库', 'token=secret'], a2: 'SQLite', a3: [] };
  const result = parseMemoryOutput(JSON.stringify({ memories: [fact], aliases: map }));
  assert.deepEqual(result.claims, [fact]);
@@ -84,10 +85,15 @@ test('an aliases map for shown records is optional, shares the claim slots and n
   const kept = parseMemoryOutput(JSON.stringify({ memories: [fact], aliases }));
   assert.deepEqual(kept.claims, [fact]); assert.deepEqual(kept.aliases, []); assert.equal(kept.diagnostic.ignoredAliases, 1);
  }
- // Claims come first; entries past the shared limit are dropped, so the reply's size bounds still hold.
- const many = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`id${i}`, ['SQLite', '数据库']]));
- const full = parseMemoryOutput(JSON.stringify({ memories: Array.from({ length: 10 }, () => fact), aliases: many }));
- assert.equal(full.claims.length + full.aliases.length, 16);
- assert.equal(full.diagnostic.ignoredAliases, 14);
+ // Aliases never take a claim's place: a full reply keeps every claim and its own alias room;
+ // entries past that room, or with an id no record could have, are set aside and counted.
+ const many = Object.fromEntries(Array.from({ length: MAX_ALIAS_RECORDS + 4 }, (_, i) => [`id${i}`, ['SQLite', '数据库']]));
+ const full = parseMemoryOutput(JSON.stringify({ memories: Array.from({ length: MAX_CLAIMS }, () => fact), aliases: many }));
+ assert.equal(full.claims.length, MAX_CLAIMS);
+ assert.equal(full.aliases.length, MAX_ALIAS_RECORDS);
+ assert.equal(full.diagnostic.ignoredAliases, 4);
+ const odd = parseMemoryOutput(JSON.stringify({ memories: [fact], aliases: { ['x'.repeat(MAX_ALIAS_ID_CHARS + 1)]: ['SQLite'], ' ': ['SQLite'], ok: ['SQLite'] } }));
+ assert.deepEqual(odd.aliases, [{ id: 'ok', searchTerms: ['SQLite'] }]);
+ assert.equal(odd.diagnostic.ignoredAliases, 2);
  assert.throws(() => parseClaims(JSON.stringify({ memories: [], aliases: {}, command: 'bash' })));
 });

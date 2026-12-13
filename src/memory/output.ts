@@ -1,5 +1,5 @@
 import { type Claim } from './extractor.ts';
-import { MAX_CLAIMS, MAX_CLAIM_CHARS, MAX_OUTPUT_BYTES, MIN_CLAIM_CHARS } from './limits.ts';
+import { MAX_ALIAS_ID_CHARS, MAX_ALIAS_RECORDS, MAX_CLAIMS, MAX_CLAIM_CHARS, MAX_OUTPUT_BYTES, MIN_CLAIM_CHARS } from './limits.ts';
 import { MEMORY_KINDS } from './memory-store.ts';
 import { EvolutionError } from './recovery.ts';
 import { OUTPUT_PROTOCOL_VERSION, type Diagnostic, type DiagnosticReason } from './diagnostics.ts';
@@ -96,15 +96,15 @@ export function parseMemoryOutput(text: string): ParsedOutput {
    ...(searchTerms.length ? { searchTerms } : {}) });
   indices.push(index);
  }
- // Aliases for records already shown share the claim slots, claims first, so the reply's bounds
- // (MAX_OUTPUT_TOKENS, MAX_OUTPUT_BYTES) still hold: an id and at most 1,024 bytes of terms are
- // less than a claim. Being hints, a malformed map or an entry past the shared limit is set aside
- // and counted, never fatal; an id the reply was not shown is skipped by the store.
+ // Aliases for records already shown have their own room beside the claims, never a claim's slot:
+ // sharing the 16 slots cost real replies three claims each. They are hints, so a malformed map or
+ // an entry past MAX_ALIAS_RECORDS is set aside and counted, never fatal; the store counts in the
+ // same field an id it did not ask about.
  const aliases: RecordAliases[] = [];
  if (root.aliases !== undefined) {
   if (!root.aliases || typeof root.aliases !== 'object' || Array.isArray(root.aliases)) ignoredAliases++;
   else for (const [id, value] of Object.entries(root.aliases as Record<string, unknown>)) {
-   if (memories.length + aliases.length >= MAX_CLAIMS || !id.trim()) { ignoredAliases++; continue; }
+   if (aliases.length >= MAX_ALIAS_RECORDS || !id.trim() || id.length > MAX_ALIAS_ID_CHARS) { ignoredAliases++; continue; }
    const searchTerms = terms(value);
    if (searchTerms.length) aliases.push({ id, searchTerms });
   }

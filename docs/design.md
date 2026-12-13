@@ -351,7 +351,10 @@ Jaccard, because a source is orders of magnitude longer than a claim — or when
 by two of those aliases, each whole and each adding a feature the other does not. Aliases are
 written in English and Chinese, so a source in one language covers at most about half of the
 joined set; without that rule a Chinese correction that named an English record by its aliases
-could not reach it. One alias is not enough, nor one concept said in both languages. A progress
+could not reach it. One alias is not enough, nor one concept said in both languages, nor an alias
+that is one short Latin word: only two words, an identifier, a concept, a number or a word of
+at least four Latin letters or two Han characters names anything. On a real store `PR` and
+`合并` (merged) otherwise named the records of two different pull requests at once. A progress
 source instead uses exactly the records nominated in `targets`.
 
 This is a **filter, never a ranking**, and the qualifying records keep the original recency order.
@@ -372,15 +375,20 @@ limits automatic replacement authority, **not recall eligibility**. One origin c
 multiple projects. The prompt requires an explicitly identifiable same subject/fact and
 preservation of project/resource qualifications; matching cwd alone is not identity.
 
-Output is validated JSON (an outer Markdown fence is tolerated), at most 64,000 bytes
+Output is validated JSON (an outer Markdown fence is tolerated), at most 80,000 bytes
 and 16 claims of 4–800 UTF-16 code units each. Fields are restricted to `kind`, `content`,
 optional `replaces` and `searchTerms`. Aliases are at most 8 sanitized strings of 2–64
 characters, with total JSON <=1024 bytes. Beside `memories`, a reply may carry `aliases`, a map
 from the id of a shown record it neither replaces nor repeats to that record's aliases: the way a
 heading-filed draft gets them, since a model does not copy a record out word for word to annotate
-it. Only a record that has none takes them, they refresh nothing, and an id the reply was not
-shown is skipped. Its entries share the claim limit, claims first, so the reply's bounds hold; a
-malformed map or an entry past the limit is set aside and counted, never fatal. A malformed claim is dropped alone when at most a
+it. The host lists the records it asks about in `aliasesFor`: shown, active, not pinned and still
+without aliases, the drafts this very source filed first, then the rest in the order shown, at most
+16 (`MAX_ALIAS_RECORDS`). The learning call is the one certain to show a summary's own drafts; an
+older draft takes a place left over whenever a later source shows it again. The map has its own
+room beside the claims and never takes a claim's place: sharing the claim limit cost real replies
+two to four claims each. Only a listed record that has none takes them and they refresh nothing;
+any other entry, a malformed map or an entry past the room is set aside and counted in the
+diagnostic's `ignoredAliases`, never fatal. A malformed claim is dropped alone when at most a
 quarter of a reply of four or more claims is malformed; otherwise it rejects the batch, and
 identity errors (unknown/duplicate/cyclic targets) always do (see [recovery](recovery.md)).
 The prompt asks for concise Chinese/English aliases, never added facts. Existing text

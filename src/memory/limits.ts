@@ -22,6 +22,12 @@ export const MAX_CLAIM_BYTES = MAX_CLAIM_CHARS * 3;
  * they must be one value: telling a model one limit and judging it by another burns a paid call. */
 export const MAX_CLAIMS = 16;
 export const MAX_SEARCH_TERMS = 8;
+/** How many shown records one reply may give aliases to, beside its claims and not in their place.
+ * A summary files at most MAX_CLAIMS heading drafts, so every draft a summary filed fits in the
+ * reply that learns that same summary, which is the one call certain to show them. */
+export const MAX_ALIAS_RECORDS = MAX_CLAIMS;
+/** The longest record id an alias entry may name; content-addressed ids are 24 characters. */
+export const MAX_ALIAS_ID_CHARS = 64;
 export const MIN_SEARCH_TERM_CHARS = 2;
 export const MAX_SEARCH_TERM_CHARS = 64;
 
@@ -89,9 +95,12 @@ export function estimateTokens(text: string): number {
 	return cjk + Math.ceil((Buffer.byteLength(text) - cjkBytes) / 3);
 }
 const CJK = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]$/u;
-// Worst legal reply on the wire (~56.8 KB: MAX_CLAIMS x (MAX_CLAIM_BYTES + the 1024-byte alias
-// budget) plus punctuation), rounded up so pretty-printed but legal output is not rejected.
-export const MAX_OUTPUT_BYTES = 64_000;
+// Worst legal learning reply on the wire (~74 KB: MAX_CLAIMS x (MAX_CLAIM_BYTES + the 1024-byte
+// alias budget), MAX_ALIAS_RECORDS x (an id and a 1024-byte alias set), plus punctuation), rounded
+// up so pretty-printed but legal output is not rejected.
+export const MAX_OUTPUT_BYTES = 80_000;
+/** A dream reply's own bound. It has no record-alias map, so it keeps the bound it always had. */
+export const MAX_DREAM_OUTPUT_BYTES = 64_000;
 
 /**
  * What makes a stored claim relevant enough to be injected unprompted. A record qualifies on

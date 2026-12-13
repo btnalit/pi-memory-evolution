@@ -166,12 +166,25 @@ function namedBy(source: Set<string>, searchTerms: readonly string[]): number {
 	let named = 0;
 	for (const term of searchTerms) {
 		const words = [...features(term)];
-		if (!words.length || !words.every((word) => source.has(word))) continue;
+		if (!specific(words) || !words.every((word) => source.has(word))) continue;
 		const adds = words.some((word) => !covered.has(word));
 		for (const word of words) covered.add(word);
 		if (adds && ++named === 2) break;
 	}
 	return named;
+}
+
+/** Whether an alias says enough to name one record. Two words do, and so does one word that is
+ * an identifier, a concept, holds a digit or is long enough to be particular: four Latin letters, or
+ * two Han characters, which carry about as much. One short Latin word does not: on a real store, `PR`
+ * with `合并` (merged) named two different pull requests' records at once. Asking three Han characters
+ * of a lone Chinese word lost two real targets and three records stating the same stale fact to spare
+ * two unrelated ones, and treating a lone concept as everyday lost a target per language, so neither does. */
+export function specific(words: readonly string[]): boolean {
+	if (words.length !== 1) return words.length > 1;
+	const [word] = words;
+	if (word.startsWith("literal:") || word.startsWith("concept:") || /\p{N}/u.test(word)) return true;
+	return /\p{Script=Han}/u.test(word) ? [...word].length >= 2 : word.length >= 4;
 }
 
 export function featureOffset(text: string, feature: string): number {
