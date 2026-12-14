@@ -74,8 +74,9 @@ function numerals(text: string): string {
 		// "1,200" and "$3,000.50" are one number each, not "1" and "200". (A list written "104,105"
 		// without a space reads as one number too; that only ever makes a comparison stricter.)
 		.replace(/(?<![\p{N}.,])(\d{1,3})((?:,\d{3})+)(?![\p{N}]|,\p{N})/gu, (_, head: string, rest: string) => head + rest.replace(/,/gu, ""))
-		// "2027/1/12", "2027.1.12" and "2027-1-12" are the ISO day "2027-01-12", as "2027年1月12日" is.
-		.replace(/(?<![\p{L}\p{N}_./-])(\d{4})([-/.])(\d{1,2})\2(\d{1,2})(?![\p{L}\p{N}_]|[./-]\d)/gu, (date: string, y: string, _: string, mo: string, d: string) =>
+		// "2027/1/12" and "2027-1-12" are the ISO day "2027-01-12", as "2027年1月12日" is. Not "2027.1.12":
+		// with dots it may be a calendar version ("certifi 2024.8.30"), so it stays itself.
+		.replace(/(?<![\p{L}\p{N}_./-])(\d{4})([-/])(\d{1,2})\2(\d{1,2})(?![\p{L}\p{N}_/]|[.-]\d)/gu, (date: string, y: string, _: string, mo: string, d: string) =>
 			Number(mo) >= 1 && Number(mo) <= 12 && Number(d) >= 1 && Number(d) <= 31 ? `${y}-${mo.padStart(2, "0")}-${d.padStart(2, "0")}` : date)
 		.replace(/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*(?:日|号(?![楼樓室床]))/gu, (_, y: string, mo: string, d: string) => `${y}-${mo.padStart(2, "0")}-${d.padStart(2, "0")}`)
 		// After a month, 号 is a day ("1月7号门诊", "1月7号车票", "1月7号房租") unless a building, room or

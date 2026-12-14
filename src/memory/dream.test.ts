@@ -408,3 +408,12 @@ test('a merge or a duplicate retire cannot drop PR #2026 because a date is in 20
 	const zh = [record('[done] 处理了第12张待报销的发票', { updatedAt: day(12) }), record('[done] 10:12 处理了第13张待报销的发票', { updatedAt: day(12) })];
 	assert.deepEqual(merge(zh, '[done] 10:12 处理了第13张待报销的发票'), ['merge: drops a number, version, id or path of its records']);
 });
+// A calendar version is not a day: "certifi 2024.8.30" is neither kept nor made up by a 2024-08-30 date.
+test('a merge cannot drop or invent a calendar version because a record is dated that day', () => {
+	const merge = (records: DurableMemory[], content: string) =>
+		reasonFor(records, { op: 'merge', group: 'g1', ids: records.map((m) => m.id), kind: 'project_state', content, searchTerms: ['merge', '合并'] });
+	const versioned = [record('[done] certifi 升级到 2026.11.12 并重新打包', { updatedAt: day(12) }), record('[done] certifi 升级到 2026.11.12 并重新打包，CI 通过', { updatedAt: day(12) })];
+	assert.deepEqual(merge(versioned, '[done] 2026-11-12 certifi 升级并重新打包，CI 通过'), ['merge: drops a number, version, id or path of its records']);
+	const dated = [record('[done] certifi 升级并重新打包', { updatedAt: day(12) }), record('[done] certifi 升级并重新打包，CI 通过', { updatedAt: day(12) })];
+	assert.deepEqual(merge(dated, '[done] certifi 升级到 2026.11.12 并重新打包，CI 通过'), ['text: number, version, id or path not in its group']);
+});
