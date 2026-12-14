@@ -71,6 +71,9 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	const lifetime = new AbortController();
 	let work = Promise.resolve();
 	let queued = 0;
+	// Learning calls this process has queued or started. A started call has claimed its source, so the
+	// source no longer counts as pending; /memory evolve waits for these instead of missing them.
+	const learning = new Set<Promise<"completed" | "failed" | "skipped">>();
 	let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
 	let lastError = "";
 	let lastErrorSource: string | undefined;
@@ -181,6 +184,8 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			} finally { queued--; }
 		});
 		work = task.then(() => {});
+		learning.add(task);
+		void task.finally(() => learning.delete(task));
 		return task;
 	};
 
@@ -414,8 +419,14 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 						: `Last automatic recall snapshot (not a live query):\n${lastRecall}`;
 				} else if (operation === "evolve") {
 					if (value) throw new CommandError('Usage: /memory evolve [source-id]');
+					// Learning this process already started (a settled turn, a compaction) has claimed its source,
+					// so the source is not pending any more. Without an id, evolve means "learn what is waiting":
+					// wait for that work first, or evolve reported nothing to do while the statement was still
+					// being learned and the next prompt's recall ran without it.
+					const earlier = id || !learning.size ? [] : await Promise.all([...learning]);
 					const pending = id ?? current.pending(undefined, true);
-					const result = pending ? await enqueue(pending, ctx, true) : undefined;
+					const result = pending ? await enqueue(pending, ctx, true)
+						: earlier.includes("failed") ? "failed" : earlier.includes("completed") ? "completed" : undefined;
 					text = result === "completed" ? "Memory evolution completed." : result === "failed" ? lastError
 						: result === "skipped" ? "No update applied here: source already processed/claimed/cancelled, or waiting for a route/shared budget. /memory status shows routing and budgets." : "No eligible source.";
 				} else if (operation === "dream") {

@@ -248,6 +248,21 @@ test('evolve command does not claim success when another connection wins the job
 		} finally {other.close();}
 	},async()=>{calls++;return {model:'test',text:'{"memories":[]}'};});
 });
+// Background learning claims a source as soon as the turn settles. /memory evolve used to look only for
+// sources nobody had claimed, so while that call was still out it answered "No eligible source" at once,
+// and the next prompt's recall ran before the statement was learned. evolve now waits for this process's
+// own learning first, so once it returns, what was said is in memory (or its failure is reported).
+test('/memory evolve waits for learning this process already started',()=>{
+	let calls=0;return fixture(async({call,command,notifications,stateDir})=>{
+		await call('agent_end',{messages:[{role:'user',timestamp:Date.now(),content:'Remember, staging uses port 8443.'}]});
+		await new Promise(r=>setImmediate(r));
+		assert.equal(calls,1,'the background call is out');
+		await command('evolve');
+		assert.doesNotMatch(notifications.at(-1),/No eligible source/);
+		const s=new MemoryStore(stateDir);try{assert.ok(s.readMemories().some(m=>m.content.includes('8443')),'learned before evolve returned');}finally{s.close();}
+		await command('evolve');assert.match(notifications.at(-1),/No eligible source/);assert.equal(calls,1);
+	},async()=>{calls++;await new Promise(r=>setTimeout(r,60));return {model:'test/active',text:'{"memories":[{"kind":"fact","content":"Staging uses port 8443."}]}'};},{},{timeoutMs:5000});
+});
 test('notification failure cannot report rollback or reject a committed command',()=>fixture(async({call,command,ctx,stateDir,notifications})=>{
 	await call('session_compact',compact()); const s=new MemoryStore(stateDir);
 	try {
