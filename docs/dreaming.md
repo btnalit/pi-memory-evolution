@@ -176,11 +176,15 @@ These rules run first in every dream run. They need no model call and are record
    - **every critical token of A** appears in B: numbers, versions, hashes, PR and run numbers,
      paths, URLs, package specs. A single digit counts ("chapter 3" is not "chapter 5", "第3章" is
      not "第5章"), a leading minus is part of the number ("-5" is not "5"), "1,200" is one number,
-     and a Chinese date compares as its ISO day ("1月7日" as "01-07", but "7号楼" is a building). A
-     token counts only as itself: "104" is not in "1104", "v0.12" is not in "v0.12.1", "12" is not
-     in "2027-01-12", "2027/1/12", "10:12" or "3.12", and "2026" is not in "2026-11-12". A path ends
-     where CJK prose is glued to its file name ("~/.pi/config.json里"), and two paths in one CJK run
-     are two. An id spelled another way is the same id ("pr-104", "PR #104");
+     and a date compares as its ISO day ("1月7日" as "01-07", and "2027年1月12日", "2027/1/12" or
+     "2027.1.12" as "2027-01-12"; after a month "号" is a day, as in "1月7号门诊", unless a building,
+     room or bed follows: "1月7号楼" is building 7). A token counts only as itself: "104" is not in
+     "1104", "v0.12" is not in "v0.12.1", "12" is not in "2027-01-12", "2027/1/12", "10:12" or
+     "3.12", and "2026" is not in "2026-11-12". That last rule is deliberately strict: an id like
+     "PR #2026" must not be kept by a date, so a bare year or hour ("in 2026", "10点") is not kept by
+     a full date or a clock time either, and such a merge is rejected rather than allowed to lose a
+     number. A path ends where CJK prose is glued to its file name ("~/.pi/config.json里"), and two
+     paths in one CJK run are two. An id spelled another way is the same id ("pr-104", "PR #104");
    - a negation in A appears in B;
    - status tags are equal, or A has none.
 
