@@ -126,7 +126,11 @@ const NOT_A_KEY = /^(?:UTF|UCS|SHA|MD|ISO|IEC|GPT|AES|RSA|ECDSA|TLS|SSL|HTTP|IPV
  * drop an older value, but an id names a different item, never an older value. */
 export function identifiers(content: string): Set<string> {
 	const raw = numerals(content.replace(TAG, "")), text = raw.toLowerCase(), ids = new Set<string>();
-	for (const m of text.matchAll(new RegExp(`(?<![\\p{L}\\p{N}_])(${ID_PREFIX})s?(?:[\\s_-]*#(${CODE})(?![\\p{L}\\p{N}])|[\\s#_-]*(${SEQUENCE}|\\p{N}+)(?![\\p{N}]|[.-]\\p{N}))`, "gu"))) ids.add(`${m[1]}-${m[2] ?? m[3]}`);
+	// Every item of a list after one prefix word is an id: "PRs 104 and 105", "issues 12, 13 and 14",
+	// "invoice 2027-001 and 2027-002", "PR 104/105".
+	const item = `(?:#${CODE}(?![\\p{L}\\p{N}])|#?(?:${SEQUENCE}|\\p{N}+)(?![\\p{N}]|[.-]\\p{N}))`;
+	for (const m of text.matchAll(new RegExp(`(?<![\\p{L}\\p{N}_])(${ID_PREFIX})s?[\\s#_-]*(${item}(?:\\s*${LIST}\\s*${item})*)`, "gu")))
+		for (const n of m[2]!.matchAll(new RegExp(`#(${CODE})(?![\\p{L}\\p{N}])|(${SEQUENCE}|\\p{N}+)`, "gu"))) ids.add(`${m[1]}-${n[1] ?? n[2]}`);
 	for (const m of text.matchAll(/#(\p{N}+)(?![\p{N}]|[.-]\p{N})/gu)) if (![...ids].some((id) => id.endsWith(`-${m[1]}`))) ids.add(`#${m[1]}`);
 	for (const m of raw.matchAll(/(?<![\p{L}\p{N}_-])([A-Z][A-Z0-9]{1,9})-(\p{N}+(?:-\p{N}+)*)(?![\p{N}]|[.-]\p{N})/gu)) if (!NOT_A_KEY.test(m[1]!) && !new RegExp(`^(?:${ID_PREFIX})$`, "iu").test(m[1]!)) ids.add(`${m[1]!.toLowerCase()}-${m[2]}`);
 	for (const m of text.matchAll(new RegExp(`第((?:\\p{N}+\\s*${LIST_CJK}\\s*)*\\p{N}+)(${ITEM})`, "gu")))

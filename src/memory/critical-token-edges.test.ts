@@ -143,6 +143,12 @@ test('ids: the common spellings count, versions and encodings do not, and a bare
 	assert.deepEqual(ids('Shipped order #A123'), ['order-a123']);
 	assert.deepEqual(ids('处理了第104、105张发票'), ['第104张', '第105张']);
 	assert.deepEqual(ids('Merged PR 104-105'), [], 'a plain number with a dash is a range, not one id');
+	// Every item of a list after one prefix word is an id.
+	assert.deepEqual(ids('Merged PRs 104 and 105'), ['pr-104', 'pr-105']);
+	assert.deepEqual(ids('Merged PR 104/105'), ['pr-104', 'pr-105']);
+	assert.deepEqual(ids('Closed issues 12, 13 and 14'), ['issue-12', 'issue-13', 'issue-14']);
+	assert.deepEqual(ids('Paid invoice 2027-001 and 2027-002'), ['invoice-2027-001', 'invoice-2027-002']);
+	assert.deepEqual(ids('Merged PR #104, #105'), ['pr-104', 'pr-105']);
 	assert.ok(statesId('paid invoice 2027-001 today', 'invoice-2027-001'));
 	assert.ok(!statesId('paid invoice 2027-0012 today', 'invoice-2027-001'));
 	assert.ok(statesId('shipped order #a123', 'order-a123') && !statesId('shipped order #a1234', 'order-a123'));
@@ -163,6 +169,11 @@ test('ids: the common spellings count, versions and encodings do not, and a bare
 	// Two ids kept in a list form are kept.
 	assert.ok(applied([zh], { op: 'rewrite', group: 'g1', id: zh.id, content: '[done] 处理了第104、105张发票' }));
 	assert.ok(applied([spaced], { op: 'rewrite', group: 'g1', id: spaced.id, content: '[done] Merged PR 104/105 into main' }));
+	const listed = rec('[done] Merged PRs 104 and 105', '2027-01-05');
+	assert.ok(!applied([listed], { op: 'rewrite', group: 'g1', id: listed.id, content: '[done] Merged PR 104' }));
+	assert.ok(applied([listed], { op: 'rewrite', group: 'g1', id: listed.id, content: '[done] Merged PR 104/105' }));
+	const issues = rec('[done] Closed issues 12, 13 and 14', '2027-01-05');
+	assert.ok(!applied([issues], { op: 'rewrite', group: 'g1', id: issues.id, content: '[done] Closed issues 12 and 13' }));
 	const cve = rec('[done] Patched CVE-2024-3094 and CVE-2024-3095 in xz', '2027-01-05');
 	assert.ok(!applied([cve], { op: 'rewrite', group: 'g1', id: cve.id, content: '[done] Patched CVE-2024-3095 in xz, 3094 checked' }));
 	const node = rec('[done] Atlas moved from node-18 to node-22 and now runs node-22', '2027-01-05');
