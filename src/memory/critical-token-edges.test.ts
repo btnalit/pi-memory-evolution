@@ -1,0 +1,79 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { DurableMemory } from './memory-store.ts';
+import { planHygiene, type DreamContext, type DreamGroup } from './dream-select.ts';
+import { judgeDream } from './dream-contract.ts';
+import { criticalTokens, statesToken } from './versions.ts';
+
+// Found reviewing the CJK tokenizer fix: cases where two records about different items compared
+// as the same, or one item spelled two ways compared as different. They hold in any language.
+
+test('a single digit, a sign and a thousands separator are part of the item', () => {
+	assert.deepEqual([...criticalTokens('Draft is at chapter 3')], ['3']);
+	assert.deepEqual([...criticalTokens('[done] 气温-5度时管道冻住了')], ['-5']);
+	assert.deepEqual([...criticalTokens('Overnight low -5 C, daytime high 5 C')], ['-5', '5']);
+	assert.deepEqual([...criticalTokens('Newsletter reached 1,200 subscribers')], ['1200']);
+	assert.deepEqual([...criticalTokens('Budget 10,000,000 approved')], ['10000000']);
+	// A range and a date keep their own shape; a minus inside them is not a sign.
+	assert.deepEqual([...criticalTokens('Read pages 3-5 and 2027-01-05 notes')], ['3-5', '2027-01-05']);
+	assert.deepEqual([...criticalTokens('第3-5章已校对')], ['3-5']);
+});
+
+test('statesToken: a sign and a separator decide what is stated', () => {
+	assert.ok(statesToken('气温-5度', '-5'));
+	assert.ok(!statesToken('气温5度', '-5'));
+	assert.ok(!statesToken('气温-5度', '5'), '-5 does not state 5');
+	assert.ok(statesToken('low -5 c, high 5 c', '5'));
+	assert.ok(statesToken('pages 3-5', '5'), 'a range states its ends');
+	assert.ok(!statesToken('pages 3-5', '-5'), 'a range is no negative number');
+	assert.ok(statesToken('reached 1,200 subscribers', '1200'));
+	assert.ok(!statesToken('reached 2,200 subscribers', '200'));
+	assert.ok(!statesToken('reached 1,200 subscribers', '200'));
+	assert.ok(!statesToken('now at chapter 5', '3'));
+});
+
+test('an id spelled another way is the same id, and a different prefix is a different id', () => {
+	assert.ok(statesToken('merged pr #104, ci green', 'pr-104'));
+	assert.ok(statesToken('merged pr104', 'pr-104'));
+	assert.ok(statesToken('merged pr_104', 'pr-104'));
+	assert.ok(!statesToken('merged pr #1045', 'pr-104'));
+	assert.ok(!statesToken('ops-123 closed', 'jira-123'));
+});
+
+const at = (d: string) => `${d}T20:00:00.000Z`;
+let n = 0;
+function rec(content: string, date: string): DurableMemory {
+	const id = `e${String(++n).padStart(3, '0')}${'0'.repeat(20)}`;
+	return { id, kind: 'project_state', content, scope: '/p', sourceEntryId: `s${n}`, createdAt: at(date), updatedAt: at(date), revision: 1,
+		layer: 'durable', status: 'provisional', evidence: { basis: 'summary', method: 'local', sourceId: `s${n}`, at: at(date) } };
+}
+const ctx: DreamContext = { now: Date.parse('2027-01-12T00:00:00Z'), pendingTargets: new Set(), recentlyChanged: new Set(), seen: new Map(), latestVersion: new Map() };
+function judge(records: DurableMemory[], operations: object[]) {
+	const group: DreamGroup = { type: 'similar', scope: '/p', ids: records.map((m) => m.id), debt: 0, reasons: [] };
+	return judgeDream(JSON.stringify({ operations }), new Map([['g1', group]]), new Map(records.map((m) => [m.id, m])), ctx);
+}
+/** Whether a one-operation reply is applied. */
+const applied = (records: DurableMemory[], op: object) => { try { return judge(records, [op]).plans.length === 1; } catch { return false; } };
+
+test('hygiene never retires a record about another chapter, temperature or count as contained', () => {
+	const kept = (a: DurableMemory, b: DurableMemory) => !planHygiene([a, b], ctx, 1).flatMap((p) => p.retire).some((r) => r.id === a.id);
+	assert.ok(kept(rec('[done] Novel draft chapter 3 sent to the editor for review', '2027-01-06'),
+		rec('[done] Novel draft chapter 5 sent to the editor for review, editor replies this week', '2027-01-07')));
+	assert.ok(kept(rec('[done] Pipes froze when the night low hit -5 degrees outside', '2027-01-06'),
+		rec('[done] Pipes froze when the night low hit 5 degrees outside, plumber booked', '2027-01-07')));
+	assert.ok(kept(rec('[done] Newsletter list reached 2,200 subscribers after the launch', '2027-01-06'),
+		rec('[done] Newsletter list reached 1,200 subscribers after the launch, open rate tracked', '2027-01-07')));
+	// The same chapter said again with more is still contained.
+	assert.ok(!kept(rec('[done] Novel draft chapter 5 sent to the editor for review', '2027-01-06'),
+		rec('[done] Novel draft chapter 5 sent to the editor for review, editor replies this week', '2027-01-07')));
+});
+
+test('a dedupe that spells an id another way is accepted; one that changes it is not', () => {
+	const a = rec('[done] Merged pr-104 into main', '2027-01-05'), b = rec('[done] Merged PR #104 into main, CI green', '2027-01-06');
+	const merge = (records: DurableMemory[], content: string) => applied(records, { op: 'merge', group: 'g1', ids: records.map((m) => m.id), kind: 'project_state', content, searchTerms: ['merge', '合并'] });
+	assert.ok(merge([a, b], b.content));
+	assert.ok(!merge([rec('[done] Merged jira-104 into main', '2027-01-05'), b], b.content));
+	// A merge may not drop a single digit or a sign either.
+	assert.ok(!merge([rec('[done] Novel draft chapter 3 sent to the editor', '2027-01-05'), rec('[done] Novel draft chapter 5 sent to the editor', '2027-01-06')], '[done] Novel draft chapter 5 sent to the editor'));
+	assert.ok(!merge([rec('[done] Pipes froze at -5 degrees overnight', '2027-01-05'), rec('[done] Pipes froze at 5 degrees overnight, plumber booked', '2027-01-06')], '[done] Pipes froze at 5 degrees overnight, plumber booked'));
+});

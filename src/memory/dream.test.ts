@@ -174,7 +174,7 @@ test('dreaming files a requirement as a decision, never as a state without a sta
 });
 
 test('retire: a duplicate defers to an equal or stronger record, a fragment needs no successor, and a group keeps a quarter', () => {
-	const records = Array.from({ length: 4 }, (_, i) => record(`[done] Atlas step ${i} finished`));
+	const records = ['finished', 'completed', 'done', 'wrapped up'].map((w) => record(`[done] Atlas release ${w}`));
 	const ops = records.slice(1).map((m) => ({ op: 'retire', group: 'g1', id: m.id, reason: 'duplicate', by: records[0]!.id }));
 	const outcome = judge(records, ops);
 	assert.equal(outcome.plans[0]!.retired, 3, 'three of four may go');

@@ -28,10 +28,10 @@ export function criticalTokens(content: string): Set<string> {
 		// the item, the characters around it are prose.
 		const prose = run.replace(CJK, " ");
 		for (const n of prose.matchAll(NUMBER)) {
-			const t = clean(n[0]), at = m.index + n.index;
-			// A single digit counts beside CJK ("第5章", "1月"), where it is the item; elsewhere it is
-			// filtered as before.
-			if (t.length > 1 || (/^\p{N}$/u.test(t) && (CJK1.test(text[at - 1] ?? "") || CJK1.test(text[at + n[0].length] ?? "")))) tokens.push(t);
+			// A single digit is the item too: "chapter 3" is not "chapter 5", nor "第3章" "第5章". A
+			// leading minus is a sign, not punctuation: "-5度" is not "5度".
+			const t = (SIGNED.test(n[0]) ? "-" : "") + clean(n[0]);
+			if (t && t !== "-") tokens.push(t);
 		}
 	}
 	for (const l of text.match(LITERALS) ?? []) { const t = clean(l); if (t.length > 1) tokens.push(t); }
@@ -42,10 +42,18 @@ const CJK_CLASS = "\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}\\p{scx=Hangul}
 const CJK = new RegExp(`[${CJK_CLASS}]`, "gu"), CJK1 = new RegExp(`[${CJK_CLASS}]`, "u");
 const PATH_LIKE = /^[^/]*\/.*\.[\p{L}\p{N}]{1,8}$/u;
 const clean = (t: string) => t.toLowerCase().replace(/^[.:#/-]+|[.,;:)/-]+$/gu, "");
+const SIGNED = /^-\p{N}/u;
+const WORD = /[\p{L}\p{N}]/u;
+/** A "-" at i is a sign when nothing word-like stands before it ("-5", "气温-5度"), not a range or a
+ * compound ("3-5", "pr-5"). CJK prose has no spaces, so a CJK character before it counts as a gap. */
+const signAt = (t: string, i: number) => t[i] === "-" && !(WORD.test(t[i - 1] ?? "") && !CJK1.test(t[i - 1] ?? ""));
 /** Full-width digits as ASCII, and a Chinese or Japanese date ("2027年1月8日") as its ISO day, so it
  * compares with the records' own dates and with ISO dates in their text. */
 function numerals(text: string): string {
 	return text.replace(/[\uFF10-\uFF19]/gu, (d) => String.fromCharCode(d.charCodeAt(0) - 0xFF10 + 48))
+		// "1,200" is one number, not "1" and "200". (A list written "104,105" without a space reads as
+		// one number too; that only ever makes a comparison stricter.)
+		.replace(/(?<![\p{N}.,])(\d{1,3})((?:,\d{3})+)(?![\p{N}]|[.,]\p{N})/gu, (_, head: string, rest: string) => head + rest.replace(/,/gu, ""))
 		.replace(/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/gu, (_, y: string, mo: string, d: string) => `${y}-${mo.padStart(2, "0")}-${d.padStart(2, "0")}`);
 }
 const DIGIT = /\p{N}/u;
@@ -61,12 +69,17 @@ export function statesToken(text: string, token: string): boolean {
 	const t = numerals(text);
 	for (let i = t.indexOf(token); i >= 0; i = t.indexOf(token, i + 1)) {
 		const before = t[i - 1], after = t[i + token.length];
-		if (DIGIT.test(token[0]!) && before && DIGIT.test(before)) continue;
+		if (DIGIT.test(token[0]!) && before && (DIGIT.test(before) || signAt(t, i - 1))) continue;
+		if (token[0] === "-" && !signAt(t, i)) continue;
 		if (DIGIT.test(token.at(-1)!) && after && (DIGIT.test(after) || continues(token, after, t[i + token.length + 1]))) continue;
 		return true;
 	}
-	return false;
+	// An id spelled another way is the same id: "pr-104" is stated by "PR #104", "pr104" or "pr_104",
+	// but "jira-123" is not stated by "ops-123".
+	const id = ID.exec(token);
+	return !!id && new RegExp(`(?<![\\p{L}\\p{N}])${id[1]}[\\s#_-]*${id[2]}(?!\\p{N}|[.-]\\p{N})`, "u").test(t);
 }
+const ID = /^([a-z]{2,})[-_#]?(\p{N}+)$/u;
 const keeps = (successor: string, tokens: Set<string>) => { const text = successor.toLowerCase(); return [...tokens].every((t) => statesToken(text, t)); };
 
 /** The heading heuristic's own drafts: the only records a later summary version may retire. */
