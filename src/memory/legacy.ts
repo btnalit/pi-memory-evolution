@@ -6,8 +6,10 @@ import { extractStructuredMemories } from "./extractor.ts";
 import { fingerprint, redact } from "./privacy.ts";
 
 /** `forgottenHashes`: the fingerprints of texts the ledger forgot that no imported record carries (the
- * claims of a summary forgotten whole), so the import can block them too. A claim the ledger still holds
- * in an active record (a later summary repeating the line) is left out: block what it forgot, not what it kept. */
+ * claims of a summary forgotten whole, and the lines a correction took out of a summary it did not keep),
+ * so the import can block them too. A claim the ledger still holds (a later kept summary repeating the
+ * line, even past the import's claim cap, or an active record) is left out: block what it forgot, not
+ * what it kept. */
 export interface LegacyImport { memories: DurableMemory[]; digest: string; found: boolean; hasRecords: boolean; forgottenHashes: string[] }
 /** Only provably empty v6 snapshots can reopen an old completed marker; never infer from count alone. */
 export function emptyLegacyDigest(digest?: string): boolean {
@@ -88,11 +90,19 @@ export function loadLegacyImport(dir: string): LegacyImport {
 	}
 	const memories: DurableMemory[] = [];
 	const forgottenHashes = new Set<string>();
+	// What the ledger still holds (every claim of a summary it kept, past the import's claim cap too, and
+	// its active records), and what a summary it did not keep had rejected by a correction.
+	const kept = new Set<string>(), rejected = new Set<string>();
 	const childContent = new Set([...records.values()].filter((r) => r.kind !== "compaction_summary").map((r) => fingerprint(r.content)));
 	for (const record of records.values()) {
 		if (record.kind === "compaction_summary") {
 			if (record.status === "forgotten") for (const claim of extractStructuredMemories(record.content, Infinity)) forgottenHashes.add(fingerprint(claim.content));
-			if (mutedSources.has(record.sourceEntryId) || ["forgotten", "conflicted"].includes(record.status)) continue;
+			if (mutedSources.has(record.sourceEntryId) || ["forgotten", "conflicted"].includes(record.status)) {
+				for (const hash of record.suppressedHashes ?? []) rejected.add(String(hash));
+				continue;
+			}
+			for (const claim of extractStructuredMemories(record.content, Infinity))
+				if (!childContent.has(fingerprint(claim.content)) && !suppressedContent.has(fingerprint(claim.content))) kept.add(fingerprint(claim.content));
 			for (const claim of extractStructuredMemories(record.content)) {
 				// Preserve child tombstones rather than re-extracting a forgotten fact.
 				if (childContent.has(fingerprint(claim.content)) || suppressedContent.has(fingerprint(claim.content))) continue;
@@ -100,7 +110,10 @@ export function loadLegacyImport(dir: string): LegacyImport {
 			}
 		} else memories.push(convert(record));
 	}
-	for (const memory of memories) if (memory.status !== "forgotten" && memory.status !== "conflicted") forgottenHashes.delete(fingerprint(memory.content));
+	for (const memory of memories) if (memory.status !== "forgotten" && memory.status !== "conflicted") kept.add(fingerprint(memory.content));
+	for (const hash of kept) forgottenHashes.delete(hash);
+	// An imported claim carries its summary's rejections; a summary not imported still had them.
+	for (const hash of rejected) forgottenHashes.add(hash);
 	return { memories, digest, found: memoriesText !== undefined || actionsText !== undefined, hasRecords: records.size > 0, forgottenHashes: [...forgottenHashes] };
 }
 

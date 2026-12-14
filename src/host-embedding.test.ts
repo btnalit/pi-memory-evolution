@@ -282,6 +282,48 @@ test('a fact a forgotten summary shares with a summary the ledger kept is not bl
 	} finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('a line a kept summary holds past the import claim cap is not blocked either', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'pme-legacy-summary-cap-'));
+	const fact = 'Atlas database: Postgres 16 on port 5432.';
+	const filler = Array.from({ length: 16 }, (_, i) => `- Atlas filler fact number ${i} is recorded here.`).join('\n');
+	const base = { version: 1, createdAt: '2026-09-01T00:00:00Z' };
+	try {
+		writeFileSync(join(dir, 'memories.jsonl'), [
+			JSON.stringify({ ...base, sourceEntryId: 'a', id: 'sum-a', kind: 'compaction_summary', content: `## Critical Context\n- ${fact}` }),
+			JSON.stringify({ ...base, sourceEntryId: 'b', id: 'sum-b', kind: 'compaction_summary', content: `## Critical Context\n${filler}\n- ${fact}` }),
+		].join('\n'));
+		writeFileSync(join(dir, 'memory-actions.jsonl'), JSON.stringify({ ...base, sourceEntryId: 'a', memoryId: 'sum-a', type: 'forget' }));
+		new MemoryStore(dir).close();
+		const host = new MemoryStore(dir, { legacyImport: false, sharedBlocks: true });
+		try {
+			host.capture({ id: 'c1', scope: 'member-1', kind: 'summary', content: `## Critical Context\n- ${fact}`, createdAt: new Date().toISOString() });
+			assert.equal(host.readMemories('member-1').filter((m) => m.content === fact).length, 1);
+		} finally { host.close(); }
+	} finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the lines a correction took out of a summary the ledger then forgot stay blocked', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'pme-legacy-summary-corrected-'));
+	const kept = 'Atlas database: Postgres 16 on port 5432.';
+	const removed = 'Atlas deploys go through the old Jenkins box.';
+	const base = { version: 1, sourceEntryId: 'entry', createdAt: '2026-09-01T00:00:00Z' };
+	try {
+		writeFileSync(join(dir, 'memories.jsonl'), JSON.stringify({ ...base, id: 'sum', kind: 'compaction_summary', content: `## Critical Context\n- ${kept}\n- ${removed}` }));
+		writeFileSync(join(dir, 'memory-actions.jsonl'), [
+			JSON.stringify({ ...base, memoryId: 'sum', type: 'correct', content: `## Critical Context\n- ${kept}` }),
+			JSON.stringify({ ...base, memoryId: 'sum', type: 'forget' }),
+		].join('\n'));
+		new MemoryStore(dir).close();
+		const host = new MemoryStore(dir, { legacyImport: false, sharedBlocks: true });
+		try {
+			host.capture({ id: 'c1', scope: 'member-1', kind: 'summary', content: `## Critical Context\n- ${kept}\n- ${removed}`, createdAt: new Date().toISOString() });
+			const learned = host.readMemories('member-1');
+			assert.equal(learned.filter((m) => m.content === removed).length, 0, 'the corrected-away line');
+			assert.equal(learned.filter((m) => m.content === kept).length, 0, 'the forgotten summary\'s own line');
+		} finally { host.close(); }
+	} finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a store imported before forgets were blocked gets the block rows on open', () => {
 	const dir = mkdtempSync(join(tmpdir(), 'pme-legacy-backfill-'));
 	const fact = 'Atlas database: Postgres 16 on port 5432.';
