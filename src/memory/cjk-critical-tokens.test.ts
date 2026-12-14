@@ -118,7 +118,24 @@ test('a number is not stated by the day, month or decimal part of another number
 	assert.ok(!statesToken('2027-12-05 寄出', '12'));
 	assert.ok(!statesToken('v0.12 发布', '12'));
 	assert.ok(!statesToken('price 3.5', '5'));
-	assert.ok(statesToken('2027-03-01 完成', '2027'));
+	// A year is not stated by a date: "PR #2026" is not "2026-11-12".
+	assert.ok(!statesToken('2027-03-01 完成', '2027'));
+	assert.ok(statesToken('2027-03-01 完成', '2027-03-01'));
+	// A date or a clock time in another format is one number too.
+	assert.ok(!statesToken('2027/1/12 处理了第13张', '12'));
+	assert.ok(!statesToken('2027-1-12 处理了第13张', '12'));
+	assert.ok(!statesToken('10:12 处理了第13张', '12'));
+	assert.ok(!statesToken('12:30 开会', '12'));
+	assert.ok(statesToken('10:12 处理了第13张', '10:12'));
+	// "7号楼" is building 7, not a day.
+	assert.deepEqual([...criticalTokens('1月7号楼的会议室订好了')], ['1', '7']);
+	assert.deepEqual([...criticalTokens('1月7号寄出了报销单')], ['01-07']);
+	// Two paths in one CJK run are two tokens, and prose after a path is not part of it.
+	assert.deepEqual([...criticalTokens('接口在src/api/v2.ts和src/api/v3.ts里')], ['src/api/v2.ts', 'src/api/v3.ts']);
+	assert.deepEqual([...criticalTokens('配置在 ~/.pi/config.json里，已更新')], ['~/.pi/config.json']);
+	assert.deepEqual([...criticalTokens('见 ./docs/设计/v2.md里的说明')], ['docs/设计/v2.md']);
+	// A path with a CJK folder and no digit is a token too.
+	assert.deepEqual([...criticalTokens('规范在docs/设计/readme.md里')], ['docs/设计/readme.md']);
 	assert.ok(statesToken('2027-01-07 寄出', '01-07'));
 	assert.deepEqual([...criticalTokens('1月7日寄出了报销单')], ['01-07']);
 	// A relative path with a CJK folder is the path, not the prose glued to it; a ratio is not a path.
@@ -135,4 +152,14 @@ test('a number is not stated by the day, month or decimal part of another number
 	const mailed = [rec('[done] 1月7日寄出了差旅报销单', '2027-01-07'), rec('[done] 2027-01-07 差旅报销单寄给了财务部门', '2027-01-07')];
 	assert.equal(merge(mailed, '[done] 2027-01-07 寄出了差旅报销单给财务部门').accepted, true);
 	assert.equal(merge(mailed, '[done] 1月8日寄出了差旅报销单给财务部门').accepted, false);
+});
+
+test('hygiene keeps PR #2026 beside a date in 2026 and #12 beside a clock time; paths said again in another order lose nothing', () => {
+	const kept = (a: DurableMemory, b: DurableMemory) => !planHygiene([a, b], ctx, 1).flatMap((p) => p.retire).some((r) => r.id === a.id);
+	assert.ok(kept(rec('[done] Merged PR #2026 into main', '2026-11-12'), rec('[done] 2026-11-12 merged PR #2027 into main', '2026-11-12')));
+	assert.ok(kept(rec('[done] 处理了第12张待报销的发票', '2027-01-12'), rec('[done] 10:12 处理了第13张待报销的发票', '2027-01-12')));
+	const api = [rec('[done] 接口在src/api/v2.ts和src/api/v3.ts里', '2027-01-07'), rec('[done] 接口在src/api/v2.ts和src/api/v3.ts里，已评审', '2027-01-08')];
+	assert.equal(merge(api, '[done] 接口 src/api/v3.ts 和 src/api/v2.ts 已评审').accepted, true);
+	const cfg = [rec('[done] 配置在 ~/.pi/config.json里，已更新', '2027-01-07'), rec('[done] 配置在 ~/.pi/config.json里，已更新并生效', '2027-01-08')];
+	assert.equal(merge(cfg, '[done] 配置 ~/.pi/config.json 已更新并生效').accepted, true);
 });
