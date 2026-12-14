@@ -129,11 +129,17 @@ test('a number is not stated by the day, month or decimal part of another number
 	assert.ok(!statesToken('12:30 开会', '12'));
 	assert.ok(statesToken('10:12 处理了第13张', '10:12'));
 	// The same day written with slashes, dots or an unpadded month is the same date.
-	for (const day of ['2027/1/12', '2027.1.12', '2027-1-12']) {
+	for (const day of ['2027/1/12', '2027-1-12']) {
 		assert.deepEqual([...criticalTokens(`${day} 寄出`)], ['2027-01-12'], day);
 		assert.ok(statesToken(`${day} 寄出`, '2027-01-12'), day);
 	}
 	assert.deepEqual([...criticalTokens('v2027.1.12 发布')], ['v2027.1.12']);
+	// With dots it may be a calendar version, not a day: "certifi 2024.8.30" is not "2024-08-30".
+	assert.deepEqual([...criticalTokens('certifi 升级到 2024.8.30')], ['2024.8.30']);
+	assert.ok(!statesToken('2024-08-30 certifi 升级完成', '2024.8.30'));
+	assert.ok(!statesToken('2027.1.12 发布', '12'));
+	// A path that starts with a date-like folder is still the path.
+	assert.deepEqual([...criticalTokens('日志在 2027/1/12/app.log')], ['2027/1/12/app.log']);
 	// "7号楼" is building 7, not a day.
 	assert.deepEqual([...criticalTokens('1月7号楼的会议室订好了')], ['1', '7']);
 	assert.deepEqual([...criticalTokens('1月7号寄出了报销单')], ['01-07']);
@@ -173,4 +179,12 @@ test('hygiene keeps PR #2026 beside a date in 2026 and #12 beside a clock time; 
 	assert.equal(merge(api, '[done] 接口 src/api/v3.ts 和 src/api/v2.ts 已评审').accepted, true);
 	const cfg = [rec('[done] 配置在 ~/.pi/config.json里，已更新', '2027-01-07'), rec('[done] 配置在 ~/.pi/config.json里，已更新并生效', '2027-01-08')];
 	assert.equal(merge(cfg, '[done] 配置 ~/.pi/config.json 已更新并生效').accepted, true);
+});
+
+// A calendar version is not a day: a merge cannot make up "certifi 2026.11.12" because its records
+// are dated 2026-11-12.
+test('a merge cannot invent a calendar version because its records are dated that day', () => {
+	const dated = [rec('[done] certifi 升级并重新打包', '2026-11-12'), rec('[done] certifi 升级并重新打包，CI 通过', '2026-11-12')];
+	assert.equal(merge(dated, '[done] certifi 升级到 2026.11.12 并重新打包，CI 通过').accepted, false);
+	assert.equal(merge(dated, '[done] 2026-11-12 certifi 升级并重新打包，CI 通过').accepted, true);
 });
