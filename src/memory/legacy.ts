@@ -6,7 +6,8 @@ import { extractStructuredMemories } from "./extractor.ts";
 import { fingerprint, redact } from "./privacy.ts";
 
 /** `forgottenHashes`: the fingerprints of texts the ledger forgot that no imported record carries (the
- * claims of a summary forgotten whole), so the import can block them too. */
+ * claims of a summary forgotten whole), so the import can block them too. A claim the ledger still holds
+ * in an active record (a later summary repeating the line) is left out: block what it forgot, not what it kept. */
 export interface LegacyImport { memories: DurableMemory[]; digest: string; found: boolean; hasRecords: boolean; forgottenHashes: string[] }
 /** Only provably empty v6 snapshots can reopen an old completed marker; never infer from count alone. */
 export function emptyLegacyDigest(digest?: string): boolean {
@@ -99,6 +100,7 @@ export function loadLegacyImport(dir: string): LegacyImport {
 			}
 		} else memories.push(convert(record));
 	}
+	for (const memory of memories) if (memory.status !== "forgotten" && memory.status !== "conflicted") forgottenHashes.delete(fingerprint(memory.content));
 	return { memories, digest, found: memoriesText !== undefined || actionsText !== undefined, hasRecords: records.size > 0, forgottenHashes: [...forgottenHashes] };
 }
 

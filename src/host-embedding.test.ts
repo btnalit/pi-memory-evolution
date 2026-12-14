@@ -260,6 +260,28 @@ test('with a host scope, the facts of a summary an imported ledger forgot whole 
 	} finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('a fact a forgotten summary shares with a summary the ledger kept is not blocked', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'pme-legacy-summary-kept-'));
+	const fact = 'Atlas database: Postgres 16 on port 5432.';
+	const gone = 'Atlas deploys go through the old Jenkins box.';
+	const base = { version: 1, createdAt: '2026-09-01T00:00:00Z' };
+	try {
+		writeFileSync(join(dir, 'memories.jsonl'), [
+			JSON.stringify({ ...base, sourceEntryId: 'entry-a', id: 'sum-a', kind: 'compaction_summary', content: `## Critical Context\n- ${fact}\n- ${gone}` }),
+			JSON.stringify({ ...base, sourceEntryId: 'entry-b', id: 'sum-b', kind: 'compaction_summary', content: `## Critical Context\n- ${fact}` }),
+		].join('\n'));
+		writeFileSync(join(dir, 'memory-actions.jsonl'), JSON.stringify({ ...base, sourceEntryId: 'entry-a', memoryId: 'sum-a', type: 'forget' }));
+		new MemoryStore(dir).close();
+		const host = new MemoryStore(dir, { legacyImport: false, sharedBlocks: true });
+		try {
+			assert.equal(host.readMemories().filter((m) => m.scope === 'legacy' && m.content === fact && m.status !== 'forgotten').length, 1, 'the kept summary still carries the fact');
+			host.capture({ id: 'c1', scope: 'member-1', kind: 'summary', content: `## Critical Context\n- ${fact}\n- ${gone}`, createdAt: new Date().toISOString() });
+			assert.equal(host.readMemories('member-1').filter((m) => m.content === fact).length, 1, 'a fact the ledger still holds can be learned');
+			assert.equal(host.readMemories('member-1').filter((m) => m.content === gone).length, 0, 'what only the forgotten summary said stays blocked');
+		} finally { host.close(); }
+	} finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a store imported before forgets were blocked gets the block rows on open', () => {
 	const dir = mkdtempSync(join(tmpdir(), 'pme-legacy-backfill-'));
 	const fact = 'Atlas database: Postgres 16 on port 5432.';
