@@ -86,6 +86,7 @@ export function hostRoutingPolicy(value: HostRoutingPolicy = {}): RoutingPolicy 
  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid host routing policy');
  const recovery: Record<string, unknown> = { ...HOST_ROUTING_DEFAULTS }, locality: Record<string, unknown> = {};
  for (const [key, v] of Object.entries(value)) {
+  if (v === undefined) continue; // an optional field left unset keeps its default
   if (Object.hasOwn(RECOVERY_DEFAULTS, key)) recovery[key] = v;
   else if (Object.hasOwn(LOCALITY_DEFAULTS, key)) locality[key] = v;
   else throw new Error(`Invalid host routing policy: unknown key ${JSON.stringify(key)}`);

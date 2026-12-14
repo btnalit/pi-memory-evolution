@@ -7,6 +7,7 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import memoryEvolution, { createMemoryEvolution, type MemoryEvolutionDependencies } from './index.ts';
 import { MemoryStore } from './memory/memory-store.ts';
 import { Database } from './memory/sqlite.ts';
+import { hostRoutingPolicy } from './memory/routing-policy.ts';
 import { checkHostScope, promptNormalizer, stripLeadingComments } from './host-prompt.ts';
 import { MIN_TAIL_TOOL_RESULTS, sessionTail } from './adapter/session-tail.ts';
 import { recentUserMessages } from './adapter/session-context.ts';
@@ -145,7 +146,7 @@ test('createMemoryEvolution without a policy still locks the host defaults', asy
 });
 
 test('an invalid host scope fails at load', async () => {
-	for (const scope of ['', '   ', 'a\nb', 'x'.repeat(257), 'legacy', 7, ' member-1', 'member-1 ', 'a\u202eb', '/home/u', 'C:\\work', 'c:/work', '\\\\server\\share', '\\work'])
+	for (const scope of ['', '   ', 'a\nb', 'x'.repeat(257), 'legacy', 7, ' member-1', 'member-1 ', 'a\u202eb', 'a\u2028b', '/home/u', 'C:\\work', 'c:/work', '\\\\server\\share', '\\work'])
 		assert.throws(() => checkHostScope(scope), /Invalid host scope/u);
 	assert.equal(checkHostScope('member-42'), 'member-42');
 	const pi = { on() {}, registerTool() {}, registerCommand() {} } as unknown as ExtensionAPI;
@@ -303,4 +304,54 @@ test('a host policy with an unknown key or of the wrong type is refused at load'
 	for (const policy of [{ dreams: { enabled: true } }, 'x', [], null])
 		await assert.rejects(createMemoryEvolution({ stateDir: join(tmpdir(), 'never-opened'), policy: policy as any })(pi), /Invalid host policy/u, JSON.stringify(policy));
 	assert.throws(() => createMemoryEvolution(null as any), /options object/u);
+});
+
+test('a legacy record dreaming later forgot is not blocked by the backfill on open', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'pme-legacy-dreamed-'));
+	const kept = 'Atlas database: Postgres 16 on port 5432.', merged = 'Atlas database runs Postgres 16 on port 5432.';
+	const base = { version: 1, sourceEntryId: 'entry', createdAt: '2026-09-01T00:00:00Z', kind: 'fact' };
+	try {
+		writeFileSync(join(dir, 'memories.jsonl'), [JSON.stringify({ ...base, id: 'a', content: kept }), JSON.stringify({ ...base, id: 'b', content: merged })].join('\n'));
+		new MemoryStore(dir).close();
+		// As dreaming leaves a record it merged away: forgotten by a later write, never by the ledger.
+		const db = new Database(join(dir, 'memory.sqlite'));
+		try {
+			const row = db.prepare("SELECT id,data FROM memories WHERE hash=(SELECT hash FROM memories WHERE json_extract(data,'$.content')=?)").get(merged) as { id: string; data: string };
+			const data = JSON.parse(row.data);
+			db.prepare('UPDATE memories SET data=? WHERE id=?').run(JSON.stringify({ ...data, status: 'forgotten', revision: data.revision + 1 }), row.id);
+			assert.equal((db.prepare('SELECT COUNT(*) AS n FROM blocked').get() as { n: number }).n, 0);
+		} finally { db.close(); }
+		const host = new MemoryStore(dir, { legacyImport: false, sharedBlocks: true });
+		try {
+			host.capture({ id: 'c1', scope: 'member-1', kind: 'summary', content: `## Critical Context\n- ${merged}`, createdAt: new Date().toISOString() });
+			assert.equal(host.readMemories('member-1').filter((m) => m.content === merged).length, 1, 'still learnable');
+		} finally { host.close(); }
+	} finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('adopting a legacy record under a host scope keeps the scope as given, not as a path', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'pme-adopt-host-'));
+	try {
+		writeFileSync(join(dir, 'memories.jsonl'), JSON.stringify({ version: 1, id: 'a', kind: 'fact', content: 'Atlas database: Postgres 16 on port 5432.', sourceEntryId: 'e', createdAt: '2026-09-01T00:00:00Z' }));
+		new MemoryStore(dir).close();
+		const s = new MemoryStore(dir, { legacyImport: false, sharedBlocks: true });
+		try {
+			const id = s.readMemories('legacy')[0]!.id;
+			s.act(id, 'adopt', 'member-42');
+			assert.equal(s.readMemories().find((m) => m.id === id)!.scope, 'member-42');
+		} finally { s.close(); }
+	} finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('with a host policy, a blocked budget points to the host policy, not recovery.json', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'pme-host-budget-'));
+	try {
+		const s = new MemoryStore(dir, { legacyImport: false, policy: hostRoutingPolicy({ dailyEstimatedUsd: 1 }) });
+		try {
+			const text = s.budgetStatus('local/model', Date.now(), { provider: 'local' });
+			assert.match(text, /no catalog pricing/u); assert.match(text, /the host's routing policy/u);
+			assert.doesNotMatch(text, /recovery\.json/u);
+		} finally { s.close(); }
+		assert.doesNotThrow(() => hostRoutingPolicy({ dailyEstimatedUsd: undefined, localTimeoutMs: undefined }), 'an unset optional field keeps its default');
+	} finally { rmSync(dir, { recursive: true, force: true }); }
 });

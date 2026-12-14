@@ -12,6 +12,7 @@ import { validSearchTerms } from "./search.ts";
 import { sourceEvidence, validEvidence, validFeedback, mayReplace, FEEDBACK_VERDICTS, type Evidence, type MemoryFeedback, type FeedbackVerdict } from "./quality.ts";
 import { EVOLUTION_TIMEOUT_MS, LEASE_GRACE_MS, MAX_FAILURES, MAX_OUTPUT_FAILURES, PAUSED_SQL, FAILURE_CODES, EvolutionError, retryAt, type FailureCode } from "./recovery.ts";
 import { CommandError } from "./command-error.ts";
+import { isPathScope } from "./origin.ts";
 import { rejection, salvageable, type DroppedClaim, type RecordAliases } from './output.ts';
 import { modelLabel, OUTPUT_PROTOCOL_VERSION, parseDiagnostic, validDiagnostic, type Diagnostic, type DiagnosticReason } from './diagnostics.ts';
 import { SCHEMA_VERSION, SUPPORTED_SCHEMAS } from './limits.ts';
@@ -134,6 +135,8 @@ export class MemoryStore {
 	/** False when embedded: no automatic legacy import runs, and one left pending or failed by a
 	 * standalone open is set aside for this process only (the stored state is not changed). */
 	private readonly autoImport: boolean;
+	/** A host set the routing policy, so recovery.json is not read and messages must not point to it. */
+	private readonly hostPolicy: boolean;
 	/** `policy`: a host-set routing policy (routing-policy.ts `hostRoutingPolicy`). Given, recovery.json
 	 * and locality.json are not read. Absent, the files apply as they always have.
 	 * `legacyImport: false`: JSONL ledgers found in the store directory are never imported
@@ -143,6 +146,7 @@ export class MemoryStore {
 	constructor(stateDir: string, options: { policy?: RoutingPolicy; legacyImport?: boolean; sharedBlocks?: boolean } = {}) {
 		this.sharedBlocks = options.sharedBlocks === true;
 		this.autoImport = options.legacyImport !== false;
+		this.hostPolicy = options.policy !== undefined;
 		this.stateDir = stateDir;
 		this.policy = options.policy ?? loadRoutingPolicy(stateDir);
 		mkdirSync(stateDir, { recursive: true, mode: 0o700 });
@@ -330,7 +334,7 @@ export class MemoryStore {
 		const state = this.importState();
 		const obsolete = legacyFiles(this.stateDir);
 		const setAside = !this.autoImport && ['pending', 'failed'].includes(state.state);
-		return `Legacy import: ${state.state}${state.count === undefined ? '' : `; imported=${state.count}`}. ${setAside ? 'Set aside while embedded: not run, learning goes on; ' : state.state === 'failed' ? 'Learning blocked until repaired; ' : ''}/memory import [directory] imports one ledger set, never replays a completed import.\nLegacy inactive files: ${obsolete.join(', ') || 'none'}; never executed/imported. /memory archive-legacy creates a copy-only backup.`;
+		return `Legacy import: ${state.state}${state.count === undefined ? '' : `; imported=${state.count}`}. ${setAside ? `Set aside while embedded: ${state.state === 'failed' ? 'not retried automatically' : 'not run'}, learning goes on; ` : state.state === 'failed' ? 'Learning blocked until repaired; ' : ''}/memory import [directory] imports one ledger set, never replays a completed import.\nLegacy inactive files: ${obsolete.join(', ') || 'none'}; never executed/imported. /memory archive-legacy creates a copy-only backup.`;
 	}
 	private transaction<T>(fn: () => T): T {
 		this.db.exec("BEGIN IMMEDIATE");
@@ -416,7 +420,9 @@ export class MemoryStore {
 	 * keeps them as records without a block row) and `extra` hashes. Idempotent; it also runs on open,
 	 * so a store imported by an earlier release gets the rows for the records it kept. */
 	private blockLegacyForgets(extra: readonly string[] = []): void {
-		this.db.exec("INSERT OR IGNORE INTO blocked SELECT 'legacy', hash FROM memories WHERE scope='legacy' AND json_extract(data,'$.status')='forgotten'");
+		// Only records still as the import wrote them: a legacy record dreaming later merged away or
+		// retired is forgotten too, but the ledger never forgot it, and a forget made here blocks itself.
+		this.db.exec("INSERT OR IGNORE INTO blocked SELECT 'legacy', hash FROM memories WHERE scope='legacy' AND json_extract(data,'$.status')='forgotten' AND json_extract(data,'$.revision')=1 AND json_extract(data,'$.supersededBy') IS NULL");
 		for (const hash of extra) this.db.prepare("INSERT OR IGNORE INTO blocked VALUES ('legacy',?)").run(hash);
 	}
 	/** Whether a text is blocked: in this scope, or in any scope when a host fixed the capture origin. */
@@ -841,8 +847,11 @@ export class MemoryStore {
 		if (until <= now) return 'Shared model budget: available.';
 		if (Number.isFinite(until)) return `Shared model budget: waiting until ${new Date(until).toISOString()} (manual evolve does not bypass shared ceilings).`;
 		return reserve === null
-			? `Shared model budget: blocked. dailyEstimatedUsd is set but ${modelLabel(model)} has no catalog pricing, so the ceiling cannot be enforced and no call is made. Remove dailyEstimatedUsd from recovery.json, or use a model with known pricing.`
-			: 'Shared model budget: blocked. One estimated call already exceeds dailyEstimatedUsd, so waiting cannot help. Raise the ceiling in recovery.json.';
+			? `Shared model budget: blocked. dailyEstimatedUsd is set but ${modelLabel(model)} has no catalog pricing, so the ceiling cannot be enforced and no call is made. Remove dailyEstimatedUsd from ${this.policySource}, or use a model with known pricing.`
+			: `Shared model budget: blocked. One estimated call already exceeds dailyEstimatedUsd, so waiting cannot help. Raise the ceiling in ${this.policySource}.`;
+	}
+	private get policySource(): string {
+		return this.hostPolicy ? "the host's routing policy" : "recovery.json";
 	}
 	/** Why a route is resting now, if it is. */
 	routeCode(model: string, provider: string, now = Date.now()): FailureCode | undefined {
@@ -1124,7 +1133,8 @@ export class MemoryStore {
 				}
 				case "adopt":
 					if (old.scope !== "legacy" || !value) throw new CommandError("Only unscoped legacy memories can be adopted");
-					next.scope = resolve(value); break;
+					// A working directory is resolved; a host's opaque scope (an account id) is kept as given.
+					next.scope = isPathScope(value) ? resolve(value) : value; break;
 				default: throw new Error("Unknown memory action");
 			}
 			return this.record("manual", type, [...changes, next], next.scope);
