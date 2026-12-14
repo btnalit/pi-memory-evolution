@@ -105,6 +105,38 @@ test('selection: only changed, related, untidy records reach a model, and identi
 	assert.deepEqual(selectGroups([a, b, c, lone], context(), 10), selectGroups([a, b, c, lone], context(), 10));
 });
 
+test('selection: a group already judged tidy is not sent again in full when one record joins it', () => {
+	const steps = ['paged on-call', 'rotated consumer pods', 'drained dead letters', 'raised consumer limit', 'added backlog alert',
+		'wrote runbook', 'reviewed dashboard', 'retried stuck messages'];
+	const tidy = steps.map((t, i) => record(`[done] Payments queue backlog incident on the checkout cluster, ops team handled it: ${t}`, { updatedAt: day(2 + i) }));
+	// The first look sends the whole neighbourhood, as before.
+	const first = selectGroups(tidy, context(), 10).groups;
+	assert.ok(first[0]!.ids.length > 5, `first look sent ${first[0]!.ids.length}`);
+	// An earlier call judged all eight tidy; nothing changed, so nothing is sent.
+	const seen = new Map(tidy.map((m) => [m.id, { revision: 1, attempts: 0 }]));
+	assert.equal(selectGroups(tidy, context({ seen }), 10).groups.length, 0);
+	// One record joins: it travels with its closest few, not with all eight again.
+	const added = record('[done] Payments queue backlog incident on the checkout cluster, ops team handled it: closed postmortem', { updatedAt: day(12) });
+	const { groups } = selectGroups([...tidy, added], context({ seen }), 10);
+	assert.equal(groups.length, 1);
+	assert.equal(groups[0]!.ids[0], added.id);
+	assert.ok(groups[0]!.ids.length <= 5, `sent ${groups[0]!.ids.length} records`);
+	// Only the new relations count: the new draft's own debt (2 for a draft, 9 for its neighbours) and
+	// 3 for each tidy record's link to it, not their links to one another, which were already judged.
+	assert.equal(groups[0]!.debt, 2 + 9 + 3 * (groups[0]!.ids.length - 1));
+	// Equally similar context goes newest first: one ticket per record, a new ticket travels with the
+	// four latest, not with whichever ids sort first.
+	const tickets = Array.from({ length: 8 }, (_, i) => record(`[done] answered support ticket #${101 + i} for the onboarding queue`, { updatedAt: day(1 + i) }));
+	const later = record('[done] answered support ticket #109 for the onboarding queue', { updatedAt: day(12) });
+	const picked = selectGroups([...tickets, later], context({ seen: new Map(tickets.map((m) => [m.id, { revision: 1, attempts: 0 }])) }), 10).groups[0]!.ids;
+	assert.deepEqual(new Set(picked.slice(1)), new Set(tickets.slice(-4).map((m) => m.id)));
+	// A new record beside a single old one is still looked at (an update can replace a value).
+	const old = record('[pending] Seed round: pitch deck v1 drafted, 0 investor meetings booked.');
+	const update = record('[pending] Seed round: pitch deck v1 drafted, 6 investor meetings booked.', { updatedAt: day(9) });
+	const pair = selectGroups([old, update], context({ seen: new Map([[old.id, { revision: 1, attempts: 0 }]]) }), 10).groups;
+	assert.deepEqual(pair.map((g) => new Set(g.ids)), [new Set([old.id, update.id])]);
+});
+
 test('session-version groups gather an earlier summary version\'s drafts with the current version for reference', () => {
 	const old = ['Explored Cirrus logging options', 'Read the Cirrus alert rules', 'Drafted the Cirrus dashboard layout'].map((t, i) =>
 		record(`[done] ${t} ${i}`, { sourceEntryId: 'compact:s1:a' }));
@@ -417,3 +449,58 @@ test('a merge cannot drop or invent a calendar version because a record is dated
 	const dated = [record('[done] certifi 升级并重新打包', { updatedAt: day(12) }), record('[done] certifi 升级并重新打包，CI 通过', { updatedAt: day(12) })];
 	assert.deepEqual(merge(dated, '[done] certifi 升级到 2026.11.12 并重新打包，CI 通过'), ['text: number, version, id or path not in its group']);
 });
+// Review of #107: with only the closest few unchanged records sent beside a changed one, a merge's
+// survivor that was marked as judged tidy left the rest of a long list unmerged for good once no new
+// record joined it. The survivor stays changed for one more run, so the list is merged a few records
+// per run until it is done or the model answers that nothing more is to merge.
+test('a long list the model starts merging is merged a few records per run, then left', using(async (s, dir) => {
+	const ticket = (n: number, d: number) => record(`[done] answered support ticket #${n} for the onboarding queue`, { updatedAt: day(d) });
+	seed(dir, Array.from({ length: 10 }, (_, i) => ticket(101 + i, 1 + i)));
+	const tidy = replying(() => []);
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete: tidy });
+	assert.equal(tidy.calls, 1, 'the list was looked at and left');
+	seed(dir, [ticket(111, 12)]);
+	const numbers = (records: { content: string }[]) => records.flatMap((r) => [...r.content.matchAll(/#\d+/gu)].map((m) => m[0]));
+	const sent: number[] = [];
+	const merging = replying((groups) => groups.map((g) => { sent.push(g.records.length); return { op: 'merge', group: g.group, ids: g.records.map((r) => r.id), kind: 'project_state',
+		content: `[done] answered support tickets ${numbers(g.records).join(', ')} for the onboarding queue`, searchTerms: ['support tickets', '工单'] }; }));
+	const active = () => s.readMemories().filter((m) => !m.supersededBy && m.status !== 'forgotten');
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete: merging });
+	assert.deepEqual(sent, [5], 'the new ticket with its closest four');
+	const survivor = active().find((m) => m.mergedFrom?.length)!;
+	assert.notEqual(s.dreamContext().seen.get(survivor.id)?.revision, survivor.revision, 'the survivor is not marked as judged tidy');
+	// Runs are hours apart; a record a run just changed settles for ten minutes before it is offered again.
+	const settle = () => { const db = openDatabase(join(dir, 'memory.sqlite')); try { db.prepare("UPDATE events SET data=json_set(data,'$.at',?)").run(new Date(Date.now() - 3_600_000).toISOString()); } finally { db.close(); } };
+	for (let i = 0; i < 5 && active().length > 1; i++) { settle(); await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete: merging }); }
+	assert.equal(active().length, 1, 'later runs finish the list');
+	assert.equal(new Set(numbers(active())).size, 11, 'every ticket is still named');
+	assert.ok(sent.every((n) => n <= 5), `never the whole list at once: ${sent.join(', ')}`);
+}));
+// Review of #106 + #107: both rules on what a run marks as looked at apply together. A merge's survivor
+// stays changed for the next run; if that run's reply answers another group but sets the survivor's
+// group aside for naming a record twice, the survivor's group is retried once like any other, then left.
+test('a merge survivor in a group that a later reply leaves unanswered is retried once, then left', using(async (s, dir) => {
+	seed(dir, atlas().slice(0, 2));
+	const merge = replying((groups) => groups.map((g) => ({ op: 'merge', group: g.group, ids: g.records.map((r) => r.id), kind: 'project_state',
+		content: '[done] Atlas release notes drafted for version 2 rollout plan, then reviewed by docs', searchTerms: ['release notes', '发布说明'] })));
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete: merge });
+	const active = () => s.readMemories().filter((m) => !m.supersededBy && m.status !== 'forgotten');
+	const survivor = active().find((m) => m.mergedFrom?.length)!;
+	assert.ok(survivor, 'the merge applied');
+	assert.notEqual(s.dreamContext().seen.get(survivor.id)?.revision, survivor.revision, 'the survivor is left changed');
+	seed(dir, [record('[done] Atlas release notes for the version 2 rollout plan published to the team wiki', { updatedAt: day(4) }),
+		record('[done] Beacon deploy checklist written for the staging cluster migration', { updatedAt: day(5) }),
+		record('[done] Beacon deploy checklist written for the cluster migration, then signed off by ops', { updatedAt: day(6) })]);
+	const settle = () => { const db = openDatabase(join(dir, 'memory.sqlite')); try { db.prepare("UPDATE events SET data=json_set(data,'$.at',?)").run(new Date(Date.now() - 3_600_000).toISOString()); } finally { db.close(); } };
+	settle();
+	const sent: string[][][] = [];
+	const mixed = replying((groups) => { sent.push(groups.map((g) => g.records.map((r) => r.id).sort())); return groups.map((g) => g.records[0]!.content.includes('Atlas')
+		? { op: 'merge', group: g.group, ids: [g.records[0]!.id, g.records[0]!.id], kind: 'project_state', content: '[done] Atlas release notes drafted for version 2 rollout plan, published to the team wiki' }
+		: { op: 'rewrite', group: g.group, id: g.records[0]!.id, content: '[done] Beacon deploy checklist written for the staging cluster migration in v9' }); });
+	for (let i = 0; i < 3; i++) await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete: mixed });
+	assert.equal(sent[0]!.length, 2, 'both groups in one call');
+	assert.ok(sent[0]!.some((ids) => ids.includes(survivor.id)), 'the survivor is sent with its new neighbour');
+	assert.deepEqual(sent.slice(1).map((call) => call.map((ids) => ids.includes(survivor.id))), [[true]], 'only the survivor\'s unanswered group is sent again, and only once');
+	assert.equal(s.dreamContext().seen.get(survivor.id)?.revision, s.readMemories().find((m) => m.id === survivor.id)!.revision, 'the survivor is marked once its retry is used');
+	assert.equal(active().filter((m) => m.content.includes('Atlas')).length, 2, 'nothing was merged by the broken replies');
+}));

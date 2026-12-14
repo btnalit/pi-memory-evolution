@@ -263,8 +263,18 @@ queue rule.
 
   Age alone never makes a record a target.
 - **Similarity groups.** Start from the highest-debt dirty record and add neighbours by
-  similarity, up to 12 records or 8 KB. A group needs debt ≥6, otherwise it costs nothing and is
-  skipped.
+  similarity, up to 12 records or 8 KB. Neighbours a call already looked at and that have not
+  changed since travel only as context, at most 4 of them, the closest first (the newest among
+  equally close ones, the record a new state most likely updates): they were judged
+  tidy as they stand, so a record that joins them is judged against its closest few rather than
+  sending the whole neighbourhood again. For the same reason such a record adds to a group's debt
+  only its links to the dirty records in it. A group needs debt ≥6, otherwise it costs nothing and
+  is skipped. A first look, when every record is dirty, is unchanged.
+  The cost: records already judged tidy are not looked at together again, so a merge the model
+  only proposes once a long list has grown (one ticket per record, say) happens in steps of a few
+  records over later runs instead of at once. A merge's survivor therefore stays dirty for the next
+  run, which offers it again with its next closest few; the list is left once the model answers
+  that nothing more is to merge, at the cost of one more look per merge.
 - **Session-version groups.** A session with a later summary forms its own groups:
   - its superseded-version drafts not yet versioned, at most 12 per group;
   - the latest version's state drafts, as context and as possible `by` targets.
