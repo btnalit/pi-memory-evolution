@@ -295,3 +295,83 @@ test('undoing a run after learning changed one of its records refuses that group
 	assert.ok(s.readMemories().some((m) => m.content === '[done] Atlas release notes published on 2026-11-03.' && m.status !== 'forgotten'), 'the correction stands');
 }));
 
+
+// Found by a 30-day run against 0.12.2: the records merged away are retired, so an id only they
+// stated left the store. A one-operation reply that is set aside fails the call (invalid_output).
+test('a merge may not drop a number or id that one of its records stated', () => {
+	const merge = (records: DurableMemory[], content: string) =>
+		judge(records, [{ op: 'merge', group: 'g1', ids: records.map((m) => m.id), kind: 'project_state', content, searchTerms: ['invoice', '发票'] }]);
+	const en = [record('[done] Merged PR #104 into main', { updatedAt: day(1) }), record('[done] Merged PR #105 into main', { updatedAt: day(2) })];
+	assert.throws(() => merge(en, '[done] Merged PR #104 into main'), /invalid_output/u);
+	assert.equal(merge(en, '[done] Merged PR #104 and PR #105 into main').plans.length, 1);
+	const zh = [record('[done] 处理了第104张待报销的发票', { updatedAt: day(1) }), record('[done] 处理了第105张待报销的发票', { updatedAt: day(2) })];
+	assert.throws(() => merge(zh, '[done] 处理了第104张待报销的发票'), /invalid_output/u);
+	assert.equal(merge(zh, '[done] 处理了第104张待报销的发票；处理了第105张待报销的发票').plans.length, 1);
+	// The rule it broke is reported, when the reply has anything else to apply.
+	const third = record('[done] Merged PR #106 into main', { updatedAt: day(3) });
+	const { reasons } = judge([...en, third], [
+		{ op: 'merge', group: 'g1', ids: en.map((m) => m.id), kind: 'project_state', content: '[done] Merged PR #104 into main', searchTerms: ['merge'] },
+		{ op: 'rewrite', group: 'g1', id: third.id, kind: 'project_state', content: third.content, searchTerms: ['merge'] }]);
+	assert.deepEqual(reasons, { 'merge: drops a number, version, id or path of its records': 1 });
+	// A value a newer record replaced is not merged away: the older record is retired as superseded.
+	const old = record('[in progress] Atlas release v0.12.1 being prepared', { updatedAt: day(1) });
+	const now = record('[done] Atlas release v0.12.2 published', { updatedAt: day(2) });
+	assert.throws(() => merge([old, now], '[done] Atlas release v0.12.2 published'), /invalid_output/u);
+	const { plans } = judge([old, now], [{ op: 'retire', group: 'g1', id: old.id, reason: 'superseded', by: now.id }]);
+	assert.equal(plans[0]!.changes.find((m) => m.id === old.id)!.supersededBy, now.id);
+	// A dedupe that repeats the same number, or restates a date in another form, loses nothing.
+	const twice = [record('[done] Merged PR #104 into main', { updatedAt: day(1) }), record('[done] Merged PR #104 into main, CI green', { updatedAt: day(2) })];
+	assert.equal(merge(twice, '[done] Merged PR #104 into main, CI green').plans.length, 1);
+	const paid = [record('[done] 2027-01-05 交了水费', { updatedAt: day(1) }), record('[done] 2027年1月5日交了水费，收据已存', { updatedAt: day(2) })];
+	assert.equal(merge(paid, '[done] 2027年1月5日交了水费，收据已存').plans.length, 1);
+	// The same loss through retire: "#105 merged" is not a duplicate of "#104 merged".
+	assert.throws(() => judge(en, [{ op: 'retire', group: 'g1', id: en[1]!.id, reason: 'duplicate', by: en[0]!.id }]), /invalid_output/u);
+	assert.deepEqual(judge([...en, third], [
+		{ op: 'retire', group: 'g1', id: en[1]!.id, reason: 'duplicate', by: en[0]!.id },
+		{ op: 'rewrite', group: 'g1', id: third.id, kind: 'project_state', content: third.content, searchTerms: ['merge'] }]).reasons,
+		{ 'retire duplicate: drops a number, version, id or path': 1 });
+	const again = record('[done] Merged PR #105 into main', { updatedAt: day(3) });
+	assert.equal(judge([...en, again], [{ op: 'retire', group: 'g1', id: en[1]!.id, reason: 'duplicate', by: again.id }]).plans.length, 1);
+});
+
+/** Why one operation on these records is set aside. Beside it the reply answers another group, so
+ * the call is judged rather than failed and the reason is counted. */
+function reasonFor(records: DurableMemory[], op: object): string[] {
+	const other = record('[done] Zeta onboarding guide drafted for new hires, first pass', { updatedAt: day(12) });
+	const groups = new Map<string, DreamGroup>([['g1', { type: 'similar', scope: '/p', ids: records.map((m) => m.id), debt: 10, reasons: [] }],
+		['g2', { type: 'similar', scope: '/p', ids: [other.id], debt: 10, reasons: [] }]]);
+	const out = judgeDream(JSON.stringify({ operations: [op, { op: 'rewrite', group: 'g2', id: other.id, content: '[done] Zeta onboarding guide drafted for new hires' }] }),
+		groups, new Map([...records, other].map((m) => [m.id, m])), context());
+	assert.ok(out.plans.some((p) => p.label === 'g2'), 'the other group applies');
+	return Object.keys(out.reasons);
+}
+test('a merge or a duplicate retire cannot drop #12 because a date ends in 12', () => {
+	const en = [record('[done] Merged PR #12 into main', { updatedAt: day(12) }), record('[done] Merged PR #13 into main', { updatedAt: day(12) })];
+	assert.deepEqual(reasonFor(en, { op: 'merge', group: 'g1', ids: en.map((m) => m.id), kind: 'project_state', content: '[done] 2026-11-12: merged PR #13 into main', searchTerms: ['merge'] }),
+		['merge: drops a number, version, id or path of its records']);
+	const dated = record('[done] 2026-11-12 merged PR #13 into main', { updatedAt: day(12) });
+	assert.deepEqual(reasonFor([en[0]!, dated], { op: 'retire', group: 'g1', id: en[0]!.id, reason: 'duplicate', by: dated.id }),
+		['retire duplicate: drops a number, version, id or path']);
+});
+// A year is not a date's: "2026-11-12" does not keep PR #2026, and a clock time "10:12" does not keep #12.
+test('a merge or a duplicate retire cannot drop PR #2026 because a date is in 2026, nor #12 because of a clock time', () => {
+	const en = [record('[done] Merged PR #2026 into main', { updatedAt: day(12) }), record('[done] Merged PR #2027 into main', { updatedAt: day(12) })];
+	const merge = (records: DurableMemory[], content: string) =>
+		reasonFor(records, { op: 'merge', group: 'g1', ids: records.map((m) => m.id), kind: 'project_state', content, searchTerms: ['merge', '合并'] });
+	assert.deepEqual(merge(en, '[done] 2026-11-12: merged PR #2027 into main'), ['merge: drops a number, version, id or path of its records']);
+	assert.deepEqual(merge(en, '[done] 2026-11-12: merged PR #2026 and PR #2027 into main'), []);
+	const dated = record('[done] 2026-11-12 merged PR #2027 into main', { updatedAt: day(12) });
+	assert.deepEqual(reasonFor([en[0]!, dated], { op: 'retire', group: 'g1', id: en[0]!.id, reason: 'duplicate', by: dated.id }),
+		['retire duplicate: drops a number, version, id or path']);
+	const zh = [record('[done] 处理了第12张待报销的发票', { updatedAt: day(12) }), record('[done] 10:12 处理了第13张待报销的发票', { updatedAt: day(12) })];
+	assert.deepEqual(merge(zh, '[done] 10:12 处理了第13张待报销的发票'), ['merge: drops a number, version, id or path of its records']);
+});
+// A calendar version is not a day: "certifi 2024.8.30" is neither kept nor made up by a 2024-08-30 date.
+test('a merge cannot drop or invent a calendar version because a record is dated that day', () => {
+	const merge = (records: DurableMemory[], content: string) =>
+		reasonFor(records, { op: 'merge', group: 'g1', ids: records.map((m) => m.id), kind: 'project_state', content, searchTerms: ['merge', '合并'] });
+	const versioned = [record('[done] certifi 升级到 2026.11.12 并重新打包', { updatedAt: day(12) }), record('[done] certifi 升级到 2026.11.12 并重新打包，CI 通过', { updatedAt: day(12) })];
+	assert.deepEqual(merge(versioned, '[done] 2026-11-12 certifi 升级并重新打包，CI 通过'), ['merge: drops a number, version, id or path of its records']);
+	const dated = [record('[done] certifi 升级并重新打包', { updatedAt: day(12) }), record('[done] certifi 升级并重新打包，CI 通过', { updatedAt: day(12) })];
+	assert.deepEqual(merge(dated, '[done] certifi 升级到 2026.11.12 并重新打包，CI 通过'), ['text: number, version, id or path not in its group']);
+});
