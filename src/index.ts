@@ -37,11 +37,13 @@ export const USAGE_KIND = "memory-evolution";
  * install passes none of them, and then behaves exactly as it always has. */
 export interface HostOptions {
 	/** Where the memory store lives. Default: the `PI_MEMORY_EVOLUTION_DIR` environment variable when
-	 * set, else `<Pi agent dir>/agent-suite/memory-evolution`. */
+	 * set, else `<Pi agent dir>/agent-suite/memory-evolution`. A relative path is resolved once, at load,
+	 * against the working directory; pass an absolute one. */
 	stateDir?: string;
 	/** Host-owned policy. When given, even as `{}`, recovery.json, locality.json and dream.json in the
 	 * store directory are never read: these values over the defaults apply, and nothing that can
-	 * write the store directory can change them. Invalid values throw when the extension loads. */
+	 * write the store directory can change them. Invalid values throw when the extension loads. Keys left
+	 * out keep their defaults, so `crossProviderFallback` stays true unless set. */
 	policy?: { routing?: HostRoutingPolicy; dream?: Partial<DreamPolicy> };
 }
 /** The environment variable that moves the store without code; `HostOptions.stateDir` wins over it. */
@@ -91,7 +93,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	const hostDream = dependencies.policy ? hostDreamPolicy(dependencies.policy.dream) : undefined;
 	const dreamPolicy = (): { policy: DreamPolicy; error?: string } => hostDream ? { policy: { ...hostDream } } : loadDreamPolicy(stateDir);
 	// Resolve Pi's public path only in the host, not in isolated dependency-injected tests.
-	const stateDir = dependencies.stateDir ?? (env[STATE_DIR_ENV] ? resolve(env[STATE_DIR_ENV]!)
+	const stateDir = dependencies.stateDir !== undefined ? resolve(dependencies.stateDir) : (env[STATE_DIR_ENV] ? resolve(env[STATE_DIR_ENV]!)
 		: join((await import("@earendil-works/pi-coding-agent")).getAgentDir(), "agent-suite", "memory-evolution"));
 	let store: MemoryStore | undefined;
 	const getStore = () => store ??= new MemoryStore(stateDir, hostRouting ? { policy: hostRouting } : {});

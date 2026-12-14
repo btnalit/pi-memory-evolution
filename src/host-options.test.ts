@@ -92,6 +92,17 @@ test('the store directory: host option, then the environment variable, then Pi\'
 		await memoryEvolution(pi, { stateDir: fromOption, env: { [STATE_DIR_ENV]: fromEnv }, complete: async () => ({ model: 'x/y', text: '{"memories":[]}' }) });
 		await touch(); await shutdown();
 		assert.ok(existsSync(join(fromOption, 'memory.sqlite')), 'the host option wins over the environment');
+		// A relative option resolves once, at load, as the environment variable does: changing the
+		// working directory afterwards does not move the store.
+		const before = process.cwd(), elsewhere = join(root, 'elsewhere'); mkdirSync(elsewhere);
+		try {
+			process.chdir(root);
+			await memoryEvolution(pi, { stateDir: 'relative-dir', env: {}, complete: async () => ({ model: 'x/y', text: '{"memories":[]}' }) });
+			process.chdir(elsewhere);
+			await touch(); await shutdown();
+		} finally { process.chdir(before); }
+		assert.ok(existsSync(join(root, 'relative-dir', 'memory.sqlite')), 'a relative option resolves at load');
+		assert.ok(!existsSync(join(elsewhere, 'relative-dir')), 'not against a later working directory');
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
