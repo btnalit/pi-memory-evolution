@@ -71,9 +71,10 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	const lifetime = new AbortController();
 	let work = Promise.resolve();
 	let queued = 0;
-	// Learning calls this process has queued or started. A started call has claimed its source, so the
-	// source no longer counts as pending; /memory evolve waits for these instead of missing them.
-	const learning = new Set<Promise<"completed" | "failed" | "skipped">>();
+	// Learning calls this process has queued or started, by source id. A started call has claimed its
+	// source, so the source no longer counts as pending; /memory evolve waits for these instead of
+	// missing them.
+	const learning = new Map<Promise<"completed" | "failed" | "skipped">, string>();
 	let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
 	let lastError = "";
 	let lastErrorSource: string | undefined;
@@ -184,7 +185,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			} finally { queued--; }
 		});
 		work = task.then(() => {});
-		learning.add(task);
+		learning.set(task, id);
 		void task.finally(() => learning.delete(task));
 		return task;
 	};
@@ -423,10 +424,17 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 					// so the source is not pending any more. Without an id, evolve means "learn what is waiting":
 					// wait for that work first, or evolve reported nothing to do while the statement was still
 					// being learned and the next prompt's recall ran without it.
-					const earlier = id || !learning.size ? [] : await Promise.all([...learning]);
-					const pending = id ?? current.pending(undefined, true);
+					// With an id, wait only for that source if it is already being learned. Waiting can take until
+					// Pi is idle, because automatic learning does not compete with a running turn.
+					const inFlight = [...learning].filter(([, source]) => !id || source === id).map(([task]) => task);
+					const earlier = inFlight.length ? await Promise.all(inFlight) : [];
+					// The session may have ended while we waited: its store is closed, and nothing is left to do.
+					if (lifetime.signal.aborted) return;
+					// A call that just failed has put its source back as pending. Report that failure instead of
+					// paying for a second call straight away; the next /memory evolve retries it.
+					const pending = earlier.includes("failed") || (id && earlier.length) ? undefined : id ?? getStore().pending(undefined, true);
 					const result = pending ? await enqueue(pending, ctx, true)
-						: earlier.includes("failed") ? "failed" : earlier.includes("completed") ? "completed" : undefined;
+						: earlier.includes("failed") ? "failed" : earlier.includes("completed") ? "completed" : earlier.length ? "skipped" : undefined;
 					text = result === "completed" ? "Memory evolution completed." : result === "failed" ? lastError
 						: result === "skipped" ? "No update applied here: source already processed/claimed/cancelled, or waiting for a route/shared budget. /memory status shows routing and budgets." : "No eligible source.";
 				} else if (operation === "dream") {
