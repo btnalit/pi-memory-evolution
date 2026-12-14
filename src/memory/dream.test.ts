@@ -105,6 +105,32 @@ test('selection: only changed, related, untidy records reach a model, and identi
 	assert.deepEqual(selectGroups([a, b, c, lone], context(), 10), selectGroups([a, b, c, lone], context(), 10));
 });
 
+test('selection: a group already judged tidy is not sent again in full when one record joins it', () => {
+	const steps = ['paged on-call', 'rotated consumer pods', 'drained dead letters', 'raised consumer limit', 'added backlog alert',
+		'wrote runbook', 'reviewed dashboard', 'retried stuck messages'];
+	const tidy = steps.map((t, i) => record(`[done] Payments queue backlog incident on the checkout cluster, ops team handled it: ${t}`, { updatedAt: day(2 + i) }));
+	// The first look sends the whole neighbourhood, as before.
+	const first = selectGroups(tidy, context(), 10).groups;
+	assert.ok(first[0]!.ids.length > 5, `first look sent ${first[0]!.ids.length}`);
+	// An earlier call judged all eight tidy; nothing changed, so nothing is sent.
+	const seen = new Map(tidy.map((m) => [m.id, { revision: 1, attempts: 0 }]));
+	assert.equal(selectGroups(tidy, context({ seen }), 10).groups.length, 0);
+	// One record joins: it travels with its closest few, not with all eight again.
+	const added = record('[done] Payments queue backlog incident on the checkout cluster, ops team handled it: closed postmortem', { updatedAt: day(12) });
+	const { groups } = selectGroups([...tidy, added], context({ seen }), 10);
+	assert.equal(groups.length, 1);
+	assert.equal(groups[0]!.ids[0], added.id);
+	assert.ok(groups[0]!.ids.length <= 5, `sent ${groups[0]!.ids.length} records`);
+	// Only the new relations count: the new draft's own debt (2 for a draft, 9 for its neighbours) and
+	// 3 for each tidy record's link to it, not their links to one another, which were already judged.
+	assert.equal(groups[0]!.debt, 2 + 9 + 3 * (groups[0]!.ids.length - 1));
+	// A new record beside a single old one is still looked at (an update can replace a value).
+	const old = record('[pending] Seed round: pitch deck v1 drafted, 0 investor meetings booked.');
+	const update = record('[pending] Seed round: pitch deck v1 drafted, 6 investor meetings booked.', { updatedAt: day(9) });
+	const pair = selectGroups([old, update], context({ seen: new Map([[old.id, { revision: 1, attempts: 0 }]]) }), 10).groups;
+	assert.deepEqual(pair.map((g) => new Set(g.ids)), [new Set([old.id, update.id])]);
+});
+
 test('session-version groups gather an earlier summary version\'s drafts with the current version for reference', () => {
 	const old = ['Explored Cirrus logging options', 'Read the Cirrus alert rules', 'Drafted the Cirrus dashboard layout'].map((t, i) =>
 		record(`[done] ${t} ${i}`, { sourceEntryId: 'compact:s1:a' }));
