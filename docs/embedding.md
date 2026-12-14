@@ -37,7 +37,8 @@ directory, as a standalone store does on first open: a ledger placed there by an
 write the directory would otherwise become confirmed memory, and a malformed one would stop
 learning. `/memory status` shows `Legacy import: not_found`. The same holds for an existing store
 opened embedded whose automatic import never finished or failed: it is set aside, not run, and
-does not block learning. A host that is moving a user's old standalone store in runs
+does not block learning, and `/memory status` says so. The stored state is left as it is, so the
+same store opened standalone again still reports it and handles it as before. A host that is moving a user's old standalone store in runs
 `/memory import <directory>` once, deliberately.
 
 ## One capture origin per user
@@ -56,8 +57,9 @@ see a forgotten record come back from the next conversation.
 learns, such as the user's account id: a forget then holds wherever the user's sessions run.
 With a `scope`, a blocked text is blocked in the whole store, whatever origin it was forgotten
 under, so a forget made before the host set its scope (under a working directory, or `legacy`
-after `/memory import`) holds too. It is checked at load (a non-empty string of at most 256
-characters, no control characters, not `legacy`, not a path) and `/memory status` shows it as
+after `/memory import`, including a forget the imported ledger itself recorded) holds too. It is
+checked at load (a non-empty string of at most 256 characters, no control characters, not
+`legacy`, not a path: nothing starting with `/` or `\`, or a drive such as `C:\`) and `/memory status` shows it as
 `Capture origin: <scope> (set by the host)`. It is not a partition: recall still reads the whole
 store, so each user still needs a store directory of their own.
 

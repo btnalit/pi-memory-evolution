@@ -145,7 +145,7 @@ test('createMemoryEvolution without a policy still locks the host defaults', asy
 });
 
 test('an invalid host scope fails at load', async () => {
-	for (const scope of ['', '   ', 'a\nb', 'x'.repeat(257), 'legacy', 7])
+	for (const scope of ['', '   ', 'a\nb', 'x'.repeat(257), 'legacy', 7, '/home/u', 'C:\\work', 'c:/work', '\\\\server\\share', '\\work'])
 		assert.throws(() => checkHostScope(scope), /Invalid host scope/u);
 	assert.equal(checkHostScope('member-42'), 'member-42');
 	const pi = { on() {}, registerTool() {}, registerCommand() {} } as unknown as ExtensionAPI;
@@ -219,6 +219,28 @@ test('with a host scope, a forget made before the scope was set still holds', as
 	} finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('with a host scope, a forget recorded inside an imported ledger still holds', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'pme-legacy-forget-'));
+	const fact = 'Atlas database: Postgres 16 on port 5432.';
+	const base = { version: 1, sourceEntryId: 'entry', createdAt: '2026-09-01T00:00:00Z' };
+	try {
+		writeFileSync(join(dir, 'memories.jsonl'), JSON.stringify({ ...base, id: 'old', kind: 'fact', content: fact }));
+		writeFileSync(join(dir, 'memory-actions.jsonl'), JSON.stringify({ ...base, memoryId: 'old', type: 'forget' }));
+		new MemoryStore(dir).close();
+		const summary = (id: string, scope: string) => ({ id, scope, kind: 'summary' as const, content: `## Critical Context\n- ${fact}`, createdAt: new Date().toISOString() });
+		const host = new MemoryStore(dir, { legacyImport: false, sharedBlocks: true });
+		try {
+			assert.ok(host.readMemories().some((m) => m.scope === 'legacy' && m.status === 'forgotten'), 'the forget was imported');
+			host.capture(summary('c1', 'member-1'));
+			assert.equal(host.readMemories('member-1').filter((m) => m.content === fact).length, 0);
+		} finally { host.close(); }
+		// Standalone keeps per-origin behaviour: another origin may learn it.
+		const standalone = new MemoryStore(dir);
+		try { standalone.capture(summary('c2', '/work/atlas')); assert.equal(standalone.readMemories('/work/atlas').filter((m) => m.content === fact).length, 1); }
+		finally { standalone.close(); }
+	} finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('embedded, an existing store whose automatic import is pending or failed is not imported and does not block learning', async () => {
 	for (const state of ['pending', 'failed']) {
 		const dir = mkdtempSync(join(tmpdir(), 'pme-import-state-'));
@@ -230,8 +252,12 @@ test('embedded, an existing store whose automatic import is pending or failed is
 			const s = new MemoryStore(dir, { legacyImport: false });
 			try {
 				assert.ok(s.readMemories().every((m) => m.scope !== 'legacy'), state);
-				assert.match(s.legacyStatus(), /Legacy import: not_found/u);
+				assert.match(s.legacyStatus(), new RegExp(`Legacy import: ${state}\\. Set aside while embedded`, 'u'));
+				assert.equal(s.capture({ id: 'c1', scope: 'member-1', kind: 'summary', content: '## Critical Context\n- Atlas database: Postgres 16 on port 5432.', createdAt: new Date().toISOString() }), true, 'learning goes on');
 			} finally { s.close(); }
+			// The stored state is not rewritten: a standalone open still sees it and handles it as before.
+			const db2 = new Database(join(dir, 'memory.sqlite'));
+			try { assert.equal(JSON.parse(String(db2.prepare("SELECT value FROM metadata WHERE key='legacy_import'").get()?.value)).state, state); } finally { db2.close(); }
 		} finally { rmSync(dir, { recursive: true, force: true }); }
 	}
 });

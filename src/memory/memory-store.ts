@@ -128,15 +128,21 @@ export class MemoryStore {
 	private cache = new Map<string, { version: number; memories: DurableMemory[] }>();
 	readonly stateDir: string;
 	readonly policy: RoutingPolicy;
-	/** `policy`: a host-set routing policy (routing-policy.ts `hostRoutingPolicy`). Given, recovery.json
-	 * and locality.json are not read. Absent, the files apply as they always have.
-	 * `legacyImport: false`: a new database does not import JSONL ledgers found in the store directory;
-	 * it records `not_found` instead, and `/memory import` can still import a ledger set explicitly. */
 	/** Embedded with one fixed host scope: a blocked text is blocked whatever origin it was blocked in,
 	 * so a forget made before the host set its scope (under a working directory, or `legacy`) holds. */
 	private readonly sharedBlocks: boolean;
+	/** False when embedded: no automatic legacy import runs, and one left pending or failed by a
+	 * standalone open is set aside for this process only (the stored state is not changed). */
+	private readonly autoImport: boolean;
+	/** `policy`: a host-set routing policy (routing-policy.ts `hostRoutingPolicy`). Given, recovery.json
+	 * and locality.json are not read. Absent, the files apply as they always have.
+	 * `legacyImport: false`: JSONL ledgers found in the store directory are never imported
+	 * automatically (a new database records `not_found`), an automatic import a standalone open left
+	 * pending or failed neither runs nor blocks learning, and `/memory import` still imports explicitly.
+	 * `sharedBlocks`: see the field. */
 	constructor(stateDir: string, options: { policy?: RoutingPolicy; legacyImport?: boolean; sharedBlocks?: boolean } = {}) {
 		this.sharedBlocks = options.sharedBlocks === true;
+		this.autoImport = options.legacyImport !== false;
 		this.stateDir = stateDir;
 		this.policy = options.policy ?? loadRoutingPolicy(stateDir);
 		mkdirSync(stateDir, { recursive: true, mode: 0o700 });
@@ -160,7 +166,8 @@ export class MemoryStore {
 				CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, scope TEXT NOT NULL, data TEXT NOT NULL);
 				CREATE INDEX IF NOT EXISTS events_scope ON events(scope);
 				CREATE INDEX IF NOT EXISTS events_scope_changes ON events(scope) WHERE ${CHANGED_EVENT_SQL};
-				CREATE TABLE IF NOT EXISTS blocked (scope TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY(scope,hash));`);
+				CREATE TABLE IF NOT EXISTS blocked (scope TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY(scope,hash));
+				CREATE INDEX IF NOT EXISTS blocked_hash ON blocked(hash);`);
 			this.transaction(() => {
 				const schema = this.db.prepare("SELECT value FROM metadata WHERE key='schema'").get();
 				if (schema && !SUPPORTED_SCHEMAS.includes(String(schema.value))) throw new Error("Unsupported memory database version");
@@ -217,16 +224,16 @@ export class MemoryStore {
 					const legacy = this.db.prepare("SELECT 1 FROM memories WHERE scope='legacy' LIMIT 1").get();
 					this.setImportState({ state: !schema && options.legacyImport !== false ? 'pending' : imported ? 'completed' : legacy ? 'unknown' : 'not_found' });
 				}
-				// Embedded, an automatic import that never ran or failed (a planted or malformed ledger) is set
-				// aside rather than run or left blocking learning; `/memory import` still imports on request.
-				if (options.legacyImport === false && ['pending', 'failed'].includes(this.importState().state)) this.setImportState({ state: 'not_found' });
 				const imported = this.importState();
 				if (imported.state === 'completed' && imported.count === 0 && emptyLegacyDigest(imported.digest)
 					&& !this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.actor')='migration' LIMIT 1").get()) this.setImportState({ state: 'not_found' });
 				this.db.prepare("INSERT INTO metadata VALUES ('schema',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(SCHEMA_VERSION);
 			});
 			this.reRedact();
-			if (this.importState().state === 'pending') {
+			// Embedded, an automatic import that never ran or failed (a planted or malformed ledger) is set
+			// aside rather than run; assertLearningReady lets learning go on. The stored state is left as it
+			// is, so a standalone open of the same store still sees and reports it.
+			if (this.autoImport && this.importState().state === 'pending') {
 				try { this.importLegacy(); } catch { /* Persisted failure blocks learning but leaves status/repair commands available. */ }
 			}
 		} catch (error) { this.db.close(); throw error; }
@@ -285,7 +292,7 @@ export class MemoryStore {
 		this.db.prepare("INSERT INTO metadata VALUES ('legacy_import',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(value));
 	}
 	private assertLearningReady(): void {
-		if (['pending', 'failed'].includes(this.importState().state)) throw new EvolutionError('unavailable', { reason: 'legacy_import_failed' });
+		if (this.autoImport && ['pending', 'failed'].includes(this.importState().state)) throw new EvolutionError('unavailable', { reason: 'legacy_import_failed' });
 	}
 	/** One ledger set per database; completed/unknown old imports are never replayed over newer edits. */
 	importLegacy(directory = this.stateDir): { state: string; imported: number } {
@@ -319,7 +326,8 @@ export class MemoryStore {
 	legacyStatus(): string {
 		const state = this.importState();
 		const obsolete = legacyFiles(this.stateDir);
-		return `Legacy import: ${state.state}${state.count === undefined ? '' : `; imported=${state.count}`}. ${state.state === 'failed' ? 'Learning blocked until repaired; ' : ''}/memory import [directory] imports one ledger set, never replays a completed import.\nLegacy inactive files: ${obsolete.join(', ') || 'none'}; never executed/imported. /memory archive-legacy creates a copy-only backup.`;
+		const setAside = !this.autoImport && ['pending', 'failed'].includes(state.state);
+		return `Legacy import: ${state.state}${state.count === undefined ? '' : `; imported=${state.count}`}. ${setAside ? 'Set aside while embedded: not run, learning goes on; ' : state.state === 'failed' ? 'Learning blocked until repaired; ' : ''}/memory import [directory] imports one ledger set, never replays a completed import.\nLegacy inactive files: ${obsolete.join(', ') || 'none'}; never executed/imported. /memory archive-legacy creates a copy-only backup.`;
 	}
 	private transaction<T>(fn: () => T): T {
 		this.db.exec("BEGIN IMMEDIATE");
@@ -401,11 +409,12 @@ export class MemoryStore {
 		this.cache.clear();
 		return event.id;
 	}
-	/** `superseded`: the record is being replaced by a successor (`supersededBy`), not retracted. */
+	/** Whether a text is blocked: in this scope, or in any scope when a host fixed the capture origin. */
 	private isBlocked(scope: string, hash: string): boolean {
 		return !!(this.sharedBlocks ? this.db.prepare("SELECT 1 FROM blocked WHERE hash=? LIMIT 1").get(hash)
 			: this.db.prepare("SELECT 1 FROM blocked WHERE scope=? AND hash=?").get(scope, hash));
 	}
+	/** `superseded`: the record is being replaced by a successor (`supersededBy`), not retracted. */
 	private block(memory: DurableMemory, keepSource?: string, superseded = false): void {
 		const hash = fingerprint(memory.content);
 		this.db.prepare("INSERT OR IGNORE INTO blocked VALUES (?,?)").run(memory.scope, hash);
@@ -437,6 +446,9 @@ export class MemoryStore {
 		if (this.get(id) || this.isBlocked(source.scope, fingerprint(content))) return undefined;
 		// Also respect forgotten legacy records whose ids predate content-addressing.
 		if (this.db.prepare("SELECT 1 FROM memories WHERE scope=? AND hash=? AND id!=?").get(source.scope, fingerprint(content), refiling ?? "")) return undefined;
+		// With one host origin, a forget an imported ledger recorded holds too: the import keeps it as a
+		// forgotten `legacy` record without a block row.
+		if (this.sharedBlocks && source.scope !== "legacy" && this.db.prepare("SELECT 1 FROM memories WHERE scope='legacy' AND hash=? AND json_extract(data,'$.status')='forgotten' LIMIT 1").get(fingerprint(content))) return undefined;
 		return { id, kind: item.kind, content, scope: source.scope, sourceEntryId: source.id,
 			createdAt: source.createdAt, updatedAt: source.createdAt, revision: 1, layer: "durable", status: "provisional",
 			evidence: sourceEvidence(source, method),

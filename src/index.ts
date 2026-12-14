@@ -52,7 +52,10 @@ export interface HostOptions {
 	 * fixed value per user of the host, for example their account id. A forgotten or cleared record then
 	 * stays blocked from re-learning wherever the user's session runs, and updates reach records from
 	 * earlier sessions. It is not a partition: recall still reads the whole store, so each user still
-	 * needs a store directory of their own. At most 256 characters; `legacy` is reserved. */
+	 * needs a store directory of their own. An opaque label: at most 256 characters, `legacy` is
+	 * reserved, and a value that looks like a path (leading `/` or `\`, or a drive such as `C:\`) is
+	 * refused, so it is never read as a working directory. Models and their providers see it as `host`,
+	 * never the value itself. */
 	scope?: string;
 	/** Applied to every user message before memory reads it: the recall query, learning, the session
 	 * tail and the recent-turn topic. Default for an embedded extension: leading HTML comments, such as
