@@ -324,6 +324,27 @@ test('the lines a correction took out of a summary the ledger then forgot stay b
 	} finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('the lines a correction took out of a kept summary stay blocked when it imports no claim of its own', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'pme-legacy-summary-corrected-kept-'));
+	const kept = 'Atlas database: Postgres 16 on port 5432.';
+	const removed = 'Atlas deploys go through the old Jenkins box.';
+	const base = { version: 1, createdAt: '2026-09-01T00:00:00Z' };
+	try {
+		// The summary's remaining line is also a record of its own, so the summary imports nothing.
+		writeFileSync(join(dir, 'memories.jsonl'), [
+			JSON.stringify({ ...base, sourceEntryId: 'entry', id: 'sum', kind: 'compaction_summary', content: `## Critical Context\n- ${removed}\n- ${kept}` }),
+			JSON.stringify({ ...base, sourceEntryId: 'other', id: 'fact', kind: 'fact', content: kept }),
+		].join('\n'));
+		writeFileSync(join(dir, 'memory-actions.jsonl'), JSON.stringify({ ...base, sourceEntryId: 'entry', memoryId: 'sum', type: 'correct', content: `## Critical Context\n- ${kept}` }));
+		new MemoryStore(dir).close();
+		const host = new MemoryStore(dir, { legacyImport: false, sharedBlocks: true });
+		try {
+			host.capture({ id: 'c1', scope: 'member-1', kind: 'summary', content: `## Critical Context\n- ${removed}\n- ${kept}`, createdAt: new Date().toISOString() });
+			assert.equal(host.readMemories('member-1').filter((m) => m.content === removed).length, 0);
+		} finally { host.close(); }
+	} finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a store imported before forgets were blocked gets the block rows on open', () => {
 	const dir = mkdtempSync(join(tmpdir(), 'pme-legacy-backfill-'));
 	const fact = 'Atlas database: Postgres 16 on port 5432.';

@@ -71,7 +71,7 @@ exception: a store imported by a release before this one kept no trace of the fa
 the ledger forgot whole, so those can be learned again unless the ledger is imported afresh into
 a new store. A line such a summary shares with a summary the ledger kept is not blocked (the
 ledger still holds it, even past the number of lines an import takes from one summary), and the
-lines a correction took out of a summary the ledger did not keep stay blocked. The scope is checked at load (a non-empty string of at most 256 characters, no
+lines a correction took out of a summary, kept or not, stay blocked. The scope is checked at load (a non-empty string of at most 256 characters, no
 leading or trailing spaces, no control, format or line-separator characters, no unpaired surrogates, not `legacy`, not a path: nothing
 starting with `/` or `\`, or a drive such as `C:\` or `C:/`) and `/memory status` shows it as
 `Capture origin: <scope> (set by the host)`. It is not a partition: recall still reads the whole
