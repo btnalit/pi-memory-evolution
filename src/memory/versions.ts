@@ -18,11 +18,76 @@ const subject = (content: string) => features(content.replace(TAG, ""));
  * PR and run ids, paths and package specs. "[done] PR #61 merged" and "[done] PR #62 merged" share
  * most of their words; the number is the item. */
 export function criticalTokens(content: string): Set<string> {
-	const text = content.replace(TAG, "");
-	const tokens = [...(text.match(/[\p{L}\p{N}_@:./#-]*\p{N}[\p{L}\p{N}_@:./#-]*/gu) ?? []), ...(text.match(LITERALS) ?? [])];
-	return new Set(tokens.map((t) => t.toLowerCase().replace(/^[.:#/-]+|[.,;:)/-]+$/gu, "")).filter((t) => t.length > 1));
+	const text = numerals(content.replace(TAG, ""));
+	const tokens: string[] = [];
+	for (const m of text.matchAll(NUMBER)) {
+		let run = m[0];
+		// A relative path with a CJK folder ("docs/设计/v2.md") is one token; only the path, not the
+		// prose glued to it ("规范在docs/设计/v2.md里").
+		if (CJK1.test(run)) run = run.replace(REL_PATH, (p) => { tokens.push(clean(p)); return " ".repeat(p.length); });
+		// CJK text has no spaces, so "处理了第104张发票" would otherwise be one token: the number is
+		// the item, the characters around it are prose.
+		const prose = run.replace(CJK, " ");
+		for (const n of prose.matchAll(NUMBER)) {
+			const t = clean(n[0]), at = m.index + n.index;
+			// A single digit counts beside CJK ("第5章", "1月"), where it is the item; elsewhere it is
+			// filtered as before.
+			if (t.length > 1 || (/^\p{N}$/u.test(t) && (CJK1.test(text[at - 1] ?? "") || CJK1.test(text[at + n[0].length] ?? "")))) tokens.push(t);
+		}
+	}
+	for (const l of text.match(LITERALS) ?? []) { const t = clean(l); if (t.length > 1) tokens.push(t); }
+	return new Set(tokens);
 }
-const keeps = (successor: string, tokens: Set<string>) => { const text = successor.toLowerCase(); return [...tokens].every((t) => text.includes(t)); };
+const NUMBER = /[\p{L}\p{N}_@:./#-]*\p{N}[\p{L}\p{N}_@:./#-]*/gu;
+const CJK_CLASS = "\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}\\p{scx=Hangul}\\p{scx=Bopomofo}";
+const CJK = new RegExp(`[${CJK_CLASS}]`, "gu"), CJK1 = new RegExp(`[${CJK_CLASS}]`, "u");
+/** Shortest first, so two paths in one CJK run ("src/api/v2.ts和src/api/v3.ts") are two, and an
+ * extension ends the path only where no "/" follows it. */
+const REL_PATH = new RegExp(`[\\w.~@-]+(?:/[\\w.~@${CJK_CLASS}-]+?)+?\\.[A-Za-z][A-Za-z0-9]{0,7}(?![A-Za-z0-9/])`, "gu");
+const clean = (t: string) => t.toLowerCase().replace(/^[.:#/-]+|[.,;:)/-]+$/gu, "");
+/** Full-width digits as ASCII, and a Chinese or Japanese date ("2027年1月8日") as its ISO day, so it
+ * compares with the records' own dates and with ISO dates in their text. */
+function numerals(text: string): string {
+	return text.replace(/[\uFF10-\uFF19]/gu, (d) => String.fromCharCode(d.charCodeAt(0) - 0xFF10 + 48))
+		// "2027/1/12" and "2027-1-12" are the ISO day "2027-01-12", as "2027年1月12日" is. Not "2027.1.12":
+		// with dots it may be a calendar version ("certifi 2024.8.30"), so it stays itself.
+		.replace(/(?<![\p{L}\p{N}_./-])(\d{4})([-/])(\d{1,2})\2(\d{1,2})(?![\p{L}\p{N}_/]|[.-]\d)/gu, (date: string, y: string, _: string, mo: string, d: string) =>
+			Number(mo) >= 1 && Number(mo) <= 12 && Number(d) >= 1 && Number(d) <= 31 ? `${y}-${mo.padStart(2, "0")}-${d.padStart(2, "0")}` : date)
+		.replace(/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*(?:日|号(?![楼樓室床]))/gu, (_, y: string, mo: string, d: string) => `${y}-${mo.padStart(2, "0")}-${d.padStart(2, "0")}`)
+		// After a month, 号 is a day ("1月7号门诊", "1月7号车票", "1月7号房租") unless a building, room or
+		// bed follows ("1月7号楼": building 7).
+		.replace(/(?<![\d-])(\d{1,2})\s*月\s*(\d{1,2})\s*(?:日|号(?![楼樓室床]))/gu, (_, mo: string, d: string) => `${mo.padStart(2, "0")}-${d.padStart(2, "0")}`);
+}
+const DIGIT = /\p{N}/u;
+/** Dates and clock times, whole: a number inside one is part of it, so "12" is not in "2027/1/12"
+ * or "10:12", and a year is not "2026" of "PR #2026" when it is part of "2026-11-12". */
+const DATE_TIME = /(?<!\d)(?:\d{4}([-/.])\d{1,2}\1\d{1,2}|\d{1,2}:\d{2}(?::\d{2})?)(?!\d)/gu, MONTH_DAY = /^\d{2}-\d{2}$/u;
+/** "v0.12" is not "v0.12.1", nor "2027-01" "2027-01-05": a dot and a digit always continue a
+ * number, and a hyphen and a digit continue a version or a date, but not a plain number, so "104"
+ * is still stated in the range "104-105". */
+const continues = (token: string, next: string, then: string | undefined) => !!then && DIGIT.test(then)
+	&& (next === "." || (next === "-" && /[.-]/u.test(token)));
+/** Whether a text states a critical token as itself, not as part of a longer number or version:
+ * "104" is in "第104张" but not in "第1104张" or "PR #1045", and "v0.12" is not in "v0.12.1". Pass the text lowercased; dates and full-width
+ * digits are compared in the form criticalTokens gives them. */
+export function statesToken(text: string, token: string): boolean {
+	const t = numerals(text);
+	const spans = [...t.matchAll(DATE_TIME)].map((d) => [d.index, d.index + d[0].length] as const);
+	for (let i = t.indexOf(token); i >= 0; i = t.indexOf(token, i + 1)) {
+		const before = t[i - 1], after = t[i + token.length], end = i + token.length;
+		if (DIGIT.test(token[0]!) && before && DIGIT.test(before)) continue;
+		// The same on the left: "12" is not stated by "v0.12" or "1.12", nor by a date or a clock time
+		// ("2027-01-12", "2027/1/12", "10:12"), and a year is not stated by a date. A month and day
+		// ("01-07", from "1月7日") is stated by its ISO day.
+		if (DIGIT.test(token[0]!) && before === "." && DIGIT.test(t[i - 2] ?? "")) continue;
+		const span = spans.find(([a, b]) => i < b && end > a);
+		if (span && !(i <= span[0] && end >= span[1]) && !(end === span[1] && MONTH_DAY.test(token) && t[span[0] + 4] === "-")) continue;
+		if (DIGIT.test(token.at(-1)!) && after && (DIGIT.test(after) || continues(token, after, t[i + token.length + 1]))) continue;
+		return true;
+	}
+	return false;
+}
+const keeps = (successor: string, tokens: Set<string>) => { const text = successor.toLowerCase(); return [...tokens].every((t) => statesToken(text, t)); };
 
 /** The heading heuristic's own drafts: the only records a later summary version may retire. */
 export const heuristicDraft = (m: DurableMemory): boolean => m.evidence?.basis === "summary" && m.evidence.method === "local";
