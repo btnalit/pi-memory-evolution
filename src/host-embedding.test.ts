@@ -345,6 +345,29 @@ test('the lines a correction took out of a kept summary stay blocked when it imp
 	} finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('the text a correction took out of a record the import drops stays blocked', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'pme-legacy-dropped-corrected-'));
+	const ledger = join(dir, 'ledger'), state = join(dir, 'state');
+	const before = 'Atlas deploys go through the old Jenkins box.';
+	const after = 'Atlas database: Postgres 16 on port 5432.';
+	const base = { version: 1, sourceEntryId: 'entry', createdAt: '2026-09-01T00:00:00Z' };
+	const summary = (id: string, line: string) => ({ id, scope: 'member-1', kind: 'summary' as const, content: `## Critical Context\n- ${line}`, createdAt: new Date().toISOString() });
+	mkdirSync(ledger);
+	try {
+		writeFileSync(join(ledger, 'memories.jsonl'), JSON.stringify({ ...base, id: 'r', kind: 'fact', content: before }));
+		writeFileSync(join(ledger, 'memory-actions.jsonl'), JSON.stringify({ ...base, memoryId: 'r', type: 'correct', content: after }));
+		const host = new MemoryStore(state, { legacyImport: false, sharedBlocks: true });
+		try {
+			// The corrected text is already blocked, so the import drops the record that carried the correction.
+			host.capture(summary('c0', after));
+			host.act(host.readMemories('member-1')[0]!.id, 'forget');
+			host.importLegacy(ledger);
+			host.capture(summary('c1', before));
+			assert.equal(host.readMemories('member-1').filter((m) => m.content === before).length, 0);
+		} finally { host.close(); }
+	} finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a store imported before forgets were blocked gets the block rows on open', () => {
 	const dir = mkdtempSync(join(tmpdir(), 'pme-legacy-backfill-'));
 	const fact = 'Atlas database: Postgres 16 on port 5432.';
