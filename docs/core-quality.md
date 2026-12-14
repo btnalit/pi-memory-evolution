@@ -100,6 +100,13 @@ Age is not evidence of falsity, so time never deletes anything: only contradicti
 does, through `replaces`. **Dormant means no longer offered, not gone.** A dormant record is
 still stored, still returned by an explicit recall that asks for it, and still shown to the
 model as a replacement candidate — which is the channel that revives it, with no human step.
+One exception for injection: a dormant **project state** is still offered when the prompt is a
+short question of its own about it ("车保养做了吗？", "did the release ship?": a direct prompt with
+no follow-up context, at most 6 query features, ending in a question mark or 吗/呢 or opening with
+a question word) and the record accounts for at least `MIN_FOCUS_COVERAGE` of it, and only when no record that
+is not dormant answers the question, so it fills an empty answer and never displaces one. The digest
+marks it `stale` with its age. A task prompt, a follow-up or a bare phrase never revives one, and
+a revived record is never added as a linked neighbour. Other kinds keep their horizon.
 
 Decay and dormancy run from the last time a record was **confirmed**, not the last time it was
 edited. Two signals already present in a learning call supply that, so neither costs a request:

@@ -20,7 +20,7 @@ function overlap(text: string, query: Set<string>): number {
 /** Relevance scores are NOT confidence/truth scores. No authority bonus for cwd,
  * legacy labels, source IDs or dates. Metadata can only help an explicit origin query. */
 /** `link: false` turns entity links off; only the evaluation script and tests use it. */
-type RecallOptions = { includeDormant?: boolean; link?: boolean };
+type RecallOptions = { includeDormant?: boolean; link?: boolean; /** internal: the second pass, after live records answered nothing */ revive?: boolean };
 type RankedMemory = { memory: DurableMemory; score: number; rankScore: number; quality: ReturnType<typeof memoryQuality>; coverage: number; matches: string[]; reason?: string };
 export interface RecallDiagnostics {
 	mode: string;
@@ -74,20 +74,31 @@ function documentFeatures(memory: DurableMemory): DocumentFeatures {
 	return computed;
 }
 
-function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: number, options: RecallOptions) {
+/** A short question of its own, not a task prompt or a follow-up: "车保养做了吗？", "did the car service happen?". */
+const ASKED = /[?？]\s*$|[吗呢么嘛][\s。.!！]*$|^\s*(?:did|does|do|is|are|was|were|has|have|had|what|when|where|which|who|how|why)\b/iu;
+/** Features a question may have and still count as asking about one thing. */
+export const ASKED_FEATURES = 6;
+
+function evaluateOnce(memories: readonly DurableMemory[], prompt: RecallInput, now: number, options: RecallOptions) {
 	const plan = typeof prompt === 'string' ? resolveRecallQuery(prompt) : prompt;
 	const query = queryFeatures(plan.query, true);
 	const context = queryFeatures(plan.context ?? '', true);
 	for (const word of query) context.delete(word);
 	const qualities = new Map(memories.map(m => [m.id, memoryQuality(m, now)]));
+	// Dormancy keeps a week-old state out of prompts nobody asked it for. A user who asks about that
+	// very thing is owed it, done or not, marked stale: "车保养做了吗" must not get nothing because the
+	// answer was written eight days ago. Only project state, only for a short question of its own,
+	// only when the record is most of what was asked, and only when no live record answers it.
+	const askedDirectly = !options.includeDormant && plan.mode === 'direct' && !context.size && query.size <= ASKED_FEATURES && ASKED.test(plan.query);
+	const revivable = (m: DurableMemory) => !!options.revive && askedDirectly && m.kind === 'project_state' && qualities.get(m.id)!.dormant;
 	const excludedReason = (m: DurableMemory) => ["forgotten", "conflicted"].includes(m.status) ? m.status
 		: m.feedback?.accuracy?.verdict === "incorrect" ? "disputed"
-		: !options.includeDormant && qualities.get(m.id)!.dormant ? "dormant" : undefined;
+		: !options.includeDormant && qualities.get(m.id)!.dormant && !revivable(m) ? "dormant" : undefined;
 	const active = memories.filter(m => !excludedReason(m));
 	const diagnostics: RecallDiagnostics = { mode: plan.mode, query: [...query].slice(0, 32), context: [...context].slice(0, 32),
 		eligible: active.length, excluded: memories.length - active.length, matched: 0, selected: [], candidates: [],
 		exclusions: memories.filter(m => excludedReason(m)).slice(0, 10).map(m => ({ id: clipBytes(redact(m.id), 120), reason: excludedReason(m)! })) };
-	if (!query.size) return { ranked: [] as RankedMemory[], diagnostics, documents: [] as Document[], query, unknown: new Set<string>(), evaluated: [] as RankedMemory[] };
+	if (!query.size) return { ranked: [] as RankedMemory[], diagnostics, documents: [] as Document[], query, unknown: new Set<string>(), evaluated: [] as RankedMemory[], canRevive: false };
 	// Segmentation of the stored records is the cost of every recall (Intl.Segmenter over every
 	// record, every prompt), so it is cached across calls - see documentFeatures. Queries are never cached.
 	const documents = active.map((memory) => ({ memory, ...documentFeatures(memory) }));
@@ -201,6 +212,8 @@ function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: 
 			// this claim. The query side is unaffected: a prompt that really is about a record needs none.
 			: coverage < MIN_FOCUS_COVERAGE && !topicMatches ? 'incidental-overlap'
 			: thin(matches, focusMatches, body) ? 'thin-match'
+			// A dormant state is offered only when it is most of the question, not a word or two of it.
+			: revivable(memory) && coverage < MIN_FOCUS_COVERAGE ? 'dormant'
 			: undefined;
 		const quality = qualities.get(memory.id)!;
 		return { memory, score, rankScore: score * quality.factor, quality, coverage, matches, reason };
@@ -215,7 +228,18 @@ function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: 
 	diagnostics.candidates = evaluated.filter(r => r.score > 0).slice(0, 10).map(r => ({ id: clipBytes(redact(r.memory.id), 120),
 		score: Number(r.score.toFixed(3)), rankScore: Number(r.rankScore.toFixed(3)), quality: r.quality,
 		coverage: Number(r.coverage.toFixed(3)), matches: r.matches.slice(0, 16), reason: r.reason ?? 'eligible' }));
-	return { ranked, diagnostics, documents, query, unknown, evaluated };
+	// And only in place of nothing: the first pass is exactly the live store, and only when it answers
+	// nothing is the question asked again with its dormant states in. A linked neighbour is unasked-for,
+	// so a dormant record is never one.
+	const canRevive = !ranked.length && !options.revive && askedDirectly && memories.some(m => m.kind === 'project_state' && qualities.get(m.id)!.dormant);
+	return { ranked, diagnostics, documents: documents.filter(d => !revivable(d.memory)), query, unknown, evaluated, canRevive };
+}
+function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: number, options: RecallOptions) {
+	const plan = typeof prompt === 'string' ? resolveRecallQuery(prompt) : prompt;
+	const first = evaluateOnce(memories, plan, now, options);
+	if (!first.canRevive) return first;
+	const second = evaluateOnce(memories, plan, now, { ...options, revive: true });
+	return second.ranked.length ? second : first;
 }
 type Document = { memory: DurableMemory } & DocumentFeatures;
 
