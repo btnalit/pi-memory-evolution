@@ -319,4 +319,17 @@ test('a merge may not drop a number or id that one of its records stated', () =>
 	assert.throws(() => merge([old, now], '[done] Atlas release v0.12.2 published'), /invalid_output/u);
 	const { plans } = judge([old, now], [{ op: 'retire', group: 'g1', id: old.id, reason: 'superseded', by: now.id }]);
 	assert.equal(plans[0]!.changes.find((m) => m.id === old.id)!.supersededBy, now.id);
+	// A dedupe that repeats the same number, or restates a date in another form, loses nothing.
+	const twice = [record('[done] Merged PR #104 into main', { updatedAt: day(1) }), record('[done] Merged PR #104 into main, CI green', { updatedAt: day(2) })];
+	assert.equal(merge(twice, '[done] Merged PR #104 into main, CI green').plans.length, 1);
+	const paid = [record('[done] 2027-01-05 交了水费', { updatedAt: day(1) }), record('[done] 2027年1月5日交了水费，收据已存', { updatedAt: day(2) })];
+	assert.equal(merge(paid, '[done] 2027年1月5日交了水费，收据已存').plans.length, 1);
+	// The same loss through retire: "#105 merged" is not a duplicate of "#104 merged".
+	assert.throws(() => judge(en, [{ op: 'retire', group: 'g1', id: en[1]!.id, reason: 'duplicate', by: en[0]!.id }]), /invalid_output/u);
+	assert.deepEqual(judge([...en, third], [
+		{ op: 'retire', group: 'g1', id: en[1]!.id, reason: 'duplicate', by: en[0]!.id },
+		{ op: 'rewrite', group: 'g1', id: third.id, kind: 'project_state', content: third.content, searchTerms: ['merge'] }]).reasons,
+		{ 'retire duplicate: drops a number, version, id or path': 1 });
+	const again = record('[done] Merged PR #105 into main', { updatedAt: day(3) });
+	assert.equal(judge([...en, again], [{ op: 'retire', group: 'g1', id: en[1]!.id, reason: 'duplicate', by: again.id }]).plans.length, 1);
 });
