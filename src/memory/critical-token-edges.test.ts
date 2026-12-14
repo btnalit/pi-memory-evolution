@@ -137,6 +137,18 @@ test('ids: the common spellings count, versions and encodings do not, and a bare
 	assert.deepEqual(ids('Reverted commit 3f9a2c1d'), ['3f9a2c1d']);
 	assert.deepEqual(ids('Fixed ATLAS-12 and the UTF-8 bug'), ['atlas-12']);
 	assert.deepEqual(ids('Upgraded to node-18, gpt-4, utf-8, latin-1, Python 3.12'), []);
+	// A key with a dashed number, a prefix with a year and sequence or a short code, and a CJK list.
+	assert.deepEqual(ids('Patched CVE-2024-3094 in xz'), ['cve-2024-3094']);
+	assert.deepEqual(ids('Paid invoice 2027-001'), ['invoice-2027-001']);
+	assert.deepEqual(ids('Shipped order #A123'), ['order-a123']);
+	assert.deepEqual(ids('处理了第104、105张发票'), ['第104张', '第105张']);
+	assert.deepEqual(ids('Merged PR 104-105'), [], 'a plain number with a dash is a range, not one id');
+	assert.ok(statesId('paid invoice 2027-001 today', 'invoice-2027-001'));
+	assert.ok(!statesId('paid invoice 2027-0012 today', 'invoice-2027-001'));
+	assert.ok(statesId('shipped order #a123', 'order-a123') && !statesId('shipped order #a1234', 'order-a123'));
+	assert.ok(statesId('处理了第104、105张', '第104张') && statesId('处理了第104、105张', '第105张'));
+	assert.ok(!statesId('处理了第1104、105张', '第104张'));
+	assert.ok(statesId('merged pr 104/105', 'pr-104') && statesId('merged pr 104/105', 'pr-105'));
 	assert.ok(!statesId('105 tests pass', '#105'), 'a bare number does not state an id');
 	assert.ok(!statesId('105 tests pass', 'pr-105'));
 	assert.ok(statesId('PRs 104 and 105 merged', 'pr-105'));
@@ -148,6 +160,11 @@ test('ids: the common spellings count, versions and encodings do not, and a bare
 	assert.ok(!applied([zh], { op: 'rewrite', group: 'g1', id: zh.id, content: '[done] 处理了第104张发票' }));
 	const spaced = rec('[done] Merged PR 104 and PR 105 into main', '2027-01-05');
 	assert.ok(!applied([spaced], { op: 'rewrite', group: 'g1', id: spaced.id, content: '[done] Merged PR 104 into main, 105 tests pass' }));
+	// Two ids kept in a list form are kept.
+	assert.ok(applied([zh], { op: 'rewrite', group: 'g1', id: zh.id, content: '[done] 处理了第104、105张发票' }));
+	assert.ok(applied([spaced], { op: 'rewrite', group: 'g1', id: spaced.id, content: '[done] Merged PR 104/105 into main' }));
+	const cve = rec('[done] Patched CVE-2024-3094 and CVE-2024-3095 in xz', '2027-01-05');
+	assert.ok(!applied([cve], { op: 'rewrite', group: 'g1', id: cve.id, content: '[done] Patched CVE-2024-3095 in xz, 3094 checked' }));
 	const node = rec('[done] Atlas moved from node-18 to node-22 and now runs node-22', '2027-01-05');
 	assert.ok(applied([node], { op: 'rewrite', group: 'g1', id: node.id, content: '[done] Atlas runs node-22' }));
 });

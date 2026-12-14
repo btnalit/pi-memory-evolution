@@ -34,6 +34,11 @@ export function criticalTokens(content: string): Set<string> {
 			// leading minus is a sign, not punctuation: "-5度" is not "5度".
 			// "+" is a sign too ("UTC+8" is not "UTC-8"); it never joins a run, so look just before it.
 			const at = m.index + n.index;
+			// "PR 104/105" is a list of two ids after one prefix word, not one token "104/105".
+			if (/^#?\p{N}+(?:\/#?\p{N}+)+$/u.test(n[0]) && new RegExp(`(?<![\\p{L}\\p{N}_])(?:${ID_PREFIX})s?[\\s#_-]*$`, "iu").test(text.slice(0, at))) {
+				for (const part of n[0].split("/")) tokens.push(clean(part));
+				continue;
+			}
 			const t = (SIGNED.test(n[0]) ? "-" : text[at - 1] === "+" && signAt(text, at - 1) ? "+" : "") + clean(n[0]);
 			if (t && t !== "-" && t !== "+") tokens.push(t);
 		}
@@ -98,18 +103,28 @@ const ID = /^([a-z]{2,})[-_#]?(\p{N}+)$/u;
 /** Prefixes that name an item by number: "PR 104", "issue #12", "run_7". A version ("node-18",
  * "gpt-4") or an encoding ("utf-8") is not an id, so only these words count. */
 const ID_PREFIX = "pr|mr|issue|ticket|bug|run|build|job|task|incident|case|order|invoice";
+/** After a prefix word: a year and a sequence ("invoice 2027-001"), and after "#" a short code
+ * ("order #A123"). Lowercase, as identifiers() reads the text. */
+const SEQUENCE = "\\p{N}{4}(?:-\\p{N}+)+", CODE = "[a-z]{1,3}\\p{N}+";
+/** Numbered CJK items and how a list of them is written: "第104、105张". */
+const ITEM = "[张題题章条節节集期号號个個篇页頁]", LIST_CJK = "[、,，和及/]";
+/** How a list of numbers after one prefix is written: "PRs 104 and 105", "PR 104/105", "#104、#105". */
+const LIST = "(?:,|，|、|/|&|and|or|和|及)";
 /** Upper-case words before "-" and a number that are standards, encodings or models, not ticket keys. */
 const NOT_A_KEY = /^(?:UTF|UCS|SHA|MD|ISO|IEC|GPT|AES|RSA|ECDSA|TLS|SSL|HTTP|IPV|COVID|PM|ARM|X)$/u;
 /** The ids a record names: "#104", "PR 104" or "pr-104" (as "pr-104"), a ticket key such as
- * "ATLAS-12", a numbered item in CJK text such as "第104张", and a commit hash. A rewrite may condense
- * a record to where things stand now and drop an older value, but an id names a different item,
- * never an older value. */
+ * "ATLAS-12" or "CVE-2024-3094", a numbered item in CJK text such as "第104张" (each of
+ * "第104、105张"), and a commit hash. After a prefix word the number may also be a year and a
+ * sequence ("invoice 2027-001") or, after "#", a short code ("order #A123"); a plain number with a
+ * dash stays a range ("PR 104-105"). A rewrite may condense a record to where things stand now and
+ * drop an older value, but an id names a different item, never an older value. */
 export function identifiers(content: string): Set<string> {
 	const raw = numerals(content.replace(TAG, "")), text = raw.toLowerCase(), ids = new Set<string>();
-	for (const m of text.matchAll(new RegExp(`(?<![\\p{L}\\p{N}_])(${ID_PREFIX})s?[\\s#_-]*(\\p{N}+)(?![\\p{N}]|[.-]\\p{N})`, "gu"))) ids.add(`${m[1]}-${m[2]}`);
+	for (const m of text.matchAll(new RegExp(`(?<![\\p{L}\\p{N}_])(${ID_PREFIX})s?(?:[\\s_-]*#(${CODE})(?![\\p{L}\\p{N}])|[\\s#_-]*(${SEQUENCE}|\\p{N}+)(?![\\p{N}]|[.-]\\p{N}))`, "gu"))) ids.add(`${m[1]}-${m[2] ?? m[3]}`);
 	for (const m of text.matchAll(/#(\p{N}+)(?![\p{N}]|[.-]\p{N})/gu)) if (![...ids].some((id) => id.endsWith(`-${m[1]}`))) ids.add(`#${m[1]}`);
-	for (const m of raw.matchAll(/(?<![\p{L}\p{N}_-])([A-Z][A-Z0-9]{1,9})-(\p{N}+)(?![\p{N}]|[.-]\p{N})/gu)) if (!NOT_A_KEY.test(m[1]!) && !new RegExp(`^(?:${ID_PREFIX})$`, "iu").test(m[1]!)) ids.add(`${m[1]!.toLowerCase()}-${m[2]}`);
-	for (const m of text.matchAll(/第(\p{N}+)([张題题章条節节集期号號个個篇页頁])/gu)) ids.add(`第${m[1]}${m[2]}`);
+	for (const m of raw.matchAll(/(?<![\p{L}\p{N}_-])([A-Z][A-Z0-9]{1,9})-(\p{N}+(?:-\p{N}+)*)(?![\p{N}]|[.-]\p{N})/gu)) if (!NOT_A_KEY.test(m[1]!) && !new RegExp(`^(?:${ID_PREFIX})$`, "iu").test(m[1]!)) ids.add(`${m[1]!.toLowerCase()}-${m[2]}`);
+	for (const m of text.matchAll(new RegExp(`第((?:\\p{N}+\\s*${LIST_CJK}\\s*)*\\p{N}+)(${ITEM})`, "gu")))
+		for (const n of m[1]!.match(/\p{N}+/gu)!) ids.add(`第${n}${m[2]}`);
 	for (const m of text.matchAll(/(?<![\p{L}\p{N}])(?=[0-9a-f]*\p{N})(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}(?![\p{L}\p{N}])/gu)) ids.add(m[0]);
 	return ids;
 }
@@ -117,12 +132,16 @@ export function identifiers(content: string): Set<string> {
  * "PR 105" is not stated by "105 tests pass". A numbered id may be written with its prefix or "#"
  * ("PR #104", "PRs 104 and 105", "pr-104"); a key, a CJK item and a hash only as themselves. */
 export function statesId(text: string, id: string): boolean {
-	const t = numerals(text).toLowerCase(), n = /^(?:#|(?:[a-z]+)-)(\p{N}+)$/u.exec(id);
-	const prefix = /^([a-z]+)-\p{N}+$/u.exec(id)?.[1];
+	const t = numerals(text).toLowerCase(), n = new RegExp(`^(?:#|[a-z]+-)(\\p{N}+|${SEQUENCE}|${CODE})$`, "u").exec(id);
+	const prefix = /^([a-z]+)-/u.exec(id)?.[1];
 	if (n && (id.startsWith("#") || new RegExp(`^(?:${ID_PREFIX})$`, "u").test(prefix ?? ""))) {
 		const words = id.startsWith("#") ? ID_PREFIX : prefix!;
-		return new RegExp(`(?:#|(?<![\\p{L}\\p{N}_])(?:${words})s?[\\s#_-]*(?:\\p{N}+\\s*(?:,|and|和|、)\\s*#?)*)${n[1]}(?![\\p{N}]|[.-]\\p{N})`, "u").test(t);
+		const item = `(?:\\p{N}[\\p{N}-]*|${CODE})`;
+		return new RegExp(`(?:#|(?<![\\p{L}\\p{N}_])(?:${words})s?[\\s#_-]*(?:${item}\\s*${LIST}\\s*#?)*)${n[1]}(?![\\p{L}\\p{N}]|[.-]\\p{N})`, "u").test(t);
 	}
+	// "第104、105张" states "第104张" and "第105张".
+	const cjk = new RegExp(`^第(\\p{N}+)(${ITEM})$`, "u").exec(id);
+	if (cjk) return new RegExp(`第(?:\\p{N}+\\s*${LIST_CJK}\\s*)*${cjk[1]}(?:\\s*${LIST_CJK}\\s*\\p{N}+)*${cjk[2]}`, "u").test(t);
 	// CJK text has no spaces: "处理了第104张" states "第104张".
 	const lead = /^[a-z0-9]/u.test(id) ? "(?<![\\p{L}\\p{N}])" : "";
 	return new RegExp(`${lead}${id.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?![\\p{N}])`, "u").test(t);

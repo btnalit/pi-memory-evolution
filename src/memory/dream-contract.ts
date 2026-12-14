@@ -62,6 +62,9 @@ const FIELDS: Record<DreamOperation["op"], string[]> = {
 export interface GroupPlan { label: string; group: DreamGroup; changes: DurableMemory[]; expected: Map<string, number>;
 	merged: number; mergedAway: number; retired: number; rewritten: number }
 export interface DreamOutcome { plans: GroupPlan[]; total: number; dropped: number; rejectedGroups: number; capped: number;
+	/** Groups set aside because an operation named a record outside the group or one twice: the
+	 * reply did not answer them, so they are retried, as the groups of a failed call are. */
+	unanswered: Set<DreamGroup>;
 	/** Why operations were set aside, by rule: what an occasional look at /memory status needs. */
 	reasons: Record<string, number>; diagnostic: Diagnostic }
 
@@ -71,8 +74,10 @@ export interface DreamOutcome { plans: GroupPlan[]; total: number; dropped: numb
  * groups still apply. Only a reply that is not the contract at all, or output that still redacts to
  * a placeholder (as in learning), fails the whole call, and so does a reply none of whose operations
  * could even be judged (every one malformed or naming a record outside its group): that reply did
- * not answer the groups, so they are retried. A reply whose operations were judged and all set aside
- * by the content rules is an answer, with nothing to apply, and its reasons are counted. */
+ * not answer the groups, so they are retried. A group set aside for naming a record outside it or
+ * one twice is likewise unanswered and retried, while the call's other groups apply. A reply whose
+ * operations were judged and all set aside by the content rules is an answer, with nothing to apply,
+ * and its reasons are counted. */
 export function judgeDream(text: string, labels: ReadonlyMap<string, DreamGroup>, byId: ReadonlyMap<string, DurableMemory>, ctx: DreamContext,
 	support: ReadonlyMap<string, string> = new Map()): DreamOutcome {
 	const diagnostic: Diagnostic = { protocol: OUTPUT_PROTOCOL_VERSION, outputBytes: Buffer.byteLength(text) };
@@ -107,13 +112,13 @@ export function judgeDream(text: string, labels: ReadonlyMap<string, DreamGroup>
 	for (const op of ops) (byGroup.get(op.group) ?? byGroup.set(op.group, []).get(op.group)!).push(op);
 	const used = new Map<string, number>();
 	for (const op of ops) for (const id of subjects(op)) if (typeof id === "string") used.set(id, (used.get(id) ?? 0) + 1);
-	const plans: GroupPlan[] = [];
+	const plans: GroupPlan[] = [], unanswered = new Set<DreamGroup>();
 	for (const [label, groupOps] of byGroup) {
 		const group = labels.get(label)!;
 		const members = new Set(group.ids);
 		const broken = groupOps.some((op) => subjects(op).some((id) => typeof id !== "string" || !members.has(id) || used.get(id)! > 1)
 			|| (op.by !== undefined && (typeof op.by !== "string" || !members.has(op.by))));
-		if (broken) { rejectedGroups++; note("group set aside: record outside the group or named twice", groupOps.length); continue; }
+		if (broken) { rejectedGroups++; unanswered.add(group); note("group set aside: record outside the group or named twice", groupOps.length); continue; }
 		judged += groupOps.length;
 		const plan = judgeGroup(label, group, groupOps, byId, ctx, support.get(label) ?? group.ids.map((id) => byId.get(id)!.content).join("\n"));
 		for (const [reason, n] of Object.entries(plan.reasons)) note(reason, n);
@@ -122,7 +127,7 @@ export function judgeDream(text: string, labels: ReadonlyMap<string, DreamGroup>
 		if (plan.plan.changes.length) plans.push(plan.plan);
 	}
 	if (raw.length && !judged) fail("claim_shape", "result", dropped);
-	return { plans, total: raw.length, dropped, rejectedGroups, capped, reasons, diagnostic };
+	return { plans, total: raw.length, dropped, rejectedGroups, capped, unanswered, reasons, diagnostic };
 }
 
 const KINDS = MEMORY_KINDS as ReadonlySet<string>;

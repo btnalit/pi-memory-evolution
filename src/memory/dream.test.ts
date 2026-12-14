@@ -256,6 +256,22 @@ test('records nothing changed since a run are not sent again; a failed call is r
 	} finally { s2.close(); rmSync(dir2, { recursive: true, force: true }); }
 }));
 
+// A group the reply set aside for naming a record outside it, or one twice, was not answered, even
+// though the call's other groups were: it is retried once, like the groups of a failed call, while a
+// group answered with nothing to do is not sent again.
+test('a group set aside for an identity mistake in a mixed reply is retried once', using(async (s, dir) => {
+	seed(dir, [...atlas().slice(0, 2),
+		record('[done] Beacon deploy checklist written for the staging cluster migration', { updatedAt: day(1) }),
+		record('[done] Beacon deploy checklist written for the cluster migration, then signed off by ops', { updatedAt: day(2) })]);
+	const sent: string[][] = [];
+	const mixed = replying((groups) => { sent.push(groups.map((g) => g.records[0]!.content.split(' ')[1]!)); return groups.map((g) => g.records[0]!.content.includes('Atlas')
+		? { op: 'merge', group: g.group, ids: [g.records[0]!.id, g.records[0]!.id], kind: 'project_state', content: '[done] Atlas release notes drafted for version 2 rollout plan' }
+		: { op: 'rewrite', group: g.group, id: g.records[0]!.id, content: '[done] Beacon deploy checklist written for the staging cluster migration in v9' }); });
+	for (let i = 0; i < 3; i++) await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete: mixed });
+	assert.deepEqual(sent[0]!.slice().sort(), ['Atlas', 'Beacon'], 'both groups in one call');
+	assert.deepEqual(sent.slice(1), [['Atlas']], 'only the unanswered group is sent again, and only once');
+}));
+
 // Found by a 30-day run against 0.12.2: a reply whose every operation broke a rule was recorded as a
 // failed call (invalid_output/claim_shape), its reasons went uncounted and the same groups were sent
 // again. It is an answer like any other: the reasons are counted and the groups are looked at once.
