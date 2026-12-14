@@ -97,10 +97,21 @@ function standIns(ctx: ExtensionContext, store: MemoryStore): string {
 /** The extension a host registers instead of the package's default entry, with its own settings:
  * `pi.extensions` (or Pi's SDK) points at a file whose default export is `createMemoryEvolution({...})`. */
 export function createMemoryEvolution(options: HostOptions = {}): (pi: ExtensionAPI) => Promise<void> {
+	if (options === null || typeof options !== "object" || Array.isArray(options)) throw new Error("createMemoryEvolution takes an options object");
 	// Only the host settings pass through; test-only dependencies cannot be smuggled in.
 	const { stateDir, policy, scope, normalizePrompt } = options;
 	return (pi) => memoryEvolution(pi, { host: true, ...(stateDir !== undefined ? { stateDir } : {}), ...(policy !== undefined ? { policy } : {}),
 		...(scope !== undefined ? { scope } : {}), ...(normalizePrompt !== undefined ? { normalizePrompt } : {}) });
+}
+
+/** The host's `policy`, refused at load when it is not an object of `routing` and `dream`: a typo
+ * such as `dreams` would otherwise leave the host's setting silently unapplied. */
+function checkHostPolicy(policy: unknown): HostOptions["policy"] {
+	if (policy === undefined) return undefined;
+	if (!policy || typeof policy !== "object" || Array.isArray(policy)) throw new Error("Invalid host policy: expected an object");
+	const unknown = Object.keys(policy).filter((key) => key !== "routing" && key !== "dream");
+	if (unknown.length) throw new Error(`Invalid host policy: unknown key ${unknown.join(", ")} (expected routing, dream)`);
+	return policy as HostOptions["policy"];
 }
 
 export default async function memoryEvolution(pi: ExtensionAPI, dependencies: MemoryEvolutionDependencies = {}): Promise<void> {
@@ -109,7 +120,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	// A host's policy is checked before anything else: a misconfigured host fails at load, loudly.
 	// Embedded (`createMemoryEvolution`), the policy is always the host's: `{}` when none is given, so a
 	// host that forgets it still never reads policy files from a directory the agent may write.
-	const hostPolicy = dependencies.policy ?? (dependencies.host ? {} : undefined);
+	const hostPolicy = checkHostPolicy(dependencies.policy) ?? (dependencies.host ? {} : undefined);
 	const hostRouting = hostPolicy ? hostRoutingPolicy(hostPolicy.routing) : undefined;
 	const hostDream = hostPolicy ? hostDreamPolicy(hostPolicy.dream) : undefined;
 	const hostScope = dependencies.scope !== undefined ? checkHostScope(dependencies.scope) : undefined;
@@ -125,7 +136,8 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	let store: MemoryStore | undefined;
 	// Embedded, old JSONL ledgers in the store directory are not imported on first open: a file planted
 	// there must not become a confirmed memory, nor a malformed one block learning. `/memory import` stays.
-	const getStore = () => store ??= new MemoryStore(stateDir, { ...(hostRouting ? { policy: hostRouting } : {}), ...(hosted ? { legacyImport: false } : {}) });
+	const getStore = () => store ??= new MemoryStore(stateDir, { ...(hostRouting ? { policy: hostRouting } : {}), ...(hosted ? { legacyImport: false } : {}),
+		...(hostScope !== undefined ? { sharedBlocks: true } : {}) });
 	const lifetime = new AbortController();
 	let work = Promise.resolve();
 	let queued = 0;

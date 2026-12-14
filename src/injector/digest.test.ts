@@ -13,7 +13,7 @@ test('cross-session evidence includes bounded untrusted origin and source labels
 	const b={...memory(2),scope:'/Beta',sourceEntryId:'user:session-two:entry',content:'Database port is 5432.'};
 	const result=buildRuntimeDigest([a,b],'database')!;
 	assert.match(result,/"origin":"\/Alpha"/);assert.match(result,/session-two/);assert.match(result,/not applicability/);
-	const long=buildRuntimeDigest([{...a,scope:'中文🙂'.repeat(1000),sourceEntryId:'token=synthetic_secret'}],'database')!;
+	const long=buildRuntimeDigest([{...a,scope:'/'+'中文🙂'.repeat(1000),sourceEntryId:'token=synthetic_secret'}],'database')!;
 	assert.ok(Buffer.byteLength(long)<=2048);assert.match(long,/…#/);assert.ok(!long.includes('synthetic_secret'));
 });
 test('quotes memory text, sanitizes credentials on read',()=>{

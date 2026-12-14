@@ -5,8 +5,9 @@ application that runs Pi on behalf of its own users and wants each user to keep 
 store of their own, with settings the application chooses rather than files the agent can
 edit.
 
-Nothing here changes the standalone extension. With none of the options below, behavior is
-the same as before they existed: the store lives under Pi's agent directory, the optional
+Without `createMemoryEvolution()` and its options, the extension behaves as before they existed:
+the store lives under Pi's agent directory (or `PI_MEMORY_EVOLUTION_DIR`, which a standalone
+install can also set, see [usage](usage.md#local-storage-and-provenance)), the optional
 `recovery.json`, `locality.json` and `dream.json` files apply, and messages are read as typed.
 
 An extension created with `createMemoryEvolution()` is *embedded*: it always runs with a host
@@ -34,8 +35,10 @@ history.
 Embedded, a new store does not import `memories.jsonl` or `memory-actions.jsonl` found in its
 directory, as a standalone store does on first open: a ledger placed there by anything that can
 write the directory would otherwise become confirmed memory, and a malformed one would stop
-learning. `/memory status` shows `Legacy import: not_found`. A host that is moving a user's old
-standalone store in runs `/memory import <directory>` once, deliberately.
+learning. `/memory status` shows `Legacy import: not_found`. The same holds for an existing store
+opened embedded whose automatic import never finished or failed: it is set aside, not run, and
+does not block learning. A host that is moving a user's old standalone store in runs
+`/memory import <directory>` once, deliberately.
 
 ## One capture origin per user
 
@@ -51,10 +54,22 @@ see a forgotten record come back from the next conversation.
 
 `scope` replaces the working directory with one fixed origin for everything this extension
 learns, such as the user's account id: a forget then holds wherever the user's sessions run.
-It is checked at load (a non-empty string of at most 256 characters, no control characters,
-not `legacy`) and `/memory status` shows it as `Capture origin: <scope> (set by the host)`. It is
-not a partition: recall still reads the whole store, so each user still needs a store
-directory of their own.
+With a `scope`, a blocked text is blocked in the whole store, whatever origin it was forgotten
+under, so a forget made before the host set its scope (under a working directory, or `legacy`
+after `/memory import`) holds too. It is checked at load (a non-empty string of at most 256
+characters, no control characters, not `legacy`, not a path) and `/memory status` shows it as
+`Capture origin: <scope> (set by the host)`. It is not a partition: recall still reads the whole
+store, so each user still needs a store directory of their own.
+
+The scope is an opaque label. Unlike a working directory, its words take no part in recall, and
+the learning model and the digest see it as `origin: "host"`, so it is not sent to a model
+provider. It is still stored with every record and shown in the user's own `/memory` output and
+exports, so an opaque id is a better choice than an email address.
+
+One origin for all of a user's work also means what the working directory used to keep apart is
+now together: the same claim learned in two projects becomes one record, a progress update can
+reach any of the user's project-state records, and `/memory list here` lists everything.
+Learning keeps project names in the claims it writes, which is what tells them apart.
 
 ## Routing markers in messages
 
@@ -72,7 +87,8 @@ createMemoryEvolution({ normalizePrompt: (text) => text.replace(/^\[turn:\d+\]\s
 
 A function that throws or returns something other than a string falls back to the default, and
 `/memory status` says so. The model still receives the message exactly as the host sent it;
-only memory's reading of it changes.
+only memory's reading of it changes. Compaction summaries are not normalized: Pi's model writes
+them from the raw messages, and may now and then quote a marker in one.
 
 ## Host-set policy
 
@@ -96,7 +112,8 @@ writes into the store directory therefore cannot reopen fallback, raise budgets 
 dreaming on, and an invalid file cannot switch memory off. `routing` takes the keys of
 `recovery.json` and `locality.json` ([recovery](recovery.md#optional-configuration)); `dream`
 takes the keys of `dream.json` ([dreaming](dreaming.md)). The bounds are the same as for the
-files. An unknown key or a value out of bounds throws when the extension loads.
+files. An unknown key or a value out of bounds throws when the extension loads, as does a
+`policy` that is not an object or has a key other than `routing` and `dream`.
 
 The host defaults are the standalone defaults with two exceptions, both off until the host
 turns them on: `crossProviderFallback` is `false`, so learning uses only the active model and

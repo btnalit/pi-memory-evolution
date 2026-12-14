@@ -1,3 +1,4 @@
+import { isPathScope } from "./memory/origin.ts";
 /** What a host does to each user message before memory reads it (docs/embedding.md). A host such as
  * one that prefixes every message with `<!--host:turn_id=…-->` routing metadata would otherwise feed
  * that marker into the recall query, the learning cues and the stored sources. */
@@ -39,5 +40,7 @@ export function checkHostScope(value: unknown): string {
 	if (typeof value !== 'string' || !value.trim() || value.length > MAX_HOST_SCOPE_CHARS || /\p{Cc}/u.test(value))
 		throw new Error(`Invalid host scope: expected a non-empty string of at most ${MAX_HOST_SCOPE_CHARS} characters without control characters`);
 	if (value === 'legacy') throw new Error('Invalid host scope: "legacy" is reserved for imported ledgers');
+	// A path would be read as a working directory: its words would feed recall and it would be shown to models.
+	if (isPathScope(value)) throw new Error('Invalid host scope: it must be an opaque label such as an account id, not a path');
 	return value;
 }

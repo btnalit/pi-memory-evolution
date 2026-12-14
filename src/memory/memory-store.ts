@@ -132,7 +132,11 @@ export class MemoryStore {
 	 * and locality.json are not read. Absent, the files apply as they always have.
 	 * `legacyImport: false`: a new database does not import JSONL ledgers found in the store directory;
 	 * it records `not_found` instead, and `/memory import` can still import a ledger set explicitly. */
-	constructor(stateDir: string, options: { policy?: RoutingPolicy; legacyImport?: boolean } = {}) {
+	/** Embedded with one fixed host scope: a blocked text is blocked whatever origin it was blocked in,
+	 * so a forget made before the host set its scope (under a working directory, or `legacy`) holds. */
+	private readonly sharedBlocks: boolean;
+	constructor(stateDir: string, options: { policy?: RoutingPolicy; legacyImport?: boolean; sharedBlocks?: boolean } = {}) {
+		this.sharedBlocks = options.sharedBlocks === true;
 		this.stateDir = stateDir;
 		this.policy = options.policy ?? loadRoutingPolicy(stateDir);
 		mkdirSync(stateDir, { recursive: true, mode: 0o700 });
@@ -213,6 +217,9 @@ export class MemoryStore {
 					const legacy = this.db.prepare("SELECT 1 FROM memories WHERE scope='legacy' LIMIT 1").get();
 					this.setImportState({ state: !schema && options.legacyImport !== false ? 'pending' : imported ? 'completed' : legacy ? 'unknown' : 'not_found' });
 				}
+				// Embedded, an automatic import that never ran or failed (a planted or malformed ledger) is set
+				// aside rather than run or left blocking learning; `/memory import` still imports on request.
+				if (options.legacyImport === false && ['pending', 'failed'].includes(this.importState().state)) this.setImportState({ state: 'not_found' });
 				const imported = this.importState();
 				if (imported.state === 'completed' && imported.count === 0 && emptyLegacyDigest(imported.digest)
 					&& !this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.actor')='migration' LIMIT 1").get()) this.setImportState({ state: 'not_found' });
@@ -296,7 +303,7 @@ export class MemoryStore {
 				}
 				const memories = snapshot.memories.filter(memory => {
 					if (this.get(memory.id)) throw new Error('Legacy memory ID collision; no existing record overwritten');
-					return !active(memory) || !this.db.prepare('SELECT 1 FROM blocked WHERE scope=? AND hash=?').get(memory.scope, fingerprint(memory.content));
+					return !active(memory) || !this.isBlocked(memory.scope, fingerprint(memory.content));
 				});
 				if (memories.length) this.record('migration', 'Import legacy JSONL; originals unchanged', memories, 'legacy');
 				this.setImportState({ state: 'completed', count: memories.length, digest: snapshot.digest });
@@ -395,6 +402,10 @@ export class MemoryStore {
 		return event.id;
 	}
 	/** `superseded`: the record is being replaced by a successor (`supersededBy`), not retracted. */
+	private isBlocked(scope: string, hash: string): boolean {
+		return !!(this.sharedBlocks ? this.db.prepare("SELECT 1 FROM blocked WHERE hash=? LIMIT 1").get(hash)
+			: this.db.prepare("SELECT 1 FROM blocked WHERE scope=? AND hash=?").get(scope, hash));
+	}
 	private block(memory: DurableMemory, keepSource?: string, superseded = false): void {
 		const hash = fingerprint(memory.content);
 		this.db.prepare("INSERT OR IGNORE INTO blocked VALUES (?,?)").run(memory.scope, hash);
@@ -423,7 +434,7 @@ export class MemoryStore {
 		const content = redact(item.content).trim();
 		if (!validSearchTerms(item.searchTerms) || !MEMORY_KINDS.has(item.kind) || content.length < MIN_CLAIM_CHARS || content.length > MAX_CLAIM_CHARS || content.includes("[REDACTED")) throw new Error("Invalid or sensitive claim");
 		const id = claimId(source.scope, item.kind, content);
-		if (this.get(id) || this.db.prepare("SELECT 1 FROM blocked WHERE scope=? AND hash=?").get(source.scope, fingerprint(content))) return undefined;
+		if (this.get(id) || this.isBlocked(source.scope, fingerprint(content))) return undefined;
 		// Also respect forgotten legacy records whose ids predate content-addressing.
 		if (this.db.prepare("SELECT 1 FROM memories WHERE scope=? AND hash=? AND id!=?").get(source.scope, fingerprint(content), refiling ?? "")) return undefined;
 		return { id, kind: item.kind, content, scope: source.scope, sourceEntryId: source.id,
@@ -455,7 +466,7 @@ export class MemoryStore {
 				// The whole summary, not the 16 drafts the cap kept: an item past the cap is still listed.
 				const all = extractStructuredMemories(source.content, Infinity);
 				const restated = new Set(all.map((claim) => claimId(source.scope, claim.kind, redact(claim.content).trim())));
-				const blocked = (m: DurableMemory) => !!this.db.prepare("SELECT 1 FROM blocked WHERE scope=? AND hash=?").get(m.scope, fingerprint(m.content));
+				const blocked = (m: DurableMemory) => this.isBlocked(m.scope, fingerprint(m.content));
 				const versioned = versionDrafts(source, this.readMemories(source.scope), [...memories.values()], restated, ancestors, blocked,
 					all.filter((claim) => claim.kind === "project_state").map((claim) => claim.content));
 				for (const change of versioned.changes) memories.set(`version:${change.id}`, change);

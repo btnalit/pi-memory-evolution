@@ -1,4 +1,5 @@
 import type { DurableMemory } from "./memory-store.ts";
+import { isPathScope } from "./origin.ts";
 import { clipBytes, fingerprint, redact } from "./privacy.ts";
 import { features, featureOffset } from "./search.ts";
 import { entityKeys, hubLimit, type EntityKey } from "./entities.ts";
@@ -67,7 +68,9 @@ function documentFeatures(memory: DurableMemory): DocumentFeatures {
 		body: tokenize(memory.content.replace(/“[^”\n]*[?？]”|「[^」\n]*[?？]」|"[^"\n]*[?？]"/gu, ' ')),
 		mentions,
 		aliases: tokenize(terms),
-		origin: new Set(memory.scope === "legacy" ? [] : [...tokenize(memory.scope),
+		// Only a working-directory path says anything about a topic; an opaque host label (one per user,
+		// the same on every record) or `legacy` would only match prompts that happen to name it.
+		origin: new Set(!isPathScope(memory.scope) ? [] : [...tokenize(memory.scope),
 			...tokenize(memory.scope.split(/[\\/]/u).at(-1) ?? "")].filter((word) => !word.startsWith("concept:"))),
 		entities: entityKeys(memory, mentions),
 	};
