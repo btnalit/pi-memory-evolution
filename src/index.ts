@@ -27,6 +27,7 @@ import { archiveLegacyFiles } from './memory/legacy-files.ts';
 import { CommandError } from './memory/command-error.ts';
 import { hostDreamPolicy, loadDreamPolicy, type DreamPolicy } from './memory/dream-policy.ts';
 import { hostRoutingPolicy, type HostRoutingPolicy } from './memory/routing-policy.ts';
+import { checkHostScope, promptNormalizer, type NormalizePrompt } from './host-prompt.ts';
 import { changedSomething, dreamDue, runDream, summarize, type DreamReport } from './memory/dream.ts';
 import { planHygiene, selectGroups } from './memory/dream-select.ts';
 
@@ -43,13 +44,28 @@ export interface HostOptions {
 	/** Host-owned policy. When given, even as `{}`, recovery.json, locality.json and dream.json in the
 	 * store directory are never read: these values over the defaults apply, and nothing that can
 	 * write the store directory can change them. Invalid values throw when the extension loads. Keys left
-	 * out keep their defaults, so `crossProviderFallback` stays true unless set. */
+	 * out take the host defaults, which differ from the standalone ones in two places: `crossProviderFallback`
+	 * is false and `dream.enabled` is false, so a host opts in to sending sources to other models and
+	 * to automatic dreaming. `createMemoryEvolution` always sets a host policy, `{}` when none is given. */
 	policy?: { routing?: HostRoutingPolicy; dream?: Partial<DreamPolicy> };
+	/** The capture origin of everything this extension learns, in place of the working directory: one
+	 * fixed value per user of the host, for example their account id. A forgotten or cleared record then
+	 * stays blocked from re-learning wherever the user's session runs, and updates reach records from
+	 * earlier sessions. It is not a partition: recall still reads the whole store, so each user still
+	 * needs a store directory of their own. At most 256 characters; `legacy` is reserved. */
+	scope?: string;
+	/** Applied to every user message before memory reads it: the recall query, learning, the session
+	 * tail and the recent-turn topic. Default for an embedded extension: leading HTML comments, such as
+	 * a host's per-turn routing marker, are removed. A function that throws or returns a non-string
+	 * falls back to that default. */
+	normalizePrompt?: NormalizePrompt;
 }
 /** The environment variable that moves the store without code; `HostOptions.stateDir` wins over it. */
 export const STATE_DIR_ENV = "PI_MEMORY_EVOLUTION_DIR";
 
 export interface MemoryEvolutionDependencies extends HostOptions {
+	/** Set by `createMemoryEvolution`: the extension runs embedded, with host defaults throughout. */
+	host?: boolean;
 	env?: NodeJS.ProcessEnv;
 	complete?: CompleteMemory;
 	/** Test-only timing overrides; production uses the bounded recovery policy. */
@@ -81,22 +97,35 @@ function standIns(ctx: ExtensionContext, store: MemoryStore): string {
 /** The extension a host registers instead of the package's default entry, with its own settings:
  * `pi.extensions` (or Pi's SDK) points at a file whose default export is `createMemoryEvolution({...})`. */
 export function createMemoryEvolution(options: HostOptions = {}): (pi: ExtensionAPI) => Promise<void> {
-	const { stateDir, policy } = options;
-	return (pi) => memoryEvolution(pi, { ...(stateDir !== undefined ? { stateDir } : {}), ...(policy !== undefined ? { policy } : {}) });
+	// Only the host settings pass through; test-only dependencies cannot be smuggled in.
+	const { stateDir, policy, scope, normalizePrompt } = options;
+	return (pi) => memoryEvolution(pi, { host: true, ...(stateDir !== undefined ? { stateDir } : {}), ...(policy !== undefined ? { policy } : {}),
+		...(scope !== undefined ? { scope } : {}), ...(normalizePrompt !== undefined ? { normalizePrompt } : {}) });
 }
 
 export default async function memoryEvolution(pi: ExtensionAPI, dependencies: MemoryEvolutionDependencies = {}): Promise<void> {
 	const env = dependencies.env ?? process.env;
 	if (!pi || typeof pi.on !== "function" || isSubagentProcess(env)) return;
 	// A host's policy is checked before anything else: a misconfigured host fails at load, loudly.
-	const hostRouting = dependencies.policy ? hostRoutingPolicy(dependencies.policy.routing) : undefined;
-	const hostDream = dependencies.policy ? hostDreamPolicy(dependencies.policy.dream) : undefined;
+	// Embedded (`createMemoryEvolution`), the policy is always the host's: `{}` when none is given, so a
+	// host that forgets it still never reads policy files from a directory the agent may write.
+	const hostPolicy = dependencies.policy ?? (dependencies.host ? {} : undefined);
+	const hostRouting = hostPolicy ? hostRoutingPolicy(hostPolicy.routing) : undefined;
+	const hostDream = hostPolicy ? hostDreamPolicy(hostPolicy.dream) : undefined;
+	const hostScope = dependencies.scope !== undefined ? checkHostScope(dependencies.scope) : undefined;
+	const hosted = dependencies.host === true || hostPolicy !== undefined || hostScope !== undefined || dependencies.normalizePrompt !== undefined;
+	let normalizeFailed = false;
+	const normalize = promptNormalizer(hosted, dependencies.normalizePrompt, () => { normalizeFailed = true; });
+	/** Where a capture is filed: the host's fixed origin, else the session's working directory. */
+	const scopeOf = (ctx: ExtensionContext): string => hostScope ?? cwdScope(ctx);
 	const dreamPolicy = (): { policy: DreamPolicy; error?: string } => hostDream ? { policy: { ...hostDream } } : loadDreamPolicy(stateDir);
 	// Resolve Pi's public path only in the host, not in isolated dependency-injected tests.
 	const stateDir = dependencies.stateDir !== undefined ? resolve(dependencies.stateDir) : (env[STATE_DIR_ENV] ? resolve(env[STATE_DIR_ENV]!)
 		: join((await import("@earendil-works/pi-coding-agent")).getAgentDir(), "agent-suite", "memory-evolution"));
 	let store: MemoryStore | undefined;
-	const getStore = () => store ??= new MemoryStore(stateDir, hostRouting ? { policy: hostRouting } : {});
+	// Embedded, old JSONL ledgers in the store directory are not imported on first open: a file planted
+	// there must not become a confirmed memory, nor a malformed one block learning. `/memory import` stays.
+	const getStore = () => store ??= new MemoryStore(stateDir, { ...(hostRouting ? { policy: hostRouting } : {}), ...(hosted ? { legacyImport: false } : {}) });
 	const lifetime = new AbortController();
 	let work = Promise.resolve();
 	let queued = 0;
@@ -248,8 +277,11 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	const learnFromTurn = (ctx: ExtensionContext, collected: readonly TurnMessage[], prompt?: { text: string; at: number }) => {
 		// A run that threw before any message was kept reports only its failure message, so the user's
 		// prompt (recorded at before_agent_start) stands in for the message Pi did not repeat.
+		// The prompt was normalized when recorded; the collected user messages are normalized here, so
+		// learning cues, source text and progress inspection never see a host's routing marker.
 		const messages: TurnMessage[] = prompt && !collected.some((m) => m.role === "user")
-			? [{ role: "user", content: prompt.text, timestamp: prompt.at } as TurnMessage, ...collected] : [...collected];
+			? [{ role: "user", content: prompt.text, timestamp: prompt.at } as TurnMessage, ...collected]
+			: collected.map((m) => m.role === "user" ? { ...m, content: normalize(userText(m.content)) } as TurnMessage : m);
 		let capturedStatements = 0;
 		const intents: string[] = [];
 		for (const message of messages) {
@@ -273,7 +305,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		lastLearning = diagnosticText({ ...capture, stage: observed ? 'nominating' : 'skipped-progress' });
 		if (!observed) return;
 		const scope = scopeOf(ctx);
-		const query = resolveRecallQuery(observed.userText, recentUserMessages(ctx));
+		const query = resolveRecallQuery(observed.userText, recentUserMessages(ctx, normalize));
 		const nomination = nominateProgress(getStore().readMemories(scope), { scope, query, resources: observed.resources });
 		if (!nomination.targets.length) {
 			lastLearning = diagnosticText({ ...capture, stage: 'no-update-targets', nomination: nomination.diagnostics }); return;
@@ -384,13 +416,14 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		if (pendingTurn) flushTurn(ctx);
 		busy = true; lastTurnAt = Date.now();
 		const rawPrompt = 'prompt' in event ? event.prompt : undefined;
-		const promptText = typeof rawPrompt === 'string' ? rawPrompt
+		const rawText = typeof rawPrompt === 'string' ? rawPrompt
 			: Array.isArray(rawPrompt) ? (rawPrompt as { type?: string; text?: string }[]).filter(b => b?.type === 'text' && typeof b?.text === 'string').map(b => b.text).join('\n')
 			: '';
+		const promptText = normalize(rawText);
 		pendingTurn = { messages: [], ...(promptText.trim() ? { prompt: { text: promptText, at: Date.now() } } : {}) };
 		if (!promptText.trim()) return;
 		lastRecall = 'Last automatic recall failed before completing; see /memory status.';
-		const query = resolveRecallQuery(promptText, recentUserMessages(ctx));
+		const query = resolveRecallQuery(promptText, recentUserMessages(ctx, normalize));
 		const { selected, diagnostics } = retrieveMemories(query.query ? getStore().readMemories() : [], query);
 		const digest = buildRuntimeDigest(selected, query, Date.now(), inactiveBranch(ctx, selected));
 		lastRecall = diagnosticText({ ...diagnostics, injected: digest?.split('\n').filter(line => line.startsWith('{')).length ?? 0,
@@ -403,7 +436,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		// The work since the last compaction, filed for the next session's recovery (#85). A reload keeps
 		// the session going, so its stretch is filed when the session really ends.
 		if (ctx && !lifetime.signal.aborted && (event as { reason?: string } | undefined)?.reason !== "reload") try {
-			const tail = sessionTail(ctx, () => getStore().tailAnchors());
+			const tail = sessionTail(ctx, () => getStore().tailAnchors(), normalize);
 			if (tail) getStore().capture({ ...tail, scope: scopeOf(ctx), kind: "summary" });
 		} catch { /* shutdown proceeds */ }
 		lifetime.abort();
@@ -441,7 +474,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				if (operation === "status") {
 					// No model is not a route: captured sources wait, unclaimed, until Pi has one selected.
 					const model = ctx.model ? modelLabel(`${ctx.model.provider}/${ctx.model.id}`) : undefined;
-					text = `${current.status()}\nCurrent model: ${model ?? 'none selected; captured sources wait until one is'}\nRoutes: ${standIns(ctx, current)} (at most ${current.policy.sourceModels} models per source)\n${model ? current.budgetStatus(model, Date.now(), { provider: ctx.model!.provider, pricing: ctx.model!.cost }) : 'Shared model budget: no model selected.'}\n${dreamStatus(current)}\nCapture origin: ${scope}\nRecall: all origins, topic-based\nRecovery polling: every ${(dependencies.pollMs ?? RECOVERY_POLL_MS) / 1000}s while Pi is running${hostRouting ? "\nPolicy: set by the host; recovery.json, locality.json and dream.json are not read" : ""}`;
+					text = `${current.status()}\nCurrent model: ${model ?? 'none selected; captured sources wait until one is'}\nRoutes: ${standIns(ctx, current)} (at most ${current.policy.sourceModels} models per source)\n${model ? current.budgetStatus(model, Date.now(), { provider: ctx.model!.provider, pricing: ctx.model!.cost }) : 'Shared model budget: no model selected.'}\n${dreamStatus(current)}\nCapture origin: ${scope}${hostScope ? ' (set by the host)' : ''}\nRecall: all origins, topic-based${hosted ? `\nHost prompt normalizer: ${dependencies.normalizePrompt ? 'host function' : 'leading HTML comments removed'}${normalizeFailed ? '; the host function failed at least once, the default was used' : ''}` : ''}\nRecovery polling: every ${(dependencies.pollMs ?? RECOVERY_POLL_MS) / 1000}s while Pi is running${hostRouting ? "\nPolicy: set by the host; recovery.json, locality.json and dream.json are not read" : ""}`;
 				}
 				else if (operation === "learning") text = `Last learning capture (transient, not proof of updates):\n${lastLearning}\n${current.processingStatus()}`;
 				else if (operation === "explain") {
@@ -568,6 +601,12 @@ function diagnosticText(value: unknown): string {
 	return clipped === text ? text : clipped + '…';
 }
 
-function scopeOf(ctx: ExtensionContext): string {
+/** The text parts of a message's content, as learning reads it. */
+function userText(content: unknown): string {
+	return typeof content === "string" ? content
+		: Array.isArray(content) ? content.filter((c) => c?.type === "text" && typeof c.text === "string").map((c) => c.text).join("\n") : "";
+}
+
+function cwdScope(ctx: ExtensionContext): string {
 	try { return realpathSync(ctx.cwd); } catch { return resolve(ctx.cwd); }
 }

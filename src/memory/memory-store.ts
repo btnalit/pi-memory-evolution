@@ -129,8 +129,10 @@ export class MemoryStore {
 	readonly stateDir: string;
 	readonly policy: RoutingPolicy;
 	/** `policy`: a host-set routing policy (routing-policy.ts `hostRoutingPolicy`). Given, recovery.json
-	 * and locality.json are not read. Absent, the files apply as they always have. */
-	constructor(stateDir: string, options: { policy?: RoutingPolicy } = {}) {
+	 * and locality.json are not read. Absent, the files apply as they always have.
+	 * `legacyImport: false`: a new database does not import JSONL ledgers found in the store directory;
+	 * it records `not_found` instead, and `/memory import` can still import a ledger set explicitly. */
+	constructor(stateDir: string, options: { policy?: RoutingPolicy; legacyImport?: boolean } = {}) {
 		this.stateDir = stateDir;
 		this.policy = options.policy ?? loadRoutingPolicy(stateDir);
 		mkdirSync(stateDir, { recursive: true, mode: 0o700 });
@@ -209,7 +211,7 @@ export class MemoryStore {
 				if (!this.db.prepare("SELECT 1 FROM metadata WHERE key='legacy_import'").get()) {
 					const imported = this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.actor')='migration' LIMIT 1").get();
 					const legacy = this.db.prepare("SELECT 1 FROM memories WHERE scope='legacy' LIMIT 1").get();
-					this.setImportState({ state: !schema ? 'pending' : imported ? 'completed' : legacy ? 'unknown' : 'not_found' });
+					this.setImportState({ state: !schema && options.legacyImport !== false ? 'pending' : imported ? 'completed' : legacy ? 'unknown' : 'not_found' });
 				}
 				const imported = this.importState();
 				if (imported.state === 'completed' && imported.count === 0 && emptyLegacyDigest(imported.digest)

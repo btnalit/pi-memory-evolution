@@ -75,13 +75,16 @@ export function loadRoutingPolicy(dir: string): RoutingPolicy {
 
 /** What an embedding host may set: any key recovery.json or locality.json accepts, with the same bounds. */
 export type HostRoutingPolicy = Partial<Omit<RoutingPolicy, 'localityError'>>;
-/** A routing policy set by the host that embeds this extension, over the defaults. It replaces
+/** Where the host defaults differ from the standalone ones: an embedded extension sends sources to
+ * no model but the active one unless the host opts in. */
+export const HOST_ROUTING_DEFAULTS = { crossProviderFallback: false } as const;
+/** A routing policy set by the host that embeds this extension, over the host defaults. It replaces
  * recovery.json and locality.json entirely: neither file is read, so nothing that can write the
  * store directory can change routing. A host's mistake is its own configuration error, so it
  * throws at load instead of being shown later as a file to fix. */
 export function hostRoutingPolicy(value: HostRoutingPolicy = {}): RoutingPolicy {
  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid host routing policy');
- const recovery: Record<string, unknown> = {}, locality: Record<string, unknown> = {};
+ const recovery: Record<string, unknown> = { ...HOST_ROUTING_DEFAULTS }, locality: Record<string, unknown> = {};
  for (const [key, v] of Object.entries(value)) {
   if (Object.hasOwn(RECOVERY_DEFAULTS, key)) recovery[key] = v;
   else if (Object.hasOwn(LOCALITY_DEFAULTS, key)) locality[key] = v;

@@ -49,10 +49,13 @@ export function loadDreamPolicy(dir: string): { policy: DreamPolicy; error?: str
 	return policy ? { policy } : { policy: { ...DEFAULT_DREAM_POLICY, enabled: false }, error: INVALID_DREAM_POLICY };
 }
 
-/** Dreaming settings set by the host that embeds this extension, over the defaults. dream.json is
+/** Where the host defaults differ: automatic dreaming is off until the host turns it on. */
+export const HOST_DREAM_DEFAULTS = { enabled: false } as const;
+/** Dreaming settings set by the host that embeds this extension, over the host defaults. dream.json is
  * then never read. Invalid: thrown at load, as the host's own configuration error. */
 export function hostDreamPolicy(value: Partial<DreamPolicy> = {}): DreamPolicy {
-	const policy = checkDreamPolicy(value);
+	const plain = value && typeof value === "object" && !Array.isArray(value);
+	const policy = checkDreamPolicy(plain ? { ...HOST_DREAM_DEFAULTS, ...value } : value);
 	if (!policy) throw new Error("Invalid host dream policy: an unknown key, or a value outside the bounds dream.json accepts");
 	return policy;
 }

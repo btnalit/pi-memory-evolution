@@ -6,8 +6,12 @@ store of their own, with settings the application chooses rather than files the 
 edit.
 
 Nothing here changes the standalone extension. With none of the options below, behavior is
-the same as before they existed: the store lives under Pi's agent directory and the optional
-`recovery.json`, `locality.json` and `dream.json` files apply.
+the same as before they existed: the store lives under Pi's agent directory, the optional
+`recovery.json`, `locality.json` and `dream.json` files apply, and messages are read as typed.
+
+An extension created with `createMemoryEvolution()` is *embedded*: it always runs with a host
+policy (`{}` when none is given), imports no old JSONL ledgers on its own, and removes a host's
+routing marker from each message. The sections below say what each of these means.
 
 ## Where the store lives
 
@@ -27,6 +31,49 @@ against the working directory of the Pi process, which changes with the project 
 directory erases their memory entirely; `/memory forget` retires a record but keeps it in
 history.
 
+Embedded, a new store does not import `memories.jsonl` or `memory-actions.jsonl` found in its
+directory, as a standalone store does on first open: a ledger placed there by anything that can
+write the directory would otherwise become confirmed memory, and a malformed one would stop
+learning. `/memory status` shows `Legacy import: not_found`. A host that is moving a user's old
+standalone store in runs `/memory import <directory>` once, deliberately.
+
+## One capture origin per user
+
+```ts
+export default createMemoryEvolution({ stateDir: '/srv/memory/<user>', scope: '<user id>' });
+```
+
+Each record is filed under a capture origin: by default the working directory of the Pi session
+that learned it. Two things follow from the origin. A forgotten or cleared record is blocked from
+being learned again *within its origin*, and an update to a record only reaches records of the
+same origin. A host that opens each conversation in its own working directory would therefore
+see a forgotten record come back from the next conversation.
+
+`scope` replaces the working directory with one fixed origin for everything this extension
+learns, such as the user's account id: a forget then holds wherever the user's sessions run.
+It is checked at load (a non-empty string of at most 256 characters, no control characters,
+not `legacy`) and `/memory status` shows it as `Capture origin: <scope> (set by the host)`. It is
+not a partition: recall still reads the whole store, so each user still needs a store
+directory of their own.
+
+## Routing markers in messages
+
+A host that puts metadata in front of each message, such as
+`<!--host:turn_id=…-->`, would otherwise have that text read as part of what the user said: it
+would join the recall query, hide a "from now on…" instruction from learning, and be stored in
+every learned source. Embedded, every user message is passed through `normalizePrompt` before
+memory reads it: the recall query, learning, the recent turns a follow-up inherits its topic
+from, and the session tail filed at shutdown. The default removes HTML comments at the very
+start of the message and nothing else. A host with another marker format passes its own:
+
+```ts
+createMemoryEvolution({ normalizePrompt: (text) => text.replace(/^\[turn:\d+\]\s*/u, '') });
+```
+
+A function that throws or returns something other than a string falls back to the default, and
+`/memory status` says so. The model still receives the message exactly as the host sent it;
+only memory's reading of it changes.
+
 ## Host-set policy
 
 ```ts
@@ -42,19 +89,23 @@ export default createMemoryEvolution({
 });
 ```
 
-When `policy` is given, even as `{}`, the three policy files are **never read**: the host's
-values apply, and every key the host leaves out keeps its built-in default. A file the agent
+Embedded, the three policy files are **never read**: the host's values apply, and every key
+the host leaves out takes its host default. `createMemoryEvolution()` without `policy` is the
+same as `policy: {}`. A file the agent
 writes into the store directory therefore cannot reopen fallback, raise budgets or turn
 dreaming on, and an invalid file cannot switch memory off. `routing` takes the keys of
 `recovery.json` and `locality.json` ([recovery](recovery.md#optional-configuration)); `dream`
 takes the keys of `dream.json` ([dreaming](dreaming.md)). The bounds are the same as for the
 files. An unknown key or a value out of bounds throws when the extension loads.
 
-Each key the host leaves out keeps its built-in default, so `policy: {}` keeps
-`crossProviderFallback: true`: set it explicitly. `crossProviderFallback: false` turns off every
-fallback, `fallbackModels` included, and learning uses only the active model. A host that wants
-fallback to approved models only sets `crossProviderFallback: true` with a `fallbackModels`
-allowlist ([recovery](recovery.md#optional-configuration)). Pi reports
+The host defaults are the standalone defaults with two exceptions, both off until the host
+turns them on: `crossProviderFallback` is `false`, so learning uses only the active model and
+`fallbackModels` is ignored, and `dream.enabled` is `false`, so dreaming runs only on a manual
+`/memory dream`. A host that wants fallback to approved models only sets
+`crossProviderFallback: true` with a `fallbackModels` allowlist
+([recovery](recovery.md#optional-configuration)).
+
+An invalid `policy`, `scope` or `normalizePrompt` throws when the extension loads. Pi reports
 that on stderr and runs the session without memory, so a host should check its startup output
 rather than expect a crash; it never runs with a policy it did not intend.
 
@@ -66,8 +117,8 @@ the agent's tools may write, for example outside its working directory and sandb
 says automatic runs are disabled by the host when the host turned them off. A manual
 `/memory dream` still runs, as it does with `enabled: false` in `dream.json`.
 
-Without `policy`, the files are read as before: `recovery.json` and `locality.json` once
-when a session opens the store, `dream.json` on every dreaming check.
+Standalone, the files are read as before: `recovery.json` and `locality.json` once when a
+session opens the store, `dream.json` on every dreaming check.
 
 ## Loading the package outside Pi
 

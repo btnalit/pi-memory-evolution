@@ -63,17 +63,29 @@ test('a host policy replaces recovery.json, locality.json and dream.json; the fi
 	}
 });
 
-test('an empty host policy locks the defaults, not the files', async () => {
-	const f = await load({ policy: {} }, { 'recovery.json': '{"crossProviderFallback": false}' });
-	try { assert.match(await f.status(), /cross-provider fallback=true/u); } finally { await f.close(); }
+test('an empty host policy locks the host defaults, not the files: no fallback, no automatic dreaming', async () => {
+	const f = await load({ policy: {} }, { 'recovery.json': '{"crossProviderFallback": true}', 'dream.json': '{"enabled": true}' });
+	try {
+		const text = await f.status();
+		assert.match(text, /cross-provider fallback=false/u);
+		assert.match(text, /Dreaming: automatic runs disabled by the host\./u);
+	} finally { await f.close(); }
+	// A host opts in explicitly.
+	const g = await load({ policy: { routing: { crossProviderFallback: true }, dream: { enabled: true } } });
+	try {
+		const text = await g.status();
+		assert.match(text, /cross-provider fallback=true/u);
+		assert.doesNotMatch(text, /disabled by the host/u);
+	} finally { await g.close(); }
 });
 
 test('an invalid host policy fails at load instead of being reported as a file to fix', async () => {
 	for (const policy of [{ routing: { crossProviderFallback: 'no' } }, { routing: { apiKey: 'x' } }, { routing: { localTimeoutMs: 5 } }, { dream: { minHours: 0 } }, { dream: { extra: 1 } }])
 		await assert.rejects(load({ policy: policy as any }), /Invalid host (routing|dream) policy/u);
 	assert.throws(() => hostRoutingPolicy({ fallbackModels: ['no-slash'] }), /Invalid host routing policy/u);
-	assert.deepEqual(hostRoutingPolicy({}), { ...DEFAULT_POLICY, fallbackModels: [], locality: {} });
-	assert.deepEqual(hostDreamPolicy({}), DEFAULT_DREAM_POLICY);
+	assert.deepEqual(hostRoutingPolicy({}), { ...DEFAULT_POLICY, crossProviderFallback: false, fallbackModels: [], locality: {} });
+	assert.deepEqual(hostDreamPolicy({}), { ...DEFAULT_DREAM_POLICY, enabled: false });
+	assert.throws(() => hostDreamPolicy(null as any), /Invalid host dream policy/u);
 });
 
 test('the store directory: host option, then the environment variable, then Pi\'s agent directory', async () => {
