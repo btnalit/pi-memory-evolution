@@ -21,9 +21,10 @@ export function criticalTokens(content: string): Set<string> {
 	const text = numerals(content.replace(TAG, ""));
 	const tokens: string[] = [];
 	for (const m of text.matchAll(NUMBER)) {
-		const run = m[0];
-		// A relative path with a CJK folder ("docs/设计/v2.md") stays one token, as it always was.
-		if (CJK1.test(run) && PATH_LIKE.test(run)) { tokens.push(clean(run)); continue; }
+		let run = m[0];
+		// A relative path with a CJK folder ("docs/设计/v2.md") is one token; only the path, not the
+		// prose glued to it ("规范在docs/设计/v2.md里").
+		if (CJK1.test(run)) run = run.replace(REL_PATH, (p) => { tokens.push(clean(p)); return " ".repeat(p.length); });
 		// CJK text has no spaces, so "处理了第104张发票" would otherwise be one token: the number is
 		// the item, the characters around it are prose.
 		const prose = run.replace(CJK, " ");
@@ -40,7 +41,7 @@ export function criticalTokens(content: string): Set<string> {
 const NUMBER = /[\p{L}\p{N}_@:./#-]*\p{N}[\p{L}\p{N}_@:./#-]*/gu;
 const CJK_CLASS = "\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}\\p{scx=Hangul}\\p{scx=Bopomofo}";
 const CJK = new RegExp(`[${CJK_CLASS}]`, "gu"), CJK1 = new RegExp(`[${CJK_CLASS}]`, "u");
-const PATH_LIKE = /^[^/]*\/.*\.[\p{L}\p{N}]{1,8}$/u;
+const REL_PATH = new RegExp(`[\\w.~@-]+(?:/[\\w.~@${CJK_CLASS}-]+)+\\.[A-Za-z][A-Za-z0-9]{0,7}(?![A-Za-z0-9])`, "gu");
 const clean = (t: string) => t.toLowerCase().replace(/^[.:#/-]+|[.,;:)/-]+$/gu, "");
 const SIGNED = /^-\p{N}/u;
 const WORD = /[\p{L}\p{N}]/u;
@@ -54,9 +55,11 @@ function numerals(text: string): string {
 		// "1,200" is one number, not "1" and "200". (A list written "104,105" without a space reads as
 		// one number too; that only ever makes a comparison stricter.)
 		.replace(/(?<![\p{N}.,])(\d{1,3})((?:,\d{3})+)(?![\p{N}]|[.,]\p{N})/gu, (_, head: string, rest: string) => head + rest.replace(/,/gu, ""))
-		.replace(/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/gu, (_, y: string, mo: string, d: string) => `${y}-${mo.padStart(2, "0")}-${d.padStart(2, "0")}`);
+		.replace(/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/gu, (_, y: string, mo: string, d: string) => `${y}-${mo.padStart(2, "0")}-${d.padStart(2, "0")}`)
+		.replace(/(?<![\d-])(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/gu, (_, mo: string, d: string) => `${mo.padStart(2, "0")}-${d.padStart(2, "0")}`);
 }
 const DIGIT = /\p{N}/u;
+const ISO_DAY = /\d{4}-\d{2}-\d{2}(?!\d)/gu, MONTH_DAY = /^\d{2}-\d{2}$/u, YEAR = /^\d{4}$/u;
 /** "v0.12" is not "v0.12.1", nor "2027-01" "2027-01-05": a dot and a digit always continue a
  * number, and a hyphen and a digit continue a version or a date, but not a plain number, so "104"
  * is still stated in the range "104-105". */
@@ -67,10 +70,16 @@ const continues = (token: string, next: string, then: string | undefined) => !!t
  * digits are compared in the form criticalTokens gives them. */
 export function statesToken(text: string, token: string): boolean {
 	const t = numerals(text);
+	const dates = [...t.matchAll(ISO_DAY)].map((d) => [d.index, d.index + d[0].length] as const);
 	for (let i = t.indexOf(token); i >= 0; i = t.indexOf(token, i + 1)) {
-		const before = t[i - 1], after = t[i + token.length];
+		const before = t[i - 1], after = t[i + token.length], end = i + token.length;
 		if (DIGIT.test(token[0]!) && before && (DIGIT.test(before) || signAt(t, i - 1))) continue;
 		if (token[0] === "-" && !signAt(t, i)) continue;
+		// The same on the left: "12" is not stated by "v0.12" or "1.12", nor by "2027-01-12" or
+		// "2027-12-05"; a month and day ("01-07", from "1月7日") is stated by its ISO day.
+		if (DIGIT.test(token[0]!) && before === "." && DIGIT.test(t[i - 2] ?? "")) continue;
+		const date = dates.find(([a, b]) => i < b && end > a);
+		if (date && !(i <= date[0] && end >= date[1]) && !(end === date[1] && MONTH_DAY.test(token)) && !(i === date[0] && YEAR.test(token))) continue;
 		if (DIGIT.test(token.at(-1)!) && after && (DIGIT.test(after) || continues(token, after, t[i + token.length + 1]))) continue;
 		return true;
 	}

@@ -221,7 +221,7 @@ function supported(text: unknown, inputs: DurableMemory[], members: DurableMemor
 	if (content.length < MIN_CLAIM_CHARS || content.length > MAX_CLAIM_CHARS) return no("length");
 	const dates = new Set(members.flatMap((m) => [m.createdAt, m.updatedAt, m.evidence?.at ?? ""].map(day)).filter(Boolean));
 	const lower = source.toLowerCase();
-	if (![...criticalTokens(content)].every((t) => statesToken(lower, t) || dates.has(t))) return no("number, version, id or path not in its group");
+	if (![...criticalTokens(content)].every((t) => statesToken(lower, t) || dates.has(t) || [...dates].some((d) => d.endsWith(`-${t}`) && /^\d{2}-\d{2}$/u.test(t)))) return no("number, version, id or path not in its group");
 	if (containment(features(`${source}\n${[...dates].join(" ")}`), features(content)) < DREAM_SUPPORT) return no("vocabulary not supported by its group");
 	if (negates(content) && !negates(source)) return no("negation nobody stated");
 	const tag = statusTag(content);

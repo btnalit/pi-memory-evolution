@@ -174,9 +174,11 @@ These rules run first in every dream run. They need no model call and are record
    - B's evidence priority for A's kind is at least A's;
    - at least 0.95 of A's vocabulary is in B, and A has at least 5 features;
    - **every critical token of A** appears in B: numbers, versions, hashes, PR and run numbers,
-     paths, URLs, package specs. A single digit counts ("chapter 3" is not "chapter 5"), a leading
-     minus is part of the number ("-5" is not "5"), "1,200" is one number, and a Chinese date
-     compares as its ISO day. An id spelled another way is the same id ("pr-104", "PR #104");
+     paths, URLs, package specs. A single digit counts ("chapter 3" is not "chapter 5", "第3章" is
+     not "第5章"), a leading minus is part of the number ("-5" is not "5"), "1,200" is one number,
+     and a Chinese date compares as its ISO day ("1月7日" as "01-07"). A token counts only as
+     itself: "104" is not in "1104", "v0.12" is not in "v0.12.1", and "12" is not in "2027-01-12"
+     or "3.12". An id spelled another way is the same id ("pr-104", "PR #104");
    - a negation in A appears in B;
    - status tags are equal, or A has none.
 
