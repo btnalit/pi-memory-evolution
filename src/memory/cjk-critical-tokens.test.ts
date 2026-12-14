@@ -4,6 +4,7 @@ import type { DurableMemory } from './memory-store.ts';
 import { planHygiene, type DreamContext, type DreamGroup } from './dream-select.ts';
 import { judgeDream } from './dream-contract.ts';
 import { criticalTokens, statesToken } from './versions.ts';
+import { LITERALS } from './search.ts';
 
 // Chinese has no spaces, so the number pattern used to swallow the prose around a number:
 // "处理了第104张和第105张待报销的发票" was one token, never a substring of its records, and a merge
@@ -127,9 +128,19 @@ test('a number is not stated by the day, month or decimal part of another number
 	assert.ok(!statesToken('10:12 处理了第13张', '12'));
 	assert.ok(!statesToken('12:30 开会', '12'));
 	assert.ok(statesToken('10:12 处理了第13张', '10:12'));
+	// The same day written with slashes, dots or an unpadded month is the same date.
+	for (const day of ['2027/1/12', '2027.1.12', '2027-1-12']) {
+		assert.deepEqual([...criticalTokens(`${day} 寄出`)], ['2027-01-12'], day);
+		assert.ok(statesToken(`${day} 寄出`, '2027-01-12'), day);
+	}
+	assert.deepEqual([...criticalTokens('v2027.1.12 发布')], ['v2027.1.12']);
 	// "7号楼" is building 7, not a day.
 	assert.deepEqual([...criticalTokens('1月7号楼的会议室订好了')], ['1', '7']);
 	assert.deepEqual([...criticalTokens('1月7号寄出了报销单')], ['01-07']);
+	for (const text of ['1月7号门诊', '1月7号车票买好了', '1月7号房租交了']) assert.deepEqual([...criticalTokens(text)], ['01-07'], text);
+	// A path with a folder that mixes ASCII and CJK is the same token for both tokenizers.
+	assert.deepEqual([...criticalTokens('见docs/v2设计/readme.md里')], ['docs/v2设计/readme.md']);
+	assert.deepEqual('见docs/v2设计/readme.md里'.match(LITERALS), ['docs/v2设计/readme.md']);
 	// Two paths in one CJK run are two tokens, and prose after a path is not part of it.
 	assert.deepEqual([...criticalTokens('接口在src/api/v2.ts和src/api/v3.ts里')], ['src/api/v2.ts', 'src/api/v3.ts']);
 	assert.deepEqual([...criticalTokens('配置在 ~/.pi/config.json里，已更新')], ['~/.pi/config.json']);
