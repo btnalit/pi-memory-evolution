@@ -112,3 +112,27 @@ test('hygiene never retires a record about another chapter or another day as con
 	assert.ok(!kept(rec('[done] 完成了小说第5章的初稿并发给编辑审阅修改', '2027-01-06'),
 		rec('[done] 完成了小说第5章的初稿并发给编辑审阅修改，编辑回复本周内给意见', '2027-01-07')));
 });
+
+test('a number is not stated by the day, month or decimal part of another number', () => {
+	assert.ok(!statesToken('2027-01-12 处理了第13张', '12'));
+	assert.ok(!statesToken('2027-12-05 寄出', '12'));
+	assert.ok(!statesToken('v0.12 发布', '12'));
+	assert.ok(!statesToken('price 3.5', '5'));
+	assert.ok(statesToken('2027-03-01 完成', '2027'));
+	assert.ok(statesToken('2027-01-07 寄出', '01-07'));
+	assert.deepEqual([...criticalTokens('1月7日寄出了报销单')], ['01-07']);
+	// A relative path with a CJK folder is the path, not the prose glued to it; a ratio is not a path.
+	assert.deepEqual([...criticalTokens('规范在docs/设计/v2.md里')], ['docs/设计/v2.md']);
+	assert.deepEqual([...criticalTokens('收入/支出比为1.5倍')], ['1.5']);
+	// #12 is not kept by a text that only has 12 as a day, and hygiene does not retire it.
+	const twelve = [rec('[done] 处理了第12张待报销的发票', '2027-01-12'), rec('[done] 处理了第13张待报销的发票', '2027-01-12')];
+	assert.equal(merge(twelve, '[done] 2027-01-12 处理了第12张和第13张待报销的发票').accepted, true);
+	assert.equal(merge([twelve[1]!], '[done] 2027-01-12 处理了第12张和第13张待报销的发票').accepted, false);
+	const kept = (a: DurableMemory, b: DurableMemory) => !planHygiene([a, b], ctx, 1).flatMap((p) => p.retire).some((r) => r.id === a.id);
+	assert.ok(kept(rec('[done] 完成了小说第12章的初稿并发给编辑', '2027-01-11'), rec('[done] 2027-01-12 完成了小说第14章的初稿并发给编辑审阅', '2027-01-12')));
+	assert.ok(kept(rec('[done] Merged PR #12 into main', '2027-01-11'), rec('[done] 2027-01-12 Merged PR #13 into main and CI is green', '2027-01-12')));
+	// A Chinese date without a year compares with the records' ISO days.
+	const mailed = [rec('[done] 1月7日寄出了差旅报销单', '2027-01-07'), rec('[done] 2027-01-07 差旅报销单寄给了财务部门', '2027-01-07')];
+	assert.equal(merge(mailed, '[done] 2027-01-07 寄出了差旅报销单给财务部门').accepted, true);
+	assert.equal(merge(mailed, '[done] 1月8日寄出了差旅报销单给财务部门').accepted, false);
+});

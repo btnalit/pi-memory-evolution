@@ -79,6 +79,32 @@ test('a dedupe that spells an id another way is accepted; one that changes it is
 	assert.ok(!merge([rec('[done] Pipes froze at -5 degrees overnight', '2027-01-05'), rec('[done] Pipes froze at 5 degrees overnight, plumber booked', '2027-01-06')], '[done] Pipes froze at 5 degrees overnight, plumber booked'));
 });
 
+test('decimals after thousands, a plus sign and a hyphenated id range', () => {
+	assert.deepEqual([...criticalTokens('Paid the $3,000.50 deposit')], ['3000.50']);
+	assert.deepEqual([...criticalTokens('Paid 1,200.5 in total')], ['1200.5']);
+	assert.ok(!statesToken('paid the $3,000.50 deposit', '3000'));
+	assert.deepEqual([...criticalTokens('Standup moved to 9am UTC+8')], ['9am', '+8']);
+	assert.ok(!statesToken('standup moved to 9am utc-8', '+8'), 'UTC-8 is not UTC+8');
+	assert.ok(!statesToken('standup moved to 9am utc+8', '8'));
+	assert.deepEqual([...criticalTokens('sum is 3+5')], ['3', '5'], 'a plus after a digit is no sign');
+	assert.deepEqual([...criticalTokens('Merged PRs #104-#105 into main')], ['104', '105']);
+	assert.ok(statesToken('merged prs #104-#105 into main', '105'));
+});
+
+test('stricter on purpose: a dropped number rejects a merge even where it was only formatting', () => {
+	// These are rejected, not accepted with a lost number. The safe side costs one tidy-up, never a fact.
+	const merge = (records: DurableMemory[], content: string) => applied(records, { op: 'merge', group: 'g1', ids: records.map((m) => m.id), kind: 'project_state', content, searchTerms: ['merge', '合并'] });
+	assert.ok(!statesToken('2027-01-05 call with the bank', '5'), '"Jan 5" is not stated by an ISO day');
+	assert.deepEqual([...criticalTokens('1) file taxes 2) renew passport')], ['1', '2'], 'list numbers are tokens');
+	assert.deepEqual([...criticalTokens('PR 104,105 merged')], ['104105'], 'an unspaced list reads as one number');
+	assert.ok(!statesToken('merged pr 104', '104105'));
+	// A newer value may replace an older one in a merge only when the old value is kept as history.
+	const raise = [rec('[pending] Seed round: pitch deck v1 drafted, 0 meetings booked.', '2027-01-06'),
+		rec('[pending] Seed round: 6 investor meetings booked.', '2027-01-12')];
+	assert.ok(!merge(raise, '[pending] Seed round: pitch deck v1 drafted (by 2027-01-06); 6 investor meetings booked as of 2027-01-12.'));
+	assert.ok(merge(raise, '[pending] Seed round: pitch deck v1 drafted (by 2027-01-06); investor meetings went from 0 to 6 as of 2027-01-12.'));
+});
+
 test('a rewrite may condense to where things stand now, but not drop an id', () => {
 	const two = rec('[done] Merged PR #104 and PR #105 into main', '2027-01-05');
 	const dropped = judge([two], [{ op: 'rewrite', group: 'g1', id: two.id, content: '[done] Merged PR #104 into main' }]);
