@@ -7,6 +7,7 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import memoryEvolution, { createMemoryEvolution, STATE_DIR_ENV, type MemoryEvolutionDependencies } from './index.ts';
 import { hostRoutingPolicy, DEFAULT_POLICY } from './memory/routing-policy.ts';
 import { hostDreamPolicy, DEFAULT_DREAM_POLICY } from './memory/dream-policy.ts';
+import { EvolutionError } from './memory/recovery.ts';
 
 // A host embeds the extension with its own settings (docs/embedding.md); a plain Pi install passes
 // none, and these tests also pin that nothing changes for it.
@@ -121,4 +122,35 @@ test('the store directory: host option, then the environment variable, then Pi\'
 test('createMemoryEvolution passes host settings through to the extension', async () => {
 	const f = await load({ policy: { routing: { callsPerHour: 3 } } }, { 'recovery.json': 'not json' }, true);
 	try { assert.match(await f.status(), /calls\/hour=\d+\/3/u); } finally { await f.close(); }
+});
+
+test('an empty stateDir is refused at load instead of opening the store in the working directory', async () => {
+	const pi = { on() {}, registerTool() {}, registerCommand() {} } as unknown as ExtensionAPI;
+	for (const bad of ['', '   ', 5 as never])
+		await assert.rejects(memoryEvolution(pi, { stateDir: bad, env: {}, complete: async () => ({ model: 'x/y', text: '{}' }) }), /Invalid stateDir/u);
+	await assert.rejects(async () => createMemoryEvolution({ stateDir: '' })(pi), /Invalid stateDir/u);
+});
+
+test('a host that turns fallback on gets the host wording in the fallback warning, not recovery.json', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'pme-host-fallback-'));
+	const hooks = new Map<string, any>(); const notes: string[] = []; const calls: string[] = [];
+	const pi = { on: (e: string, h: any) => hooks.set(e, h), registerTool() {}, registerCommand() {} } as unknown as ExtensionAPI;
+	const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+	const local = { provider: 'ollama', id: 'qwen3', baseUrl: 'http://localhost:11434/v1', api: 'openai-completions', input: ['text'], reasoning: false, contextWindow: 128000, maxTokens: 8192, cost };
+	const hosted = { ...local, provider: 'openrouter', id: 'cheap', baseUrl: 'https://openrouter.ai/api/v1', cost: { input: 0.5, output: 0.5, cacheRead: 0.5, cacheWrite: 0.5 } };
+	const ctx = { cwd: dir, hasUI: true, model: local, modelRegistry: { getAvailable: () => [hosted] }, sessionManager: { getSessionId: () => 's1' },
+		ui: { notify: (t: string) => notes.push(t) } } as unknown as ExtensionContext;
+	try {
+		await memoryEvolution(pi, { host: true, stateDir: join(dir, 'state'), env: {}, timeoutMs: 30, policy: { routing: { crossProviderFallback: true } },
+			complete: async (c: any) => { calls.push(`${c.model.provider}/${c.model.id}`); if (c.model.provider === 'ollama') throw new EvolutionError('rate_limit'); return { model: 'openrouter/cheap', text: '{"memories":[]}' }; } });
+		await hooks.get('agent_end')({ messages: [{ role: 'user', timestamp: Date.now(), content: 'Remember, staging uses port 8443.' }] }, ctx);
+		await hooks.get('agent_settled')?.({ aborted: false }, ctx);
+		const deadline = Date.now() + 3000;
+		while (calls.length < 2 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+		await new Promise((r) => setTimeout(r, 20));
+		const fallback = notes.filter((n) => /falling back/u.test(n));
+		assert.equal(fallback.length, 1, JSON.stringify({ notes, calls }));
+		assert.match(fallback[0]!, /Memory routing is set by the host application\./u);
+		assert.doesNotMatch(fallback[0]!, /recovery\.json|locality\.json/u);
+	} finally { await hooks.get('session_shutdown')?.({}, ctx); rmSync(dir, { recursive: true, force: true }); }
 });

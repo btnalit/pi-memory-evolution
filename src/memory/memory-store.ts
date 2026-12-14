@@ -437,7 +437,10 @@ export class MemoryStore {
 		const original = this.db.prepare("SELECT data FROM sources WHERE id=?").get(memory.sourceEntryId);
 		const body = original ? parseSource(original.data).content : undefined;
 		// A claim may have been repeated in several sources, not only its first parent.
-		const pending = this.db.prepare("SELECT id,data,attempt FROM sources WHERE json_extract(data,'$.scope')=? AND state!='done'").all(memory.scope);
+		// With shared blocks the text is blocked in every origin, so a queued source of any origin that
+		// repeats it is cancelled too, not left to spend a model call on a claim that would be dropped.
+		const pending = this.sharedBlocks ? this.db.prepare("SELECT id,data,attempt FROM sources WHERE state!='done'").all()
+			: this.db.prepare("SELECT id,data,attempt FROM sources WHERE json_extract(data,'$.scope')=? AND state!='done'").all(memory.scope);
 		for (const row of pending) {
 			if (row.id === keepSource) continue;
 			const source = parseSource(row.data);

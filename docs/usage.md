@@ -464,7 +464,7 @@ These are optional direct controls, **not approval gates**:
 /memory unpin <id>
 /memory conflict <id> <other-id>       # suppress both
 /memory resolve <id>                  # restore this conflicted side; other stays suppressed
-/memory adopt <id>                    # optionally label a legacy claim with this directory
+/memory adopt <id>                    # optionally label a legacy claim with this directory (a host's scope when embedded)
 ```
 
 A refused command says why in one warning: an unknown operation, a usage error, an unknown

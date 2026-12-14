@@ -367,3 +367,27 @@ test('a host scope with an unpaired surrogate is refused at load, so it can neve
 	assert.throws(() => checkHostScope('user\uD800x'), /Invalid host scope/u);
 	assert.equal(checkHostScope('用户-42'), '用户-42');
 });
+
+test('with a host scope, a forget cancels a queued input of any origin that repeats the text', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'pme-shared-cancel-'));
+	try {
+		const s = new MemoryStore(dir, { legacyImport: false, sharedBlocks: true });
+		try {
+			s.capture({ id: 'c0', scope: '/work/atlas', kind: 'summary', content: '## Critical Context\n- Atlas database: Postgres 16 on port 5432.', createdAt: new Date().toISOString() });
+			const old = s.readMemories('/work/atlas')[0]!;
+			s.capture({ id: 'u1', scope: 'member-42', kind: 'user', content: `Remember: ${old.content}`, createdAt: new Date().toISOString() });
+			assert.equal(s.pending('member-42'), 'u1');
+			s.act(old.id, 'forget');
+			assert.equal(s.pending('member-42'), undefined, 'cancelled, not left to spend a model call');
+		} finally { s.close(); }
+		// Standalone keeps the cancellation within the origin, as its block is.
+		const t = new MemoryStore(join(dir, 'standalone'));
+		try {
+			t.capture({ id: 'c1', scope: '/work/atlas', kind: 'summary', content: '## Critical Context\n- Atlas database: Postgres 16 on port 5432.', createdAt: new Date().toISOString() });
+			const old = t.readMemories('/work/atlas')[0]!;
+			t.capture({ id: 'u2', scope: '/work/other', kind: 'user', content: `Remember: ${old.content}`, createdAt: new Date().toISOString() });
+			t.act(old.id, 'forget');
+			assert.equal(t.pending('/work/other'), 'u2');
+		} finally { t.close(); }
+	} finally { rmSync(dir, { recursive: true, force: true }); }
+});

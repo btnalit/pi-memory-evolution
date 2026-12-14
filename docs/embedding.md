@@ -18,7 +18,7 @@ routing marker from each message. The sections below say what each of these mean
 
 The store directory is chosen in this order:
 
-1. `stateDir` passed to `createMemoryEvolution()`;
+1. `stateDir` passed to `createMemoryEvolution()` (an empty string is refused at load);
 2. the `PI_MEMORY_EVOLUTION_DIR` environment variable;
 3. `agent-suite/memory-evolution` under Pi's agent directory (the default, see
    [local storage](usage.md#local-storage-and-provenance)).
@@ -56,7 +56,8 @@ see a forgotten record come back from the next conversation.
 `scope` replaces the working directory with one fixed origin for everything this extension
 learns, such as the user's account id: a forget then holds wherever the user's sessions run.
 With a `scope`, a blocked text is blocked in the whole store, whatever origin it was forgotten
-under, so a forget made before the host set its scope (under a working directory, or `legacy`
+under, and a queued learning input of any origin that repeats it is cancelled, so a forget made
+before the host set its scope (under a working directory, or `legacy`
 after `/memory import`, including a forget the imported ledger itself recorded) holds too. One
 exception: a store imported by a release before this one kept no trace of the facts of a summary
 the ledger forgot whole, so those can be learned again unless the ledger is imported afresh into
@@ -72,7 +73,8 @@ provider. It is still stored with every record and shown in the user's own `/mem
 exports, so an opaque id is a better choice than an email address.
 
 One origin for all of a user's work also means what the working directory used to keep apart is
-now together: the same claim learned in two projects becomes one record, a progress update can
+now together: `/memory adopt <id>` labels a legacy claim with the host's `scope`, not a directory;
+the same claim learned in two projects becomes one record, a progress update can
 reach any of the user's project-state records, and `/memory list here` lists everything.
 Learning keeps project names in the claims it writes, which is what tells them apart. Records a
 store already holds under working-directory origins stay under them: the same claim learned

@@ -39,7 +39,7 @@ export const USAGE_KIND = "memory-evolution";
 export interface HostOptions {
 	/** Where the memory store lives. Default: the `PI_MEMORY_EVOLUTION_DIR` environment variable when
 	 * set, else `<Pi agent dir>/agent-suite/memory-evolution`. A relative path is resolved once, at load,
-	 * against the working directory; pass an absolute one. */
+	 * against the working directory; pass an absolute one. An empty string is refused at load. */
 	stateDir?: string;
 	/** Host-owned policy. When given, even as `{}`, recovery.json, locality.json and dream.json in the
 	 * store directory are never read: these values over the defaults apply, and nothing that can
@@ -135,6 +135,9 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	const scopeOf = (ctx: ExtensionContext): string => hostScope ?? cwdScope(ctx);
 	const dreamPolicy = (): { policy: DreamPolicy; error?: string } => hostDream ? { policy: { ...hostDream } } : loadDreamPolicy(stateDir);
 	// Resolve Pi's public path only in the host, not in isolated dependency-injected tests.
+	// An empty option would open the store in the process's working directory, inside the agent's reach.
+	if (dependencies.stateDir !== undefined && (typeof dependencies.stateDir !== "string" || !dependencies.stateDir.trim()))
+		throw new Error("Invalid stateDir: expected a non-empty path");
 	const stateDir = dependencies.stateDir !== undefined ? resolve(dependencies.stateDir) : (env[STATE_DIR_ENV] ? resolve(env[STATE_DIR_ENV]!)
 		: join((await import("@earendil-works/pi-coding-agent")).getAgentDir(), "agent-suite", "memory-evolution"));
 	let store: MemoryStore | undefined;
