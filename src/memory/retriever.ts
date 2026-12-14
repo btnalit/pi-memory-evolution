@@ -20,7 +20,9 @@ function overlap(text: string, query: Set<string>): number {
 /** Relevance scores are NOT confidence/truth scores. No authority bonus for cwd,
  * legacy labels, source IDs or dates. Metadata can only help an explicit origin query. */
 /** `link: false` turns entity links off; only the evaluation script and tests use it. */
-type RecallOptions = { includeDormant?: boolean; link?: boolean; /** internal: the second pass, after live records answered nothing */ revive?: boolean };
+type RecallOptions = { includeDormant?: boolean; link?: boolean; /** internal: the second pass, after live records answered nothing */ revive?: boolean;
+	/** internal: the first pass's documents and word counts, which the second pass extends with the dormant states */
+	base?: { documents: readonly Document[]; frequency: ReadonlyMap<string, number>; qualities: ReadonlyMap<string, ReturnType<typeof memoryQuality>> } };
 type RankedMemory = { memory: DurableMemory; score: number; rankScore: number; quality: ReturnType<typeof memoryQuality>; coverage: number; matches: string[]; reason?: string };
 export interface RecallDiagnostics {
 	mode: string;
@@ -75,37 +77,44 @@ function documentFeatures(memory: DurableMemory): DocumentFeatures {
 }
 
 /** A short question of its own, not a task prompt or a follow-up: "车保养做了吗？", "did the car service happen?". */
-const ASKED = /[?？]\s*$|[吗呢么嘛][\s。.!！]*$|^\s*(?:did|does|do|is|are|was|were|has|have|had|what|when|where|which|who|how|why)\b/iu;
+const ASKED = /[?？]\s*$|(?:[吗呢么嘛没]|没有|如何|怎么样了?|怎样了?|多少|几[点号天个次]?|哪[里儿天个些家])[\s。.!！]*$|^\s*(?:did|does|is|are|was|were|has|had|what|when|where|which|who|how|why)\b/iu;
 /** Features a question may have and still count as asking about one thing. */
 export const ASKED_FEATURES = 6;
+/** Status words a question wraps around its subject ("is X done?"): a record tagged [done] is not about X for saying it. */
+const STATUS_WORDS = new Set(['concept:done', 'concept:pending', 'concept:status', 'concept:progress']);
 
 function evaluateOnce(memories: readonly DurableMemory[], prompt: RecallInput, now: number, options: RecallOptions) {
 	const plan = typeof prompt === 'string' ? resolveRecallQuery(prompt) : prompt;
 	const query = queryFeatures(plan.query, true);
 	const context = queryFeatures(plan.context ?? '', true);
 	for (const word of query) context.delete(word);
-	const qualities = new Map(memories.map(m => [m.id, memoryQuality(m, now)]));
+	const qualities = options.base?.qualities ?? new Map(memories.map(m => [m.id, memoryQuality(m, now)]));
 	// Dormancy keeps a week-old state out of prompts nobody asked it for. A user who asks about that
 	// very thing is owed it, done or not, marked stale: "车保养做了吗" must not get nothing because the
 	// answer was written eight days ago. Only project state, only for a short question of its own,
 	// only when the record is most of what was asked, and only when no live record answers it.
 	const askedDirectly = !options.includeDormant && plan.mode === 'direct' && !context.size && query.size <= ASKED_FEATURES && ASKED.test(plan.query);
 	const revivable = (m: DurableMemory) => !!options.revive && askedDirectly && m.kind === 'project_state' && qualities.get(m.id)!.dormant;
-	const excludedReason = (m: DurableMemory) => ["forgotten", "conflicted"].includes(m.status) ? m.status
-		: m.feedback?.accuracy?.verdict === "incorrect" ? "disputed"
-		: !options.includeDormant && qualities.get(m.id)!.dormant && !revivable(m) ? "dormant" : undefined;
+	const excludedState = (m: DurableMemory) => ["forgotten", "conflicted"].includes(m.status) ? m.status
+		: m.feedback?.accuracy?.verdict === "incorrect" ? "disputed" : undefined;
+	const excludedReason = (m: DurableMemory) => excludedState(m)
+		?? (!options.includeDormant && qualities.get(m.id)!.dormant && !revivable(m) ? "dormant" : undefined);
 	const active = memories.filter(m => !excludedReason(m));
 	const diagnostics: RecallDiagnostics = { mode: plan.mode, query: [...query].slice(0, 32), context: [...context].slice(0, 32),
 		eligible: active.length, excluded: memories.length - active.length, matched: 0, selected: [], candidates: [],
 		exclusions: memories.filter(m => excludedReason(m)).slice(0, 10).map(m => ({ id: clipBytes(redact(m.id), 120), reason: excludedReason(m)! })) };
-	if (!query.size) return { ranked: [] as RankedMemory[], diagnostics, documents: [] as Document[], query, unknown: new Set<string>(), evaluated: [] as RankedMemory[], canRevive: false };
+	if (!query.size) return { ranked: [] as RankedMemory[], diagnostics, documents: [] as Document[], query, unknown: new Set<string>(), evaluated: [] as RankedMemory[], canRevive: false, frequency: new Map<string, number>(), qualities };
 	// Segmentation of the stored records is the cost of every recall (Intl.Segmenter over every
 	// record, every prompt), so it is cached across calls - see documentFeatures. Queries are never cached.
-	const documents = active.map((memory) => ({ memory, ...documentFeatures(memory) }));
+	// The second pass is the first pass's store plus the dormant states, so it reuses what the first pass
+	// counted and only reads the dormant states: on a large store, counting again is most of its cost.
+	const added = options.revive ? active.filter(revivable).map((memory) => ({ memory, ...documentFeatures(memory) })) : [];
+	const documents = options.base ? [...options.base.documents, ...added] : active.map((memory) => ({ memory, ...documentFeatures(memory) }));
 	const unknown = new Set<string>();
 	const frequency = new Map<string, number>();
 	const weights = new Map([...query, ...context].map((word) => {
-		const df = documents.filter((d) => d.mentions.has(word) || d.aliases.has(word) || d.origin.has(word)).length;
+		const has = (d: Document) => d.mentions.has(word) || d.aliases.has(word) || d.origin.has(word);
+		const df = options.base?.frequency.has(word) ? options.base.frequency.get(word)! + added.filter(has).length : documents.filter(has).length;
 		frequency.set(word, df);
 		if (!df) unknown.add(word);
 		// No evidence is not rare evidence: unseen question words must not receive
@@ -162,7 +171,13 @@ function evaluateOnce(memories: readonly DurableMemory[], prompt: RecallInput, n
 		const named = !lone.startsWith('concept:') && lone.length >= 2 && body.has(lone) && rare(lone);
 		return !named && [...query].some(word => unknown.has(word) && !FACETS.has(word));
 	};
-	const evaluated: RankedMemory[] = documents.map(({ memory, body, mentions, aliases, origin }) => {
+	const askedSubjects = [...query].filter(word => !FACETS.has(word) && !STATUS_WORDS.has(word) && !framing(word));
+	const askedSubjectWeight = askedSubjects.reduce((sum, word) => sum + weights.get(word)!, 0);
+	// The second pass admits dormant states only (see 'not-revived'), so it scores only those that share
+	// a word with the question; the rest would score nothing. The weights above still count the whole
+	// store, so a word is exactly as rare as it would be if every record were scored.
+	const shares = (d: Document) => [...weights.keys()].some(word => d.body.has(word) || d.aliases.has(word) || d.mentions.has(word) || d.origin.has(word));
+	const evaluated: RankedMemory[] = (options.revive ? added.filter(shares) : documents).map(({ memory, body, mentions, aliases, origin }) => {
 		let score = 0, covered = 0, focusMatches = 0, evidenceMatches = 0, topicMatches = 0;
 		const matches: string[] = [];
 		for (const [word, weight] of weights) {
@@ -187,7 +202,11 @@ function evaluateOnce(memories: readonly DurableMemory[], prompt: RecallInput, n
 		// A single Han character that is half of a Han pair this record matched is part of that word
 		// (车险 asked as 车, 险, 车险), not a second subject the record failed to cover.
 		const halves = new Set(matches.filter(word => /^\p{Script=Han}{2}$/u.test(word) && query.has(word)).flatMap(word => [...word]));
-		const coverage = (covered + [...halves].filter(char => query.has(char) && !matches.includes(char)).reduce((sum, char) => sum + weights.get(char)!, 0)) / total;
+		const queryCoverage = (covered + [...halves].filter(char => query.has(char) && !matches.includes(char)).reduce((sum, char) => sum + weights.get(char)!, 0)) / total;
+		// A dormant state is revived for what it is about, not for a generic facet word ("progress",
+		// "status", 端口) that half the store shares: its share of the question's subject words decides.
+		const subjectCoverage = askedSubjects.length ? askedSubjects.filter(word => matches.includes(word)).reduce((sum, word) => sum + weights.get(word)!, 0) / askedSubjectWeight : queryCoverage;
+		const coverage = revivable(memory) ? subjectCoverage : queryCoverage;
 		const reason = literals.some(word => !matches.includes(word)) ? 'resource-mismatch'
 			: !focusMatches ? 'no-focus-match'
 			: !evidenceMatches ? 'question-only'
@@ -212,8 +231,11 @@ function evaluateOnce(memories: readonly DurableMemory[], prompt: RecallInput, n
 			// this claim. The query side is unaffected: a prompt that really is about a record needs none.
 			: coverage < MIN_FOCUS_COVERAGE && !topicMatches ? 'incidental-overlap'
 			: thin(matches, focusMatches, body) ? 'thin-match'
-			// A dormant state is offered only when it is most of the question, not a word or two of it.
+			// A dormant state is offered only when it is most of what the question is about, not a word or two of it.
 			: revivable(memory) && coverage < MIN_FOCUS_COVERAGE ? 'dormant'
+			// The second pass only adds dormant states. A live record it would now admit was rejected by
+			// the first pass; it only passes here because the dormant records changed the word statistics.
+			: options.revive && !revivable(memory) ? 'not-revived'
 			: undefined;
 		const quality = qualities.get(memory.id)!;
 		return { memory, score, rankScore: score * quality.factor, quality, coverage, matches, reason };
@@ -231,15 +253,21 @@ function evaluateOnce(memories: readonly DurableMemory[], prompt: RecallInput, n
 	// And only in place of nothing: the first pass is exactly the live store, and only when it answers
 	// nothing is the question asked again with its dormant states in. A linked neighbour is unasked-for,
 	// so a dormant record is never one.
-	const canRevive = !ranked.length && !options.revive && askedDirectly && memories.some(m => m.kind === 'project_state' && qualities.get(m.id)!.dormant);
-	return { ranked, diagnostics, documents: documents.filter(d => !revivable(d.memory)), query, unknown, evaluated, canRevive };
+	// A dormant state can only be revived for one of the question's subject words, so a second pass that
+	// no dormant state shares a subject word with is not run: on a large store it would re-weigh every
+	// record for nothing on each question the store cannot answer.
+	const askedWords = askedSubjects.length ? askedSubjects : [...query];
+	const canRevive = !ranked.length && !options.revive && askedDirectly && memories.some(m => m.kind === 'project_state' && qualities.get(m.id)!.dormant
+		&& !excludedState(m) && (({ body, mentions, aliases, origin }) => askedWords.some(word => body.has(word) || aliases.has(word) || mentions.has(word) || origin.has(word)))(documentFeatures(m)));
+	return { ranked, diagnostics, documents: documents.filter(d => !revivable(d.memory)), query, unknown, evaluated, canRevive, frequency, qualities };
 }
 function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: number, options: RecallOptions) {
 	const plan = typeof prompt === 'string' ? resolveRecallQuery(prompt) : prompt;
 	const first = evaluateOnce(memories, plan, now, options);
 	if (!first.canRevive) return first;
-	const second = evaluateOnce(memories, plan, now, { ...options, revive: true });
-	return second.ranked.length ? second : first;
+	const second = evaluateOnce(memories, plan, now, { ...options, revive: true, base: { documents: first.documents, frequency: first.frequency, qualities: first.qualities } });
+	// A linked neighbour is a live record, so the second pass ranks it as the first pass did.
+	return second.ranked.length ? { ...second, evaluated: [...second.evaluated, ...first.evaluated] } : first;
 }
 type Document = { memory: DurableMemory } & DocumentFeatures;
 

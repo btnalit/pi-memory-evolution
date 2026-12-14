@@ -52,6 +52,24 @@ test("a dormant project state is offered when the user asks about it directly, m
 	assert.deepEqual(retrieveMemories([fact], "Atlas 服务端口是多少？", 3, now).selected, []);
 });
 
+test("the second pass only adds dormant states, and revives one for its subject, not for a status word", () => {
+	const ps = (id: string, content: string, age: number) => memory(id, content, { kind: "project_state", updatedAt: day(age) });
+	const live = [ps("set1", "[done] Problem set progress: finished problems 154 and 156.", 1), ps("set2", "[done] Problem set progress: finished problems 119 and 120.", 2)];
+	const review = ps("review", "[pending] Exam review: chapters 1-4 reviewed, chapter 5 left.", 9);
+	const car = ps("car", "[done] 车子3万公里保养已完成，下次4万公里。", 8);
+	const migration = ps("mig", "[blocked] Database migration to Postgres 16 blocked on the staging snapshot.", 10);
+	const injected = (store: DurableMemory[], prompt: string) => retrieveMemories(store, prompt, 3, now).selected.map((m) => m.id);
+	// The live records were rejected on the first pass; a dormant record's words must not let them in.
+	assert.deepEqual(injected([...live, review], "Review progress?"), ["review"]);
+	// A [done] tag is not what "is the migration done?" is about.
+	assert.deepEqual(injected([car, migration], "Is the migration done?"), ["mig"]);
+	// Chinese questions that end without 吗 or a question mark.
+	for (const q of ["车保养做了没", "车保养做了没有", "车保养怎么样了", "车保养进度如何"]) assert.deepEqual(injected([car], q), ["car"], q);
+	// An instruction that opens with "do" or "have" is not a question.
+	assert.deepEqual(injected([migration], "Do the database migration"), []);
+	assert.deepEqual(injected([migration], "Have a look at the database migration"), []);
+});
+
 test("aging records say how old they are, and dormant ones say they are stale", () => {
 	const old = memory("s", "NextTime-AI 的 RS1 样本采集进度：已导入 12 条。", { kind: "project_state", updatedAt: day(60) });
 	const text = recall([old], "NextTime-AI 的 RS1 进度", now).text;
