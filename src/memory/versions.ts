@@ -49,6 +49,9 @@ const clean = (t: string) => t.toLowerCase().replace(/^[.:#/-]+|[.,;:)/-]+$/gu, 
  * compares with the records' own dates and with ISO dates in their text. */
 function numerals(text: string): string {
 	return text.replace(/[\uFF10-\uFF19]/gu, (d) => String.fromCharCode(d.charCodeAt(0) - 0xFF10 + 48))
+		// "2027/1/12", "2027.1.12" and "2027-1-12" are the ISO day "2027-01-12", as "2027年1月12日" is.
+		.replace(/(?<![\p{L}\p{N}_./-])(\d{4})([-/.])(\d{1,2})\2(\d{1,2})(?![\p{L}\p{N}_]|[./-]\d)/gu, (date: string, y: string, _: string, mo: string, d: string) =>
+			Number(mo) >= 1 && Number(mo) <= 12 && Number(d) >= 1 && Number(d) <= 31 ? `${y}-${mo.padStart(2, "0")}-${d.padStart(2, "0")}` : date)
 		.replace(/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*(?:日|号(?![楼樓房室院馆館门門线線车車厅廳床位]))/gu, (_, y: string, mo: string, d: string) => `${y}-${mo.padStart(2, "0")}-${d.padStart(2, "0")}`)
 		// "7号楼" is building 7, not the 7th: 号 before a place word is a number, not a day.
 		.replace(/(?<![\d-])(\d{1,2})\s*月\s*(\d{1,2})\s*(?:日|号(?![楼樓房室院馆館门門线線车車厅廳床位]))/gu, (_, mo: string, d: string) => `${mo.padStart(2, "0")}-${d.padStart(2, "0")}`);
