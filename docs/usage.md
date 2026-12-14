@@ -330,7 +330,8 @@ history, correction, pinning and undo rather than treating generated claims as v
   **dormant** — no longer injected automatically, but still stored, still returned by the
   `memory_recall` tool and by `/memory search`, and still offered to learning, so later evidence
   revives or retires it without you doing anything. Dormancy governs what is pushed into a
-  session unprompted; it never makes a record unfindable for someone looking for it.
+  session unprompted; it never makes a record unfindable for someone looking for it. Asking
+  about a dormant project state directly ("车保养做了吗？") still brings it in, marked stale.
   Project states keep the seven-day cap; no upgrade revives old states. Read/search/injection,
   pinning, alias enrichment, feedback and conflict resolution never move the evidence date,
   and nothing does except a replacement. The separate decay clock is moved only by a later

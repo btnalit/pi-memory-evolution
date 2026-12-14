@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { recall, RECALL_BUDGET } from "./recall-tool.ts";
 import { retrieveMemories } from "./retriever.ts";
+import { buildRuntimeDigest } from "../injector/digest.ts";
 import type { DurableMemory } from "./memory-store.ts";
 
 const now = Date.parse("2026-12-09T00:00:00Z");
@@ -30,6 +31,46 @@ test("an explicit lookup carries up to five claims; what is pushed unasked stays
 	assert.ok(Buffer.byteLength(answer.text) <= RECALL_BUDGET.bytes);
 	assert.equal(retrieveMemories(many, "WireGuard 节点的监听端口", 3, now).selected.length, 3);
 	assert.match(recall(many, "视频剪辑用什么软件", now).text, /^No matching recallable memory/u);
+});
+
+test("a dormant project state is offered when the user asks about it directly, marked stale", () => {
+	const done = memory("car", "[done] 车子3万公里保养已完成，下次4万公里。", { kind: "project_state", updatedAt: day(8) });
+	const trip = memory("trip", "[pending] 春节回家的高铁票还没抢到。", { kind: "project_state", updatedAt: day(8) });
+	const invoice = memory("inv", "[done] 处理了第154张待报销的发票", { kind: "project_state", updatedAt: day(1) });
+	const store = [done, trip, invoice];
+	const injected = (prompt: string) => retrieveMemories(store, prompt, 3, now).selected.map((m) => m.id);
+	// Done or not: the question is owed the latest the store knows.
+	assert.deepEqual(injected("车保养做了吗？"), ["car"]);
+	assert.deepEqual(injected("春节回家票买了吗"), ["trip"]);
+	assert.match(buildRuntimeDigest([done], "车保养做了吗？", now)!, /"stale":true/u, "and the model is told it is stale");
+	// Not a question of its own: a task prompt, a statement, or a word of a longer ask stays out.
+	assert.deepEqual(injected("车保养"), []);
+	const long = injected("帮我把这周要处理的发票和车保养的事情都列一下，顺便看看春节怎么安排？");
+	assert.ok(!long.includes("car") && !long.includes("trip"), long.join());
+	// Other kinds keep their horizon: a dormant fact is only returned when looked up.
+	const fact = memory("port", "Atlas 服务监听 9999 端口。", { updatedAt: day(200) });
+	assert.deepEqual(retrieveMemories([fact], "Atlas 服务端口是多少？", 3, now).selected, []);
+});
+
+test("the second pass only adds dormant states, and revives one for its subject, not for a status word", () => {
+	const ps = (id: string, content: string, age: number) => memory(id, content, { kind: "project_state", updatedAt: day(age) });
+	const live = [ps("set1", "[done] Problem set progress: finished problems 154 and 156.", 1), ps("set2", "[done] Problem set progress: finished problems 119 and 120.", 2)];
+	const review = ps("review", "[pending] Exam review: chapters 1-4 reviewed, chapter 5 left.", 9);
+	const car = ps("car", "[done] 车子3万公里保养已完成，下次4万公里。", 8);
+	const migration = ps("mig", "[blocked] Database migration to Postgres 16 blocked on the staging snapshot.", 10);
+	const injected = (store: DurableMemory[], prompt: string) => retrieveMemories(store, prompt, 3, now).selected.map((m) => m.id);
+	// The live records were rejected on the first pass; a dormant record's words must not let them in.
+	assert.deepEqual(injected([...live, review], "Review progress?"), ["review"]);
+	// A [done] tag is not what "is the migration done?" is about.
+	assert.deepEqual(injected([car, migration], "Is the migration done?"), ["mig"]);
+	// Chinese questions that end without 吗 or a question mark.
+	for (const q of ["车保养做了没", "车保养做了没有", "车保养怎么样了", "车保养进度如何"]) assert.deepEqual(injected([car], q), ["car"], q);
+	// An instruction that opens with "do" or "have" is not a question.
+	assert.deepEqual(injected([migration], "Do the database migration"), []);
+	assert.deepEqual(injected([migration], "Have a look at the database migration"), []);
+	// A question with no subject of its own ("any progress?") has nothing to revive a state for.
+	const release = ps("rel", "[pending] Release v2.3 notes drafted, waiting on QA sign-off; progress 80%.", 9);
+	for (const q of ["Any progress?", "进度如何", "Status?"]) assert.deepEqual(injected([release], q), [], q);
 });
 
 test("aging records say how old they are, and dormant ones say they are stale", () => {

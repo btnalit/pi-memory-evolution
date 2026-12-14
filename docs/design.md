@@ -248,7 +248,8 @@ Forgotten/conflicted claims never recall. Every unpinned kind becomes **dormant*
 horizon — 7 days for project state, 180 for facts, 365 for decisions, 730 for preferences — which
 stops it being offered for injection without deleting it: it stays stored, stays recallable on
 request, and stays a replacement candidate, so later evidence can revive or retire it with no
-human step. No kind has automatic age deletion. All kinds have bounded gradual freshness decay,
+human step. A dormant project state is still offered, marked stale, to a short question asked
+about it directly (core-quality.md). No kind has automatic age deletion. All kinds have bounded gradual freshness decay,
 with separate half-lives/floors and pin exemption. Decay and dormancy run from the last
 confirmation rather than the last edit; `updatedAt`, the replacement authority gate, never moves
 for a confirmation.
