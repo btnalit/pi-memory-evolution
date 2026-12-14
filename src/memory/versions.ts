@@ -80,6 +80,13 @@ export function statesToken(text: string, token: string): boolean {
 	return !!id && new RegExp(`(?<![\\p{L}\\p{N}])${id[1]}[\\s#_-]*${id[2]}(?!\\p{N}|[.-]\\p{N})`, "u").test(t);
 }
 const ID = /^([a-z]{2,})[-_#]?(\p{N}+)$/u;
+/** The ids a record names: "#104", "PR-104", "jira_12". A rewrite may condense a record to where
+ * things stand now and drop an older value, but an id names a different item, never an older value. */
+export function identifiers(content: string): Set<string> {
+	const text = numerals(content.replace(TAG, "")).toLowerCase(), ids = new Set<string>();
+	for (const m of text.matchAll(/(?:#|(?<![\p{L}\p{N}_])([a-z]{2,})[-_])(\p{N}+)(?![\p{N}]|[.-]\p{N})/gu)) ids.add(m[1] ? `${m[1]}-${m[2]}` : m[2]!);
+	return ids;
+}
 const keeps = (successor: string, tokens: Set<string>) => { const text = successor.toLowerCase(); return [...tokens].every((t) => statesToken(text, t)); };
 
 /** The heading heuristic's own drafts: the only records a later summary version may retire. */

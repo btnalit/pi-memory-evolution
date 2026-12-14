@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { DurableMemory } from './memory-store.ts';
 import { planHygiene, type DreamContext, type DreamGroup } from './dream-select.ts';
 import { judgeDream } from './dream-contract.ts';
-import { criticalTokens, statesToken } from './versions.ts';
+import { criticalTokens, identifiers, statesToken } from './versions.ts';
 
 // Found reviewing the CJK tokenizer fix: cases where two records about different items compared
 // as the same, or one item spelled two ways compared as different. They hold in any language.
@@ -33,6 +33,7 @@ test('statesToken: a sign and a separator decide what is stated', () => {
 });
 
 test('an id spelled another way is the same id, and a different prefix is a different id', () => {
+	assert.deepEqual([...identifiers('Merged PR #104 and jira-12; v0.12.1 at docs/a.md')], ['104', 'jira-12']);
 	assert.ok(statesToken('merged pr #104, ci green', 'pr-104'));
 	assert.ok(statesToken('merged pr104', 'pr-104'));
 	assert.ok(statesToken('merged pr_104', 'pr-104'));
@@ -76,4 +77,17 @@ test('a dedupe that spells an id another way is accepted; one that changes it is
 	// A merge may not drop a single digit or a sign either.
 	assert.ok(!merge([rec('[done] Novel draft chapter 3 sent to the editor', '2027-01-05'), rec('[done] Novel draft chapter 5 sent to the editor', '2027-01-06')], '[done] Novel draft chapter 5 sent to the editor'));
 	assert.ok(!merge([rec('[done] Pipes froze at -5 degrees overnight', '2027-01-05'), rec('[done] Pipes froze at 5 degrees overnight, plumber booked', '2027-01-06')], '[done] Pipes froze at 5 degrees overnight, plumber booked'));
+});
+
+test('a rewrite may condense to where things stand now, but not drop an id', () => {
+	const two = rec('[done] Merged PR #104 and PR #105 into main', '2027-01-05');
+	const dropped = judge([two], [{ op: 'rewrite', group: 'g1', id: two.id, content: '[done] Merged PR #104 into main' }]);
+	assert.deepEqual(dropped.reasons, { 'rewrite: drops an id its record names': 1 });
+	assert.equal(dropped.plans.length, 0);
+	assert.ok(applied([two], { op: 'rewrite', group: 'g1', id: two.id, content: '[done] Merged PR #104 and #105 into main on 2027-01-05' }));
+	const zh = rec('[done] 合并了 PR #104 和 #105', '2027-01-05');
+	assert.ok(!applied([zh], { op: 'rewrite', group: 'g1', id: zh.id, content: '[done] 合并了 PR #104' }));
+	// An older value is not an id: condensing it away is what a rewrite is for.
+	const moved = rec('[done] Atlas moved from v0.12.1 to v0.12.2 and now runs v0.12.2', '2027-01-05');
+	assert.ok(applied([moved], { op: 'rewrite', group: 'g1', id: moved.id, content: '[done] Atlas runs v0.12.2' }));
 });

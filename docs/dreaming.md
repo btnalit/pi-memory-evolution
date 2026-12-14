@@ -298,6 +298,7 @@ source missing from the store is simply omitted.
   - a merge keeps every number, version, id and path of its records; a value a newer record
     replaced is retired as `superseded`, not merged away, and different ids are different items,
     never a newer value or a duplicate;
+  - a rewrite condenses a record to where things stand now and keeps every id it names;
   - newer evidence decides a state;
   - never invent numbers, names or outcomes;
   - keep negations and open items;
@@ -314,7 +315,10 @@ The **group** is the unit:
   group is set aside. The call's other groups still apply. The first evaluation run used a
   call-wide bound, and one bad operation took down four groups at a time.
 - A reply that is not the contract at all, or output that still redacts to a placeholder,
-  fails the whole call.
+  fails the whole call. A contract reply whose every operation is set aside is an answer with
+  nothing to apply: its reasons are counted and its groups are not sent again until they change.
+  Until 0.12.2 it was recorded as a failed call (`invalid_output/claim_shape`), its reasons were
+  lost, and the same groups were paid for once more.
 
 Every set-aside operation is counted by rule in the run report.
 
@@ -335,6 +339,9 @@ Every set-aside operation is counted by rule in the run report.
 - **rewrite**
   - One non-protected record.
   - Its kind may change only for a heuristic draft, as learning already allows.
+  - It may condense the record to where things stand now and drop an older value, but it keeps
+    every id the record names (`#104`, `PR-104`, `jira_12`): an id is a different item, never an
+    older value, so "PR #104 and PR #105" condensed to "PR #104" is set aside.
   - The method becomes `model`, and basis, source and date stay as they were.
 - **retire**
   - `duplicate` and `superseded` must name `by`: an active record of the same group, not retired in
