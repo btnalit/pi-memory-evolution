@@ -8,6 +8,7 @@ import memoryEvolution, { createMemoryEvolution, type MemoryEvolutionDependencie
 import { MemoryStore } from './memory/memory-store.ts';
 import { Database } from './memory/sqlite.ts';
 import { hostRoutingPolicy } from './memory/routing-policy.ts';
+import { hostDreamPolicy } from './memory/dream-policy.ts';
 import { checkHostScope, promptNormalizer, stripLeadingComments } from './host-prompt.ts';
 import { MIN_TAIL_TOOL_RESULTS, sessionTail } from './adapter/session-tail.ts';
 import { recentUserMessages } from './adapter/session-context.ts';
@@ -146,7 +147,7 @@ test('createMemoryEvolution without a policy still locks the host defaults', asy
 });
 
 test('an invalid host scope fails at load', async () => {
-	for (const scope of ['', '   ', 'a\nb', 'x'.repeat(257), 'legacy', 7, ' member-1', 'member-1 ', 'a\u202eb', 'a\u2028b', '/home/u', 'C:\\work', 'c:/work', '\\\\server\\share', '\\work'])
+	for (const scope of ['', '   ', 'a\nb', 'x'.repeat(257), 'legacy', 7, ' member-1', 'member-1 ', 'a\u202eb', 'a\u2028b', 'user\uD800x', '/home/u', 'C:\\work', 'c:/work', '\\\\server\\share', '\\work'])
 		assert.throws(() => checkHostScope(scope), /Invalid host scope/u);
 	assert.equal(checkHostScope('member-42'), 'member-42');
 	const pi = { on() {}, registerTool() {}, registerCommand() {} } as unknown as ExtensionAPI;
@@ -289,7 +290,7 @@ test('embedded, an existing store whose automatic import is pending or failed is
 			const s = new MemoryStore(dir, { legacyImport: false });
 			try {
 				assert.ok(s.readMemories().every((m) => m.scope !== 'legacy'), state);
-				assert.match(s.legacyStatus(), new RegExp(`Legacy import: ${state}\\. Set aside while embedded`, 'u'));
+				assert.match(s.legacyStatus(), new RegExp(`Legacy import: ${state}\\. Set aside while embedded: ${state === 'failed' ? 'not retried automatically' : 'not run'}`, 'u'));
 				assert.equal(s.capture({ id: 'c1', scope: 'member-1', kind: 'summary', content: '## Critical Context\n- Atlas database: Postgres 16 on port 5432.', createdAt: new Date().toISOString() }), true, 'learning goes on');
 			} finally { s.close(); }
 			// The stored state is not rewritten: a standalone open still sees it and handles it as before.
@@ -354,4 +355,15 @@ test('with a host policy, a blocked budget points to the host policy, not recove
 		} finally { s.close(); }
 		assert.doesNotThrow(() => hostRoutingPolicy({ dailyEstimatedUsd: undefined, localTimeoutMs: undefined }), 'an unset optional field keeps its default');
 	} finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('an unset optional host dream field keeps its host default', () => {
+	const policy = hostDreamPolicy({ enabled: undefined, minRecords: undefined } as never);
+	assert.equal(policy.enabled, false);
+	assert.throws(() => hostDreamPolicy({ enabled: 'yes' } as never), /Invalid host dream policy/u);
+});
+
+test('a host scope with an unpaired surrogate is refused at load, so it can never break the store', () => {
+	assert.throws(() => checkHostScope('user\uD800x'), /Invalid host scope/u);
+	assert.equal(checkHostScope('用户-42'), '用户-42');
 });

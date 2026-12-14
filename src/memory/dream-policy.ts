@@ -55,7 +55,9 @@ export const HOST_DREAM_DEFAULTS = { enabled: false } as const;
  * then never read. Invalid: thrown at load, as the host's own configuration error. */
 export function hostDreamPolicy(value: Partial<DreamPolicy> = {}): DreamPolicy {
 	const plain = value && typeof value === "object" && !Array.isArray(value);
-	const policy = checkDreamPolicy(plain ? { ...HOST_DREAM_DEFAULTS, ...value } : value);
+	// A key left undefined (an unset optional field of the host's configuration) keeps its host default.
+	const set = plain ? Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) : value;
+	const policy = checkDreamPolicy(plain ? { ...HOST_DREAM_DEFAULTS, ...set } : value);
 	if (!policy) throw new Error("Invalid host dream policy: an unknown key, or a value outside the bounds dream.json accepts");
 	return policy;
 }

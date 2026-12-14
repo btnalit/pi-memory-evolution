@@ -53,9 +53,9 @@ export interface HostOptions {
 	 * stays blocked from re-learning wherever the user's session runs, and updates reach records from
 	 * earlier sessions. It is not a partition: recall still reads the whole store, so each user still
 	 * needs a store directory of their own. An opaque label: at most 256 characters, `legacy` is
-	 * reserved, it has no leading or trailing spaces, and a value that looks like a path (leading `/` or
-	 * `\`, or a drive such as `C:\` or `C:/`) is
-	 * refused, so it is never read as a working directory. Models and their providers see it as `host`,
+	 * reserved, it has no leading or trailing spaces, no control, format or line-separator characters
+	 * and no unpaired surrogates, and a value that looks like a path (leading `/` or `\`, or a drive
+	 * such as `C:\` or `C:/`) is refused, so it is never read as a working directory. Models and their providers see it as `host`,
 	 * never the value itself. */
 	scope?: string;
 	/** Applied to every user message before memory reads it: the recall query, learning, the session
