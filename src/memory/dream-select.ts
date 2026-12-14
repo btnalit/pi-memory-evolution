@@ -1,7 +1,7 @@
 import type { DurableMemory } from "./memory-store.ts";
 import { containment, features } from "./search.ts";
 import { evidencePriority } from "./quality.ts";
-import { criticalTokens, heuristicDraft, openWork, statusTag } from "./versions.ts";
+import { criticalTokens, heuristicDraft, mentions, openWork, statusTag } from "./versions.ts";
 import { isPlaceholder } from "./extractor.ts";
 
 /** Records dreaming never edits, merges or retires: they can only stand as the record another one
@@ -103,7 +103,7 @@ export function planHygiene(memories: readonly DurableMemory[], ctx: DreamContex
 				&& (b.kind === a.kind || heuristicDraft(a)) && priority(b, a.kind) >= priority(a)
 				&& vocab.get(b.id)!.size > fa.size && containment(vocab.get(b.id)!, fa) >= 0.95
 				&& (!tag || statusTag(b.content) === tag) && (!negated || negates(b.content))
-				&& [...tokens].every((t) => b.content.toLowerCase().includes(t))).sort(survivorOrder)[0];
+				&& [...tokens].every((t) => mentions(b.content.toLowerCase(), t))).sort(survivorOrder)[0];
 			if (cover) contained.push({ id: a.id, by: cover.id });
 		}
 		take("contained", contained);

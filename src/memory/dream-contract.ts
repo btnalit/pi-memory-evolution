@@ -5,7 +5,7 @@ import { containment, features, validSearchTerms } from "./search.ts";
 import { EvolutionError } from "./recovery.ts";
 import { OUTPUT_PROTOCOL_VERSION, type Diagnostic, type DiagnosticReason } from "./diagnostics.ts";
 import { jsonValue, salvageable } from "./output.ts";
-import { criticalTokens, heuristicDraft, statusTag } from "./versions.ts";
+import { criticalTokens, heuristicDraft, mentions, statusTag } from "./versions.ts";
 import { active, earlierVersion, isProtected, negates, priority, survivorOrder, type DreamContext, type DreamGroup } from "./dream-select.ts";
 
 export const MAX_DREAM_OPERATIONS = 24;
@@ -212,7 +212,7 @@ function supported(text: unknown, inputs: DurableMemory[], members: DurableMemor
 	if (content.length < MIN_CLAIM_CHARS || content.length > MAX_CLAIM_CHARS) return no("length");
 	const dates = new Set(members.flatMap((m) => [m.createdAt, m.updatedAt, m.evidence?.at ?? ""].map(day)).filter(Boolean));
 	const lower = source.toLowerCase();
-	if (![...criticalTokens(content)].every((t) => lower.includes(t) || dates.has(t))) return no("number, version, id or path not in its group");
+	if (![...criticalTokens(content)].every((t) => mentions(lower, t) || dates.has(t))) return no("number, version, id or path not in its group");
 	if (containment(features(`${source}\n${[...dates].join(" ")}`), features(content)) < DREAM_SUPPORT) return no("vocabulary not supported by its group");
 	if (negates(content) && !negates(source)) return no("negation nobody stated");
 	const tag = statusTag(content);

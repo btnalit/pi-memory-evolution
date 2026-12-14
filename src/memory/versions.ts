@@ -19,10 +19,25 @@ const subject = (content: string) => features(content.replace(TAG, ""));
  * most of their words; the number is the item. */
 export function criticalTokens(content: string): Set<string> {
 	const text = content.replace(TAG, "");
-	const tokens = [...(text.match(/[\p{L}\p{N}_@:./#-]*\p{N}[\p{L}\p{N}_@:./#-]*/gu) ?? []), ...(text.match(LITERALS) ?? [])];
+	// CJK text has no spaces, so "处理了第104张发票" would otherwise be one token: the number is
+	// the item, the characters around it are prose. Paths keep their characters (LITERALS below).
+	const tokens = [...(text.replace(CJK, " ").match(/[\p{L}\p{N}_@:./#-]*\p{N}[\p{L}\p{N}_@:./#-]*/gu) ?? []), ...(text.match(LITERALS) ?? [])];
 	return new Set(tokens.map((t) => t.toLowerCase().replace(/^[.:#/-]+|[.,;:)/-]+$/gu, "")).filter((t) => t.length > 1));
 }
-const keeps = (successor: string, tokens: Set<string>) => { const text = successor.toLowerCase(); return [...tokens].every((t) => text.includes(t)); };
+const CJK = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}\p{scx=Bopomofo}]/gu;
+const DIGIT = /\p{N}/u;
+/** Whether a text states a critical token as itself, not as part of a longer number: "104" is in
+ * "第104张" but not in "第1104张" or "PR #1045". Case-sensitive; pass both sides lowercased. */
+export function mentions(text: string, token: string): boolean {
+	for (let i = text.indexOf(token); i >= 0; i = text.indexOf(token, i + 1)) {
+		const before = text[i - 1], after = text[i + token.length];
+		if (DIGIT.test(token[0]!) && before && DIGIT.test(before)) continue;
+		if (DIGIT.test(token.at(-1)!) && after && DIGIT.test(after)) continue;
+		return true;
+	}
+	return false;
+}
+const keeps = (successor: string, tokens: Set<string>) => { const text = successor.toLowerCase(); return [...tokens].every((t) => mentions(text, t)); };
 
 /** The heading heuristic's own drafts: the only records a later summary version may retire. */
 export const heuristicDraft = (m: DurableMemory): boolean => m.evidence?.basis === "summary" && m.evidence.method === "local";
