@@ -1,7 +1,7 @@
 import type { DurableMemory } from "./memory-store.ts";
 import { containment, features } from "./search.ts";
 import { evidencePriority } from "./quality.ts";
-import { criticalTokens, heuristicDraft, openWork, statusTag } from "./versions.ts";
+import { criticalTokens, heuristicDraft, openWork, statesToken, statusTag } from "./versions.ts";
 import { isPlaceholder } from "./extractor.ts";
 
 /** Records dreaming never edits, merges or retires: they can only stand as the record another one
@@ -103,7 +103,7 @@ export function planHygiene(memories: readonly DurableMemory[], ctx: DreamContex
 				&& (b.kind === a.kind || heuristicDraft(a)) && priority(b, a.kind) >= priority(a)
 				&& vocab.get(b.id)!.size > fa.size && containment(vocab.get(b.id)!, fa) >= 0.95
 				&& (!tag || statusTag(b.content) === tag) && (!negated || negates(b.content))
-				&& [...tokens].every((t) => b.content.toLowerCase().includes(t))).sort(survivorOrder)[0];
+				&& [...tokens].every((t) => statesToken(b.content.toLowerCase(), t))).sort(survivorOrder)[0];
 			if (cover) contained.push({ id: a.id, by: cover.id });
 		}
 		take("contained", contained);
@@ -132,6 +132,8 @@ export interface DreamGroup {
 export const GROUP_RECORDS = 12;
 export const GROUP_BYTES = 8000;
 export const MIN_GROUP_DEBT = 6;
+/** Records a call already looked at, unchanged since, that travel with a changed record as its context. */
+export const GROUP_CONTEXT = 4;
 const SESSION_CONTEXT = 4;
 
 /** Free local signals that a record needs tidying. Age alone is never one. */
@@ -151,7 +153,8 @@ function debtOf(m: DurableMemory, neighbours: DurableMemory[], ctx: DreamContext
 
 /** Groups worth a model call, best first, and how many there were before the cap. Session-version
  * groups (an earlier summary version's drafts, with the current version's states for reference)
- * are formed first; similarity groups then form around the highest-debt changed records. */
+ * are formed first; similarity groups then form around the highest-debt changed records, with at
+ * most `GROUP_CONTEXT` unchanged records already looked at as context. */
 export function selectGroups(memories: readonly DurableMemory[], ctx: DreamContext, cap: number): { groups: DreamGroup[]; waiting: number } {
 	const universe = memories.filter((m) => active(m) && m.layer !== "pinned" && !ctx.pendingTargets.has(m.id) && !ctx.recentlyChanged.has(m.id) && !reverted(m, ctx));
 	const byId = new Map(universe.map((m) => [m.id, m]));
@@ -169,7 +172,16 @@ export function selectGroups(memories: readonly DurableMemory[], ctx: DreamConte
 	const dirty = (m: DurableMemory) => { const s = ctx.seen.get(m.id); return !s || s.revision !== m.revision || s.attempts === 1; };
 	const taken = new Set<string>();
 	const groups: DreamGroup[] = [];
-	const total = (ids: string[]) => ids.reduce((sum, id) => sum + (isProtected(byId.get(id)!) ? 0 : debt.get(id)!.score), 0);
+	// A record already looked at and unchanged was judged tidy as it stands: only its relation to the
+	// changed records it travels with is new, so that is all it adds to a group's debt.
+	const owed = (id: string, ids: string[]) => {
+		const m = byId.get(id)!;
+		if (isProtected(m)) return 0;
+		if (dirty(m)) return debt.get(id)!.score;
+		const changed = neighbours.get(id)!.filter((n) => dirty(n) && ids.includes(n.id));
+		return debtOf(m, changed, ctx).score - debtOf(m, [], ctx).score;
+	};
+	const total = (ids: string[]) => ids.reduce((sum, id) => sum + owed(id, ids), 0);
 	const reasons = (ids: string[]) => {
 		const counts = new Map<string, number>();
 		for (const id of ids) for (const r of debt.get(id)!.reasons) counts.set(r, (counts.get(r) ?? 0) + 1);
@@ -204,10 +216,18 @@ export function selectGroups(memories: readonly DurableMemory[], ctx: DreamConte
 	for (const seed of seeds) {
 		if (taken.has(seed.id)) continue;
 		const ids = [seed.id];
-		for (const n of neighbours.get(seed.id)!.filter((n) => !taken.has(n.id)).sort((a, b) => similarity(seed.id, b.id) - similarity(seed.id, a.id) || a.id.localeCompare(b.id))) {
+		let context = 0;
+		// Equally similar neighbours (one ticket per record is a common list) go newest first: the record
+		// a new state most likely updates.
+		for (const n of neighbours.get(seed.id)!.filter((n) => !taken.has(n.id)).sort((a, b) => similarity(seed.id, b.id) - similarity(seed.id, a.id)
+			|| Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || a.id.localeCompare(b.id))) {
 			if (ids.length >= GROUP_RECORDS) break;
+			// Records an earlier call already judged together are not sent again in full: the closest
+			// few are enough to judge the changed record against.
+			if (!dirty(n) && context >= GROUP_CONTEXT) continue;
 			if (bytes([...ids, n.id]) > GROUP_BYTES) continue;
 			ids.push(n.id);
+			if (!dirty(n)) context++;
 		}
 		if (ids.length < 2 || total(ids) < MIN_GROUP_DEBT) continue;
 		for (const id of ids) taken.add(id);

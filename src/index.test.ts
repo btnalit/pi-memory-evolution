@@ -248,6 +248,74 @@ test('evolve command does not claim success when another connection wins the job
 		} finally {other.close();}
 	},async()=>{calls++;return {model:'test',text:'{"memories":[]}'};});
 });
+// Background learning claims a source as soon as the turn settles. /memory evolve used to look only for
+// sources nobody had claimed, so while that call was still out it answered "No eligible source" at once,
+// and the next prompt's recall ran before the statement was learned. evolve now waits for this process's
+// own learning first, so once it returns, what was said is in memory (or its failure is reported).
+test('/memory evolve waits for learning this process already started',()=>{
+	let calls=0;return fixture(async({call,command,notifications,stateDir})=>{
+		await call('agent_end',{messages:[{role:'user',timestamp:Date.now(),content:'Remember, staging uses port 8443.'}]});
+		await new Promise(r=>setImmediate(r));
+		assert.equal(calls,1,'the background call is out');
+		await command('evolve');
+		assert.doesNotMatch(notifications.at(-1),/No eligible source/);
+		const s=new MemoryStore(stateDir);try{assert.ok(s.readMemories().some(m=>m.content.includes('8443')),'learned before evolve returned');}finally{s.close();}
+		await command('evolve');assert.match(notifications.at(-1),/No eligible source/);assert.equal(calls,1);
+	},async()=>{calls++;await new Promise(r=>setTimeout(r,60));return {model:'test/active',text:'{"memories":[{"kind":"fact","content":"Staging uses port 8443."}]}'};},{},{timeoutMs:5000});
+});
+test('/memory evolve reports a background failure it waited for without paying for a second call',()=>{
+	let calls=0;return fixture(async({call,command,notifications})=>{
+		await call('agent_end',{messages:[{role:'user',timestamp:Date.now(),content:'Remember, staging uses port 8443.'}]});
+		await new Promise(r=>setImmediate(r));
+		assert.equal(calls,1,'the background call is out');
+		await command('evolve');
+		assert.equal(calls,1,'no second call right after the failure');
+		assert.doesNotMatch(notifications.at(-1),/No eligible source|completed/);
+		assert.match(notifications.at(-1),/provider down|fail/i);
+		await command('evolve');assert.equal(calls,2,'the next evolve retries it');
+		assert.match(notifications.at(-1),/Memory evolution completed/);
+	},async()=>{calls++;await new Promise(r=>setTimeout(r,40));if(calls===1)throw new Error('provider down');return {model:'test/active',text:'{"memories":[{"kind":"fact","content":"Staging uses port 8443."}]}'};},{},{timeoutMs:5000});
+});
+test('/memory evolve <id> waits for that source when it is already being learned',()=>{
+	let calls=0;return fixture(async({call,command,notifications,stateDir})=>{
+		await call('agent_end',{messages:[{role:'user',timestamp:Date.now(),content:'Remember, staging uses port 8443.'}]});
+		await new Promise(r=>setImmediate(r));
+		const db=openDatabase(join(stateDir,'memory.sqlite'));let id:string;
+		try{id=(db.prepare('SELECT id FROM sources').get() as {id:string}).id;}finally{db.close();}
+		await command(`evolve ${id}`);
+		assert.equal(calls,1,'the same source is not learned twice');
+		assert.match(notifications.at(-1),/Memory evolution completed/);
+	},async()=>{calls++;await new Promise(r=>setTimeout(r,60));return {model:'test/active',text:'{"memories":[{"kind":"fact","content":"Staging uses port 8443."}]}'};},{},{timeoutMs:5000});
+});
+// A background call for the named source can be skipped (source backoff, a resting route, a budget
+// wait). That call learned nothing, so the explicit /memory evolve <id> runs it instead of answering
+// "no update" and needing a second command.
+test('/memory evolve <id> runs the source itself when the background call it waited for was skipped',()=>{
+	let calls=0;return fixture(async({call,command,notifications,stateDir,ctx})=>{
+		ctx.isIdle=()=>false;
+		await call('agent_end',{messages:[{role:'user',timestamp:Date.now(),content:'Remember, staging uses port 8443.'}]});
+		await new Promise(r=>setImmediate(r));
+		assert.equal(calls,0,'background learning waits for Pi to be idle');
+		const db=openDatabase(join(stateDir,'memory.sqlite'));let id:string;
+		try{id=(db.prepare('SELECT id FROM sources').get() as {id:string}).id;db.prepare('UPDATE sources SET retry_at=? WHERE id=?').run(Date.now()+3_600_000,id);}finally{db.close();}
+		ctx.isIdle=()=>true;
+		// The background wait polls on an unref'd timer; this timer keeps the test's event loop alive meanwhile.
+		await Promise.all([command(`evolve ${id}`),new Promise(r=>setTimeout(r,150))]);
+		assert.equal(calls,1,'the explicit request made the call the background one skipped');
+		assert.match(notifications.at(-1),/Memory evolution completed/);
+	},async()=>{calls++;return {model:'test/active',text:'{"memories":[{"kind":"fact","content":"Staging uses port 8443."}]}'};},{},{timeoutMs:5000,idlePollMs:20});
+});
+test('/memory evolve that waits across a shutdown reports nothing',()=>{
+	let release:()=>void=()=>{};return fixture(async({call,command,notifications})=>{
+		await call('agent_end',{messages:[{role:'user',timestamp:Date.now(),content:'Remember, staging uses port 8443.'}]});
+		await new Promise(r=>setImmediate(r));
+		const before=notifications.length;
+		const waiting=command('evolve');
+		await new Promise(r=>setTimeout(r,10));
+		await call('session_shutdown');release();await waiting;
+		assert.ok(!notifications.slice(before).some((n:string)=>/Memory command failed|No eligible source/.test(n)),notifications.slice(before).join('\n'));
+	},async(_c,_p,_i,signal)=>new Promise((_,reject)=>{release=()=>reject(new Error('aborted'));signal?.addEventListener('abort',()=>reject(new Error('aborted')));}),{},{timeoutMs:5000});
+});
 test('notification failure cannot report rollback or reject a committed command',()=>fixture(async({call,command,ctx,stateDir,notifications})=>{
 	await call('session_compact',compact()); const s=new MemoryStore(stateDir);
 	try {

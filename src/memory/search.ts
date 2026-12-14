@@ -47,7 +47,12 @@ const STOP = new Set(`的 了 是 在 有 没有 现在 目前 当前 这个 那
 const WORDS = new Intl.Segmenter("zh", { granularity: "word" });
 // Paths and filenames are an exact-literal channel. Their components must not turn a
 // repository named pi-memory-evolution into evidence about the meaning of "memory".
-export const LITERALS = /(?<![\p{L}\p{N}_])(?:~?\/|\.\.?\/)[^\s`"'<>，。！？,;!?]+|(?<![\w./-])(?:[\w.-]+\/)*[\w-]+\.(?:[cm]?[jt]sx?|json|md|sqlite|toml|ya?ml|sh|py|go|rs)\b|(?<![a-z0-9-])[a-z][a-z0-9]*(?:-[a-z0-9]+){2,}/giu;
+const CJK_SCRIPTS = "\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}\\p{scx=Hangul}\\p{scx=Bopomofo}";
+/** Paths, file names and hyphenated identifiers. A CJK run is part of a path when it is a whole
+ * segment or a "/" or an extension follows it; glued to the end of an ASCII name it is the prose
+ * after the path ("~/.pi/config.json里，已更新"). A relative path may have CJK folders after an
+ * ASCII first one ("docs/设计/readme.md"). */
+export const LITERALS = new RegExp(String.raw`(?<![\p{L}\p{N}_])(?:~?\/|\.\.?\/)(?:[^\s${"`"}"'<>，。！？,;!?${CJK_SCRIPTS}]|(?<=\/)[${CJK_SCRIPTS}]+|[${CJK_SCRIPTS}]+(?=\/|\.[A-Za-z]))+|(?<![\w./-])(?:[\w.-]+\/(?:(?:[\w-]*[${CJK_SCRIPTS}]+[\w.-]*|[\w.-]+)\/)*)?[\w-]+\.(?:[cm]?[jt]sx?|json|md|sqlite|toml|ya?ml|sh|py|go|rs)\b|(?<![a-z0-9-])[a-z][a-z0-9]*(?:-[a-z0-9]+){2,}`, "giu");
 /** A `file:line:col` or `file:line` reference, as compilers, linters and stack frames print paths,
  * with the frame's closing parenthesis. Not part of the resource's identity. */
 export const LINE_REFERENCE = /(?::\d+){1,2}\)?$/u;
