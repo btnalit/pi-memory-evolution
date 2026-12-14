@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DurableMemory } from './memory-store.ts';
-import type { DreamContext, DreamGroup } from './dream-select.ts';
+import { planHygiene, type DreamContext, type DreamGroup } from './dream-select.ts';
 import { judgeDream } from './dream-contract.ts';
-import { criticalTokens, mentions } from './versions.ts';
+import { criticalTokens, statesToken } from './versions.ts';
 
 // Chinese has no spaces, so the number pattern used to swallow the prose around a number:
 // "处理了第104张和第105张待报销的发票" was one token, never a substring of its records, and a merge
@@ -17,19 +17,32 @@ test('critical tokens in CJK text are the numbers, dates and ids, not the prose 
 	assert.deepEqual([...criticalTokens('[done] 做完了第122题和第124题')], ['122', '124']);
 	assert.deepEqual([...criticalTokens('見積もり第12版を送付')], ['12']);
 	assert.deepEqual([...criticalTokens('버전 v2.3 배포')], ['v2.3']);
+	// A single digit beside CJK is the item; Chinese dates and full-width digits compare as ISO/ASCII.
+	assert.deepEqual([...criticalTokens('完成了第5章的初稿')], ['5']);
+	assert.deepEqual([...criticalTokens('第９版合同')], ['9']);
+	assert.deepEqual([...criticalTokens('2027年1月8日 寄出了报销单')], ['2027-01-08']);
+	// A relative path with a CJK folder stays one token.
+	assert.deepEqual([...criticalTokens('更新了 docs/设计/v2.md')], ['docs/设计/v2.md']);
 	// Latin text tokenises as before.
 	assert.deepEqual([...criticalTokens('[done] Merged PR #104 into main at v0.12.2')], ['104', 'v0.12.2']);
 	assert.deepEqual([...criticalTokens('bumped lodash@4.17.21 in src/app.ts')], ['lodash@4.17.21', 'src/app.ts']);
 });
 
 test('a token is mentioned only as itself, never as part of a longer number', () => {
-	assert.ok(mentions('处理了第104张待报销的发票', '104'));
-	assert.ok(mentions('merged pr #104 into main', '104'));
-	assert.ok(mentions('released v0.12.2', 'v0.12.2'));
-	assert.ok(!mentions('处理了第1104张待报销的发票', '104'));
-	assert.ok(!mentions('处理了第1045张待报销的发票', '104'));
-	assert.ok(!mentions('merged pr #1045', '104'));
-	assert.ok(!mentions('处理了第104张', '10'));
+	assert.ok(statesToken('处理了第104张待报销的发票', '104'));
+	assert.ok(statesToken('merged pr #104 into main', '104'));
+	assert.ok(statesToken('released v0.12.2', 'v0.12.2'));
+	assert.ok(!statesToken('处理了第1104张待报销的发票', '104'));
+	assert.ok(!statesToken('处理了第1045张待报销的发票', '104'));
+	assert.ok(!statesToken('merged pr #1045', '104'));
+	assert.ok(!statesToken('处理了第104张', '10'));
+	assert.ok(statesToken('2027年1月10日 处理了第121张', '2027-01-10'));
+	assert.ok(!statesToken('完成了第3章', '5'));
+	assert.ok(!statesToken('atlas v0.12.1 tagged', 'v0.12'));
+	assert.ok(!statesToken('第3.5章', '3'));
+	assert.ok(!statesToken('2027-01-05 交了水费', '2027-01'));
+	assert.ok(statesToken('处理了第104-105张', '104'));
+	assert.ok(statesToken('released v0.12.', 'v0.12'));
 });
 
 const at = (d: string) => `${d}T20:00:00.000Z`;
@@ -76,4 +89,26 @@ test('a Chinese merge still cannot invent a number, a date or a longer number co
 	assert.equal(merge(pair, '[done] 2027-01-04 处理了第104张、第105张和第107张待报销的发票').accepted, false);
 	assert.equal(merge(pair, '[done] 2027-01-04 处理了第1104张和第105张待报销的发票').accepted, false);
 	assert.equal(merge(pair, '[done] 2027-01-04 处理了第10张和第105张待报销的发票').accepted, false);
+});
+
+test('a merge cannot change a single CJK digit, a Chinese date or a CJK folder in a path', () => {
+	const chapter = [rec('[done] 完成了小说第3章的初稿', '2027-01-06'), rec('[done] 小说第3章的初稿发给编辑审阅', '2027-01-07')];
+	assert.equal(merge(chapter, '[done] 完成了小说第5章的初稿并发给编辑审阅').accepted, false);
+	assert.equal(merge(chapter, '[done] 完成了小说第3章的初稿并发给编辑审阅').accepted, true);
+	const mailed = [rec('[done] 2027年1月7日 寄出了差旅报销单', '2027-01-07'), rec('[done] 差旅报销单寄给财务部门', '2027-01-07')];
+	assert.equal(merge(mailed, '[done] 2027年1月8日 寄出了差旅报销单给财务部门').accepted, false);
+	assert.equal(merge(mailed, '[done] 2027-01-07 寄出了差旅报销单给财务部门').accepted, true);
+	const doc = [rec('[done] 更新了 docs/设计/v2.md 的接口说明', '2027-01-07'), rec('[done] docs/设计/v2.md 接口说明已评审', '2027-01-08')];
+	assert.equal(merge(doc, '[done] 更新了 docs/其他/v2.md 的接口说明并已评审').accepted, false);
+});
+
+test('hygiene never retires a record about another chapter or another day as contained', () => {
+	const kept = (a: DurableMemory, b: DurableMemory) => !planHygiene([a, b], ctx, 1).flatMap((p) => p.retire).some((r) => r.id === a.id);
+	assert.ok(kept(rec('[done] 完成了小说第3章的初稿并发给编辑审阅修改', '2027-01-06'),
+		rec('[done] 完成了小说第5章的初稿并发给编辑审阅修改，编辑回复本周内给意见', '2027-01-07')));
+	assert.ok(kept(rec('[done] 2027年1月7日 寄出了差旅报销单给财务部门', '2027-01-07'),
+		rec('[done] 2027年1月8日 寄出了差旅报销单给财务部门，财务确认已收到', '2027-01-08')));
+	// Same chapter, said again with more: still contained, as before.
+	assert.ok(!kept(rec('[done] 完成了小说第5章的初稿并发给编辑审阅修改', '2027-01-06'),
+		rec('[done] 完成了小说第5章的初稿并发给编辑审阅修改，编辑回复本周内给意见', '2027-01-07')));
 });

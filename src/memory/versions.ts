@@ -18,26 +18,56 @@ const subject = (content: string) => features(content.replace(TAG, ""));
  * PR and run ids, paths and package specs. "[done] PR #61 merged" and "[done] PR #62 merged" share
  * most of their words; the number is the item. */
 export function criticalTokens(content: string): Set<string> {
-	const text = content.replace(TAG, "");
-	// CJK text has no spaces, so "处理了第104张发票" would otherwise be one token: the number is
-	// the item, the characters around it are prose. Paths keep their characters (LITERALS below).
-	const tokens = [...(text.replace(CJK, " ").match(/[\p{L}\p{N}_@:./#-]*\p{N}[\p{L}\p{N}_@:./#-]*/gu) ?? []), ...(text.match(LITERALS) ?? [])];
-	return new Set(tokens.map((t) => t.toLowerCase().replace(/^[.:#/-]+|[.,;:)/-]+$/gu, "")).filter((t) => t.length > 1));
+	const text = numerals(content.replace(TAG, ""));
+	const tokens: string[] = [];
+	for (const m of text.matchAll(NUMBER)) {
+		const run = m[0];
+		// A relative path with a CJK folder ("docs/设计/v2.md") stays one token, as it always was.
+		if (CJK1.test(run) && PATH_LIKE.test(run)) { tokens.push(clean(run)); continue; }
+		// CJK text has no spaces, so "处理了第104张发票" would otherwise be one token: the number is
+		// the item, the characters around it are prose.
+		const prose = run.replace(CJK, " ");
+		for (const n of prose.matchAll(NUMBER)) {
+			const t = clean(n[0]), at = m.index + n.index;
+			// A single digit counts beside CJK ("第5章", "1月"), where it is the item; elsewhere it is
+			// filtered as before.
+			if (t.length > 1 || (/^\p{N}$/u.test(t) && (CJK1.test(text[at - 1] ?? "") || CJK1.test(text[at + n[0].length] ?? "")))) tokens.push(t);
+		}
+	}
+	for (const l of text.match(LITERALS) ?? []) { const t = clean(l); if (t.length > 1) tokens.push(t); }
+	return new Set(tokens);
 }
-const CJK = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}\p{scx=Bopomofo}]/gu;
+const NUMBER = /[\p{L}\p{N}_@:./#-]*\p{N}[\p{L}\p{N}_@:./#-]*/gu;
+const CJK_CLASS = "\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}\\p{scx=Hangul}\\p{scx=Bopomofo}";
+const CJK = new RegExp(`[${CJK_CLASS}]`, "gu"), CJK1 = new RegExp(`[${CJK_CLASS}]`, "u");
+const PATH_LIKE = /^[^/]*\/.*\.[\p{L}\p{N}]{1,8}$/u;
+const clean = (t: string) => t.toLowerCase().replace(/^[.:#/-]+|[.,;:)/-]+$/gu, "");
+/** Full-width digits as ASCII, and a Chinese or Japanese date ("2027年1月8日") as its ISO day, so it
+ * compares with the records' own dates and with ISO dates in their text. */
+function numerals(text: string): string {
+	return text.replace(/[\uFF10-\uFF19]/gu, (d) => String.fromCharCode(d.charCodeAt(0) - 0xFF10 + 48))
+		.replace(/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/gu, (_, y: string, mo: string, d: string) => `${y}-${mo.padStart(2, "0")}-${d.padStart(2, "0")}`);
+}
 const DIGIT = /\p{N}/u;
-/** Whether a text states a critical token as itself, not as part of a longer number: "104" is in
- * "第104张" but not in "第1104张" or "PR #1045". Case-sensitive; pass both sides lowercased. */
-export function mentions(text: string, token: string): boolean {
-	for (let i = text.indexOf(token); i >= 0; i = text.indexOf(token, i + 1)) {
-		const before = text[i - 1], after = text[i + token.length];
+/** "v0.12" is not "v0.12.1", nor "2027-01" "2027-01-05": a dot and a digit always continue a
+ * number, and a hyphen and a digit continue a version or a date, but not a plain number, so "104"
+ * is still stated in the range "104-105". */
+const continues = (token: string, next: string, then: string | undefined) => !!then && DIGIT.test(then)
+	&& (next === "." || (next === "-" && /[.-]/u.test(token)));
+/** Whether a text states a critical token as itself, not as part of a longer number or version:
+ * "104" is in "第104张" but not in "第1104张" or "PR #1045", and "v0.12" is not in "v0.12.1". Pass the text lowercased; dates and full-width
+ * digits are compared in the form criticalTokens gives them. */
+export function statesToken(text: string, token: string): boolean {
+	const t = numerals(text);
+	for (let i = t.indexOf(token); i >= 0; i = t.indexOf(token, i + 1)) {
+		const before = t[i - 1], after = t[i + token.length];
 		if (DIGIT.test(token[0]!) && before && DIGIT.test(before)) continue;
-		if (DIGIT.test(token.at(-1)!) && after && DIGIT.test(after)) continue;
+		if (DIGIT.test(token.at(-1)!) && after && (DIGIT.test(after) || continues(token, after, t[i + token.length + 1]))) continue;
 		return true;
 	}
 	return false;
 }
-const keeps = (successor: string, tokens: Set<string>) => { const text = successor.toLowerCase(); return [...tokens].every((t) => mentions(text, t)); };
+const keeps = (successor: string, tokens: Set<string>) => { const text = successor.toLowerCase(); return [...tokens].every((t) => statesToken(text, t)); };
 
 /** The heading heuristic's own drafts: the only records a later summary version may retire. */
 export const heuristicDraft = (m: DurableMemory): boolean => m.evidence?.basis === "summary" && m.evidence.method === "local";
