@@ -287,6 +287,24 @@ test('/memory evolve <id> waits for that source when it is already being learned
 		assert.match(notifications.at(-1),/Memory evolution completed/);
 	},async()=>{calls++;await new Promise(r=>setTimeout(r,60));return {model:'test/active',text:'{"memories":[{"kind":"fact","content":"Staging uses port 8443."}]}'};},{},{timeoutMs:5000});
 });
+// A background call for the named source can be skipped (source backoff, a resting route, a budget
+// wait). That call learned nothing, so the explicit /memory evolve <id> runs it instead of answering
+// "no update" and needing a second command.
+test('/memory evolve <id> runs the source itself when the background call it waited for was skipped',()=>{
+	let calls=0;return fixture(async({call,command,notifications,stateDir,ctx})=>{
+		ctx.isIdle=()=>false;
+		await call('agent_end',{messages:[{role:'user',timestamp:Date.now(),content:'Remember, staging uses port 8443.'}]});
+		await new Promise(r=>setImmediate(r));
+		assert.equal(calls,0,'background learning waits for Pi to be idle');
+		const db=openDatabase(join(stateDir,'memory.sqlite'));let id:string;
+		try{id=(db.prepare('SELECT id FROM sources').get() as {id:string}).id;db.prepare('UPDATE sources SET retry_at=? WHERE id=?').run(Date.now()+3_600_000,id);}finally{db.close();}
+		ctx.isIdle=()=>true;
+		// The background wait polls on an unref'd timer; this timer keeps the test's event loop alive meanwhile.
+		await Promise.all([command(`evolve ${id}`),new Promise(r=>setTimeout(r,150))]);
+		assert.equal(calls,1,'the explicit request made the call the background one skipped');
+		assert.match(notifications.at(-1),/Memory evolution completed/);
+	},async()=>{calls++;return {model:'test/active',text:'{"memories":[{"kind":"fact","content":"Staging uses port 8443."}]}'};},{},{timeoutMs:5000,idlePollMs:20});
+});
 test('/memory evolve that waits across a shutdown reports nothing',()=>{
 	let release:()=>void=()=>{};return fixture(async({call,command,notifications})=>{
 		await call('agent_end',{messages:[{role:'user',timestamp:Date.now(),content:'Remember, staging uses port 8443.'}]});

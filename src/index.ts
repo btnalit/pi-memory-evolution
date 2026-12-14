@@ -431,8 +431,10 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 					// The session may have ended while we waited: its store is closed, and nothing is left to do.
 					if (lifetime.signal.aborted) return;
 					// A call that just failed has put its source back as pending. Report that failure instead of
-					// paying for a second call straight away; the next /memory evolve retries it.
-					const pending = earlier.includes("failed") || (id && earlier.length) ? undefined : id ?? getStore().pending(undefined, true);
+					// paying for a second call straight away; the next /memory evolve retries it. A background
+					// call for the named source that was only skipped (backoff, route or budget wait) did not
+					// learn it, so the user's explicit request runs it now, as it does without an id.
+					const pending = earlier.includes("failed") || (id && earlier.some((r) => r !== "skipped")) ? undefined : id ?? getStore().pending(undefined, true);
 					const result = pending ? await enqueue(pending, ctx, true)
 						: earlier.includes("failed") ? "failed" : earlier.includes("completed") ? "completed" : earlier.length ? "skipped" : undefined;
 					text = result === "completed" ? "Memory evolution completed." : result === "failed" ? lastError
