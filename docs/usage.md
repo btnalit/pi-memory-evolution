@@ -445,8 +445,8 @@ These are optional direct controls, **not approval gates**:
 /memory learning                     # last capture/nomination reasons + recent transaction outcomes
 /memory status                       # integrity + retries + processed-versus-changed outcomes
 /memory history                      # last 10 events across all origins
-/memory evolve                       # optional one-off retry, overriding delay/failure limit
-/memory evolve <source-id>            # retry one named source without clearing other failure counts
+/memory evolve                       # optional one-off retry, overriding delay/failure limit; waits for learning already running (until Pi is idle)
+/memory evolve <source-id>            # retry one named source without clearing other failure counts; waits if it is already being learned
 /memory dream                         # tidy now: hygiene, then model operations; skips time and idle gates, not budgets
 /memory dream preview                 # what a run would do, with no model call and no change
 /memory dream undo [run-id]           # undo a run (default: the latest that changed something)
