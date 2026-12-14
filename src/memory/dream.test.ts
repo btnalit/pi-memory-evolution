@@ -124,6 +124,12 @@ test('selection: a group already judged tidy is not sent again in full when one 
 	// Only the new relations count: the new draft's own debt (2 for a draft, 9 for its neighbours) and
 	// 3 for each tidy record's link to it, not their links to one another, which were already judged.
 	assert.equal(groups[0]!.debt, 2 + 9 + 3 * (groups[0]!.ids.length - 1));
+	// Equally similar context goes newest first: one ticket per record, a new ticket travels with the
+	// four latest, not with whichever ids sort first.
+	const tickets = Array.from({ length: 8 }, (_, i) => record(`[done] answered support ticket #${101 + i} for the onboarding queue`, { updatedAt: day(1 + i) }));
+	const later = record('[done] answered support ticket #109 for the onboarding queue', { updatedAt: day(12) });
+	const picked = selectGroups([...tickets, later], context({ seen: new Map(tickets.map((m) => [m.id, { revision: 1, attempts: 0 }])) }), 10).groups[0]!.ids;
+	assert.deepEqual(new Set(picked.slice(1)), new Set(tickets.slice(-4).map((m) => m.id)));
 	// A new record beside a single old one is still looked at (an update can replace a value).
 	const old = record('[pending] Seed round: pitch deck v1 drafted, 0 investor meetings booked.');
 	const update = record('[pending] Seed round: pitch deck v1 drafted, 6 investor meetings booked.', { updatedAt: day(9) });
@@ -321,3 +327,31 @@ test('undoing a run after learning changed one of its records refuses that group
 	assert.ok(s.readMemories().some((m) => m.content === '[done] Atlas release notes published on 2026-11-03.' && m.status !== 'forgotten'), 'the correction stands');
 }));
 
+
+// Review of #107: with only the closest few unchanged records sent beside a changed one, a merge's
+// survivor that was marked as judged tidy left the rest of a long list unmerged for good once no new
+// record joined it. The survivor stays changed for one more run, so the list is merged a few records
+// per run until it is done or the model answers that nothing more is to merge.
+test('a long list the model starts merging is merged a few records per run, then left', using(async (s, dir) => {
+	const ticket = (n: number, d: number) => record(`[done] answered support ticket #${n} for the onboarding queue`, { updatedAt: day(d) });
+	seed(dir, Array.from({ length: 10 }, (_, i) => ticket(101 + i, 1 + i)));
+	const tidy = replying(() => []);
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete: tidy });
+	assert.equal(tidy.calls, 1, 'the list was looked at and left');
+	seed(dir, [ticket(111, 12)]);
+	const numbers = (records: { content: string }[]) => records.flatMap((r) => [...r.content.matchAll(/#\d+/gu)].map((m) => m[0]));
+	const sent: number[] = [];
+	const merging = replying((groups) => groups.map((g) => { sent.push(g.records.length); return { op: 'merge', group: g.group, ids: g.records.map((r) => r.id), kind: 'project_state',
+		content: `[done] answered support tickets ${numbers(g.records).join(', ')} for the onboarding queue`, searchTerms: ['support tickets', '工单'] }; }));
+	const active = () => s.readMemories().filter((m) => !m.supersededBy && m.status !== 'forgotten');
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete: merging });
+	assert.deepEqual(sent, [5], 'the new ticket with its closest four');
+	const survivor = active().find((m) => m.mergedFrom?.length)!;
+	assert.notEqual(s.dreamContext().seen.get(survivor.id)?.revision, survivor.revision, 'the survivor is not marked as judged tidy');
+	// Runs are hours apart; a record a run just changed settles for ten minutes before it is offered again.
+	const settle = () => { const db = openDatabase(join(dir, 'memory.sqlite')); try { db.prepare("UPDATE events SET data=json_set(data,'$.at',?)").run(new Date(Date.now() - 3_600_000).toISOString()); } finally { db.close(); } };
+	for (let i = 0; i < 5 && active().length > 1; i++) { settle(); await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete: merging }); }
+	assert.equal(active().length, 1, 'later runs finish the list');
+	assert.equal(new Set(numbers(active())).size, 11, 'every ticket is still named');
+	assert.ok(sent.every((n) => n <= 5), `never the whole list at once: ${sent.join(', ')}`);
+}));

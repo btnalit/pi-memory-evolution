@@ -157,7 +157,14 @@ export async function runDream(store: MemoryStore, ctx: ExtensionContext, signal
 					report.merged += plan.merged; report.mergedAway += plan.mergedAway; report.retired += plan.retired; report.rewritten += plan.rewritten;
 				}
 				report.groups++; processed++;
-				store.markDreamSeen(group.ids);
+				// A merge's survivor stays changed for the next run. Only the closest few unchanged records
+				// are sent beside a changed one, so a long list the model starts merging is merged a few
+				// records per run: the next run offers the survivor again with its next closest few, and
+				// the list is left once the model answers that nothing more is to merge.
+				// (mergedFrom keeps only the last few ids, so a survivor is one that names a record it did not.)
+				const survivors = new Set(plan?.changes.filter((c) => c.status !== "forgotten"
+					&& (c.mergedFrom ?? []).some((id) => !(byId.get(c.id)?.mergedFrom ?? []).includes(id))).map((c) => c.id) ?? []);
+				store.markDreamSeen(group.ids.filter((id) => !survivors.has(id)));
 			}
 		}
 		report.waiting = Math.max(0, selection.waiting - processed);

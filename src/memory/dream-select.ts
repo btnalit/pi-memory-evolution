@@ -217,7 +217,10 @@ export function selectGroups(memories: readonly DurableMemory[], ctx: DreamConte
 		if (taken.has(seed.id)) continue;
 		const ids = [seed.id];
 		let context = 0;
-		for (const n of neighbours.get(seed.id)!.filter((n) => !taken.has(n.id)).sort((a, b) => similarity(seed.id, b.id) - similarity(seed.id, a.id) || a.id.localeCompare(b.id))) {
+		// Equally similar neighbours (one ticket per record is a common list) go newest first: the record
+		// a new state most likely updates.
+		for (const n of neighbours.get(seed.id)!.filter((n) => !taken.has(n.id)).sort((a, b) => similarity(seed.id, b.id) - similarity(seed.id, a.id)
+			|| Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || a.id.localeCompare(b.id))) {
 			if (ids.length >= GROUP_RECORDS) break;
 			// Records an earlier call already judged together are not sent again in full: the closest
 			// few are enough to judge the changed record against.
