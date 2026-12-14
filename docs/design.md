@@ -32,7 +32,12 @@ or automatic changes to project files, system configuration, skills or extension
    model call for a captured source waits until Pi reports itself idle (`ctx.isIdle()`;
    without it, until this process sees no run in flight), so it never competes with a
    retry, a compaction or the next prompt. `/memory evolve` is an explicit request and
-   runs at once.
+   runs at once. It first waits for learning this process has already started (for that
+   source only, when it names one), so when it returns that work is applied or its failure
+   reported; that wait can last until Pi is idle, as the background call does. A failure it
+   waited for is reported, not retried in the same command; a background call for the named
+   source that was only skipped (backoff, a resting route, a budget wait) is run by the
+   command itself. A session that ends during the wait gets no report.
 4. Recovery tick, with no source due and Pi idle: background consolidation ("dreaming") when
    its trigger is due ([dreaming](dreaming.md)), in the same serial chain as learning.
 5. `before_agent_start`: resolve the current topic, search the whole memory database and
