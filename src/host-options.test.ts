@@ -132,6 +132,33 @@ test('an empty stateDir is refused at load instead of opening the store in the w
 	await assert.rejects(async () => createMemoryEvolution({ stateDir: ' /srv/x' })(pi), /Invalid stateDir/u);
 });
 
+test('createMemoryEvolution refuses an option it does not know, so a typo cannot fall back to the shared store', async () => {
+	const pi = { on() {}, registerTool() {}, registerCommand() {} } as unknown as ExtensionAPI;
+	assert.throws(() => createMemoryEvolution({ statedir: '/srv/u1', scope: 'u1' } as never), /Unknown createMemoryEvolution option: statedir/u);
+	assert.throws(() => createMemoryEvolution({ stateDir: '/srv/u1', scopes: 'u1' } as never), /Unknown createMemoryEvolution option: scopes/u);
+	assert.throws(() => createMemoryEvolution({ complete: async () => ({}) } as never), /Unknown createMemoryEvolution option: complete/u, 'test-only dependencies are not options');
+	const dir = mkdtempSync(join(tmpdir(), 'pme-known-'));
+	try { await createMemoryEvolution({ stateDir: dir, scope: 'u1', policy: {}, normalizePrompt: (p) => p })(pi); }
+	finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('an empty PI_MEMORY_EVOLUTION_DIR counts as unset: the store opens under the agent directory', async () => {
+	const root = mkdtempSync(join(tmpdir(), 'pme-empty-env-')), before = process.env.PI_CODING_AGENT_DIR;
+	const hooks = new Map<string, any>();
+	const pi = { on: (e: string, h: any) => hooks.set(e, h), registerTool() {}, registerCommand() {} } as unknown as ExtensionAPI;
+	const ctx = { cwd: root, hasUI: false, sessionManager: { getSessionId: () => 's1' }, ui: { notify() {} } } as unknown as ExtensionContext;
+	process.env.PI_CODING_AGENT_DIR = join(root, 'agent');
+	try {
+		await memoryEvolution(pi, { env: { [STATE_DIR_ENV]: '' }, complete: async () => ({ model: 'x/y', text: '{"memories":[]}' }) });
+		await hooks.get('session_compact')?.({ compactionEntry: { id: 'c1', timestamp: new Date().toISOString(), summary: '## Progress\n### Done\n- Atlas rollout finished' } }, ctx);
+		await hooks.get('session_shutdown')?.({}, ctx);
+		assert.ok(existsSync(join(root, 'agent', 'agent-suite', 'memory-evolution', 'memory.sqlite')));
+	} finally {
+		if (before === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = before;
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test('a blank or space-padded PI_MEMORY_EVOLUTION_DIR is refused at load instead of landing under the working directory', async () => {
 	const pi = { on() {}, registerTool() {}, registerCommand() {} } as unknown as ExtensionAPI;
 	for (const bad of ['   ', ' /srv/x', '/srv/x\n'])

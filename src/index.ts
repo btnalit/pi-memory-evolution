@@ -103,10 +103,17 @@ function standIns(ctx: ExtensionContext, store: MemoryStore): string {
 	return `${modelKey(primary)} first; if its provider fails: ${show(byRoute)}; if its reply is unusable: ${show(routeCandidates(ctx, store, 'invalid_output').slice(1))}`;
 }
 
+/** Every key `createMemoryEvolution` accepts; any other is refused at load. */
+const HOST_OPTION_KEYS = ["stateDir", "policy", "scope", "normalizePrompt"] as const;
+
 /** The extension a host registers instead of the package's default entry, with its own settings:
  * `pi.extensions` (or Pi's SDK) points at a file whose default export is `createMemoryEvolution({...})`. */
 export function createMemoryEvolution(options: HostOptions = {}): (pi: ExtensionAPI) => Promise<void> {
 	if (options === null || typeof options !== "object" || Array.isArray(options)) throw new Error("createMemoryEvolution takes an options object");
+	// A misspelt key such as `statedir` would otherwise go unapplied without a word, and every user
+	// would share the default store; refused as checkHostPolicy refuses one inside `policy`.
+	const unknown = Object.keys(options).filter((key) => !(HOST_OPTION_KEYS as readonly string[]).includes(key));
+	if (unknown.length) throw new Error(`Unknown createMemoryEvolution option: ${unknown.join(", ")} (expected ${HOST_OPTION_KEYS.join(", ")})`);
 	// Only the host settings pass through; test-only dependencies cannot be smuggled in.
 	const { stateDir, policy, scope, normalizePrompt } = options;
 	return (pi) => memoryEvolution(pi, { host: true, ...(stateDir !== undefined ? { stateDir } : {}), ...(policy !== undefined ? { policy } : {}),

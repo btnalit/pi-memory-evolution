@@ -26,6 +26,11 @@ The store directory is chosen in this order:
 3. `agent-suite/memory-evolution` under Pi's agent directory (the default, see
    [local storage](usage.md#local-storage-and-provenance)).
 
+A relative `stateDir` or variable is accepted by design and resolved as described below; only an
+absolute path keeps the store out of the project the user opens. An option name
+`createMemoryEvolution()` does not know, such as a misspelt `statedir`, is refused at load, so a
+typo cannot silently send every user to the shared default store.
+
 Pi creates a fresh extension instance for each new, resumed or forked session, so a store
 outside a temporary agent directory is what makes memory outlive a session. The directory
 holds one SQLite database (WAL mode), safe for several Pi processes at once. Give each user
