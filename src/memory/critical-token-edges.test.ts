@@ -176,6 +176,20 @@ test('ids: the common spellings count, versions and encodings do not, and a bare
 	assert.ok(!applied([issues], { op: 'rewrite', group: 'g1', id: issues.id, content: '[done] Closed issues 12 and 13' }));
 	const cve = rec('[done] Patched CVE-2024-3094 and CVE-2024-3095 in xz', '2027-01-05');
 	assert.ok(!applied([cve], { op: 'rewrite', group: 'g1', id: cve.id, content: '[done] Patched CVE-2024-3095 in xz, 3094 checked' }));
+	// A later number that counts something is not an id, and a key list with "/" is two keys.
+	assert.deepEqual(ids('Merged PR 104 and 2 hotfixes'), ['pr-104']);
+	assert.deepEqual(ids('PR 104和2个热修复都合并了'), ['pr-104']);
+	assert.deepEqual(ids('Merged PR 104 and 3 more'), ['pr-104']);
+	assert.deepEqual(ids('PRs 104 and 105 needs review'), ['pr-104', 'pr-105'], 'as long as the first id, so an id');
+	assert.deepEqual(ids('Patched CVE-2024-3094/3095 in xz'), ['cve-2024-3094', 'cve-2024-3095']);
+	assert.deepEqual(ids('Closed ATLAS-12/13'), ['atlas-12', 'atlas-13']);
+	assert.ok(statesId('patched cve-2024-3094/3095', 'cve-2024-3095') && !statesId('patched cve-2024-3094/30951', 'cve-2024-3095'));
+	const hotfix = rec('[done] Merged PR 104 and 2 hotfixes', '2027-01-05');
+	assert.ok(applied([hotfix], { op: 'rewrite', group: 'g1', id: hotfix.id, content: '[done] Merged PR 104 with 2 hotfixes' }));
+	const pair = rec('[done] Patched CVE-2024-3094/3095 in xz', '2027-01-05');
+	assert.ok(!applied([pair], { op: 'rewrite', group: 'g1', id: pair.id, content: '[done] Patched CVE-2024-3094 in xz' }));
+	assert.ok(applied([pair], { op: 'rewrite', group: 'g1', id: pair.id, content: '[done] Patched CVE-2024-3095 and CVE-2024-3094 in xz' }));
+	assert.ok(applied([pair], { op: 'rewrite', group: 'g1', id: pair.id, content: '[done] xz: CVE-2024-3094/3095 patched' }));
 	const node = rec('[done] Atlas moved from node-18 to node-22 and now runs node-22', '2027-01-05');
 	assert.ok(applied([node], { op: 'rewrite', group: 'g1', id: node.id, content: '[done] Atlas runs node-22' }));
 });

@@ -360,7 +360,9 @@ Every set-aside operation is counted by rule in the run report.
     never an older value, so "PR #104 and PR #105" condensed to "PR #104" is set aside. The id must
     appear as an id: "105 tests pass" does not keep "PR 105"; a list after one word does ("PRs 104
     and 105", "PR 104/105", "第104、105张"), and every item of such a list is an id, so "PRs 104 and
-    105" condensed to "PR 104" is set aside too. A range is not a list ("PRs 104-105", "第104至105张"):
+    105" condensed to "PR 104" is set aside too. A later number that counts something ends the
+    list: in "PR 104 and 2 hotfixes" and "PR 104和2个热修复" only PR 104 is an id. A key list with
+    "/" is one key per number, so "CVE-2024-3094/3095" names CVE-2024-3094 and CVE-2024-3095. A range is not a list ("PRs 104-105", "第104至105张"):
     neither end counts as kept by it, which is strict, not lossy. Versions and encodings ("node-18", "gpt-4", "utf-8") are
     not ids. Deliberately strict: a ranked "#2", an upper-case standard such as "RFC-2616" and a
     hex word of seven or more letters and digits count as ids, so a rewrite that drops one is set
