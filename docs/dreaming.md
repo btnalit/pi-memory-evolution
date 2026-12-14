@@ -307,6 +307,7 @@ source missing from the store is simply omitted.
     replaced is retired as `superseded`, or, when the older record also says something the newer
     one does not, merged with the old value kept as history ("from 0 to 6"); different ids are
     different items, never a newer value or a duplicate;
+  - a rewrite condenses a record to where things stand now and keeps every id it names;
   - newer evidence decides a state;
   - never invent numbers, names or outcomes;
   - keep negations and open items;
@@ -321,9 +322,16 @@ The **group** is the unit:
   dropped, and never all of them.
 - Beyond that, or when an operation names a record outside its group or one record twice, that
   group is set aside. The call's other groups still apply. The first evaluation run used a
-  call-wide bound, and one bad operation took down four groups at a time.
+  call-wide bound, and one bad operation took down four groups at a time. A group set aside for
+  naming a record outside it or one twice was not answered, so it is retried once, as the groups
+  of a failed call are; a group set aside by the content rules is not sent again until it changes.
 - A reply that is not the contract at all, or output that still redacts to a placeholder,
-  fails the whole call.
+  fails the whole call, and so does a reply none of whose operations could be judged (each one
+  malformed or naming a record outside its group, `invalid_output/claim_shape`): it did not
+  answer its groups, so they are retried. A reply whose operations were judged and all set aside
+  by the content rules is an answer with nothing to apply: its reasons are counted and its groups
+  are not sent again until they change. Until 0.12.2 that reply was also recorded as a failed
+  call, its reasons were lost, and the same groups were paid for once more.
 
 Every set-aside operation is counted by rule in the run report.
 
@@ -345,6 +353,24 @@ Every set-aside operation is counted by rule in the run report.
 - **rewrite**
   - One non-protected record.
   - Its kind may change only for a heuristic draft, as learning already allows.
+  - It may condense the record to where things stand now and drop an older value, but it keeps
+    every id the record names: `#104`, a numbered item after a word such as PR, issue, run or
+    ticket ("PR 104", "issue #12", "invoice 2027-001", "order #A123"), a ticket key ("ATLAS-12",
+    "CVE-2024-3094"), a CJK numbered item ("第104张") and a commit hash. An id is a different item,
+    never an older value, so "PR #104 and PR #105" condensed to "PR #104" is set aside. The id must
+    appear as an id: "105 tests pass" does not keep "PR 105"; a list after one word does ("PRs 104
+    and 105", "PR 104/105", "第104、105张"), and every item of such a list is an id, so "PRs 104 and
+    105" condensed to "PR 104" is set aside too. A later number that counts something ends the
+    list: in "PR 104 and 2 hotfixes" and "PR 104和2个热修复" only PR 104 is an id (a CJK
+    classifier, or a short list of count words such as "more", "fixes" or "tests"; a verb does not
+    end it, so "PRs 1104 and 999 pass CI" names both). A prefix glued to CJK text is still a prefix:
+    "合并了PR 104" names PR 104, "PR 104已合并" states it, and so does a commit hash glued to CJK
+    text ("提交abc1234已部署"). A key list with
+    "/" is one key per number, so "CVE-2024-3094/3095" names CVE-2024-3094 and CVE-2024-3095. A range is not a list ("PRs 104-105", "第104至105张"):
+    neither end counts as kept by it, which is strict, not lossy. Versions and encodings ("node-18", "gpt-4", "utf-8") are
+    not ids. Deliberately strict: a ranked "#2", an upper-case standard such as "RFC-2616" and a
+    hex word of seven or more letters and digits count as ids, so a rewrite that drops one is set
+    aside; that costs one tidy-up, never a fact.
   - The method becomes `model`, and basis, source and date stay as they were.
 - **retire**
   - `duplicate` and `superseded` must name `by`: an active record of the same group, not retired in

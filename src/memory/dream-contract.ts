@@ -5,7 +5,7 @@ import { containment, features, validSearchTerms } from "./search.ts";
 import { EvolutionError } from "./recovery.ts";
 import { OUTPUT_PROTOCOL_VERSION, type Diagnostic, type DiagnosticReason } from "./diagnostics.ts";
 import { jsonValue, salvageable } from "./output.ts";
-import { criticalTokens, heuristicDraft, statesToken, statusTag } from "./versions.ts";
+import { criticalTokens, identifiers, heuristicDraft, statesId, statesToken, statusTag } from "./versions.ts";
 import { active, earlierVersion, isProtected, negates, priority, survivorOrder, type DreamContext, type DreamGroup } from "./dream-select.ts";
 
 export const MAX_DREAM_OPERATIONS = 24;
@@ -18,7 +18,7 @@ export const DREAM_PROMPT = `You are tidying a small memory store offline ("drea
 Each group holds records from one origin that the host found related. Return one JSON object with exactly one key, operations, and nothing else. {"operations":[]} is the right answer for a group that is already tidy.
 Operations, each naming its group:
 - {"op":"merge","group":"g1","ids":[2-${MAX_MERGE_RECORDS} ids of that group],"kind":"…","content":"…","searchTerms":["…"]}: one record states what all of them said that still holds about the SAME subject.
-- {"op":"rewrite","group":"g1","id":"…","kind":"…","content":"…","searchTerms":["…"]}: fix one record. Condense it to where things stand now, replace relative time ("today", "currently", "最近") with the absolute date from the record's own dates, or correct its kind when its evidence is summary/local.
+- {"op":"rewrite","group":"g1","id":"…","kind":"…","content":"…","searchTerms":["…"]}: fix one record. Condense it to where things stand now (keep every id it names, such as #104), replace relative time ("today", "currently", "最近") with the absolute date from the record's own dates, or correct its kind when its evidence is summary/local.
 - {"op":"retire","group":"g1","id":"…","reason":"duplicate"|"superseded"|"fragment"|"outdated","by":"…"}: duplicate and superseded must name "by", a record of the same group that stays and says the same or newer. fragment is a label with no content of its own. outdated is only for a version "earlier" state that the "current" records of its session show is no longer current.
 Kinds: preference is how the user wants things done; decision is a choice made for a project, including its requirements and constraints ("X must Y" is a decision); fact is how something is; project_state is the progress of a piece of work and starts with a status tag such as "[done]" or "[pending]". Only project_state carries a status tag.
 Rules. Never invent names, numbers, versions, paths, dates or outcomes: each must appear in the group's records or their dates. Keep negations and open items. For a state, the newest evidence decides: an older "[done]" never overrules a newer "[pending]", nor the reverse. A record marked protected may only be named as "by". Never merge records about different subjects, projects or versions. A merge keeps every number, version, id and path its records state; when a newer record replaced a value, retire the older record as superseded, or, if the older record also says something the newer one does not, merge them and keep the old value as history ("meetings went from 0 to 6"). superseded is for a newer value of the same item: different ids (#104, #105) are different items, never a newer value or a duplicate. Each content is ${MIN_CLAIM_CHARS}-${MAX_CLAIM_CHARS} characters, says where things stand now, and keeps a leading status tag such as "[done]" when its inputs have one. A session's version "earlier" "[done]" drafts may be merged into a few dated history records. Give up to ${MAX_SEARCH_TERMS} concise English AND Chinese searchTerms (${MIN_SEARCH_TERM_CHARS}-${MAX_SEARCH_TERM_CHARS} characters) for each merged or rewritten record. Each id appears in at most one operation. No commentary or Markdown.`;
@@ -62,6 +62,9 @@ const FIELDS: Record<DreamOperation["op"], string[]> = {
 export interface GroupPlan { label: string; group: DreamGroup; changes: DurableMemory[]; expected: Map<string, number>;
 	merged: number; mergedAway: number; retired: number; rewritten: number }
 export interface DreamOutcome { plans: GroupPlan[]; total: number; dropped: number; rejectedGroups: number; capped: number;
+	/** Groups set aside because an operation named a record outside the group or one twice: the
+	 * reply did not answer them, so they are retried, as the groups of a failed call are. */
+	unanswered: Set<DreamGroup>;
 	/** Why operations were set aside, by rule: what an occasional look at /memory status needs. */
 	reasons: Record<string, number>; diagnostic: Diagnostic }
 
@@ -69,7 +72,12 @@ export interface DreamOutcome { plans: GroupPlan[]; total: number; dropped: numb
  * most a quarter of its group's operations are (never all); beyond that, or when an operation names
  * a record outside its group or one record twice, that group is set aside and the call's other
  * groups still apply. Only a reply that is not the contract at all, or output that still redacts to
- * a placeholder (as in learning), fails the whole call. */
+ * a placeholder (as in learning), fails the whole call, and so does a reply none of whose operations
+ * could even be judged (every one malformed or naming a record outside its group): that reply did
+ * not answer the groups, so they are retried. A group set aside for naming a record outside it or
+ * one twice is likewise unanswered and retried, while the call's other groups apply. A reply whose
+ * operations were judged and all set aside by the content rules is an answer, with nothing to apply,
+ * and its reasons are counted. */
 export function judgeDream(text: string, labels: ReadonlyMap<string, DreamGroup>, byId: ReadonlyMap<string, DurableMemory>, ctx: DreamContext,
 	support: ReadonlyMap<string, string> = new Map()): DreamOutcome {
 	const diagnostic: Diagnostic = { protocol: OUTPUT_PROTOCOL_VERSION, outputBytes: Buffer.byteLength(text) };
@@ -88,7 +96,7 @@ export function judgeDream(text: string, labels: ReadonlyMap<string, DreamGroup>
 		&& redact((op as { content: string }).content) !== (op as { content: string }).content)
 		throw new EvolutionError("write_rejected", { ...diagnostic, reason: "content_type" });
 
-	let dropped = 0, rejectedGroups = 0, capped = 0;
+	let dropped = 0, rejectedGroups = 0, capped = 0, judged = 0;
 	const reasons: Record<string, number> = {};
 	const note = (reason: string, n = 1) => { reasons[reason] = (reasons[reason] ?? 0) + n; dropped += n; };
 	const ops: DreamOperation[] = [];
@@ -104,21 +112,22 @@ export function judgeDream(text: string, labels: ReadonlyMap<string, DreamGroup>
 	for (const op of ops) (byGroup.get(op.group) ?? byGroup.set(op.group, []).get(op.group)!).push(op);
 	const used = new Map<string, number>();
 	for (const op of ops) for (const id of subjects(op)) if (typeof id === "string") used.set(id, (used.get(id) ?? 0) + 1);
-	const plans: GroupPlan[] = [];
+	const plans: GroupPlan[] = [], unanswered = new Set<DreamGroup>();
 	for (const [label, groupOps] of byGroup) {
 		const group = labels.get(label)!;
 		const members = new Set(group.ids);
 		const broken = groupOps.some((op) => subjects(op).some((id) => typeof id !== "string" || !members.has(id) || used.get(id)! > 1)
 			|| (op.by !== undefined && (typeof op.by !== "string" || !members.has(op.by))));
-		if (broken) { rejectedGroups++; note("group set aside: record outside the group or named twice", groupOps.length); continue; }
+		if (broken) { rejectedGroups++; unanswered.add(group); note("group set aside: record outside the group or named twice", groupOps.length); continue; }
+		judged += groupOps.length;
 		const plan = judgeGroup(label, group, groupOps, byId, ctx, support.get(label) ?? group.ids.map((id) => byId.get(id)!.content).join("\n"));
 		for (const [reason, n] of Object.entries(plan.reasons)) note(reason, n);
 		capped += plan.capped;
 		if (!salvageable(groupOps.length, plan.dropped)) { rejectedGroups++; continue; }
 		if (plan.plan.changes.length) plans.push(plan.plan);
 	}
-	if (raw.length && !plans.length && dropped === raw.length) fail("claim_shape", "result", dropped);
-	return { plans, total: raw.length, dropped, rejectedGroups, capped, reasons, diagnostic };
+	if (raw.length && !judged) fail("claim_shape", "result", dropped);
+	return { plans, total: raw.length, dropped, rejectedGroups, capped, unanswered, reasons, diagnostic };
 }
 
 const KINDS = MEMORY_KINDS as ReadonlySet<string>;
@@ -172,6 +181,9 @@ function judgeGroup(label: string, group: DreamGroup, ops: DreamOperation[], byI
 			const content = supported(op.content, [m], members, groupText, reject);
 			if (!content) continue;
 			if (content === m.content && kind === m.kind) continue;
+			// Condensing to where things stand now may drop an older value, but not an id: "PR #104 and
+			// PR #105" condensed to "PR #104" loses #105 from the store.
+			if ([...identifiers(m.content)].some((id) => !statesId(content, id))) { reject("rewrite: drops an id its record names"); continue; }
 			if (kind !== m.kind && !filedAs(kind, content, reject)) continue;
 			stage(m, { ...m, kind, content, revision: m.revision + 1, evidence: { ...m.evidence!, method: "model" },
 				...(validSearchTerms(op.searchTerms) && op.searchTerms?.length ? { searchTerms: [...new Set(op.searchTerms)] } : {}) });

@@ -119,6 +119,8 @@ function judge(records: DurableMemory[], operations: unknown[], ctx = context())
 	const group: DreamGroup = { type: 'similar', scope: '/p', ids: records.map((m) => m.id), debt: 10, reasons: [] };
 	return judgeDream(JSON.stringify({ operations }), new Map([['g1', group]]), new Map(records.map((m) => [m.id, m])), ctx);
 }
+/** A reply whose every operation is set aside is answered with nothing to apply; it does not fail the call. */
+const setAside = (outcome: ReturnType<typeof judge>, message?: string) => { assert.equal(outcome.plans.length, 0, message); assert.equal(outcome.dropped, outcome.total, message); assert.ok(outcome.dropped > 0, message); };
 test('a merge keeps the strongest record\'s id, lowers nothing, and points the others at it', () => {
 	const older = record('[done] Atlas schema migrated to v3', { updatedAt: day(1) });
 	const newer = record('[done] Atlas CLI renamed to atlas-ctl after the v3 migration', { updatedAt: day(2), evidence: { basis: 'summary', method: 'model', sourceId: 'compact:s1:b', at: day(2) } });
@@ -138,7 +140,7 @@ test('a dream reply cannot invent, flip a state, touch a protected record or rea
 	const done = record('[done] Atlas push to origin started', { updatedAt: day(1) });
 	const user = record('Always run the Atlas CI before pushing.', { kind: 'preference', evidence: { basis: 'user_statement', method: 'model', sourceId: 'u', at: day(1) } });
 	const tool = record('[done] Atlas push to origin finished', { evidence: { basis: 'tool_observation', method: 'model', sourceId: 'p', at: day(2) } });
-	const drop = (op: object, records = [pending, done, user, tool]) => assert.throws(() => judge(records, [op]), /invalid_output/u, JSON.stringify(op));
+	const drop = (op: object, records = [pending, done, user, tool]) => setAside(judge(records, [op]), JSON.stringify(op));
 	drop({ op: 'rewrite', group: 'g1', id: done.id, content: '[done] Atlas push to origin started in v4.2' }); // invented version
 	drop({ op: 'merge', group: 'g1', ids: [pending.id, done.id], kind: 'project_state', content: '[done] Atlas push to origin started, waiting on CI' }); // older [done] wins
 	drop({ op: 'retire', group: 'g1', id: user.id, reason: 'duplicate', by: pending.id }); // protected
@@ -146,16 +148,26 @@ test('a dream reply cannot invent, flip a state, touch a protected record or rea
 	drop({ op: 'retire', group: 'g1', id: pending.id, reason: 'superseded', by: done.id }); // older cannot supersede newer
 	drop({ op: 'retire', group: 'g1', id: done.id, reason: 'outdated' }); // not an earlier summary version
 	drop({ op: 'rewrite', group: 'g1', id: done.id, content: '[done] Atlas push to origin did not start' }); // a negation nobody stated
-	// Identity mistakes reject the whole group; one is enough to fail a one-operation reply.
+	// Identity mistakes reject the whole group. When no operation could be judged at all, the reply did
+	// not answer its groups: it fails, and they are asked again.
 	assert.throws(() => judge([pending, done], [{ op: 'retire', group: 'g1', id: 'not-in-group', reason: 'fragment' }]), /invalid_output/u);
-	// A record named twice rejects its group's four operations; with an unknown group too, nothing is left.
+	// A record named twice rejects its group's four operations; with an unknown group too, nothing was
+	// judged, so the call fails as before.
 	assert.throws(() => judge([pending, done, user, tool], [
 		{ op: 'retire', group: 'g1', id: done.id, reason: 'duplicate', by: tool.id },
 		{ op: 'rewrite', group: 'g1', id: done.id, content: '[done] Atlas push to origin started today' },
 		{ op: 'rewrite', group: 'g1', id: pending.id, content: '[pending] Atlas push to origin is waiting on CI' },
 		{ op: 'rewrite', group: 'g1', id: tool.id, content: '[done] Atlas push to origin finished' },
 		{ op: 'retire', group: 'g2', id: done.id, reason: 'fragment' },
-	]), (error: any) => error.code === 'invalid_output' && error.diagnostic.actual === 5);
+	]), /invalid_output/u);
+	// One operation judged and set aside beside a broken group is an answer: its reasons are counted.
+	const judged = judge([pending, done, user, tool], [
+		{ op: 'rewrite', group: 'g1', id: done.id, content: '[done] Atlas push to origin started in v4.2' },
+		{ op: 'retire', group: 'g2', id: done.id, reason: 'fragment' },
+	]);
+	setAside(judged); assert.equal(judged.dropped, 2);
+	// A reply that is not the contract still fails the call.
+	assert.throws(() => judgeDream('{"operations":{}}', new Map(), new Map(), context()), /invalid_output/u);
 	// Output that still redacts to a placeholder stops the call, as in learning.
 	assert.throws(() => judge([done], [{ op: 'rewrite', group: 'g1', id: done.id, content: `[done] token npm_${'aB3'.repeat(12)}` }]), /write_rejected/u);
 	// A tidy group is a normal answer.
@@ -166,11 +178,11 @@ test('a dream reply cannot invent, flip a state, touch a protected record or rea
 // project_state, where it would go dormant in a week. A state is progress with a status tag.
 test('dreaming files a requirement as a decision, never as a state without a status', () => {
 	const rule = record('Tmux framing must validate generation, size and UTF-8.', { kind: 'preference' });
-	assert.throws(() => judge([rule], [{ op: 'rewrite', group: 'g1', id: rule.id, kind: 'project_state', content: rule.content }]), /invalid_output/u);
+	setAside(judge([rule], [{ op: 'rewrite', group: 'g1', id: rule.id, kind: 'project_state', content: rule.content }]));
 	const refiled = judge([rule], [{ op: 'rewrite', group: 'g1', id: rule.id, kind: 'decision', content: rule.content }]);
 	assert.equal(refiled.plans[0]!.changes[0]!.kind, 'decision');
 	const step = record('[done] Atlas release notes drafted and reviewed');
-	assert.throws(() => judge([step], [{ op: 'rewrite', group: 'g1', id: step.id, kind: 'fact', content: step.content }]), /invalid_output/u);
+	setAside(judge([step], [{ op: 'rewrite', group: 'g1', id: step.id, kind: 'fact', content: step.content }]));
 });
 
 test('retire: a duplicate defers to an equal or stronger record, a fragment needs no successor, and a group keeps a quarter', () => {
@@ -244,6 +256,36 @@ test('records nothing changed since a run are not sent again; a failed call is r
 	} finally { s2.close(); rmSync(dir2, { recursive: true, force: true }); }
 }));
 
+// A group the reply set aside for naming a record outside it, or one twice, was not answered, even
+// though the call's other groups were: it is retried once, like the groups of a failed call, while a
+// group answered with nothing to do is not sent again.
+test('a group set aside for an identity mistake in a mixed reply is retried once', using(async (s, dir) => {
+	seed(dir, [...atlas().slice(0, 2),
+		record('[done] Beacon deploy checklist written for the staging cluster migration', { updatedAt: day(1) }),
+		record('[done] Beacon deploy checklist written for the cluster migration, then signed off by ops', { updatedAt: day(2) })]);
+	const sent: string[][] = [];
+	const mixed = replying((groups) => { sent.push(groups.map((g) => g.records[0]!.content.split(' ')[1]!)); return groups.map((g) => g.records[0]!.content.includes('Atlas')
+		? { op: 'merge', group: g.group, ids: [g.records[0]!.id, g.records[0]!.id], kind: 'project_state', content: '[done] Atlas release notes drafted for version 2 rollout plan' }
+		: { op: 'rewrite', group: g.group, id: g.records[0]!.id, content: '[done] Beacon deploy checklist written for the staging cluster migration in v9' }); });
+	for (let i = 0; i < 3; i++) await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete: mixed });
+	assert.deepEqual(sent[0]!.slice().sort(), ['Atlas', 'Beacon'], 'both groups in one call');
+	assert.deepEqual(sent.slice(1), [['Atlas']], 'only the unanswered group is sent again, and only once');
+}));
+
+// Found by a 30-day run against 0.12.2: a reply whose every operation broke a rule was recorded as a
+// failed call (invalid_output/claim_shape), its reasons went uncounted and the same groups were sent
+// again. It is an answer like any other: the reasons are counted and the groups are looked at once.
+test('a reply whose every operation is set aside is answered, not failed', using(async (s, dir) => {
+	seed(dir, atlas());
+	const invents = replying((groups) => groups.map((g) => ({ op: 'rewrite', group: g.group, id: g.records[0]!.id, content: '[done] Atlas release notes drafted for version 7 rollout plan' })));
+	const report = await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete: invents });
+	assert.deepEqual(report.failures, []);
+	assert.deepEqual(report.setAside, { 'text: number, version, id or path not in its group': 1 });
+	assert.equal(report.groups, 1);
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete: invents });
+	assert.equal(invents.calls, 1, 'not sent again while nothing changed');
+}));
+
 test('one dreamer at a time; an automatic run yields to learning; the trigger waits for time and material', using(async (s, dir) => {
 	seed(dir, atlas());
 	assert.ok(s.dreamLease('other-owner'));
@@ -297,15 +339,15 @@ test('undoing a run after learning changed one of its records refuses that group
 
 
 // Found by a 30-day run against 0.12.2: the records merged away are retired, so an id only they
-// stated left the store. A one-operation reply that is set aside fails the call (invalid_output).
+// stated left the store.
 test('a merge may not drop a number or id that one of its records stated', () => {
 	const merge = (records: DurableMemory[], content: string) =>
 		judge(records, [{ op: 'merge', group: 'g1', ids: records.map((m) => m.id), kind: 'project_state', content, searchTerms: ['invoice', '发票'] }]);
 	const en = [record('[done] Merged PR #104 into main', { updatedAt: day(1) }), record('[done] Merged PR #105 into main', { updatedAt: day(2) })];
-	assert.throws(() => merge(en, '[done] Merged PR #104 into main'), /invalid_output/u);
+	setAside(merge(en, '[done] Merged PR #104 into main'));
 	assert.equal(merge(en, '[done] Merged PR #104 and PR #105 into main').plans.length, 1);
 	const zh = [record('[done] 处理了第104张待报销的发票', { updatedAt: day(1) }), record('[done] 处理了第105张待报销的发票', { updatedAt: day(2) })];
-	assert.throws(() => merge(zh, '[done] 处理了第104张待报销的发票'), /invalid_output/u);
+	setAside(merge(zh, '[done] 处理了第104张待报销的发票'));
 	assert.equal(merge(zh, '[done] 处理了第104张待报销的发票；处理了第105张待报销的发票').plans.length, 1);
 	// The rule it broke is reported, when the reply has anything else to apply.
 	const third = record('[done] Merged PR #106 into main', { updatedAt: day(3) });
@@ -316,7 +358,7 @@ test('a merge may not drop a number or id that one of its records stated', () =>
 	// A value a newer record replaced is not merged away: the older record is retired as superseded.
 	const old = record('[in progress] Atlas release v0.12.1 being prepared', { updatedAt: day(1) });
 	const now = record('[done] Atlas release v0.12.2 published', { updatedAt: day(2) });
-	assert.throws(() => merge([old, now], '[done] Atlas release v0.12.2 published'), /invalid_output/u);
+	setAside(merge([old, now], '[done] Atlas release v0.12.2 published'));
 	const { plans } = judge([old, now], [{ op: 'retire', group: 'g1', id: old.id, reason: 'superseded', by: now.id }]);
 	assert.equal(plans[0]!.changes.find((m) => m.id === old.id)!.supersededBy, now.id);
 	// A dedupe that repeats the same number, or restates a date in another form, loses nothing.
@@ -325,7 +367,7 @@ test('a merge may not drop a number or id that one of its records stated', () =>
 	const paid = [record('[done] 2027-01-05 交了水费', { updatedAt: day(1) }), record('[done] 2027年1月5日交了水费，收据已存', { updatedAt: day(2) })];
 	assert.equal(merge(paid, '[done] 2027年1月5日交了水费，收据已存').plans.length, 1);
 	// The same loss through retire: "#105 merged" is not a duplicate of "#104 merged".
-	assert.throws(() => judge(en, [{ op: 'retire', group: 'g1', id: en[1]!.id, reason: 'duplicate', by: en[0]!.id }]), /invalid_output/u);
+	setAside(judge(en, [{ op: 'retire', group: 'g1', id: en[1]!.id, reason: 'duplicate', by: en[0]!.id }]));
 	assert.deepEqual(judge([...en, third], [
 		{ op: 'retire', group: 'g1', id: en[1]!.id, reason: 'duplicate', by: en[0]!.id },
 		{ op: 'rewrite', group: 'g1', id: third.id, kind: 'project_state', content: third.content, searchTerms: ['merge'] }]).reasons,

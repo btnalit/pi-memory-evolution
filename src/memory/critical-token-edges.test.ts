@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { DurableMemory } from './memory-store.ts';
 import { planHygiene, type DreamContext, type DreamGroup } from './dream-select.ts';
 import { judgeDream } from './dream-contract.ts';
-import { criticalTokens, statesToken } from './versions.ts';
+import { criticalTokens, identifiers, statesId, statesToken } from './versions.ts';
 
 // Found reviewing the CJK tokenizer fix: cases where two records about different items compared
 // as the same, or one item spelled two ways compared as different. They hold in any language.
@@ -33,6 +33,7 @@ test('statesToken: a sign and a separator decide what is stated', () => {
 });
 
 test('an id spelled another way is the same id, and a different prefix is a different id', () => {
+	assert.deepEqual([...identifiers('Merged PR #104 and JIRA-12; v0.12.1 at docs/a.md')], ['pr-104', 'jira-12']);
 	assert.ok(statesToken('merged pr #104, ci green', 'pr-104'));
 	assert.ok(statesToken('merged pr104', 'pr-104'));
 	assert.ok(statesToken('merged pr_104', 'pr-104'));
@@ -112,4 +113,104 @@ test('stricter on purpose: a dropped number rejects a merge even where it was on
 		rec('[pending] Seed round: 6 investor meetings booked.', '2027-01-12')];
 	assert.ok(!merge(raise, '[pending] Seed round: pitch deck v1 drafted (by 2027-01-06); 6 investor meetings booked as of 2027-01-12.'));
 	assert.ok(merge(raise, '[pending] Seed round: pitch deck v1 drafted (by 2027-01-06); investor meetings went from 0 to 6 as of 2027-01-12.'));
+});
+
+test('a rewrite may condense to where things stand now, but not drop an id', () => {
+	const two = rec('[done] Merged PR #104 and PR #105 into main', '2027-01-05');
+	const dropped = judge([two], [{ op: 'rewrite', group: 'g1', id: two.id, content: '[done] Merged PR #104 into main' }]);
+	assert.deepEqual(dropped.reasons, { 'rewrite: drops an id its record names': 1 });
+	assert.equal(dropped.plans.length, 0);
+	assert.ok(applied([two], { op: 'rewrite', group: 'g1', id: two.id, content: '[done] Merged PR #104 and #105 into main on 2027-01-05' }));
+	const zh = rec('[done] 合并了 PR #104 和 #105', '2027-01-05');
+	assert.ok(!applied([zh], { op: 'rewrite', group: 'g1', id: zh.id, content: '[done] 合并了 PR #104' }));
+	// An older value is not an id: condensing it away is what a rewrite is for.
+	const moved = rec('[done] Atlas moved from v0.12.1 to v0.12.2 and now runs v0.12.2', '2027-01-05');
+	assert.ok(applied([moved], { op: 'rewrite', group: 'g1', id: moved.id, content: '[done] Atlas runs v0.12.2' }));
+});
+
+test('ids: the common spellings count, versions and encodings do not, and a bare number is no id', () => {
+	const ids = (x: string) => [...identifiers(x)];
+	assert.deepEqual(ids('Merged PR 104 and PR 105'), ['pr-104', 'pr-105']);
+	assert.deepEqual(ids('Merged PR104/PR105'), ['pr-104', 'pr-105']);
+	assert.deepEqual(ids('Closed issue 12'), ['issue-12']);
+	assert.deepEqual(ids('处理了第104张和第105张发票'), ['第104张', '第105张']);
+	assert.deepEqual(ids('Reverted commit 3f9a2c1d'), ['3f9a2c1d']);
+	assert.deepEqual(ids('Fixed ATLAS-12 and the UTF-8 bug'), ['atlas-12']);
+	assert.deepEqual(ids('Upgraded to node-18, gpt-4, utf-8, latin-1, Python 3.12'), []);
+	// A key with a dashed number, a prefix with a year and sequence or a short code, and a CJK list.
+	assert.deepEqual(ids('Patched CVE-2024-3094 in xz'), ['cve-2024-3094']);
+	assert.deepEqual(ids('Paid invoice 2027-001'), ['invoice-2027-001']);
+	assert.deepEqual(ids('Shipped order #A123'), ['order-a123']);
+	assert.deepEqual(ids('处理了第104、105张发票'), ['第104张', '第105张']);
+	assert.deepEqual(ids('Merged PR 104-105'), [], 'a plain number with a dash is a range, not one id');
+	// Every item of a list after one prefix word is an id.
+	assert.deepEqual(ids('Merged PRs 104 and 105'), ['pr-104', 'pr-105']);
+	assert.deepEqual(ids('Merged PR 104/105'), ['pr-104', 'pr-105']);
+	assert.deepEqual(ids('Closed issues 12, 13 and 14'), ['issue-12', 'issue-13', 'issue-14']);
+	assert.deepEqual(ids('Paid invoice 2027-001 and 2027-002'), ['invoice-2027-001', 'invoice-2027-002']);
+	assert.deepEqual(ids('Merged PR #104, #105'), ['pr-104', 'pr-105']);
+	assert.ok(statesId('paid invoice 2027-001 today', 'invoice-2027-001'));
+	assert.ok(!statesId('paid invoice 2027-0012 today', 'invoice-2027-001'));
+	assert.ok(statesId('shipped order #a123', 'order-a123') && !statesId('shipped order #a1234', 'order-a123'));
+	assert.ok(statesId('处理了第104、105张', '第104张') && statesId('处理了第104、105张', '第105张'));
+	assert.ok(!statesId('处理了第1104、105张', '第104张'));
+	assert.ok(statesId('merged pr 104/105', 'pr-104') && statesId('merged pr 104/105', 'pr-105'));
+	assert.ok(!statesId('105 tests pass', '#105'), 'a bare number does not state an id');
+	assert.ok(!statesId('105 tests pass', 'pr-105'));
+	assert.ok(statesId('PRs 104 and 105 merged', 'pr-105'));
+	assert.ok(statesId('Merged PRs #104 and #105', 'pr-105'));
+	assert.ok(statesId('处理了第104张', '第104张'));
+	assert.ok(!statesId('处理了第1104张', '第104张'));
+	assert.ok(!statesId('atlas-123 closed', 'atlas-12'));
+	const zh = rec('[done] 处理了第104张和第105张发票', '2027-01-05');
+	assert.ok(!applied([zh], { op: 'rewrite', group: 'g1', id: zh.id, content: '[done] 处理了第104张发票' }));
+	const spaced = rec('[done] Merged PR 104 and PR 105 into main', '2027-01-05');
+	assert.ok(!applied([spaced], { op: 'rewrite', group: 'g1', id: spaced.id, content: '[done] Merged PR 104 into main, 105 tests pass' }));
+	// Two ids kept in a list form are kept.
+	assert.ok(applied([zh], { op: 'rewrite', group: 'g1', id: zh.id, content: '[done] 处理了第104、105张发票' }));
+	assert.ok(applied([spaced], { op: 'rewrite', group: 'g1', id: spaced.id, content: '[done] Merged PR 104/105 into main' }));
+	const listed = rec('[done] Merged PRs 104 and 105', '2027-01-05');
+	assert.ok(!applied([listed], { op: 'rewrite', group: 'g1', id: listed.id, content: '[done] Merged PR 104' }));
+	assert.ok(applied([listed], { op: 'rewrite', group: 'g1', id: listed.id, content: '[done] Merged PR 104/105' }));
+	const issues = rec('[done] Closed issues 12, 13 and 14', '2027-01-05');
+	assert.ok(!applied([issues], { op: 'rewrite', group: 'g1', id: issues.id, content: '[done] Closed issues 12 and 13' }));
+	const cve = rec('[done] Patched CVE-2024-3094 and CVE-2024-3095 in xz', '2027-01-05');
+	assert.ok(!applied([cve], { op: 'rewrite', group: 'g1', id: cve.id, content: '[done] Patched CVE-2024-3095 in xz, 3094 checked' }));
+	// A later number that counts something is not an id, and a key list with "/" is two keys.
+	assert.deepEqual(ids('Merged PR 104 and 2 hotfixes'), ['pr-104']);
+	assert.deepEqual(ids('PR 104和2个热修复都合并了'), ['pr-104']);
+	assert.deepEqual(ids('Merged PR 104 and 3 more'), ['pr-104']);
+	assert.deepEqual(ids('PRs 104 and 105 needs review'), ['pr-104', 'pr-105'], 'as long as the first id, so an id');
+	assert.deepEqual(ids('Patched CVE-2024-3094/3095 in xz'), ['cve-2024-3094', 'cve-2024-3095']);
+	assert.deepEqual(ids('Closed ATLAS-12/13'), ['atlas-12', 'atlas-13']);
+	assert.ok(statesId('patched cve-2024-3094/3095', 'cve-2024-3095') && !statesId('patched cve-2024-3094/30951', 'cve-2024-3095'));
+	const hotfix = rec('[done] Merged PR 104 and 2 hotfixes', '2027-01-05');
+	assert.ok(applied([hotfix], { op: 'rewrite', group: 'g1', id: hotfix.id, content: '[done] Merged PR 104 with 2 hotfixes' }));
+	const pair = rec('[done] Patched CVE-2024-3094/3095 in xz', '2027-01-05');
+	assert.ok(!applied([pair], { op: 'rewrite', group: 'g1', id: pair.id, content: '[done] Patched CVE-2024-3094 in xz' }));
+	assert.ok(applied([pair], { op: 'rewrite', group: 'g1', id: pair.id, content: '[done] Patched CVE-2024-3095 and CVE-2024-3094 in xz' }));
+	assert.ok(applied([pair], { op: 'rewrite', group: 'g1', id: pair.id, content: '[done] xz: CVE-2024-3094/3095 patched' }));
+	// A prefix or key glued to CJK text is still an id: Chinese records rarely put a space before "PR".
+	assert.deepEqual(ids('[done] 合并了PR 104'), ['pr-104']);
+	assert.deepEqual(ids('合并了PR104和PR105'), ['pr-104', 'pr-105']);
+	assert.deepEqual(ids('修复了issue 12，修好了bug 7'), ['issue-12', 'bug-7']);
+	assert.deepEqual(ids('修复了ATLAS-12'), ['atlas-12']);
+	assert.ok(statesId('合并了pr 104', 'pr-104') && statesId('修复了atlas-12', 'atlas-12'));
+	const glued = rec('[done] 合并了PR 104', '2027-01-05');
+	assert.ok(!applied([glued], { op: 'rewrite', group: 'g1', id: glued.id, content: '[done] 合并完成' }));
+	assert.ok(applied([glued], { op: 'rewrite', group: 'g1', id: glued.id, content: '[done] PR 104 已合并' }));
+	// CJK text right after the number is a gap too: "PR 104已合并" states PR 104, a count does not.
+	assert.ok(statesId('pr 104已合并', 'pr-104') && statesId('#104已合并', '#104') && statesId('issue 12已关闭', 'issue-12'));
+	assert.ok(!statesId('pr 1040已合并', 'pr-104') && !statesId('pr 104和2个热修复', 'pr-2'));
+	assert.ok(applied([glued], { op: 'rewrite', group: 'g1', id: glued.id, content: '[done] PR 104已合并' }));
+	const hash = rec('[done] 提交abc1234已部署', '2027-01-05');
+	assert.deepEqual(ids('提交abc1234已部署'), ['abc1234']);
+	assert.ok(!applied([hash], { op: 'rewrite', group: 'g1', id: hash.id, content: '[done] 已部署' }));
+	// Only count words end a list, not any word ending in "s": a verb keeps the shorter id.
+	assert.deepEqual(ids('PRs 1104 and 999 pass CI'), ['pr-1104', 'pr-999']);
+	assert.deepEqual(ids('Issues 120 and 98 address the bug'), ['issue-120', 'issue-98']);
+	const verb = rec('[done] PRs 1104 and 999 pass CI', '2027-01-05');
+	assert.ok(!applied([verb], { op: 'rewrite', group: 'g1', id: verb.id, content: '[done] PR 1104 passes CI' }));
+	const node = rec('[done] Atlas moved from node-18 to node-22 and now runs node-22', '2027-01-05');
+	assert.ok(applied([node], { op: 'rewrite', group: 'g1', id: node.id, content: '[done] Atlas runs node-22' }));
 });
