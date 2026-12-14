@@ -35,7 +35,7 @@ export function criticalTokens(content: string): Set<string> {
 			// "+" is a sign too ("UTC+8" is not "UTC-8"); it never joins a run, so look just before it.
 			const at = m.index + n.index;
 			// "PR 104/105" is a list of two ids after one prefix word, not one token "104/105".
-			if (/^#?\p{N}+(?:\/#?\p{N}+)+$/u.test(n[0]) && new RegExp(`(?<![\\p{L}\\p{N}_])(?:${ID_PREFIX})s?[\\s#_-]*$`, "iu").test(text.slice(0, at))) {
+			if (/^#?\p{N}+(?:\/#?\p{N}+)+$/u.test(n[0]) && new RegExp(`${NOT_AFTER_WORD}(?:${ID_PREFIX})s?[\\s#_-]*$`, "iu").test(text.slice(0, at))) {
 				for (const part of n[0].split("/")) tokens.push(clean(part));
 				continue;
 			}
@@ -54,6 +54,9 @@ export function criticalTokens(content: string): Set<string> {
 }
 const NUMBER = /[\p{L}\p{N}_@:./#-]*\p{N}[\p{L}\p{N}_@:./#-]*/gu;
 const CJK_CLASS = "\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}\\p{scx=Hangul}\\p{scx=Bopomofo}";
+/** Not inside a word. CJK text has no spaces, so a CJK character before a prefix or key is a gap:
+ * "合并了PR 104" names PR 104 as "合并了 PR 104" does. */
+const NOT_AFTER_WORD = `(?<!(?![${CJK_CLASS}])[\\p{L}\\p{N}_])`;
 const CJK = new RegExp(`[${CJK_CLASS}]`, "gu"), CJK1 = new RegExp(`[${CJK_CLASS}]`, "u");
 /** Shortest first, so two paths in one CJK run ("src/api/v2.ts和src/api/v3.ts") are two, and an
  * extension ends the path only where no "/" follows it. */
@@ -115,12 +118,12 @@ export function statesToken(text: string, token: string): boolean {
 	// but "jira-123" is not stated by "ops-123".
 	if (inKeyList(t.toLowerCase(), token)) return true;
 	const id = ID.exec(token);
-	return !!id && new RegExp(`(?<![\\p{L}\\p{N}])${id[1]}[\\s#_-]*${id[2]}(?!\\p{N}|[.-]\\p{N})`, "u").test(t);
+	return !!id && new RegExp(`${NOT_AFTER_WORD}${id[1]}[\\s#_-]*${id[2]}(?!\\p{N}|[.-]\\p{N})`, "u").test(t);
 }
 /** Whether "cve-2024-3095" is a later item of a key list such as "cve-2024-3094/3095". */
 function inKeyList(text: string, key: string): boolean {
 	const k = KEY.exec(key);
-	return !!k && new RegExp(`(?<![\\p{L}\\p{N}])${k[1]}(?:\\p{N}+\\/)+${k[2]}(?![\\p{N}/]|[.-]\\p{N})`, "u").test(text);
+	return !!k && new RegExp(`${NOT_AFTER_WORD}${k[1]}(?:\\p{N}+\\/)+${k[2]}(?![\\p{N}/]|[.-]\\p{N})`, "u").test(text);
 }
 const KEY = /^([a-z][a-z0-9]{1,9}-(?:\p{N}+-)*)(\p{N}+)$/u;
 /** A key list run: "cve-2024-3094/3095" or "atlas-12/13". */
@@ -136,12 +139,15 @@ const SEQUENCE = "\\p{N}{4}(?:-\\p{N}+)+", CODE = "[a-z]{1,3}\\p{N}+";
 const ITEM = "[张題题章条節节集期号號个個篇页頁]", LIST_CJK = "[、,，和及/]";
 /** How a list of numbers after one prefix is written: "PRs 104 and 105", "PR 104/105", "#104、#105". */
 const LIST = "(?:,|，|、|/|&|and|or|和|及)";
+/** Words that, after a number, count things instead of naming an item: "2 hotfixes", "3 more". A
+ * short list, since any word ending in "s" would also take verbs ("PRs 1104 and 999 pass CI"). */
+const COUNT_WORD = /^\s+(?:more|other|others|new|extra|additional|hot-?fix(?:es)?|fix(?:es)?|patch(?:es)?|tests?|files?|commits?|changes?|lines?|comments?|items?|steps?|times|days?|hours?|minutes?|people|users?|things?)\b/u;
 /** Whether a number in a list after a prefix word counts something instead of naming an item:
- * a CJK classifier follows it ("2个"), or it is shorter than the list's first id and a plural noun
- * or "more" follows it ("2 hotfixes", "3 more"). */
+ * a CJK classifier follows it ("2个"), or it is shorter than the list's first id and a count word
+ * follows it ("2 hotfixes", "3 more"). */
 const isCount = (after: string, value: string, first: string) =>
 	/^\s*[个個项項次处處份位名]/u.test(after) ||
-	(value.length < first.length && /^\s+(?:more|other|new|extra|(?!(?:is|was|has|does|this|its|his|plus|status)\b)\p{L}+s)\b/u.test(after));
+	(value.length < first.length && COUNT_WORD.test(after));
 /** Upper-case words before "-" and a number that are standards, encodings or models, not ticket keys. */
 const NOT_A_KEY = /^(?:UTF|UCS|SHA|MD|ISO|IEC|GPT|AES|RSA|ECDSA|TLS|SSL|HTTP|IPV|COVID|PM|ARM|X)$/u;
 /** The ids a record names: "#104", "PR 104" or "pr-104" (as "pr-104"), a ticket key such as
@@ -155,7 +161,7 @@ export function identifiers(content: string): Set<string> {
 	// Every item of a list after one prefix word is an id: "PRs 104 and 105", "issues 12, 13 and 14",
 	// "invoice 2027-001 and 2027-002", "PR 104/105".
 	const item = `(?:#${CODE}(?![\\p{L}\\p{N}])|#?(?:${SEQUENCE}|\\p{N}+)(?![\\p{N}]|[.-]\\p{N}))`;
-	for (const m of text.matchAll(new RegExp(`(?<![\\p{L}\\p{N}_])(${ID_PREFIX})s?[\\s#_-]*(${item}(?:\\s*${LIST}\\s*${item})*)`, "gu"))) {
+	for (const m of text.matchAll(new RegExp(`${NOT_AFTER_WORD}(${ID_PREFIX})s?[\\s#_-]*(${item}(?:\\s*${LIST}\\s*${item})*)`, "gu"))) {
 		const list = m.index + m[0].length - m[2]!.length;
 		let first: string | undefined;
 		for (const n of m[2]!.matchAll(new RegExp(`#(${CODE})(?![\\p{L}\\p{N}])|(${SEQUENCE}|\\p{N}+)`, "gu"))) {
@@ -170,7 +176,7 @@ export function identifiers(content: string): Set<string> {
 	}
 	for (const m of text.matchAll(/#(\p{N}+)(?![\p{N}]|[.-]\p{N})/gu)) if (![...ids].some((id) => id.endsWith(`-${m[1]}`))) ids.add(`#${m[1]}`);
 	// "CVE-2024-3094/3095" is two keys: each number after "/" takes the place of the last one.
-	for (const m of raw.matchAll(/(?<![\p{L}\p{N}_-])([A-Z][A-Z0-9]{1,9})-(\p{N}+(?:-\p{N}+)*)((?:\/\p{N}+)*)(?![\p{N}/]|[.-]\p{N})/gu)) {
+	for (const m of raw.matchAll(new RegExp(`(?<!-)${NOT_AFTER_WORD}([A-Z][A-Z0-9]{1,9})-(\\p{N}+(?:-\\p{N}+)*)((?:\\/\\p{N}+)*)(?![\\p{N}/]|[.-]\\p{N})`, "gu"))) {
 		if (NOT_A_KEY.test(m[1]!) || new RegExp(`^(?:${ID_PREFIX})$`, "iu").test(m[1]!)) continue;
 		const key = m[1]!.toLowerCase(), head = m[2]!.replace(/\p{N}+$/u, "");
 		ids.add(`${key}-${m[2]}`);
@@ -190,7 +196,7 @@ export function statesId(text: string, id: string): boolean {
 	if (n && (id.startsWith("#") || new RegExp(`^(?:${ID_PREFIX})$`, "u").test(prefix ?? ""))) {
 		const words = id.startsWith("#") ? ID_PREFIX : prefix!;
 		const item = `(?:\\p{N}[\\p{N}-]*|${CODE})`;
-		return new RegExp(`(?:#|(?<![\\p{L}\\p{N}_])(?:${words})s?[\\s#_-]*(?:${item}\\s*${LIST}\\s*#?)*)${n[1]}(?![\\p{L}\\p{N}]|[.-]\\p{N})`, "u").test(t);
+		return new RegExp(`(?:#|${NOT_AFTER_WORD}(?:${words})s?[\\s#_-]*(?:${item}\\s*${LIST}\\s*#?)*)${n[1]}(?![\\p{L}\\p{N}]|[.-]\\p{N})`, "u").test(t);
 	}
 	// "第104、105张" states "第104张" and "第105张".
 	const cjk = new RegExp(`^第(\\p{N}+)(${ITEM})$`, "u").exec(id);
@@ -198,7 +204,7 @@ export function statesId(text: string, id: string): boolean {
 	// "cve-2024-3094/3095" states "cve-2024-3095".
 	if (inKeyList(t, id)) return true;
 	// CJK text has no spaces: "处理了第104张" states "第104张".
-	const lead = /^[a-z0-9]/u.test(id) ? "(?<![\\p{L}\\p{N}])" : "";
+	const lead = /^[a-z0-9]/u.test(id) ? NOT_AFTER_WORD : "";
 	return new RegExp(`${lead}${id.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?![\\p{N}])`, "u").test(t);
 }
 const keeps = (successor: string, tokens: Set<string>) => { const text = successor.toLowerCase(); return [...tokens].every((t) => statesToken(text, t)); };

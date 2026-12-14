@@ -190,6 +190,20 @@ test('ids: the common spellings count, versions and encodings do not, and a bare
 	assert.ok(!applied([pair], { op: 'rewrite', group: 'g1', id: pair.id, content: '[done] Patched CVE-2024-3094 in xz' }));
 	assert.ok(applied([pair], { op: 'rewrite', group: 'g1', id: pair.id, content: '[done] Patched CVE-2024-3095 and CVE-2024-3094 in xz' }));
 	assert.ok(applied([pair], { op: 'rewrite', group: 'g1', id: pair.id, content: '[done] xz: CVE-2024-3094/3095 patched' }));
+	// A prefix or key glued to CJK text is still an id: Chinese records rarely put a space before "PR".
+	assert.deepEqual(ids('[done] 合并了PR 104'), ['pr-104']);
+	assert.deepEqual(ids('合并了PR104和PR105'), ['pr-104', 'pr-105']);
+	assert.deepEqual(ids('修复了issue 12，修好了bug 7'), ['issue-12', 'bug-7']);
+	assert.deepEqual(ids('修复了ATLAS-12'), ['atlas-12']);
+	assert.ok(statesId('合并了pr 104', 'pr-104') && statesId('修复了atlas-12', 'atlas-12'));
+	const glued = rec('[done] 合并了PR 104', '2027-01-05');
+	assert.ok(!applied([glued], { op: 'rewrite', group: 'g1', id: glued.id, content: '[done] 合并完成' }));
+	assert.ok(applied([glued], { op: 'rewrite', group: 'g1', id: glued.id, content: '[done] PR 104 已合并' }));
+	// Only count words end a list, not any word ending in "s": a verb keeps the shorter id.
+	assert.deepEqual(ids('PRs 1104 and 999 pass CI'), ['pr-1104', 'pr-999']);
+	assert.deepEqual(ids('Issues 120 and 98 address the bug'), ['issue-120', 'issue-98']);
+	const verb = rec('[done] PRs 1104 and 999 pass CI', '2027-01-05');
+	assert.ok(!applied([verb], { op: 'rewrite', group: 'g1', id: verb.id, content: '[done] PR 1104 passes CI' }));
 	const node = rec('[done] Atlas moved from node-18 to node-22 and now runs node-22', '2027-01-05');
 	assert.ok(applied([node], { op: 'rewrite', group: 'g1', id: node.id, content: '[done] Atlas runs node-22' }));
 });
