@@ -27,12 +27,15 @@ export function criticalTokens(content: string): Set<string> {
 		if (CJK1.test(run)) run = run.replace(REL_PATH, (p) => { tokens.push(clean(p)); return " ".repeat(p.length); });
 		// CJK text has no spaces, so "处理了第104张发票" would otherwise be one token: the number is
 		// the item, the characters around it are prose.
-		const prose = run.replace(CJK, " ");
+		// "#104-#105" is two ids, not "104-#105".
+		const prose = run.replace(CJK, " ").replace(/-(?=#)/gu, " ");
 		for (const n of prose.matchAll(NUMBER)) {
-			const t = clean(n[0]), at = m.index + n.index;
-			// A single digit counts beside CJK ("第5章", "1月"), where it is the item; elsewhere it is
-			// filtered as before.
-			if (t.length > 1 || (/^\p{N}$/u.test(t) && (CJK1.test(text[at - 1] ?? "") || CJK1.test(text[at + n[0].length] ?? "")))) tokens.push(t);
+			// A single digit is the item too: "chapter 3" is not "chapter 5", nor "第3章" "第5章". A
+			// leading minus is a sign, not punctuation: "-5度" is not "5度".
+			// "+" is a sign too ("UTC+8" is not "UTC-8"); it never joins a run, so look just before it.
+			const at = m.index + n.index;
+			const t = (SIGNED.test(n[0]) ? "-" : text[at - 1] === "+" && signAt(text, at - 1) ? "+" : "") + clean(n[0]);
+			if (t && t !== "-" && t !== "+") tokens.push(t);
 		}
 	}
 	for (const l of text.match(LITERALS) ?? []) { const t = clean(l); if (t.length > 1) tokens.push(t); }
@@ -45,10 +48,21 @@ const CJK = new RegExp(`[${CJK_CLASS}]`, "gu"), CJK1 = new RegExp(`[${CJK_CLASS}
  * extension ends the path only where no "/" follows it. */
 const REL_PATH = new RegExp(`[\\w.~@-]+(?:/[\\w.~@${CJK_CLASS}-]+?)+?\\.[A-Za-z][A-Za-z0-9]{0,7}(?![A-Za-z0-9/])`, "gu");
 const clean = (t: string) => t.toLowerCase().replace(/^[.:#/-]+|[.,;:)/-]+$/gu, "");
+const SIGNED = /^-\p{N}/u;
+const WORD = /[\p{L}\p{N}]/u;
+/** A "-" at i is a sign when nothing word-like stands before it ("-5", "气温-5度"), not a range or a
+ * compound ("3-5", "pr-5"). CJK prose has no spaces, so a CJK character before it counts as a gap.
+ * A "+" is a sign unless a digit or another "+" stands before it ("UTC+8", "+5", but not the sum
+ * "3+5" or the name "C++17"). */
+const signAt = (t: string, i: number) => (t[i] === "-" && !(WORD.test(t[i - 1] ?? "") && !CJK1.test(t[i - 1] ?? "")))
+	|| (t[i] === "+" && !DIGIT.test(t[i - 1] ?? "") && t[i - 1] !== "+");
 /** Full-width digits as ASCII, and a Chinese or Japanese date ("2027年1月8日") as its ISO day, so it
  * compares with the records' own dates and with ISO dates in their text. */
 function numerals(text: string): string {
 	return text.replace(/[\uFF10-\uFF19]/gu, (d) => String.fromCharCode(d.charCodeAt(0) - 0xFF10 + 48))
+		// "1,200" and "$3,000.50" are one number each, not "1" and "200". (A list written "104,105"
+		// without a space reads as one number too; that only ever makes a comparison stricter.)
+		.replace(/(?<![\p{N}.,])(\d{1,3})((?:,\d{3})+)(?![\p{N}]|,\p{N})/gu, (_, head: string, rest: string) => head + rest.replace(/,/gu, ""))
 		// "2027/1/12" and "2027-1-12" are the ISO day "2027-01-12", as "2027年1月12日" is. Not "2027.1.12":
 		// with dots it may be a calendar version ("certifi 2024.8.30"), so it stays itself.
 		.replace(/(?<![\p{L}\p{N}_./-])(\d{4})([-/])(\d{1,2})\2(\d{1,2})(?![\p{L}\p{N}_/]|[.-]\d)/gu, (date: string, y: string, _: string, mo: string, d: string) =>
@@ -75,7 +89,8 @@ export function statesToken(text: string, token: string): boolean {
 	const spans = [...t.matchAll(DATE_TIME)].map((d) => [d.index, d.index + d[0].length] as const);
 	for (let i = t.indexOf(token); i >= 0; i = t.indexOf(token, i + 1)) {
 		const before = t[i - 1], after = t[i + token.length], end = i + token.length;
-		if (DIGIT.test(token[0]!) && before && DIGIT.test(before)) continue;
+		if (DIGIT.test(token[0]!) && before && (DIGIT.test(before) || signAt(t, i - 1))) continue;
+		if ((token[0] === "-" || token[0] === "+") && !signAt(t, i)) continue;
 		// The same on the left: "12" is not stated by "v0.12" or "1.12", nor by a date or a clock time
 		// ("2027-01-12", "2027/1/12", "10:12"), and a year is not stated by a date. A month and day
 		// ("01-07", from "1月7日") is stated by its ISO day.
@@ -85,8 +100,12 @@ export function statesToken(text: string, token: string): boolean {
 		if (DIGIT.test(token.at(-1)!) && after && (DIGIT.test(after) || continues(token, after, t[i + token.length + 1]))) continue;
 		return true;
 	}
-	return false;
+	// An id spelled another way is the same id: "pr-104" is stated by "PR #104", "pr104" or "pr_104",
+	// but "jira-123" is not stated by "ops-123".
+	const id = ID.exec(token);
+	return !!id && new RegExp(`(?<![\\p{L}\\p{N}])${id[1]}[\\s#_-]*${id[2]}(?!\\p{N}|[.-]\\p{N})`, "u").test(t);
 }
+const ID = /^([a-z]{2,})[-_#]?(\p{N}+)$/u;
 const keeps = (successor: string, tokens: Set<string>) => { const text = successor.toLowerCase(); return [...tokens].every((t) => statesToken(text, t)); };
 
 /** The heading heuristic's own drafts: the only records a later summary version may retire. */
