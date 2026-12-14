@@ -333,3 +333,10 @@ test('a merge may not drop a number or id that one of its records stated', () =>
 	const again = record('[done] Merged PR #105 into main', { updatedAt: day(3) });
 	assert.equal(judge([...en, again], [{ op: 'retire', group: 'g1', id: en[1]!.id, reason: 'duplicate', by: again.id }]).plans.length, 1);
 });
+
+test('a merge or a duplicate retire cannot drop #12 because a date ends in 12', () => {
+	const en = [record('[done] Merged PR #12 into main', { updatedAt: day(12) }), record('[done] Merged PR #13 into main', { updatedAt: day(12) })];
+	assert.throws(() => judge(en, [{ op: 'merge', group: 'g1', ids: en.map((m) => m.id), kind: 'project_state', content: '[done] 2026-11-12: merged PR #13 into main', searchTerms: ['merge'] }]), /invalid_output/u);
+	const dated = record('[done] 2026-11-12 merged PR #13 into main', { updatedAt: day(12) });
+	assert.throws(() => judge([en[0]!, dated], [{ op: 'retire', group: 'g1', id: en[0]!.id, reason: 'duplicate', by: dated.id }]), /invalid_output/u);
+});
