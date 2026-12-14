@@ -145,7 +145,7 @@ test('createMemoryEvolution without a policy still locks the host defaults', asy
 });
 
 test('an invalid host scope fails at load', async () => {
-	for (const scope of ['', '   ', 'a\nb', 'x'.repeat(257), 'legacy', 7, '/home/u', 'C:\\work', 'c:/work', '\\\\server\\share', '\\work'])
+	for (const scope of ['', '   ', 'a\nb', 'x'.repeat(257), 'legacy', 7, ' member-1', 'member-1 ', 'a\u202eb', '/home/u', 'C:\\work', 'c:/work', '\\\\server\\share', '\\work'])
 		assert.throws(() => checkHostScope(scope), /Invalid host scope/u);
 	assert.equal(checkHostScope('member-42'), 'member-42');
 	const pi = { on() {}, registerTool() {}, registerCommand() {} } as unknown as ExtensionAPI;
@@ -238,6 +238,42 @@ test('with a host scope, a forget recorded inside an imported ledger still holds
 		const standalone = new MemoryStore(dir);
 		try { standalone.capture(summary('c2', '/work/atlas')); assert.equal(standalone.readMemories('/work/atlas').filter((m) => m.content === fact).length, 1); }
 		finally { standalone.close(); }
+	} finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('with a host scope, the facts of a summary an imported ledger forgot whole stay forgotten', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'pme-legacy-summary-forget-'));
+	const fact = 'Atlas database: Postgres 16 on port 5432.';
+	const base = { version: 1, sourceEntryId: 'entry', createdAt: '2026-09-01T00:00:00Z' };
+	try {
+		writeFileSync(join(dir, 'memories.jsonl'), JSON.stringify({ ...base, id: 'sum', kind: 'compaction_summary', content: `## Critical Context\n- ${fact}` }));
+		writeFileSync(join(dir, 'memory-actions.jsonl'), JSON.stringify({ ...base, memoryId: 'sum', type: 'forget' }));
+		new MemoryStore(dir).close();
+		const host = new MemoryStore(dir, { legacyImport: false, sharedBlocks: true });
+		try {
+			assert.equal(host.readMemories().filter((m) => m.scope === 'legacy').length, 0, 'nothing of the summary is imported');
+			host.capture({ id: 'c1', scope: 'member-1', kind: 'summary', content: `## Critical Context\n- ${fact}`, createdAt: new Date().toISOString() });
+			assert.equal(host.readMemories('member-1').filter((m) => m.content === fact).length, 0);
+		} finally { host.close(); }
+	} finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a store imported before forgets were blocked gets the block rows on open', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'pme-legacy-backfill-'));
+	const fact = 'Atlas database: Postgres 16 on port 5432.';
+	const base = { version: 1, sourceEntryId: 'entry', createdAt: '2026-09-01T00:00:00Z' };
+	try {
+		writeFileSync(join(dir, 'memories.jsonl'), JSON.stringify({ ...base, id: 'old', kind: 'fact', content: fact }));
+		writeFileSync(join(dir, 'memory-actions.jsonl'), JSON.stringify({ ...base, memoryId: 'old', type: 'forget' }));
+		new MemoryStore(dir).close();
+		// As an earlier release left it: the forgotten record, no block row.
+		const db = new Database(join(dir, 'memory.sqlite'));
+		try { db.exec("DELETE FROM blocked"); } finally { db.close(); }
+		const host = new MemoryStore(dir, { legacyImport: false, sharedBlocks: true });
+		try {
+			host.capture({ id: 'c1', scope: 'member-1', kind: 'summary', content: `## Critical Context\n- ${fact}`, createdAt: new Date().toISOString() });
+			assert.equal(host.readMemories('member-1').filter((m) => m.content === fact).length, 0);
+		} finally { host.close(); }
 	} finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

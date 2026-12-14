@@ -5,7 +5,9 @@ import type { DurableMemory, MemoryKind } from "./memory-store.ts";
 import { extractStructuredMemories } from "./extractor.ts";
 import { fingerprint, redact } from "./privacy.ts";
 
-export interface LegacyImport { memories: DurableMemory[]; digest: string; found: boolean; hasRecords: boolean }
+/** `forgottenHashes`: the fingerprints of texts the ledger forgot that no imported record carries (the
+ * claims of a summary forgotten whole), so the import can block them too. */
+export interface LegacyImport { memories: DurableMemory[]; digest: string; found: boolean; hasRecords: boolean; forgottenHashes: string[] }
 /** Only provably empty v6 snapshots can reopen an old completed marker; never infer from count alone. */
 export function emptyLegacyDigest(digest?: string): boolean {
  return [null, '', '\n', '\r\n'].some(a => [null, '', '\n', '\r\n'].some(b =>
@@ -84,9 +86,11 @@ export function loadLegacyImport(dir: string): LegacyImport {
 		}
 	}
 	const memories: DurableMemory[] = [];
+	const forgottenHashes = new Set<string>();
 	const childContent = new Set([...records.values()].filter((r) => r.kind !== "compaction_summary").map((r) => fingerprint(r.content)));
 	for (const record of records.values()) {
 		if (record.kind === "compaction_summary") {
+			if (record.status === "forgotten") for (const claim of extractStructuredMemories(record.content, Infinity)) forgottenHashes.add(fingerprint(claim.content));
 			if (mutedSources.has(record.sourceEntryId) || ["forgotten", "conflicted"].includes(record.status)) continue;
 			for (const claim of extractStructuredMemories(record.content)) {
 				// Preserve child tombstones rather than re-extracting a forgotten fact.
@@ -95,7 +99,7 @@ export function loadLegacyImport(dir: string): LegacyImport {
 			}
 		} else memories.push(convert(record));
 	}
-	return { memories, digest, found: memoriesText !== undefined || actionsText !== undefined, hasRecords: records.size > 0 };
+	return { memories, digest, found: memoriesText !== undefined || actionsText !== undefined, hasRecords: records.size > 0, forgottenHashes: [...forgottenHashes] };
 }
 
 function convert(record: Record<string, any>): DurableMemory {

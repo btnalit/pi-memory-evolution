@@ -37,8 +37,8 @@ export const MAX_HOST_SCOPE_CHARS = 256;
 
 /** A host-set capture origin (`HostOptions.scope`), checked at load like the host policy. */
 export function checkHostScope(value: unknown): string {
-	if (typeof value !== 'string' || !value.trim() || value.length > MAX_HOST_SCOPE_CHARS || /\p{Cc}/u.test(value))
-		throw new Error(`Invalid host scope: expected a non-empty string of at most ${MAX_HOST_SCOPE_CHARS} characters without control characters`);
+	if (typeof value !== 'string' || !value.trim() || value !== value.trim() || value.length > MAX_HOST_SCOPE_CHARS || /[\p{Cc}\p{Cf}]/u.test(value))
+		throw new Error(`Invalid host scope: expected a non-empty string of at most ${MAX_HOST_SCOPE_CHARS} characters without leading or trailing spaces, control or format characters`);
 	if (value === 'legacy') throw new Error('Invalid host scope: "legacy" is reserved for imported ledgers');
 	// A path would be read as a working directory: its words would feed recall and it would be shown to models.
 	if (isPathScope(value)) throw new Error('Invalid host scope: it must be an opaque label such as an account id, not a path');

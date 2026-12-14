@@ -38,8 +38,8 @@ write the directory would otherwise become confirmed memory, and a malformed one
 learning. `/memory status` shows `Legacy import: not_found`. The same holds for an existing store
 opened embedded whose automatic import never finished or failed: it is set aside, not run, and
 does not block learning, and `/memory status` says so. The stored state is left as it is, so the
-same store opened standalone again still reports it and handles it as before. A host that is moving a user's old standalone store in runs
-`/memory import <directory>` once, deliberately.
+same store opened standalone again still reports it and handles it as before. A host that is
+moving a user's old standalone store in runs `/memory import <directory>` once, deliberately.
 
 ## One capture origin per user
 
@@ -57,9 +57,12 @@ see a forgotten record come back from the next conversation.
 learns, such as the user's account id: a forget then holds wherever the user's sessions run.
 With a `scope`, a blocked text is blocked in the whole store, whatever origin it was forgotten
 under, so a forget made before the host set its scope (under a working directory, or `legacy`
-after `/memory import`, including a forget the imported ledger itself recorded) holds too. It is
-checked at load (a non-empty string of at most 256 characters, no control characters, not
-`legacy`, not a path: nothing starting with `/` or `\`, or a drive such as `C:\`) and `/memory status` shows it as
+after `/memory import`, including a forget the imported ledger itself recorded) holds too. One
+exception: a store imported by a release before this one kept no trace of the facts of a summary
+the ledger forgot whole, so those can be learned again unless the ledger is imported afresh into
+a new store. The scope is checked at load (a non-empty string of at most 256 characters, no
+leading or trailing spaces, no control or format characters, not `legacy`, not a path: nothing
+starting with `/` or `\`, or a drive such as `C:\` or `C:/`) and `/memory status` shows it as
 `Capture origin: <scope> (set by the host)`. It is not a partition: recall still reads the whole
 store, so each user still needs a store directory of their own.
 
@@ -71,7 +74,10 @@ exports, so an opaque id is a better choice than an email address.
 One origin for all of a user's work also means what the working directory used to keep apart is
 now together: the same claim learned in two projects becomes one record, a progress update can
 reach any of the user's project-state records, and `/memory list here` lists everything.
-Learning keeps project names in the claims it writes, which is what tells them apart.
+Learning keeps project names in the claims it writes, which is what tells them apart. Records a
+store already holds under working-directory origins stay under them: the same claim learned
+again under the host's `scope` becomes a second record, and both can be shown until one is
+forgotten.
 
 ## Routing markers in messages
 

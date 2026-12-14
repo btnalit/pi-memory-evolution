@@ -227,6 +227,7 @@ export class MemoryStore {
 				const imported = this.importState();
 				if (imported.state === 'completed' && imported.count === 0 && emptyLegacyDigest(imported.digest)
 					&& !this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.actor')='migration' LIMIT 1").get()) this.setImportState({ state: 'not_found' });
+				this.blockLegacyForgets();
 				this.db.prepare("INSERT INTO metadata VALUES ('schema',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(SCHEMA_VERSION);
 			});
 			this.reRedact();
@@ -313,6 +314,8 @@ export class MemoryStore {
 					return !active(memory) || !this.isBlocked(memory.scope, fingerprint(memory.content));
 				});
 				if (memories.length) this.record('migration', 'Import legacy JSONL; originals unchanged', memories, 'legacy');
+				// What the ledger forgot stays forgotten: blocked under `legacy`, as a forget made here is.
+				this.blockLegacyForgets(snapshot.forgottenHashes);
 				this.setImportState({ state: 'completed', count: memories.length, digest: snapshot.digest });
 				return { state: 'completed', imported: memories.length };
 			});
@@ -409,6 +412,13 @@ export class MemoryStore {
 		this.cache.clear();
 		return event.id;
 	}
+	/** Blocks, under `legacy`, the texts an imported ledger forgot: its forgotten records (an import
+	 * keeps them as records without a block row) and `extra` hashes. Idempotent; it also runs on open,
+	 * so a store imported by an earlier release gets the rows for the records it kept. */
+	private blockLegacyForgets(extra: readonly string[] = []): void {
+		this.db.exec("INSERT OR IGNORE INTO blocked SELECT 'legacy', hash FROM memories WHERE scope='legacy' AND json_extract(data,'$.status')='forgotten'");
+		for (const hash of extra) this.db.prepare("INSERT OR IGNORE INTO blocked VALUES ('legacy',?)").run(hash);
+	}
 	/** Whether a text is blocked: in this scope, or in any scope when a host fixed the capture origin. */
 	private isBlocked(scope: string, hash: string): boolean {
 		return !!(this.sharedBlocks ? this.db.prepare("SELECT 1 FROM blocked WHERE hash=? LIMIT 1").get(hash)
@@ -446,9 +456,6 @@ export class MemoryStore {
 		if (this.get(id) || this.isBlocked(source.scope, fingerprint(content))) return undefined;
 		// Also respect forgotten legacy records whose ids predate content-addressing.
 		if (this.db.prepare("SELECT 1 FROM memories WHERE scope=? AND hash=? AND id!=?").get(source.scope, fingerprint(content), refiling ?? "")) return undefined;
-		// With one host origin, a forget an imported ledger recorded holds too: the import keeps it as a
-		// forgotten `legacy` record without a block row.
-		if (this.sharedBlocks && source.scope !== "legacy" && this.db.prepare("SELECT 1 FROM memories WHERE scope='legacy' AND hash=? AND json_extract(data,'$.status')='forgotten' LIMIT 1").get(fingerprint(content))) return undefined;
 		return { id, kind: item.kind, content, scope: source.scope, sourceEntryId: source.id,
 			createdAt: source.createdAt, updatedAt: source.createdAt, revision: 1, layer: "durable", status: "provisional",
 			evidence: sourceEvidence(source, method),
