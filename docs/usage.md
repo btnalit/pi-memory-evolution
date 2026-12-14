@@ -384,7 +384,8 @@ State lives under Pi's public agent directory (`getAgentDir()`). By default:
 
 If `PI_CODING_AGENT_DIR` is set, replace `~/.pi/agent` with that directory. Using a
 different agent directory means a different database. `PI_MEMORY_EVOLUTION_DIR` names the
-store directory itself, for an application embedding the extension ([embedding](embedding.md)). Changing cwd does **not** hide
+store directory itself, for an application embedding the extension ([embedding](embedding.md)); a value with leading or
+trailing whitespace is refused when the extension loads. Changing cwd does **not** hide
 memories in that database or create a recall boundary.
 
 SQLite transactions/WAL protect concurrent processes and interrupted commits.

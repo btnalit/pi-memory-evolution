@@ -39,7 +39,9 @@ export const USAGE_KIND = "memory-evolution";
 export interface HostOptions {
 	/** Where the memory store lives. Default: the `PI_MEMORY_EVOLUTION_DIR` environment variable when
 	 * set, else `<Pi agent dir>/agent-suite/memory-evolution`. A relative path is resolved once, at load,
-	 * against the working directory; pass an absolute one. An empty string is refused at load. */
+	 * against the working directory; pass an absolute one. An empty string, or one with leading or
+	 * trailing whitespace, is refused at load; so is such a value in the environment variable (an empty
+	 * variable counts as unset). */
 	stateDir?: string;
 	/** Host-owned policy. When given, even as `{}`, recovery.json, locality.json and dream.json in the
 	 * store directory are never read: these values over the defaults apply, and nothing that can
@@ -66,6 +68,9 @@ export interface HostOptions {
 }
 /** The environment variable that moves the store without code; `HostOptions.stateDir` wins over it. */
 export const STATE_DIR_ENV = "PI_MEMORY_EVOLUTION_DIR";
+
+/** A store path must be non-empty and carry no surrounding whitespace, which `resolve` would keep as part of a relative name. */
+const isPlainPath = (path: string): boolean => path.length > 0 && path.trim() === path;
 
 export interface MemoryEvolutionDependencies extends HostOptions {
 	/** Set by `createMemoryEvolution`: the extension runs embedded, with host defaults throughout. */
@@ -135,10 +140,14 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	const scopeOf = (ctx: ExtensionContext): string => hostScope ?? cwdScope(ctx);
 	const dreamPolicy = (): { policy: DreamPolicy; error?: string } => hostDream ? { policy: { ...hostDream } } : loadDreamPolicy(stateDir);
 	// Resolve Pi's public path only in the host, not in isolated dependency-injected tests.
-	// An empty option would open the store in the process's working directory, inside the agent's reach.
-	if (dependencies.stateDir !== undefined && (typeof dependencies.stateDir !== "string" || !dependencies.stateDir.trim()))
-		throw new Error("Invalid stateDir: expected a non-empty path");
-	const stateDir = dependencies.stateDir !== undefined ? resolve(dependencies.stateDir) : (env[STATE_DIR_ENV] ? resolve(env[STATE_DIR_ENV]!)
+	// An empty or space-padded path would open the store under the process's working directory, inside the
+	// agent's reach: `resolve(' /srv/x')` is `<cwd>/ /srv/x`. Refuse both, from the option and the variable.
+	if (dependencies.stateDir !== undefined && (typeof dependencies.stateDir !== "string" || !isPlainPath(dependencies.stateDir)))
+		throw new Error("Invalid stateDir: expected a non-empty path with no leading or trailing spaces");
+	const fromEnv = env[STATE_DIR_ENV];
+	if (dependencies.stateDir === undefined && fromEnv && !isPlainPath(fromEnv))
+		throw new Error(`Invalid ${STATE_DIR_ENV}: expected a non-empty path with no leading or trailing spaces`);
+	const stateDir = dependencies.stateDir !== undefined ? resolve(dependencies.stateDir) : (fromEnv ? resolve(fromEnv)
 		: join((await import("@earendil-works/pi-coding-agent")).getAgentDir(), "agent-suite", "memory-evolution"));
 	let store: MemoryStore | undefined;
 	// Embedded, old JSONL ledgers in the store directory are not imported on first open: a file planted

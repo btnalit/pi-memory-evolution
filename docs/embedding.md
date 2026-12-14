@@ -18,8 +18,11 @@ routing marker from each message. The sections below say what each of these mean
 
 The store directory is chosen in this order:
 
-1. `stateDir` passed to `createMemoryEvolution()` (an empty string is refused at load);
-2. the `PI_MEMORY_EVOLUTION_DIR` environment variable;
+1. `stateDir` passed to `createMemoryEvolution()` (an empty string, or one with leading or
+   trailing whitespace, is refused at load);
+2. the `PI_MEMORY_EVOLUTION_DIR` environment variable (unset or empty skips it; a value with
+   leading or trailing whitespace is refused at load, since it would resolve under the working
+   directory);
 3. `agent-suite/memory-evolution` under Pi's agent directory (the default, see
    [local storage](usage.md#local-storage-and-provenance)).
 

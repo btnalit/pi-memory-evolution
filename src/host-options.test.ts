@@ -126,9 +126,21 @@ test('createMemoryEvolution passes host settings through to the extension', asyn
 
 test('an empty stateDir is refused at load instead of opening the store in the working directory', async () => {
 	const pi = { on() {}, registerTool() {}, registerCommand() {} } as unknown as ExtensionAPI;
-	for (const bad of ['', '   ', 5 as never])
+	for (const bad of ['', '   ', ' /srv/x', '/srv/x ', '\t/srv/x', 5 as never])
 		await assert.rejects(memoryEvolution(pi, { stateDir: bad, env: {}, complete: async () => ({ model: 'x/y', text: '{}' }) }), /Invalid stateDir/u);
 	await assert.rejects(async () => createMemoryEvolution({ stateDir: '' })(pi), /Invalid stateDir/u);
+	await assert.rejects(async () => createMemoryEvolution({ stateDir: ' /srv/x' })(pi), /Invalid stateDir/u);
+});
+
+test('a blank or space-padded PI_MEMORY_EVOLUTION_DIR is refused at load instead of landing under the working directory', async () => {
+	const pi = { on() {}, registerTool() {}, registerCommand() {} } as unknown as ExtensionAPI;
+	for (const bad of ['   ', ' /srv/x', '/srv/x\n'])
+		await assert.rejects(memoryEvolution(pi, { env: { [STATE_DIR_ENV]: bad }, complete: async () => ({ model: 'x/y', text: '{}' }) }), /Invalid PI_MEMORY_EVOLUTION_DIR/u);
+	// A host's stateDir wins, so a bad variable it overrides does not stop it.
+	const dir = mkdtempSync(join(tmpdir(), 'pme-env-override-'));
+	try {
+		await memoryEvolution(pi, { stateDir: dir, env: { [STATE_DIR_ENV]: ' /srv/x' }, complete: async () => ({ model: 'x/y', text: '{}' }) });
+	} finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('a host that turns fallback on gets the host wording in the fallback warning, not recovery.json', async () => {
