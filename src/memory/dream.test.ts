@@ -295,3 +295,28 @@ test('undoing a run after learning changed one of its records refuses that group
 	assert.ok(s.readMemories().some((m) => m.content === '[done] Atlas release notes published on 2026-11-03.' && m.status !== 'forgotten'), 'the correction stands');
 }));
 
+
+// Found by a 30-day run against 0.12.2: the records merged away are retired, so an id only they
+// stated left the store. A one-operation reply that is set aside fails the call (invalid_output).
+test('a merge may not drop a number or id that one of its records stated', () => {
+	const merge = (records: DurableMemory[], content: string) =>
+		judge(records, [{ op: 'merge', group: 'g1', ids: records.map((m) => m.id), kind: 'project_state', content, searchTerms: ['invoice', '发票'] }]);
+	const en = [record('[done] Merged PR #104 into main', { updatedAt: day(1) }), record('[done] Merged PR #105 into main', { updatedAt: day(2) })];
+	assert.throws(() => merge(en, '[done] Merged PR #104 into main'), /invalid_output/u);
+	assert.equal(merge(en, '[done] Merged PR #104 and PR #105 into main').plans.length, 1);
+	const zh = [record('[done] 处理了第104张待报销的发票', { updatedAt: day(1) }), record('[done] 处理了第105张待报销的发票', { updatedAt: day(2) })];
+	assert.throws(() => merge(zh, '[done] 处理了第104张待报销的发票'), /invalid_output/u);
+	assert.equal(merge(zh, '[done] 处理了第104张待报销的发票；处理了第105张待报销的发票').plans.length, 1);
+	// The rule it broke is reported, when the reply has anything else to apply.
+	const third = record('[done] Merged PR #106 into main', { updatedAt: day(3) });
+	const { reasons } = judge([...en, third], [
+		{ op: 'merge', group: 'g1', ids: en.map((m) => m.id), kind: 'project_state', content: '[done] Merged PR #104 into main', searchTerms: ['merge'] },
+		{ op: 'rewrite', group: 'g1', id: third.id, kind: 'project_state', content: third.content, searchTerms: ['merge'] }]);
+	assert.deepEqual(reasons, { 'merge: drops a number, version, id or path of its records': 1 });
+	// A value a newer record replaced is not merged away: the older record is retired as superseded.
+	const old = record('[in progress] Atlas release v0.12.1 being prepared', { updatedAt: day(1) });
+	const now = record('[done] Atlas release v0.12.2 published', { updatedAt: day(2) });
+	assert.throws(() => merge([old, now], '[done] Atlas release v0.12.2 published'), /invalid_output/u);
+	const { plans } = judge([old, now], [{ op: 'retire', group: 'g1', id: old.id, reason: 'superseded', by: now.id }]);
+	assert.equal(plans[0]!.changes.find((m) => m.id === old.id)!.supersededBy, now.id);
+});
