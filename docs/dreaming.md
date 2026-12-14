@@ -174,7 +174,10 @@ These rules run first in every dream run. They need no model call and are record
    - B's evidence priority for A's kind is at least A's;
    - at least 0.95 of A's vocabulary is in B, and A has at least 5 features;
    - **every critical token of A** appears in B: numbers, versions, hashes, PR and run numbers,
-     paths, URLs, package specs;
+     paths, URLs, package specs. In Chinese and Japanese text a single digit beside the text counts
+     ("第3章" is not "第5章") and a Chinese date compares as its ISO day ("1月7日" as "01-07"). A
+     token counts only as itself: "104" is not in "1104", "v0.12" is not in "v0.12.1", and "12" is
+     not in "2027-01-12" or "3.12";
    - a negation in A appears in B;
    - status tags are equal, or A has none.
 
