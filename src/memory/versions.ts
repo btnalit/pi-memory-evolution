@@ -57,6 +57,8 @@ const CJK_CLASS = "\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}\\p{scx=Hangul}
 /** Not inside a word. CJK text has no spaces, so a CJK character before a prefix or key is a gap:
  * "合并了PR 104" names PR 104 as "合并了 PR 104" does. */
 const NOT_AFTER_WORD = `(?<!(?![${CJK_CLASS}])[\\p{L}\\p{N}_])`;
+/** The same after an id: "PR 104已合并" states PR 104 as "PR 104 已合并" does. */
+const NOT_BEFORE_WORD = `(?!(?![${CJK_CLASS}])[\\p{L}\\p{N}])`;
 const CJK = new RegExp(`[${CJK_CLASS}]`, "gu"), CJK1 = new RegExp(`[${CJK_CLASS}]`, "u");
 /** Shortest first, so two paths in one CJK run ("src/api/v2.ts和src/api/v3.ts") are two, and an
  * extension ends the path only where no "/" follows it. */
@@ -139,6 +141,8 @@ const SEQUENCE = "\\p{N}{4}(?:-\\p{N}+)+", CODE = "[a-z]{1,3}\\p{N}+";
 const ITEM = "[张題题章条節节集期号號个個篇页頁]", LIST_CJK = "[、,，和及/]";
 /** How a list of numbers after one prefix is written: "PRs 104 and 105", "PR 104/105", "#104、#105". */
 const LIST = "(?:,|，|、|/|&|and|or|和|及)";
+/** A CJK classifier after a number counts things: "2个热修复". */
+const CLASSIFIER = /^\s*[个個项項次处處份位名]/u;
 /** Words that, after a number, count things instead of naming an item: "2 hotfixes", "3 more". A
  * short list, since any word ending in "s" would also take verbs ("PRs 1104 and 999 pass CI"). */
 const COUNT_WORD = /^\s+(?:more|other|others|new|extra|additional|hot-?fix(?:es)?|fix(?:es)?|patch(?:es)?|tests?|files?|commits?|changes?|lines?|comments?|items?|steps?|times|days?|hours?|minutes?|people|users?|things?)\b/u;
@@ -146,7 +150,7 @@ const COUNT_WORD = /^\s+(?:more|other|others|new|extra|additional|hot-?fix(?:es)
  * a CJK classifier follows it ("2个"), or it is shorter than the list's first id and a count word
  * follows it ("2 hotfixes", "3 more"). */
 const isCount = (after: string, value: string, first: string) =>
-	/^\s*[个個项項次处處份位名]/u.test(after) ||
+	CLASSIFIER.test(after) ||
 	(value.length < first.length && COUNT_WORD.test(after));
 /** Upper-case words before "-" and a number that are standards, encodings or models, not ticket keys. */
 const NOT_A_KEY = /^(?:UTF|UCS|SHA|MD|ISO|IEC|GPT|AES|RSA|ECDSA|TLS|SSL|HTTP|IPV|COVID|PM|ARM|X)$/u;
@@ -184,7 +188,7 @@ export function identifiers(content: string): Set<string> {
 	}
 	for (const m of text.matchAll(new RegExp(`第((?:\\p{N}+\\s*${LIST_CJK}\\s*)*\\p{N}+)(${ITEM})`, "gu")))
 		for (const n of m[1]!.match(/\p{N}+/gu)!) ids.add(`第${n}${m[2]}`);
-	for (const m of text.matchAll(/(?<![\p{L}\p{N}])(?=[0-9a-f]*\p{N})(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}(?![\p{L}\p{N}])/gu)) ids.add(m[0]);
+	for (const m of text.matchAll(new RegExp(`${NOT_AFTER_WORD}(?=[0-9a-f]*\\p{N})(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}${NOT_BEFORE_WORD}`, "gu"))) ids.add(m[0]);
 	return ids;
 }
 /** Whether a text states an id from identifiers() as that id, not as a bare number: "#105" or
@@ -196,7 +200,7 @@ export function statesId(text: string, id: string): boolean {
 	if (n && (id.startsWith("#") || new RegExp(`^(?:${ID_PREFIX})$`, "u").test(prefix ?? ""))) {
 		const words = id.startsWith("#") ? ID_PREFIX : prefix!;
 		const item = `(?:\\p{N}[\\p{N}-]*|${CODE})`;
-		return new RegExp(`(?:#|${NOT_AFTER_WORD}(?:${words})s?[\\s#_-]*(?:${item}\\s*${LIST}\\s*#?)*)${n[1]}(?![\\p{L}\\p{N}]|[.-]\\p{N})`, "u").test(t);
+		return new RegExp(`(?:#|${NOT_AFTER_WORD}(?:${words})s?[\\s#_-]*(?:${item}\\s*${LIST}\\s*#?)*)${n[1]}${NOT_BEFORE_WORD}(?![.-]\\p{N}|\\s*[个個项項次处處份位名])`, "u").test(t);
 	}
 	// "第104、105张" states "第104张" and "第105张".
 	const cjk = new RegExp(`^第(\\p{N}+)(${ITEM})$`, "u").exec(id);

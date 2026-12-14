@@ -199,6 +199,13 @@ test('ids: the common spellings count, versions and encodings do not, and a bare
 	const glued = rec('[done] 合并了PR 104', '2027-01-05');
 	assert.ok(!applied([glued], { op: 'rewrite', group: 'g1', id: glued.id, content: '[done] 合并完成' }));
 	assert.ok(applied([glued], { op: 'rewrite', group: 'g1', id: glued.id, content: '[done] PR 104 已合并' }));
+	// CJK text right after the number is a gap too: "PR 104已合并" states PR 104, a count does not.
+	assert.ok(statesId('pr 104已合并', 'pr-104') && statesId('#104已合并', '#104') && statesId('issue 12已关闭', 'issue-12'));
+	assert.ok(!statesId('pr 1040已合并', 'pr-104') && !statesId('pr 104和2个热修复', 'pr-2'));
+	assert.ok(applied([glued], { op: 'rewrite', group: 'g1', id: glued.id, content: '[done] PR 104已合并' }));
+	const hash = rec('[done] 提交abc1234已部署', '2027-01-05');
+	assert.deepEqual(ids('提交abc1234已部署'), ['abc1234']);
+	assert.ok(!applied([hash], { op: 'rewrite', group: 'g1', id: hash.id, content: '[done] 已部署' }));
 	// Only count words end a list, not any word ending in "s": a verb keeps the shorter id.
 	assert.deepEqual(ids('PRs 1104 and 999 pass CI'), ['pr-1104', 'pr-999']);
 	assert.deepEqual(ids('Issues 120 and 98 address the bug'), ['issue-120', 'issue-98']);

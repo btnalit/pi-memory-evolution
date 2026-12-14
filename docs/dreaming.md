@@ -364,7 +364,8 @@ Every set-aside operation is counted by rule in the run report.
     list: in "PR 104 and 2 hotfixes" and "PR 104和2个热修复" only PR 104 is an id (a CJK
     classifier, or a short list of count words such as "more", "fixes" or "tests"; a verb does not
     end it, so "PRs 1104 and 999 pass CI" names both). A prefix glued to CJK text is still a prefix:
-    "合并了PR 104" names PR 104. A key list with
+    "合并了PR 104" names PR 104, "PR 104已合并" states it, and so does a commit hash glued to CJK
+    text ("提交abc1234已部署"). A key list with
     "/" is one key per number, so "CVE-2024-3094/3095" names CVE-2024-3094 and CVE-2024-3095. A range is not a list ("PRs 104-105", "第104至105张"):
     neither end counts as kept by it, which is strict, not lossy. Versions and encodings ("node-18", "gpt-4", "utf-8") are
     not ids. Deliberately strict: a ranked "#2", an upper-case standard such as "RFC-2616" and a
