@@ -87,6 +87,16 @@ test('decimals after thousands, a plus sign and a hyphenated id range', () => {
 	assert.ok(!statesToken('standup moved to 9am utc-8', '+8'), 'UTC-8 is not UTC+8');
 	assert.ok(!statesToken('standup moved to 9am utc+8', '8'));
 	assert.deepEqual([...criticalTokens('sum is 3+5')], ['3', '5'], 'a plus after a digit is no sign');
+	// "C++17" is a language standard, not "+17": a plus after another plus is no sign either.
+	assert.deepEqual([...criticalTokens('Build with C++17')], ['17']);
+	assert.ok(statesToken('build with c++17', '17') && statesToken('build with c++ 17', '17'));
+	assert.deepEqual([...criticalTokens('Build with C++ 17')], ['17']);
+	// Deliberate: a plus sign before a number is kept, so "温度+5度" and "温度5度" do not state each
+	// other. Most writers mean the same, but "+5" can be a change, not a level; a rejected merge costs
+	// one tidy-up, an accepted one could lose the difference.
+	assert.deepEqual([...criticalTokens('温度+5度')], ['+5']);
+	assert.ok(!statesToken('温度5度', '+5'));
+	assert.ok(!statesToken('温度+5度', '5'));
 	assert.deepEqual([...criticalTokens('Merged PRs #104-#105 into main')], ['104', '105']);
 	assert.ok(statesToken('merged prs #104-#105 into main', '105'));
 });
