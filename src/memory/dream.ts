@@ -164,7 +164,9 @@ export async function runDream(store: MemoryStore, ctx: ExtensionContext, signal
 				// (mergedFrom keeps only the last few ids, so a survivor is one that names a record it did not.)
 				const survivors = new Set(plan?.changes.filter((c) => c.status !== "forgotten"
 					&& (c.mergedFrom ?? []).some((id) => !(byId.get(c.id)?.mergedFrom ?? []).includes(id))).map((c) => c.id) ?? []);
-				store.markDreamSeen(group.ids.filter((id) => !survivors.has(id)));
+				// A group the reply set aside for naming a record outside it, or one twice, was not
+				// answered: it is retried like the groups of a failed call, once, until it changes.
+				store.markDreamSeen(group.ids.filter((id) => !survivors.has(id)), outcome.unanswered.has(group));
 			}
 		}
 		report.waiting = Math.max(0, selection.waiting - processed);
