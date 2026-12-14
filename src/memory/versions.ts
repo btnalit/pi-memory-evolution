@@ -27,12 +27,15 @@ export function criticalTokens(content: string): Set<string> {
 		if (CJK1.test(run)) run = run.replace(REL_PATH, (p) => { tokens.push(clean(p)); return " ".repeat(p.length); });
 		// CJK text has no spaces, so "处理了第104张发票" would otherwise be one token: the number is
 		// the item, the characters around it are prose.
-		const prose = run.replace(CJK, " ");
+		// "#104-#105" is two ids, not "104-#105".
+		const prose = run.replace(CJK, " ").replace(/-(?=#)/gu, " ");
 		for (const n of prose.matchAll(NUMBER)) {
 			// A single digit is the item too: "chapter 3" is not "chapter 5", nor "第3章" "第5章". A
 			// leading minus is a sign, not punctuation: "-5度" is not "5度".
-			const t = (SIGNED.test(n[0]) ? "-" : "") + clean(n[0]);
-			if (t && t !== "-") tokens.push(t);
+			// "+" is a sign too ("UTC+8" is not "UTC-8"); it never joins a run, so look just before it.
+			const at = m.index + n.index;
+			const t = (SIGNED.test(n[0]) ? "-" : text[at - 1] === "+" && signAt(text, at - 1) ? "+" : "") + clean(n[0]);
+			if (t && t !== "-" && t !== "+") tokens.push(t);
 		}
 	}
 	for (const l of text.match(LITERALS) ?? []) { const t = clean(l); if (t.length > 1) tokens.push(t); }
@@ -46,15 +49,17 @@ const clean = (t: string) => t.toLowerCase().replace(/^[.:#/-]+|[.,;:)/-]+$/gu, 
 const SIGNED = /^-\p{N}/u;
 const WORD = /[\p{L}\p{N}]/u;
 /** A "-" at i is a sign when nothing word-like stands before it ("-5", "气温-5度"), not a range or a
- * compound ("3-5", "pr-5"). CJK prose has no spaces, so a CJK character before it counts as a gap. */
-const signAt = (t: string, i: number) => t[i] === "-" && !(WORD.test(t[i - 1] ?? "") && !CJK1.test(t[i - 1] ?? ""));
+ * compound ("3-5", "pr-5"). CJK prose has no spaces, so a CJK character before it counts as a gap.
+ * A "+" is a sign unless a digit stands before it ("UTC+8", "+5", but not the sum "3+5"). */
+const signAt = (t: string, i: number) => (t[i] === "-" && !(WORD.test(t[i - 1] ?? "") && !CJK1.test(t[i - 1] ?? "")))
+	|| (t[i] === "+" && !DIGIT.test(t[i - 1] ?? ""));
 /** Full-width digits as ASCII, and a Chinese or Japanese date ("2027年1月8日") as its ISO day, so it
  * compares with the records' own dates and with ISO dates in their text. */
 function numerals(text: string): string {
 	return text.replace(/[\uFF10-\uFF19]/gu, (d) => String.fromCharCode(d.charCodeAt(0) - 0xFF10 + 48))
-		// "1,200" is one number, not "1" and "200". (A list written "104,105" without a space reads as
-		// one number too; that only ever makes a comparison stricter.)
-		.replace(/(?<![\p{N}.,])(\d{1,3})((?:,\d{3})+)(?![\p{N}]|[.,]\p{N})/gu, (_, head: string, rest: string) => head + rest.replace(/,/gu, ""))
+		// "1,200" and "$3,000.50" are one number each, not "1" and "200". (A list written "104,105"
+		// without a space reads as one number too; that only ever makes a comparison stricter.)
+		.replace(/(?<![\p{N}.,])(\d{1,3})((?:,\d{3})+)(?![\p{N}]|,\p{N})/gu, (_, head: string, rest: string) => head + rest.replace(/,/gu, ""))
 		.replace(/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/gu, (_, y: string, mo: string, d: string) => `${y}-${mo.padStart(2, "0")}-${d.padStart(2, "0")}`)
 		.replace(/(?<![\d-])(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/gu, (_, mo: string, d: string) => `${mo.padStart(2, "0")}-${d.padStart(2, "0")}`);
 }
@@ -74,7 +79,7 @@ export function statesToken(text: string, token: string): boolean {
 	for (let i = t.indexOf(token); i >= 0; i = t.indexOf(token, i + 1)) {
 		const before = t[i - 1], after = t[i + token.length], end = i + token.length;
 		if (DIGIT.test(token[0]!) && before && (DIGIT.test(before) || signAt(t, i - 1))) continue;
-		if (token[0] === "-" && !signAt(t, i)) continue;
+		if ((token[0] === "-" || token[0] === "+") && !signAt(t, i)) continue;
 		// The same on the left: "12" is not stated by "v0.12" or "1.12", nor by "2027-01-12" or
 		// "2027-12-05"; a month and day ("01-07", from "1月7日") is stated by its ISO day.
 		if (DIGIT.test(token[0]!) && before === "." && DIGIT.test(t[i - 2] ?? "")) continue;
