@@ -50,9 +50,10 @@ const SIGNED = /^-\p{N}/u;
 const WORD = /[\p{L}\p{N}]/u;
 /** A "-" at i is a sign when nothing word-like stands before it ("-5", "气温-5度"), not a range or a
  * compound ("3-5", "pr-5"). CJK prose has no spaces, so a CJK character before it counts as a gap.
- * A "+" is a sign unless a digit stands before it ("UTC+8", "+5", but not the sum "3+5"). */
+ * A "+" is a sign unless a digit or another "+" stands before it ("UTC+8", "+5", but not the sum
+ * "3+5" or the name "C++17"). */
 const signAt = (t: string, i: number) => (t[i] === "-" && !(WORD.test(t[i - 1] ?? "") && !CJK1.test(t[i - 1] ?? "")))
-	|| (t[i] === "+" && !DIGIT.test(t[i - 1] ?? ""));
+	|| (t[i] === "+" && !DIGIT.test(t[i - 1] ?? "") && t[i - 1] !== "+");
 /** Full-width digits as ASCII, and a Chinese or Japanese date ("2027年1月8日") as its ISO day, so it
  * compares with the records' own dates and with ISO dates in their text. */
 function numerals(text: string): string {
