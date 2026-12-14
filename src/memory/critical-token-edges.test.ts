@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { DurableMemory } from './memory-store.ts';
 import { planHygiene, type DreamContext, type DreamGroup } from './dream-select.ts';
 import { judgeDream } from './dream-contract.ts';
-import { criticalTokens, identifiers, statesToken } from './versions.ts';
+import { criticalTokens, identifiers, statesId, statesToken } from './versions.ts';
 
 // Found reviewing the CJK tokenizer fix: cases where two records about different items compared
 // as the same, or one item spelled two ways compared as different. They hold in any language.
@@ -33,7 +33,7 @@ test('statesToken: a sign and a separator decide what is stated', () => {
 });
 
 test('an id spelled another way is the same id, and a different prefix is a different id', () => {
-	assert.deepEqual([...identifiers('Merged PR #104 and jira-12; v0.12.1 at docs/a.md')], ['104', 'jira-12']);
+	assert.deepEqual([...identifiers('Merged PR #104 and JIRA-12; v0.12.1 at docs/a.md')], ['pr-104', 'jira-12']);
 	assert.ok(statesToken('merged pr #104, ci green', 'pr-104'));
 	assert.ok(statesToken('merged pr104', 'pr-104'));
 	assert.ok(statesToken('merged pr_104', 'pr-104'));
@@ -116,4 +116,28 @@ test('a rewrite may condense to where things stand now, but not drop an id', () 
 	// An older value is not an id: condensing it away is what a rewrite is for.
 	const moved = rec('[done] Atlas moved from v0.12.1 to v0.12.2 and now runs v0.12.2', '2027-01-05');
 	assert.ok(applied([moved], { op: 'rewrite', group: 'g1', id: moved.id, content: '[done] Atlas runs v0.12.2' }));
+});
+
+test('ids: the common spellings count, versions and encodings do not, and a bare number is no id', () => {
+	const ids = (x: string) => [...identifiers(x)];
+	assert.deepEqual(ids('Merged PR 104 and PR 105'), ['pr-104', 'pr-105']);
+	assert.deepEqual(ids('Merged PR104/PR105'), ['pr-104', 'pr-105']);
+	assert.deepEqual(ids('Closed issue 12'), ['issue-12']);
+	assert.deepEqual(ids('处理了第104张和第105张发票'), ['第104张', '第105张']);
+	assert.deepEqual(ids('Reverted commit 3f9a2c1d'), ['3f9a2c1d']);
+	assert.deepEqual(ids('Fixed ATLAS-12 and the UTF-8 bug'), ['atlas-12']);
+	assert.deepEqual(ids('Upgraded to node-18, gpt-4, utf-8, latin-1, Python 3.12'), []);
+	assert.ok(!statesId('105 tests pass', '#105'), 'a bare number does not state an id');
+	assert.ok(!statesId('105 tests pass', 'pr-105'));
+	assert.ok(statesId('PRs 104 and 105 merged', 'pr-105'));
+	assert.ok(statesId('Merged PRs #104 and #105', 'pr-105'));
+	assert.ok(statesId('处理了第104张', '第104张'));
+	assert.ok(!statesId('处理了第1104张', '第104张'));
+	assert.ok(!statesId('atlas-123 closed', 'atlas-12'));
+	const zh = rec('[done] 处理了第104张和第105张发票', '2027-01-05');
+	assert.ok(!applied([zh], { op: 'rewrite', group: 'g1', id: zh.id, content: '[done] 处理了第104张发票' }));
+	const spaced = rec('[done] Merged PR 104 and PR 105 into main', '2027-01-05');
+	assert.ok(!applied([spaced], { op: 'rewrite', group: 'g1', id: spaced.id, content: '[done] Merged PR 104 into main, 105 tests pass' }));
+	const node = rec('[done] Atlas moved from node-18 to node-22 and now runs node-22', '2027-01-05');
+	assert.ok(applied([node], { op: 'rewrite', group: 'g1', id: node.id, content: '[done] Atlas runs node-22' }));
 });

@@ -94,12 +94,37 @@ export function statesToken(text: string, token: string): boolean {
 	return !!id && new RegExp(`(?<![\\p{L}\\p{N}])${id[1]}[\\s#_-]*${id[2]}(?!\\p{N}|[.-]\\p{N})`, "u").test(t);
 }
 const ID = /^([a-z]{2,})[-_#]?(\p{N}+)$/u;
-/** The ids a record names: "#104", "PR-104", "jira_12". A rewrite may condense a record to where
- * things stand now and drop an older value, but an id names a different item, never an older value. */
+/** Prefixes that name an item by number: "PR 104", "issue #12", "run_7". A version ("node-18",
+ * "gpt-4") or an encoding ("utf-8") is not an id, so only these words count. */
+const ID_PREFIX = "pr|mr|issue|ticket|bug|run|build|job|task|incident|case|order|invoice";
+/** Upper-case words before "-" and a number that are standards, encodings or models, not ticket keys. */
+const NOT_A_KEY = /^(?:UTF|UCS|SHA|MD|ISO|IEC|GPT|AES|RSA|ECDSA|TLS|SSL|HTTP|IPV|COVID|PM|ARM|X)$/u;
+/** The ids a record names: "#104", "PR 104" or "pr-104" (as "pr-104"), a ticket key such as
+ * "ATLAS-12", a numbered item in CJK text such as "第104张", and a commit hash. A rewrite may condense
+ * a record to where things stand now and drop an older value, but an id names a different item,
+ * never an older value. */
 export function identifiers(content: string): Set<string> {
-	const text = numerals(content.replace(TAG, "")).toLowerCase(), ids = new Set<string>();
-	for (const m of text.matchAll(/(?:#|(?<![\p{L}\p{N}_])([a-z]{2,})[-_])(\p{N}+)(?![\p{N}]|[.-]\p{N})/gu)) ids.add(m[1] ? `${m[1]}-${m[2]}` : m[2]!);
+	const raw = numerals(content.replace(TAG, "")), text = raw.toLowerCase(), ids = new Set<string>();
+	for (const m of text.matchAll(new RegExp(`(?<![\\p{L}\\p{N}_])(${ID_PREFIX})s?[\\s#_-]*(\\p{N}+)(?![\\p{N}]|[.-]\\p{N})`, "gu"))) ids.add(`${m[1]}-${m[2]}`);
+	for (const m of text.matchAll(/#(\p{N}+)(?![\p{N}]|[.-]\p{N})/gu)) if (![...ids].some((id) => id.endsWith(`-${m[1]}`))) ids.add(`#${m[1]}`);
+	for (const m of raw.matchAll(/(?<![\p{L}\p{N}_-])([A-Z][A-Z0-9]{1,9})-(\p{N}+)(?![\p{N}]|[.-]\p{N})/gu)) if (!NOT_A_KEY.test(m[1]!) && !new RegExp(`^(?:${ID_PREFIX})$`, "iu").test(m[1]!)) ids.add(`${m[1]!.toLowerCase()}-${m[2]}`);
+	for (const m of text.matchAll(/第(\p{N}+)([张題题章条節节集期号號个個篇页頁])/gu)) ids.add(`第${m[1]}${m[2]}`);
+	for (const m of text.matchAll(/(?<![\p{L}\p{N}])(?=[0-9a-f]*\p{N})(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}(?![\p{L}\p{N}])/gu)) ids.add(m[0]);
 	return ids;
+}
+/** Whether a text states an id from identifiers() as that id, not as a bare number: "#105" or
+ * "PR 105" is not stated by "105 tests pass". A numbered id may be written with its prefix or "#"
+ * ("PR #104", "PRs 104 and 105", "pr-104"); a key, a CJK item and a hash only as themselves. */
+export function statesId(text: string, id: string): boolean {
+	const t = numerals(text).toLowerCase(), n = /^(?:#|(?:[a-z]+)-)(\p{N}+)$/u.exec(id);
+	const prefix = /^([a-z]+)-\p{N}+$/u.exec(id)?.[1];
+	if (n && (id.startsWith("#") || new RegExp(`^(?:${ID_PREFIX})$`, "u").test(prefix ?? ""))) {
+		const words = id.startsWith("#") ? ID_PREFIX : prefix!;
+		return new RegExp(`(?:#|(?<![\\p{L}\\p{N}_])(?:${words})s?[\\s#_-]*(?:\\p{N}+\\s*(?:,|and|和|、)\\s*#?)*)${n[1]}(?![\\p{N}]|[.-]\\p{N})`, "u").test(t);
+	}
+	// CJK text has no spaces: "处理了第104张" states "第104张".
+	const lead = /^[a-z0-9]/u.test(id) ? "(?<![\\p{L}\\p{N}])" : "";
+	return new RegExp(`${lead}${id.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?![\\p{N}])`, "u").test(t);
 }
 const keeps = (successor: string, tokens: Set<string>) => { const text = successor.toLowerCase(); return [...tokens].every((t) => statesToken(text, t)); };
 

@@ -318,10 +318,12 @@ The **group** is the unit:
   group is set aside. The call's other groups still apply. The first evaluation run used a
   call-wide bound, and one bad operation took down four groups at a time.
 - A reply that is not the contract at all, or output that still redacts to a placeholder,
-  fails the whole call. A contract reply whose every operation is set aside is an answer with
-  nothing to apply: its reasons are counted and its groups are not sent again until they change.
-  Until 0.12.2 it was recorded as a failed call (`invalid_output/claim_shape`), its reasons were
-  lost, and the same groups were paid for once more.
+  fails the whole call, and so does a reply none of whose operations could be judged (each one
+  malformed or naming a record outside its group, `invalid_output/claim_shape`): it did not
+  answer its groups, so they are retried. A reply whose operations were judged and all set aside
+  by the content rules is an answer with nothing to apply: its reasons are counted and its groups
+  are not sent again until they change. Until 0.12.2 that reply was also recorded as a failed
+  call, its reasons were lost, and the same groups were paid for once more.
 
 Every set-aside operation is counted by rule in the run report.
 
@@ -344,8 +346,11 @@ Every set-aside operation is counted by rule in the run report.
   - One non-protected record.
   - Its kind may change only for a heuristic draft, as learning already allows.
   - It may condense the record to where things stand now and drop an older value, but it keeps
-    every id the record names (`#104`, `PR-104`, `jira_12`): an id is a different item, never an
-    older value, so "PR #104 and PR #105" condensed to "PR #104" is set aside.
+    every id the record names: `#104`, a numbered item after a word such as PR, issue, run or
+    ticket ("PR 104", "issue #12"), a ticket key ("ATLAS-12"), a CJK numbered item ("第104张") and
+    a commit hash. An id is a different item, never an older value, so "PR #104 and PR #105"
+    condensed to "PR #104" is set aside. The id must appear as an id: "105 tests pass" does not
+    keep "PR 105". Versions and encodings ("node-18", "gpt-4", "utf-8") are not ids.
   - The method becomes `model`, and basis, source and date stay as they were.
 - **retire**
   - `duplicate` and `superseded` must name `by`: an active record of the same group, not retired in

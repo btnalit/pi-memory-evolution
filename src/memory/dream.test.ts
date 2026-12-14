@@ -148,18 +148,24 @@ test('a dream reply cannot invent, flip a state, touch a protected record or rea
 	drop({ op: 'retire', group: 'g1', id: pending.id, reason: 'superseded', by: done.id }); // older cannot supersede newer
 	drop({ op: 'retire', group: 'g1', id: done.id, reason: 'outdated' }); // not an earlier summary version
 	drop({ op: 'rewrite', group: 'g1', id: done.id, content: '[done] Atlas push to origin did not start' }); // a negation nobody stated
-	// Identity mistakes reject the whole group.
-	setAside(judge([pending, done], [{ op: 'retire', group: 'g1', id: 'not-in-group', reason: 'fragment' }]));
-	// A record named twice rejects its group's four operations; with an unknown group too, nothing is
-	// left, and every reason is still counted.
-	const nothing = judge([pending, done, user, tool], [
+	// Identity mistakes reject the whole group. When no operation could be judged at all, the reply did
+	// not answer its groups: it fails, and they are asked again.
+	assert.throws(() => judge([pending, done], [{ op: 'retire', group: 'g1', id: 'not-in-group', reason: 'fragment' }]), /invalid_output/u);
+	// A record named twice rejects its group's four operations; with an unknown group too, nothing was
+	// judged, so the call fails as before.
+	assert.throws(() => judge([pending, done, user, tool], [
 		{ op: 'retire', group: 'g1', id: done.id, reason: 'duplicate', by: tool.id },
 		{ op: 'rewrite', group: 'g1', id: done.id, content: '[done] Atlas push to origin started today' },
 		{ op: 'rewrite', group: 'g1', id: pending.id, content: '[pending] Atlas push to origin is waiting on CI' },
 		{ op: 'rewrite', group: 'g1', id: tool.id, content: '[done] Atlas push to origin finished' },
 		{ op: 'retire', group: 'g2', id: done.id, reason: 'fragment' },
+	]), /invalid_output/u);
+	// One operation judged and set aside beside a broken group is an answer: its reasons are counted.
+	const judged = judge([pending, done, user, tool], [
+		{ op: 'rewrite', group: 'g1', id: done.id, content: '[done] Atlas push to origin started in v4.2' },
+		{ op: 'retire', group: 'g2', id: done.id, reason: 'fragment' },
 	]);
-	setAside(nothing); assert.equal(nothing.dropped, 5);
+	setAside(judged); assert.equal(judged.dropped, 2);
 	// A reply that is not the contract still fails the call.
 	assert.throws(() => judgeDream('{"operations":{}}', new Map(), new Map(), context()), /invalid_output/u);
 	// Output that still redacts to a placeholder stops the call, as in learning.
@@ -356,7 +362,7 @@ test('a merge may not drop a number or id that one of its records stated', () =>
 
 test('a merge or a duplicate retire cannot drop #12 because a date ends in 12', () => {
 	const en = [record('[done] Merged PR #12 into main', { updatedAt: day(12) }), record('[done] Merged PR #13 into main', { updatedAt: day(12) })];
-	assert.throws(() => judge(en, [{ op: 'merge', group: 'g1', ids: en.map((m) => m.id), kind: 'project_state', content: '[done] 2026-11-12: merged PR #13 into main', searchTerms: ['merge'] }]), /invalid_output/u);
+	setAside(judge(en, [{ op: 'merge', group: 'g1', ids: en.map((m) => m.id), kind: 'project_state', content: '[done] 2026-11-12: merged PR #13 into main', searchTerms: ['merge'] }]));
 	const dated = record('[done] 2026-11-12 merged PR #13 into main', { updatedAt: day(12) });
-	assert.throws(() => judge([en[0]!, dated], [{ op: 'retire', group: 'g1', id: en[0]!.id, reason: 'duplicate', by: dated.id }]), /invalid_output/u);
+	setAside(judge([en[0]!, dated], [{ op: 'retire', group: 'g1', id: en[0]!.id, reason: 'duplicate', by: dated.id }]));
 });
