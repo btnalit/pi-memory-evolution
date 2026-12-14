@@ -65,18 +65,21 @@ see a forgotten record come back from the next conversation.
 learns, such as the user's account id: a forget then holds wherever the user's sessions run.
 With a `scope`, a blocked text is blocked in the whole store, whatever origin it was forgotten
 under, and a queued learning input of any origin that repeats it is cancelled, so a forget made
-before the host set its scope (under a working directory, or `legacy`
-after `/memory import`, including a forget the imported ledger itself recorded) holds too. One
-exception: a store imported by a release before this one kept no trace of the facts of a summary
-the ledger forgot whole, so those can be learned again unless the ledger is imported afresh into
-a new store. A line such a summary shares with a summary the ledger kept is not blocked (the
-ledger still holds it, even past the number of lines an import takes from one summary), and the
-text a correction took out of a record stays blocked (from a summary, kept or not, and from a record the
-import drops because its text is already blocked). The scope is checked at load (a non-empty string of at most 256 characters, no
-leading or trailing spaces, no control, format or line-separator characters, no unpaired surrogates, not `legacy`, not a path: nothing
-starting with `/` or `\`, or a drive such as `C:\` or `C:/`) and `/memory status` shows it as
-`Capture origin: <scope> (set by the host)`. It is not a partition: recall still reads the whole
-store, so each user still needs a store directory of their own.
+before the host set its scope (under a working directory, or `legacy` after `/memory import`,
+including a forget the imported ledger itself recorded) holds too.
+
+One exception: a store imported by a release before this one kept no trace of the facts of a
+summary the ledger forgot whole, so those can be learned again unless the ledger is imported afresh
+into a new store. A line such a summary shares with a summary the ledger kept is not blocked (the
+ledger still holds it, even past the number of lines an import takes from one summary). The text a
+correction took out of a record stays blocked: from a summary, kept or not, and from a record the
+import drops because its text is already blocked.
+
+The scope is checked at load: a non-empty string of at most 256 characters, with no leading or
+trailing spaces, no control, format or line-separator characters and no unpaired surrogates, not
+`legacy`, and not a path (nothing starting with `/` or `\`, or a drive such as `C:\` or `C:/`).
+`/memory status` shows it as `Capture origin: <scope> (set by the host)`. It is not a partition:
+recall still reads the whole store, so each user still needs a store directory of their own.
 
 The scope is an opaque label. Unlike a working directory, its words take no part in recall, and
 the learning model and the digest see it as `origin: "host"`, so it is not sent to a model
