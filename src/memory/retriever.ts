@@ -205,7 +205,8 @@ function evaluateOnce(memories: readonly DurableMemory[], prompt: RecallInput, n
 		const queryCoverage = (covered + [...halves].filter(char => query.has(char) && !matches.includes(char)).reduce((sum, char) => sum + weights.get(char)!, 0)) / total;
 		// A dormant state is revived for what it is about, not for a generic facet word ("progress",
 		// "status", 端口) that half the store shares: its share of the question's subject words decides.
-		const subjectCoverage = askedSubjects.length ? askedSubjects.filter(word => matches.includes(word)).reduce((sum, word) => sum + weights.get(word)!, 0) / askedSubjectWeight : queryCoverage;
+		// The second look runs only for a question with a subject word (see canRevive), so the share is defined.
+		const subjectCoverage = askedSubjects.length ? askedSubjects.filter(word => matches.includes(word)).reduce((sum, word) => sum + weights.get(word)!, 0) / askedSubjectWeight : 0;
 		const coverage = revivable(memory) ? subjectCoverage : queryCoverage;
 		const reason = literals.some(word => !matches.includes(word)) ? 'resource-mismatch'
 			: !focusMatches ? 'no-focus-match'
@@ -253,12 +254,12 @@ function evaluateOnce(memories: readonly DurableMemory[], prompt: RecallInput, n
 	// And only in place of nothing: the first pass is exactly the live store, and only when it answers
 	// nothing is the question asked again with its dormant states in. A linked neighbour is unasked-for,
 	// so a dormant record is never one.
-	// A dormant state can only be revived for one of the question's subject words, so a second pass that
-	// no dormant state shares a subject word with is not run: on a large store it would re-weigh every
+	// A dormant state can only be revived for one of the question's subject words, so a question with
+	// none ("any progress?") revives nothing, and a second pass that no dormant state shares a subject
+	// word with is not run: on a large store it would re-weigh every
 	// record for nothing on each question the store cannot answer.
-	const askedWords = askedSubjects.length ? askedSubjects : [...query];
-	const canRevive = !ranked.length && !options.revive && askedDirectly && memories.some(m => m.kind === 'project_state' && qualities.get(m.id)!.dormant
-		&& !excludedState(m) && (({ body, mentions, aliases, origin }) => askedWords.some(word => body.has(word) || aliases.has(word) || mentions.has(word) || origin.has(word)))(documentFeatures(m)));
+	const canRevive = !ranked.length && !options.revive && askedDirectly && askedSubjects.length > 0 && memories.some(m => m.kind === 'project_state' && qualities.get(m.id)!.dormant
+		&& !excludedState(m) && (({ body, mentions, aliases, origin }) => askedSubjects.some(word => body.has(word) || aliases.has(word) || mentions.has(word) || origin.has(word)))(documentFeatures(m)));
 	return { ranked, diagnostics, documents: documents.filter(d => !revivable(d.memory)), query, unknown, evaluated, canRevive, frequency, qualities };
 }
 function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: number, options: RecallOptions) {
@@ -266,8 +267,8 @@ function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: 
 	const first = evaluateOnce(memories, plan, now, options);
 	if (!first.canRevive) return first;
 	const second = evaluateOnce(memories, plan, now, { ...options, revive: true, base: { documents: first.documents, frequency: first.frequency, qualities: first.qualities } });
-	// A linked neighbour is a live record, so the second pass ranks it as the first pass did.
-	return second.ranked.length ? { ...second, evaluated: [...second.evaluated, ...first.evaluated] } : first;
+	// A revived answer is never linked: the second pass returns no documents for the records it revived.
+	return second.ranked.length ? second : first;
 }
 type Document = { memory: DurableMemory } & DocumentFeatures;
 

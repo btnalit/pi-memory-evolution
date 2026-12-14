@@ -108,7 +108,8 @@ what; not do or have, which open instructions as often as questions) and the rec
 least `MIN_FOCUS_COVERAGE` of what the question is about, and only when no record that is not dormant
 answers the question, so it fills an empty answer and never displaces one. "What it is about" leaves
 out facet and status words (done, pending, status, progress): "is the migration done?" is about the
-migration, and a `[done]` record about something else does not answer it. That second look adds
+migration, and a `[done]` record about something else does not answer it. A question with no subject word ("any progress?",
+"进度如何？") revives nothing. That second look adds
 dormant project states only; a live record the first look turned down stays out, even if the dormant
 records change how rare its words are. It is skipped when no dormant project state shares a subject
 word with the question, and it scores only the dormant states, so on a large store a question nothing

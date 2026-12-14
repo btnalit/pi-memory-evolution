@@ -68,6 +68,9 @@ test("the second pass only adds dormant states, and revives one for its subject,
 	// An instruction that opens with "do" or "have" is not a question.
 	assert.deepEqual(injected([migration], "Do the database migration"), []);
 	assert.deepEqual(injected([migration], "Have a look at the database migration"), []);
+	// A question with no subject of its own ("any progress?") has nothing to revive a state for.
+	const release = ps("rel", "[pending] Release v2.3 notes drafted, waiting on QA sign-off; progress 80%.", 9);
+	for (const q of ["Any progress?", "进度如何", "Status?"]) assert.deepEqual(injected([release], q), [], q);
 });
 
 test("aging records say how old they are, and dormant ones say they are stale", () => {
