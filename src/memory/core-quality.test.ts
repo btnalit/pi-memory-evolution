@@ -64,7 +64,42 @@ test("weak replacement cannot bypass quarantine with duplicate model additions",
 		{ kind: "fact", content: "Atlas database port is 1111." },
 	], "fake/model");
 	assert.ok(s.readMemories().filter(m => m.content.includes("1111")).every(m => m.status === "conflicted"));
+	// Every quarantined variant names the record it contradicts.
+	assert.ok(s.readMemories().filter(m => m.content.includes("1111")).every(m => JSON.stringify(m.conflictsWith) === JSON.stringify([old.id])));
 	assert.deepEqual(selectRelevantMemories(s.readMemories(), "Atlas database port", 3, now).map(m => m.id), [old.id]);
+}));
+
+test("a quarantined replacement names the record it contradicts, and settling the conflict either way is one undoable event", () => using(s => {
+	learn(s, source("user", "user", "I prefer Atlas dark fonts.", 2), "preference", "Atlas font preference is dark.");
+	const original = s.readMemories()[0];
+	learn(s, source("weak", "summary", "## Constraints & Preferences\n- Atlas font preference is light."), "preference", "Atlas font preference is light.", original.id);
+	const challenger = s.readMemories().find(m => m.content.endsWith("light."))!;
+	assert.deepEqual(challenger.conflictsWith, [original.id]);
+	assert.deepEqual(s.conflictPartners(original.id).map(m => m.id), [challenger.id]);
+	assert.deepEqual(s.conflictPartners(challenger.id).map(m => m.id), [original.id]);
+	// The user says the newer, weaker statement is the right one.
+	const event = s.settleConflict(challenger.id);
+	const after = new Map(s.readMemories().map(m => [m.id, m]));
+	assert.equal(after.get(challenger.id)!.status, "confirmed"); assert.equal(after.get(challenger.id)!.conflictsWith, undefined);
+	assert.equal(after.get(challenger.id)!.feedback?.accuracy?.verdict, "accurate");
+	assert.equal(after.get(original.id)!.status, "forgotten");
+	assert.equal(s.history()[0].after.length, 2);
+	assert.deepEqual(s.conflictPartners(challenger.id), []);
+	assert.throws(() => s.settleConflict(challenger.id), /not in a conflict/);
+	s.undo(event);
+	assert.equal(s.readMemories().find(m => m.id === original.id)!.status, "provisional");
+	assert.equal(s.readMemories().find(m => m.id === challenger.id)!.status, "conflicted");
+}));
+
+test("settling from the standing side forgets the challenger and keeps the original", () => using(s => {
+	learn(s, source("user", "user", "I prefer Atlas dark fonts.", 2), "preference", "Atlas font preference is dark.");
+	const original = s.readMemories()[0];
+	learn(s, source("weak", "summary", "## Constraints & Preferences\n- Atlas font preference is light."), "preference", "Atlas font preference is light.", original.id);
+	const challenger = s.readMemories().find(m => m.content.endsWith("light."))!;
+	s.settleConflict(original.id);
+	assert.equal(s.readMemories().find(m => m.id === original.id)!.status, "confirmed");
+	assert.equal(s.readMemories().find(m => m.id === challenger.id)!.status, "forgotten");
+	assert.throws(() => s.settleConflict("missing"), /Unknown memory id/);
 }));
 
 test("a later replacement in the same batch cannot revive a quarantined existing variant", () => using(s => {
@@ -329,3 +364,18 @@ test("digest exposes evidence limits and aging within the byte budget; diagnosti
 	const revived = buildRuntimeDigest([{ ...stale, reinforcedAt: iso(0) }], "Atlas database", now)!;
 	assert.match(revived, /"confirmed":/); assert.match(revived, /"aging":false/);
 });
+
+test("a held-back record follows its partner when learning replaces that partner, so settling it settles the answer", () => using(s => {
+	learn(s, source("user", "user", "I prefer Atlas dark fonts.", 2), "preference", "Atlas font preference is dark.");
+	const original = s.readMemories()[0];
+	learn(s, source("weak", "summary", "## Constraints & Preferences\n- Atlas font preference is light."), "preference", "Atlas font preference is light.", original.id);
+	const challenger = s.readMemories().find(m => m.content.endsWith("light."))!;
+	learn(s, source("user2", "user", "I prefer Atlas dark fonts with high contrast.", 1), "preference", "Atlas font preference is dark with high contrast.", original.id);
+	const successor = s.readMemories().find(m => m.content.endsWith("high contrast."))!;
+	assert.equal(s.readMemories().find(m => m.id === original.id)!.supersededBy, successor.id);
+	assert.deepEqual(s.readMemories().find(m => m.id === challenger.id)!.conflictsWith, [successor.id]);
+	assert.deepEqual(s.conflictPartners(challenger.id).map(m => m.id), [successor.id]);
+	assert.deepEqual(s.conflictPartners(successor.id).map(m => m.id), [challenger.id]);
+	s.settleConflict(challenger.id);
+	assert.equal(s.readMemories().find(m => m.id === successor.id)!.status, "forgotten", "the user's answer settled the claim");
+}));
