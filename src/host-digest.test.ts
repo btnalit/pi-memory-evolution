@@ -39,6 +39,36 @@ test('without host settings the digest is appended to the system prompt as befor
 	} finally { await f.close(); }
 });
 
+test('without host settings the digest and memory_recall keep the 0.12.x evidence words', async () => {
+	const f = await load();
+	try {
+		const { systemPrompt } = await f.prompt('SQLite 数据库端口是多少？');
+		assert.match(systemPrompt, /"evidence":"summary\/local"/u);
+		assert.doesNotMatch(systemPrompt, /"evidence":"(stated|inferred|observed|corrected)\//u);
+		const lookup = await f.recall('SQLite port');
+		assert.match(lookup, /"evidence":"summary\/local"/u);
+		assert.doesNotMatch(lookup, /"evidence":"(stated|inferred|observed|corrected)\//u);
+	} finally { await f.close(); }
+});
+
+test('an embedded host gets provenance evidence words in the digest and memory_recall', async () => {
+	const seen: HostDigest[] = [];
+	const cases: [Partial<MemoryEvolutionDependencies>, boolean][] = [[{ onDigest: (d) => seen.push(d) }, false], [{ onDigest: (d) => seen.push(d) }, true], [{ filter: () => true }, false], [{}, true]];
+	for (const [options, factory] of cases) {
+		seen.length = 0;
+		const f = await load(options, factory);
+		try {
+			const result = await f.prompt('SQLite 数据库端口是多少？');
+			const text = options.onDigest ? seen[0].text! : result.systemPrompt;
+			assert.match(text, /"evidence":"inferred\/local"/u);
+			assert.doesNotMatch(text, /"evidence":"(summary|user_statement|tool_observation|manual_correction)\//u);
+			const lookup = await f.recall('SQLite port');
+			assert.match(lookup, /"evidence":"inferred\/local"/u);
+			assert.doesNotMatch(lookup, /"evidence":"(summary|user_statement|tool_observation|manual_correction)\//u);
+		} finally { await f.close(); }
+	}
+});
+
 test('onDigest receives the digest and the system prompt is left alone', async () => {
 	const seen: HostDigest[] = [];
 	for (const factory of [false, true]) {

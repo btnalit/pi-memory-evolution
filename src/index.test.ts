@@ -617,7 +617,7 @@ test('memory_recall is a bounded read-only cross-origin lookup, not implicit fee
 			const before=s.readMemories(),history=s.history(),initialCalls=calls;
 			const tool=tools.get('memory_recall');assert.ok(tool);assert.equal(tool.parameters.properties.query.maxLength,512);
 			const result=await tool.execute('lookup',{query:'Database port'},undefined,undefined,ctx);
-			assert.match(result.content[0].text,/5432/);assert.match(result.content[0].text,/inferred\/local/);
+			assert.match(result.content[0].text,/5432/);assert.match(result.content[0].text,/summary\/local/);
 			assert.ok(Buffer.byteLength(result.content[0].text)<=2048);
 			const empty=await tool.execute('lookup',{query:'continue'},undefined,undefined,ctx);assert.match(empty.content[0].text,/No matching/);
 			assert.equal(calls,initialCalls);assert.deepEqual(s.readMemories(),before);assert.deepEqual(s.history(),history);
