@@ -257,12 +257,12 @@ try {
 	assert.match(await ask('继续'), /10 秒/);
 	assert.equal(requests.filter((r) => r.semantic).length, 3, 'ordinary recall questions must not spend a learning call');
 	// New evidence labels, explicit feedback, and a real mid-task recall tool round trip.
-	assert.match(progressDigest, /tool_observation\/model/);
+	assert.match(progressDigest, /observed\/model/);
 	const beforeLookup = store.readMemories(); const beforeHistory = store.history();
 	await ask('Use the recall tool fixture.');
 	const lookup = requests.at(-1).toolResult;
 	assert.equal(typeof lookup, 'string', `Recall tool round trip missing: ${output.slice(-6000)}`);
-	assert.match(lookup, /本地凭据/); assert.match(lookup, /summary\/local/); assert.ok(Buffer.byteLength(lookup) <= 2048);
+	assert.match(lookup, /本地凭据/); assert.match(lookup, /inferred\/local/); assert.ok(Buffer.byteLength(lookup) <= 2048);
 	assert.deepEqual(store.readMemories(), beforeLookup); assert.deepEqual(store.history(), beforeHistory);
 	assert.equal(requests.filter(r => r.semantic).length, 3, 'read-only tool must not trigger paid evolution');
 	const authMemory = store.readMemories().find(m => m.content.includes('SQLite 数据库认证'));

@@ -6,7 +6,7 @@ import { memoryQuality, type FeedbackVerdict } from "./memory/quality.ts";
 import { feedbackCue } from "./memory/feedback.ts";
 import { join, resolve } from "node:path";
 import { isSubagentProcess } from "./child-process.ts";
-import { MemoryStore, type MemoryAction, type RetryMode } from "./memory/memory-store.ts";
+import { MemoryStore, type DurableMemory, type MemoryAction, type RetryMode } from "./memory/memory-store.ts";
 import { recallQuery, resolveRecallQuery, retrieveMemories, selectRelevantMemories } from "./memory/retriever.ts";
 import { learningIntent } from "./memory/learning.ts";
 import { nominateProgress } from "./memory/progress-targets.ts";
@@ -65,6 +65,44 @@ export interface HostOptions {
 	 * a host's per-turn routing marker, are removed. A function that throws or returns a non-string
 	 * falls back to that default. */
 	normalizePrompt?: NormalizePrompt;
+	/** Receives the recall digest for each prompt instead of the system prompt. When set, the system
+	 * prompt is never changed, so a host can keep it stable for prompt caching and place the digest
+	 * where it chooses. Called once per prompt, with `text` undefined when nothing applies: for an empty
+	 * prompt, when no record matches, and when recall failed. It may return a promise, which is awaited
+	 * before the model call for at most 5 seconds. A callback still running after that, or after the
+	 * next prompt or shutdown, must not place its text: its `signal` is aborted by then. What the host does with
+	 * it, and any error it throws or rejects with, are the host's: the turn goes on without memory. */
+	onDigest?: (digest: HostDigest) => unknown;
+	/** Narrows what the agent can see. Called only for active records (a forgotten or conflicted one is
+	 * never shown, so never handed to the host). A record for which this returns false is left out of the
+	 * automatic digest (`use` "digest") and of memory_recall ("recall") as if it were not stored. It
+	 * can only remove records, never add or change one. It must be synchronous: a record for which it
+	 * throws or returns anything but `true` (a promise included) is left out.
+	 * `/memory` commands are the user's own view and are not filtered. */
+	filter?: (memory: Readonly<DurableMemory>, use: "digest" | "recall") => boolean;
+}
+
+/** The record a host `filter` receives (read-only, deep-frozen). */
+export type { DurableMemory };
+
+/** One prompt's recall, for `HostOptions.onDigest`. */
+export interface HostDigest {
+	/** The same text the extension would append to the system prompt; undefined when nothing applies. */
+	text: string | undefined;
+	/** Full ids of the records the text shows, in order. */
+	ids: string[];
+	/** The prompt the recall answered, as memory read it (after `normalizePrompt`). */
+	prompt: string;
+	/** Counts up by one for each digest, starting at 1 each time the extension is loaded (a new
+	 * session, or a `/reload` within one), so compare it only with digests of the same load. `signal` alone is enough to tell
+	 * whether to place a digest; `seq` lets a host log or order the ones it receives. */
+	seq: number;
+	/** Aborted once this digest is no longer the one to place: the wait for the callback ran out,
+	 * the next prompt started, or the session is shutting down. Check it before placing the text. */
+	signal: AbortSignal;
+	/** Set when recall failed for this prompt; `text` is then undefined, so the host can drop an
+	 * earlier digest rather than keep one that answers another prompt. */
+	failed?: true;
 }
 /** The environment variable that moves the store without code; `HostOptions.stateDir` wins over it. */
 export const STATE_DIR_ENV = "PI_MEMORY_EVOLUTION_DIR";
@@ -77,6 +115,8 @@ export interface MemoryEvolutionDependencies extends HostOptions {
 	host?: boolean;
 	env?: NodeJS.ProcessEnv;
 	complete?: CompleteMemory;
+	/** Test-only: how long a prompt waits for `onDigest` before going on without it. */
+	onDigestTimeoutMs?: number;
 	/** Test-only timing overrides; production uses the bounded recovery policy. */
 	timeoutMs?: number;
 	pollMs?: number;
@@ -89,6 +129,8 @@ export interface MemoryEvolutionDependencies extends HostOptions {
 /** Dreaming waits for Pi to be idle this long, and evaluates its trigger at most this often. */
 const DREAM_IDLE_MS = 5 * 60_000;
 const DREAM_SCAN_MS = 10 * 60_000;
+/** The longest a prompt waits for a host's `onDigest` before the turn goes on without the digest. */
+export const ON_DIGEST_TIMEOUT_MS = 5_000;
 /** Background model calls wait for the host to go idle, re-checking this often. */
 const IDLE_POLL_MS = 1_000;
 type TurnMessage = Parameters<typeof inspectProgress>[0][number];
@@ -104,7 +146,7 @@ function standIns(ctx: ExtensionContext, store: MemoryStore): string {
 }
 
 /** Every key `createMemoryEvolution` accepts; any other is refused at load. */
-const HOST_OPTION_KEYS = ["stateDir", "policy", "scope", "normalizePrompt"] as const;
+const HOST_OPTION_KEYS = ["stateDir", "policy", "scope", "normalizePrompt", "onDigest", "filter"] as const;
 
 /** The extension a host registers instead of the package's default entry, with its own settings:
  * `pi.extensions` (or Pi's SDK) points at a file whose default export is `createMemoryEvolution({...})`. */
@@ -115,9 +157,13 @@ export function createMemoryEvolution(options: HostOptions = {}): (pi: Extension
 	const unknown = Object.keys(options).filter((key) => !(HOST_OPTION_KEYS as readonly string[]).includes(key));
 	if (unknown.length) throw new Error(`Unknown createMemoryEvolution option: ${unknown.join(", ")} (expected ${HOST_OPTION_KEYS.join(", ")})`);
 	// Only the host settings pass through; test-only dependencies cannot be smuggled in.
-	const { stateDir, policy, scope, normalizePrompt } = options;
+	const { stateDir, policy, scope, normalizePrompt, onDigest, filter } = options;
+	// A callback that is not a function would fail on every prompt or hide every record without a word.
+	for (const [name, value] of Object.entries({ onDigest, filter }))
+		if (value !== undefined && typeof value !== "function") throw new Error(`createMemoryEvolution: ${name} must be a function`);
 	return (pi) => memoryEvolution(pi, { host: true, ...(stateDir !== undefined ? { stateDir } : {}), ...(policy !== undefined ? { policy } : {}),
-		...(scope !== undefined ? { scope } : {}), ...(normalizePrompt !== undefined ? { normalizePrompt } : {}) });
+		...(scope !== undefined ? { scope } : {}), ...(normalizePrompt !== undefined ? { normalizePrompt } : {}),
+		...(onDigest !== undefined ? { onDigest } : {}), ...(filter !== undefined ? { filter } : {}) });
 }
 
 /** The host's `policy`, refused at load when it is not an object of `routing` and `dream`: a typo
@@ -140,7 +186,8 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	const hostRouting = hostPolicy ? hostRoutingPolicy(hostPolicy.routing) : undefined;
 	const hostDream = hostPolicy ? hostDreamPolicy(hostPolicy.dream) : undefined;
 	const hostScope = dependencies.scope !== undefined ? checkHostScope(dependencies.scope) : undefined;
-	const hosted = dependencies.host === true || hostPolicy !== undefined || hostScope !== undefined || dependencies.normalizePrompt !== undefined;
+	const hosted = dependencies.host === true || hostPolicy !== undefined || hostScope !== undefined || dependencies.normalizePrompt !== undefined
+		|| dependencies.onDigest !== undefined || dependencies.filter !== undefined;
 	let normalizeFailed = false;
 	const normalize = promptNormalizer(hosted, dependencies.normalizePrompt, () => { normalizeFailed = true; });
 	/** Where a capture is filed: the host's fixed origin, else the session's working directory. */
@@ -156,6 +203,38 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		throw new Error(`Invalid ${STATE_DIR_ENV}: expected a non-empty path with no leading or trailing spaces`);
 	const stateDir = dependencies.stateDir !== undefined ? resolve(dependencies.stateDir) : (fromEnv ? resolve(fromEnv)
 		: join((await import("@earendil-works/pi-coding-agent")).getAgentDir(), "agent-suite", "memory-evolution"));
+	// A record the filter returns a promise for is hidden, so the host is told once, and /memory status keeps saying so.
+	let asyncFilter = false;
+	let digestTimeouts = 0;
+	let digestSeq = 0;
+	/** Aborts the digest a host may still be placing; replaced on each prompt, aborted at shutdown. */
+	let currentDigest: AbortController | undefined;
+	/** Every record, and the ones the agent may see for one use: all of them, unless the host filters. */
+	const visible = (use: "digest" | "recall", ctx: ExtensionContext): { all: DurableMemory[]; shown: DurableMemory[] } => {
+		const keep = dependencies.filter;
+		if (!keep) { const all = getStore().readMemories(); return { all, shown: all }; }
+		// Frozen copies of the very records the agent would be shown (one database version): the filter
+		// decides, and cannot change what the agent is then shown. They are reused until the next write.
+		const { memories: all, frozen } = getStore().snapshot();
+		const shown = all.filter((m) => {
+			// Forgotten and conflicted records are never shown; the filter does not see them (a forgotten
+			// text stays out of the host's hands), and they stay in for recall's own barriers.
+			if (m.status === "forgotten" || m.status === "conflicted") return true;
+			try {
+				const kept: unknown = keep(frozen.get(m.id)!, use);
+				// An async filter is a host mistake; its promise must not reject unhandled and end the process.
+				if (typeof (kept as { then?: unknown } | null)?.then === "function") {
+					(kept as Promise<unknown>).then(undefined, () => {});
+					if (!asyncFilter) {
+						asyncFilter = true;
+						notify(ctx, "The host's memory filter returned a promise; each record it did so for is hidden. A filter must return true or false synchronously.", "warning");
+					}
+				}
+				return kept === true;
+			} catch { return false; }
+		});
+		return { all, shown };
+	};
 	let store: MemoryStore | undefined;
 	// Embedded, old JSONL ledgers in the store directory are not imported on first open: a file planted
 	// there must not become a confirmed memory, nor a malformed one block learning. `/memory import` stays.
@@ -446,23 +525,76 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		settledSeen = true; busy = false; lastTurnAt = Date.now();
 		flushTurn(ctx);
 	}));
-	pi.on("before_agent_start", guard((event, ctx) => {
-		// A prompt never settled on this host: read it now rather than merge it into this one.
-		if (pendingTurn) flushTurn(ctx);
+	pi.on("before_agent_start", guard(async (event, ctx) => {
+		// A prompt never settled on this host: read it now rather than merge it into this one. A failure
+		// there is the previous turn's: it is reported, and this prompt still gets its recall (and a host
+		// its digest), so a host never keeps showing the digest of another prompt.
+		if (pendingTurn) try { flushTurn(ctx); } catch (error) { report(ctx, error); }
 		busy = true; lastTurnAt = Date.now();
 		const rawPrompt = 'prompt' in event ? event.prompt : undefined;
 		const rawText = typeof rawPrompt === 'string' ? rawPrompt
 			: Array.isArray(rawPrompt) ? (rawPrompt as { type?: string; text?: string }[]).filter(b => b?.type === 'text' && typeof b?.text === 'string').map(b => b.text).join('\n')
 			: '';
 		const promptText = normalize(rawText);
-		pendingTurn = { messages: [], ...(promptText.trim() ? { prompt: { text: promptText, at: Date.now() } } : {}) };
-		if (!promptText.trim()) return;
-		lastRecall = 'Last automatic recall failed before completing; see /memory status.';
-		const query = resolveRecallQuery(promptText, recentUserMessages(ctx, normalize));
-		const { selected, diagnostics } = retrieveMemories(query.query ? getStore().readMemories() : [], query);
-		const digest = buildRuntimeDigest(selected, query, Date.now(), inactiveBranch(ctx, selected));
-		lastRecall = diagnosticText({ ...diagnostics, injected: digest?.split('\n').filter(line => line.startsWith('{')).length ?? 0,
-			digestBytes: digest ? Buffer.byteLength(digest) : 0 });
+		const empty = !promptText.trim();
+		// /memory explain describes the latest prompt, not an earlier one this prompt replaced.
+		if (empty) lastRecall = diagnosticText({ ...(dependencies.onDigest ? { delivery: 'host' } : {}), prompt: "empty: nothing recalled", injected: 0, digestBytes: 0 });
+		pendingTurn = { messages: [], ...(empty ? {} : { prompt: { text: promptText, at: Date.now() } }) };
+		// The digest a host may still be placing answers the previous prompt, empty or not.
+		currentDigest?.abort();
+		if (empty && !dependencies.onDigest) return;
+		let digest: string | undefined;
+		const ids: string[] = [];
+		let failed = false;
+		// An empty prompt has nothing to recall; a host still gets an empty digest for it, so it can drop
+		// the one it shows for the previous prompt.
+		if (!empty) try {
+			lastRecall = 'Last automatic recall failed before completing; see /memory status.';
+			const query = resolveRecallQuery(promptText, recentUserMessages(ctx, normalize));
+			const { all, shown } = query.query ? visible("digest", ctx) : { all: [], shown: [] };
+			const { selected, diagnostics } = retrieveMemories(shown, query);
+			digest = buildRuntimeDigest(selected, query, Date.now(), inactiveBranch(ctx, selected), undefined, ids);
+			// The host's fields first: the text is clipped at 8000 bytes, and a long candidate list must not cut them.
+			// The filter is asked only when the prompt gave something to search for; without a query there is no count to give.
+			lastRecall = diagnosticText({ ...(dependencies.filter && query.query ? { hostHiddenRecords: all.length - shown.length } : {}), ...(dependencies.onDigest ? { delivery: 'host' } : {}),
+				...diagnostics, injected: ids.length, digestBytes: digest ? Buffer.byteLength(digest) : 0 });
+		} catch (error) {
+			// Standalone, the guard reports it and the system prompt stays as it is. A host still hears
+			// about this prompt, so it does not keep showing the digest of an earlier one.
+			if (!dependencies.onDigest) throw error;
+			report(ctx, error);
+			digest = undefined; ids.length = 0; failed = true;
+		}
+		if (dependencies.onDigest) {
+			// Pi awaits this handler before the model call, so a callback that never settles would hold
+			// every turn. Wait at most ON_DIGEST_TIMEOUT_MS, or until shutdown; the turn then goes on, the
+			// digest's signal is aborted so a late callback knows not to place it, and status says so.
+			const controller = new AbortController();
+			currentDigest = controller;
+			const seq = ++digestSeq;
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			let onShutdown: (() => void) | undefined;
+			try {
+				const delivered = Promise.resolve().then(() => dependencies.onDigest!({ text: digest, ids: [...ids], prompt: promptText, seq,
+					signal: controller.signal, ...(failed ? { failed: true as const } : {}) })).then(() => true);
+				delivered.catch(() => { /* the callback's own error is the host's; it is ignored */ });
+				const timedOut = new Promise<false>((done) => {
+					timer = setTimeout(() => done(false), dependencies.onDigestTimeoutMs ?? ON_DIGEST_TIMEOUT_MS);
+					// Not unref'd: a hung callback must not let the process end mid-turn. Shutdown ends the wait instead.
+					onShutdown = () => done(false);
+					lifetime.signal.addEventListener("abort", onShutdown, { once: true });
+				});
+				if (!await Promise.race([delivered, timedOut])) {
+					controller.abort();
+					if (!lifetime.signal.aborted) digestTimeouts++;
+				}
+			} catch { /* The host's callback, sync or async; the turn proceeds without memory. */ }
+			finally {
+				if (timer) clearTimeout(timer);
+				if (onShutdown) lifetime.signal.removeEventListener("abort", onShutdown);
+			}
+			return;
+		}
 		if (digest) return { systemPrompt: `${event.systemPrompt}\n\n${digest}` };
 	}));
 	pi.on("session_shutdown", async (event, ctx) => {
@@ -474,6 +606,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			const tail = sessionTail(ctx, () => getStore().tailAnchors(), normalize);
 			if (tail) getStore().capture({ ...tail, scope: scopeOf(ctx), kind: "summary" });
 		} catch { /* shutdown proceeds */ }
+		currentDigest?.abort();
 		lifetime.abort();
 		if (recoveryTimer) clearTimeout(recoveryTimer);
 		await work;
@@ -491,7 +624,8 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		async execute(_id, params, signal, _onUpdate, ctx) {
 			if (lifetime.signal.aborted || signal?.aborted) throw new Error("Memory recall cancelled");
 			try {
-				const result = recall(getStore().readMemories(), params.query, Date.now(), (selected) => inactiveBranch(ctx, selected));
+				// The filter is asked only when the query has words to search for, as for the digest.
+				const result = recall(() => visible("recall", ctx).shown, params.query, Date.now(), (selected) => inactiveBranch(ctx, selected));
 				return { content: [{ type: "text" as const, text: result.text }], details: { matches: result.selected.length } };
 			} catch { throw new Error("Memory recall failed; inspect /memory status. No memory update was performed."); }
 		},
@@ -509,7 +643,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				if (operation === "status") {
 					// No model is not a route: captured sources wait, unclaimed, until Pi has one selected.
 					const model = ctx.model ? modelLabel(`${ctx.model.provider}/${ctx.model.id}`) : undefined;
-					text = `${current.status()}\nCurrent model: ${model ?? 'none selected; captured sources wait until one is'}\nRoutes: ${standIns(ctx, current)} (at most ${current.policy.sourceModels} models per source)\n${model ? current.budgetStatus(model, Date.now(), { provider: ctx.model!.provider, pricing: ctx.model!.cost }) : 'Shared model budget: no model selected.'}\n${dreamStatus(current)}\nCapture origin: ${scope}${hostScope ? ' (set by the host)' : ''}\nRecall: all origins, topic-based${hosted ? `\nHost prompt normalizer: ${dependencies.normalizePrompt ? 'host function' : 'leading HTML comments removed'}${normalizeFailed ? '; the host function failed at least once, the default was used' : ''}` : ''}\nRecovery polling: every ${(dependencies.pollMs ?? RECOVERY_POLL_MS) / 1000}s while Pi is running${hostRouting ? "\nPolicy: set by the host; recovery.json, locality.json and dream.json are not read" : ""}`;
+					text = `${current.status()}\nCurrent model: ${model ?? 'none selected; captured sources wait until one is'}\nRoutes: ${standIns(ctx, current)} (at most ${current.policy.sourceModels} models per source)\n${model ? current.budgetStatus(model, Date.now(), { provider: ctx.model!.provider, pricing: ctx.model!.cost }) : 'Shared model budget: no model selected.'}\n${dreamStatus(current)}\nCapture origin: ${scope}${hostScope ? ' (set by the host)' : ''}\nRecall: all origins, topic-based${hosted ? `\nHost prompt normalizer: ${dependencies.normalizePrompt ? 'host function' : 'leading HTML comments removed'}${normalizeFailed ? '; the host function failed at least once, the default was used' : ''}` : ''}\nRecovery polling: every ${(dependencies.pollMs ?? RECOVERY_POLL_MS) / 1000}s while Pi is running${hostRouting ? "\nPolicy: set by the host; recovery.json, locality.json and dream.json are not read" : ""}${asyncFilter ? "\nHost filter: returned a promise at least once; the records it did so for were hidden" : ""}${digestTimeouts ? `\nHost digest callback: did not finish within ${(dependencies.onDigestTimeoutMs ?? ON_DIGEST_TIMEOUT_MS) / 1000}s on ${digestTimeouts} prompt(s); those turns went on without waiting for it` : ""}`;
 				}
 				else if (operation === "learning") text = `Last learning capture (transient, not proof of updates):\n${lastLearning}\n${current.processingStatus()}`;
 				else if (operation === "explain") {
