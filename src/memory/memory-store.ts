@@ -62,6 +62,10 @@ export interface DurableMemory {
 	supersededBy?: string;
 	/** On a record dreaming merged others into: the records it absorbed (most recent eight). */
 	mergedFrom?: string[];
+	/** On a conflicted record: the records it was found to contradict, when known (at most eight). A
+	 * record marked wrong by feedback has none. Older releases ignore the field and carry it through
+	 * their edits, so it is only meaningful while the record is conflicted. */
+	conflictsWith?: string[];
 }
 export interface Source {
 	id: string;
@@ -98,6 +102,10 @@ interface Event {
 	reason: string;
 	before: (DurableMemory | null)[];
 	after: DurableMemory[];
+	/** On an undo: the event it reverted, and the block rows (scope, hash) it added and removed, so that
+	 * undoing the undo puts back exactly what it changed. */
+	undoes?: string;
+	blocks?: { added: [string, string][]; removed: [string, string][] };
 }
 export type MemoryAction = "correct" | "forget" | "pin" | "unpin" | "conflict" | "resolve" | "adopt";
 export const MEMORY_KINDS = new Set<MemoryKind>(["fact", "preference", "decision", "project_state"]);
@@ -378,6 +386,11 @@ export class MemoryStore {
 		}
 		return cached;
 	}
+	/** One record by id, as a copy; undefined when there is none. */
+	memory(id: string): DurableMemory | undefined {
+		const m = this.get(id);
+		return m && structuredClone(m);
+	}
 	private get(id: string): DurableMemory | undefined {
 		const row = this.db.prepare("SELECT scope,hash,data FROM memories WHERE id=?").get(id);
 		if (!row) return undefined;
@@ -413,6 +426,7 @@ export class MemoryStore {
 		if (touched) this.cache.clear();
 	}
 	private record(actor: string, reason: string, after: DurableMemory[], scope: string): string {
+		after = this.followReplacements(after);
 		const before = after.map((m) => this.get(m.id) ?? null);
 		// A confirmation stamp moves only forward and writes no event (see `reinforce`), so a result
 		// computed before one landed is not stale — nothing it was shown changed — and commits. What it
@@ -450,8 +464,10 @@ export class MemoryStore {
 		return !!(this.sharedBlocks ? this.db.prepare("SELECT 1 FROM blocked WHERE hash=? LIMIT 1").get(hash)
 			: this.db.prepare("SELECT 1 FROM blocked WHERE scope=? AND hash=?").get(scope, hash));
 	}
-	/** `superseded`: the record is being replaced by a successor (`supersededBy`), not retracted. */
-	private block(memory: DurableMemory, keepSource?: string, superseded = false): void {
+	/** `superseded`: the record is being replaced by a successor (`supersededBy`), not retracted.
+	 * `claimHashes`: a cache of each pending source's extracted claim hashes, for a caller that blocks many
+	 * records in one transaction (`forgetAll`); without it every record re-parsed every pending source. */
+	private block(memory: DurableMemory, keepSource?: string, superseded = false, claimHashes?: Map<string, Set<string>>): void {
 		const hash = fingerprint(memory.content);
 		this.db.prepare("INSERT OR IGNORE INTO blocked VALUES (?,?)").run(memory.scope, hash);
 		const original = this.db.prepare("SELECT data FROM sources WHERE id=?").get(memory.sourceEntryId);
@@ -472,7 +488,8 @@ export class MemoryStore {
 			// the user (forget, correct, feedback, undo) still cancels it, as before.
 			if (superseded && source.kind === "progress") continue;
 			if (source.id === memory.sourceEntryId || source.targets?.includes(memory.id) || source.content === body || source.content.includes(memory.content)
-				|| extractStructuredMemories(source.content, Infinity).some((claim) => fingerprint(claim.content) === hash)) {
+				|| (claimHashes ? cachedClaimHashes(claimHashes, source).has(hash)
+					: extractStructuredMemories(source.content, Infinity).some((claim) => fingerprint(claim.content) === hash))) {
 				finishCall(this.db, source.id, Number(row.attempt), 'cancelled', Date.now(), 'cancelled');
 				this.db.prepare("UPDATE sources SET state='done',lease=0 WHERE id=?").run(source.id);
 			}
@@ -741,9 +758,9 @@ export class MemoryStore {
 						const weaker = next ?? (existing?.sourceEntryId === run.source.id ? existing : undefined);
 						if (weaker) {
 							this.block(weaker, run.source.id);
-							after.set(weaker.id, { ...weaker, status: "conflicted", revision: weaker.revision + (next ? 0 : 1) });
+							after.set(weaker.id, { ...weaker, status: "conflicted", conflictsWith: conflictPartnersAdd(after.get(weaker.id) ?? weaker, old.id), revision: weaker.revision + (next ? 0 : 1) });
 							for (const staged of after.values()) if (fingerprint(staged.content) === fingerprint(weaker.content))
-								after.set(staged.id, { ...staged, status: "conflicted" });
+								after.set(staged.id, { ...staged, status: "conflicted", conflictsWith: conflictPartnersAdd(staged, old.id) });
 						}
 						weakerConflicts++; continue;
 					}
@@ -930,11 +947,20 @@ export class MemoryStore {
 		// When each record was last written as conflicted, and which of those the user marked. The LIKE only
 		// skips parsing events that cannot match (record() writes compact JSON); json_extract decides. A record keeps
 		// its updatedAt when it is set aside, and that can be the capture time of a source learned late.
+		// A manual write other than `conflict` that leaves a record conflicted with no new partner (one
+		// only taken off a list when a partner was settled, an unpin) does not restart its wait.
 		const userConflicts = new Set<string>(), conflictedAt = new Map<string, number>();
 		for (const row of this.db.prepare(`SELECT json_extract(e.data,'$.at') AS at, json_extract(e.data,'$.actor') AS actor, json_extract(e.data,'$.reason') AS reason,
-			json_extract(a.value,'$.id') AS id FROM events e, json_each(e.data,'$.after') a WHERE e.data LIKE '%"status":"conflicted"%' AND json_extract(a.value,'$.status')='conflicted'`).all()) {
+			json_extract(a.value,'$.id') AS id, json_extract(a.value,'$.conflictsWith') AS partners,
+			json_extract(e.data,'$.before['||a.key||'].status') AS priorStatus, json_extract(e.data,'$.before['||a.key||'].conflictsWith') AS priorPartners
+			FROM events e, json_each(e.data,'$.after') a WHERE e.data LIKE '%"status":"conflicted"%' AND json_extract(a.value,'$.status')='conflicted'`).all()) {
 			const id = String(row.id), at = Date.parse(String(row.at));
 			if (row.actor === 'manual' && row.reason === 'conflict') userConflicts.add(id);
+			if (row.actor === 'manual' && row.reason !== 'conflict' && row.priorStatus === 'conflicted') {
+				const prior = new Set<unknown>(row.priorPartners ? JSON.parse(String(row.priorPartners)) : []);
+				const partners: unknown[] = row.partners ? JSON.parse(String(row.partners)) : [];
+				if (partners.every((p) => prior.has(p))) continue;
+			}
 			if (!((conflictedAt.get(id) ?? 0) >= at)) conflictedAt.set(id, at);
 		}
 		return { now, pendingTargets, recentlyChanged, seen, userConflicts, conflictedAt, latestVersion: new Map([...latest].map(([s, v]) => [s, v.id])) };
@@ -1108,11 +1134,13 @@ export class MemoryStore {
 			const next: DurableMemory = { ...old, feedback: { ...old.feedback, [key]: signal }, revision: old.revision + 1 };
 			const changes = [next];
 			if (verdict === "incorrect") {
-				this.block(old); next.status = "conflicted";
+				// Marked wrong, not set against another record: any earlier partner list no longer applies.
+				this.block(old); next.status = "conflicted"; delete next.conflictsWith;
 				for (const duplicate of this.readMemories(old.scope)) if (duplicate.id !== id && active(duplicate)
 					&& fingerprint(duplicate.content) === fingerprint(old.content)) {
 					this.block(duplicate);
-					changes.push({ ...duplicate, status: "conflicted", feedback: { ...duplicate.feedback, accuracy: signal }, revision: duplicate.revision + 1 });
+					const { conflictsWith: _stale, ...rest } = duplicate;
+					changes.push({ ...rest, status: "conflicted", feedback: { ...duplicate.feedback, accuracy: signal }, revision: duplicate.revision + 1 });
 				}
 			}
 			return this.record("manual", `Feedback ${verdict}: ${sourceId}`, changes, old.scope);
@@ -1129,30 +1157,37 @@ export class MemoryStore {
 				this.block(old);
 				next.suppressedHashes = [...new Set([...(old.suppressedHashes ?? []), fingerprint(old.content)])];
 				for (const duplicate of this.readMemories(old.scope)) {
-					if (duplicate.id !== id && duplicate.scope === old.scope && fingerprint(duplicate.content) === fingerprint(old.content))
-						changes.push({ ...duplicate, status: "forgotten", updatedAt: at, revision: duplicate.revision + 1 });
+					if (duplicate.id !== id && duplicate.scope === old.scope && fingerprint(duplicate.content) === fingerprint(old.content)) {
+						const { conflictsWith: _twin, ...rest } = duplicate;
+						changes.push({ ...rest, status: "forgotten", updatedAt: at, revision: duplicate.revision + 1 });
+					}
 				}
 			}
 			switch (type) {
 				case "correct": {
 					const content = redact(value ?? "").trim();
 					if (content.length < MIN_CLAIM_CHARS || content.length > MAX_CLAIM_CHARS || content.includes("[REDACTED")) throw new CommandError(`Correction must be ${MIN_CLAIM_CHARS}–${MAX_CLAIM_CHARS} characters without credentials`);
-					next = { ...next, content, status: "confirmed", searchTerms: undefined, feedback: undefined,
+					next = { ...next, content, status: "confirmed", searchTerms: undefined, feedback: undefined, conflictsWith: undefined,
 						evidence: { basis: "manual_correction", method: "manual", sourceId: `manual:${randomUUID()}`, at } }; break;
 				}
-				case "forget": next.status = "forgotten"; break;
+				case "forget": next.status = "forgotten"; delete next.conflictsWith; break;
 				case "pin": if (!active(old)) throw new CommandError("Resolve/correct the memory first"); next.layer = "pinned"; break;
 				case "unpin": next.layer = "durable"; break;
 				case "resolve":
 					if (old.status !== "conflicted") throw new CommandError("Memory is not conflicted");
-					next.status = "confirmed"; next.updatedAt = old.updatedAt;
+					next.status = "confirmed"; next.updatedAt = old.updatedAt; delete next.conflictsWith;
 					next.feedback = { ...old.feedback, accuracy: { verdict: "accurate", at, sourceId: `manual:${randomUUID()}` } }; break;
 				case "conflict": {
 					const other = this.get(value ?? "");
 					if (!other || other.id === id || other.scope !== old.scope || !active(other) || !active(old)) throw new CommandError("Conflict needs two active memories in the same scope");
-					this.block(old); this.block(other);
-					next.status = "conflicted";
-					changes.push({ ...other, status: "conflicted", revision: other.revision + 1 }); break;
+					// A text another active record still holds is not rejected (as an undo leaves it).
+					const heldBy = (m: DurableMemory) => this.readMemories(old.scope).some((x) => x.id !== id && x.id !== other.id && active(x) && fingerprint(x.content) === fingerprint(m.content));
+					if (!heldBy(old)) this.block(old);
+					if (!heldBy(other)) this.block(other);
+					// Both are active, so each starts a new list: one a record kept from an earlier conflict
+					// (an older release, or a path that left it) must not put a third record at stake.
+					next.status = "conflicted"; next.conflictsWith = conflictPartnersAdd(old, other.id);
+					changes.push({ ...other, status: "conflicted", conflictsWith: conflictPartnersAdd(other, id), revision: other.revision + 1 }); break;
 				}
 				case "adopt":
 					if (old.scope !== "legacy" || !value) throw new CommandError("Only unscoped legacy memories can be adopted");
@@ -1160,7 +1195,159 @@ export class MemoryStore {
 					next.scope = isPathScope(value) ? resolve(value) : value; break;
 				default: throw new Error("Unknown memory action");
 			}
-			return this.record("manual", type, [...changes, next], next.scope);
+			// Resolved, corrected or forgotten: it no longer stands in a conflict, so the records that named
+			// it drop it from their lists (they stay conflicted; each still waits for its own answer). The
+			// same-text twins a forget or correction took with it drop out the same way.
+			// Resolved: another conflicted record with the same words is the same answer held twice, and is
+			// forgotten, as a settle does, so one text is never both confirmed and wrong.
+			if (type === "resolve")
+				for (const m of this.readMemories(old.scope)) if (m.id !== id && m.status === "conflicted" && fingerprint(m.content) === fingerprint(old.content)) {
+					const { conflictsWith: _twin, ...rest } = m;
+					changes.push({ ...rest, status: "forgotten", updatedAt: at, revision: m.revision + 1 });
+				}
+			const gone = new Set([id, ...changes.filter((c) => c.status === "forgotten").map((c) => c.id)]);
+			if (type === "resolve" || type === "correct" || type === "forget")
+				for (const m of this.readMemories(old.scope)) if (!gone.has(m.id) && m.status !== "forgotten" && m.conflictsWith?.some((other) => gone.has(other)) && !changes.some((c) => c.id === m.id)) {
+					const { conflictsWith, ...rest } = m;
+					const left = conflictsWith!.filter((other) => !gone.has(other));
+					changes.push({ ...rest, ...(left.length ? { conflictsWith: left } : {}), revision: m.revision + 1 });
+				}
+			const written = type === "resolve" ? this.liftConfirmed(next.scope, fingerprint(next.content), [...changes, next]) : [...changes, next];
+			return this.record("manual", type, written, next.scope);
+		});
+	}
+	/** A record this write replaces (forgotten with `supersededBy`, as learning, dreaming and versions do)
+	 * may be the partner a held-back record waits on. Its successor carries the claim on, so the lists
+	 * that named it name the successor instead, in the same event (an undo puts them back): otherwise the
+	 * held-back record would lose its partner, and settling it would leave both answers active. */
+	private followReplacements(after: DurableMemory[]): DurableMemory[] {
+		const moved = new Map<string, string>();
+		for (const m of after) if (m.status === "forgotten" && m.supersededBy && this.get(m.id)?.supersededBy !== m.supersededBy) moved.set(m.id, m.supersededBy);
+		if (!moved.size) return after;
+		const out = new Map(after.map((m) => [m.id, m]));
+		const scopes = new Set(after.filter((m) => moved.has(m.id)).map((m) => m.scope));
+		const candidates = new Map<string, DurableMemory>();
+		for (const scope of scopes) for (const m of this.readMemories(scope)) candidates.set(m.id, m);
+		for (const m of after) candidates.set(m.id, m);
+		for (const m of candidates.values()) {
+			const now = out.get(m.id) ?? m;
+			if (now.status !== "conflicted" || !now.conflictsWith?.some((id) => moved.has(id))) continue;
+			const list = [...new Set(now.conflictsWith.map((id) => moved.get(id) ?? id))].filter((id) => id !== now.id);
+			const { conflictsWith: _old, ...rest } = now;
+			out.set(m.id, { ...rest, ...(list.length ? { conflictsWith: list } : {}), revision: out.has(m.id) ? now.revision : now.revision + 1 });
+		}
+		return [...out.values()];
+	}
+	/** The user has confirmed `hash` in `scope`: records holding those words stop rejecting them (taken
+	 * out of their `suppressedHashes`), and the block a hand-marked conflict, feedback or learning put
+	 * on them is lifted, unless a record with other words still suppresses them (an undo or a
+	 * correction that rejected this text elsewhere). Returns `changes` with those records added. */
+	private liftConfirmed(scope: string, hash: string, changes: DurableMemory[], ruledOut: ReadonlySet<string> = new Set()): DurableMemory[] {
+		const out = new Map(changes.map((c) => [c.id, c]));
+		const strip = (m: DurableMemory): DurableMemory => {
+			const { suppressedHashes, ...rest } = m;
+			const left = (suppressedHashes ?? []).filter((h) => h !== hash);
+			return left.length ? { ...rest, suppressedHashes: left } : rest;
+		};
+		let held = false;
+		for (const m of [...this.readMemories(scope), ...changes]) {
+			const now = out.get(m.id) ?? m;
+			if (!now.suppressedHashes?.includes(hash)) continue;
+			// A record the user has just ruled against (the losing side of this settle) no longer rejects
+			// the answer; any other record with other words still does.
+			if (fingerprint(now.content) !== hash && !ruledOut.has(m.id)) held = true;
+			else out.set(m.id, out.has(m.id) ? strip(now) : { ...strip(now), revision: now.revision + 1 });
+		}
+		if (!held) this.db.prepare("DELETE FROM blocked WHERE scope=? AND hash=?").run(scope, hash);
+		return [...out.values()];
+	}
+	/** The records a record stands in conflict with, either way round: those it names, and conflicted
+	 * records in its scope that name it. Forgotten records are left out. */
+	conflictPartners(id: string): DurableMemory[] {
+		const memory = this.get(id);
+		if (!memory || memory.status === "forgotten") return [];
+		const partners = new Map<string, DurableMemory>();
+		if (memory.status === "conflicted") for (const other of memory.conflictsWith ?? []) {
+			const m = this.get(other);
+			if (m && m.status !== "forgotten" && m.scope === memory.scope) partners.set(m.id, m);
+		}
+		for (const m of this.readMemories(memory.scope)) if (m.status === "conflicted" && m.conflictsWith?.includes(id)) partners.set(m.id, m);
+		return [...partners.values()];
+	}
+	/** The user's answer to a conflict: `keepId` is right. It is confirmed and every record it stands in
+	 * conflict with (conflictPartners) is forgotten and blocked from re-learning, all in one event that
+	 * `undo` reverts as a whole. A conflicted record with no known partner is simply confirmed. */
+	settleConflict(keepId: string): string {
+		return this.transaction(() => {
+			const keep = this.get(keepId);
+			if (!keep || keep.status === "forgotten") throw new CommandError("Unknown memory id");
+			const partners = this.conflictPartners(keepId);
+			if (keep.status !== "conflicted" && !partners.length) throw new CommandError("Memory is not in a conflict");
+			const at = new Date().toISOString(), kept = fingerprint(keep.content);
+			const settledIds = new Set([keepId, ...partners.map((m) => m.id)]);
+			const scoped = this.readMemories(keep.scope);
+			const changes: DurableMemory[] = partners.map((m) => {
+				const { conflictsWith: _partners, ...rest } = m;
+				// The same words on both sides: blocking them would block the record being kept.
+				if (fingerprint(m.content) === kept) return { ...rest, status: "forgotten", updatedAt: at, revision: m.revision + 1 };
+				this.block(m);
+				return { ...rest, status: "forgotten", updatedAt: at, revision: m.revision + 1,
+					suppressedHashes: [...new Set([...(m.suppressedHashes ?? []), fingerprint(m.content)])] };
+			});
+			// As `forget` does, a forgotten partner takes its same-text twins in the scope with it.
+			const lost = new Set(partners.map((m) => fingerprint(m.content)).filter((hash) => hash !== kept));
+			for (const m of scoped) if (!settledIds.has(m.id) && m.status !== "forgotten" && lost.has(fingerprint(m.content))) {
+				const { conflictsWith: _twin, ...rest } = m;
+				changes.push({ ...rest, status: "forgotten", updatedAt: at, revision: m.revision + 1 });
+				settledIds.add(m.id);
+			}
+			// Another conflicted record with the kept words (one marked wrong by feedback, with no partner)
+			// is the same answer held twice: it is forgotten, so one text is never both confirmed and wrong.
+			for (const m of scoped) if (!settledIds.has(m.id) && m.status === "conflicted" && fingerprint(m.content) === kept) {
+				const { conflictsWith: _twin, ...rest } = m;
+				changes.push({ ...rest, status: "forgotten", updatedAt: at, revision: m.revision + 1 });
+				settledIds.add(m.id);
+			}
+			// Other conflicted records that named a settled record drop it from their lists.
+			for (const m of scoped) if (!settledIds.has(m.id) && m.status !== "forgotten" && m.conflictsWith?.some((id) => settledIds.has(id))) {
+				const { conflictsWith, ...rest } = m;
+				const left = conflictsWith!.filter((id) => !settledIds.has(id));
+				changes.push({ ...rest, ...(left.length ? { conflictsWith: left } : {}), revision: m.revision + 1 });
+			}
+			const { conflictsWith: _partners, ...rest } = keep;
+			changes.push({ ...rest, status: "confirmed", revision: keep.revision + 1,
+				feedback: { ...keep.feedback, accuracy: { verdict: "accurate", at, sourceId: `manual:${randomUUID()}` } } });
+			// Marking a conflict by hand blocked both texts while the answer was open. The kept text is
+			// the answer, so its block goes (liftConfirmed says when it stays).
+			const ruledOut = new Set([...settledIds].filter((settledId) => settledId !== keepId));
+			return this.record("manual", "resolve", this.liftConfirmed(keep.scope, kept, changes, ruledOut), keep.scope);
+		});
+	}
+	/** The scope an event was recorded in, or undefined for an unknown id. */
+	eventScope(id: string): string | undefined {
+		const row = this.db.prepare("SELECT scope FROM events WHERE id=?").get(id) as { scope: string } | undefined;
+		return row?.scope;
+	}
+	/** Every event that changed one record, newest first: what a detail view shows as its history. */
+	memoryHistory(id: string, limit = 20): Event[] {
+		return this.db.prepare("SELECT id,scope,data FROM events WHERE EXISTS (SELECT 1 FROM json_each(data,'$.after') WHERE json_extract(value,'$.id')=?) ORDER BY rowid DESC LIMIT ?")
+			.all(id, limit).map((row) => parseEvent(row.data, row.id, row.scope));
+	}
+	/** Forget every record not already forgotten, one event per scope so each stays undoable as a whole.
+	 * Like `forget`, this is a tombstone: content stays in history and backups until the store is deleted. */
+	forgetAll(scope?: string): string[] {
+		return this.transaction(() => {
+			const at = new Date().toISOString();
+			const byScope = new Map<string, DurableMemory[]>();
+			const claimHashes = new Map<string, Set<string>>();
+			for (const old of this.readMemories(scope)) {
+				if (old.status === "forgotten") continue;
+				this.block(old, undefined, false, claimHashes);
+				const next: DurableMemory = { ...old, status: "forgotten", updatedAt: at, revision: old.revision + 1,
+					suppressedHashes: [...new Set([...(old.suppressedHashes ?? []), fingerprint(old.content)])] };
+				byScope.set(old.scope, [...(byScope.get(old.scope) ?? []), next]);
+			}
+			return [...byScope].map(([s, changes]) => this.record("manual", "clear", changes, s));
 		});
 	}
 	history(scope?: string): Event[] {
@@ -1179,22 +1366,122 @@ export class MemoryStore {
 			// there is nothing to undo about having been mentioned - so the current stamp is carried
 			// forward onto the restored record rather than reverted with it.
 			const settled = (memory: DurableMemory | undefined) => memory && JSON.stringify({ ...memory, reinforcedAt: undefined });
+			for (const after of event.after)
+				if (settled(this.get(after.id)) !== settled(after)) throw new CommandError("Memory changed since this event; undo refused");
+			const blockedNow = () => new Set(this.db.prepare("SELECT scope,hash FROM blocked").all().map((r) => `${String(r.scope)}\u0000${String(r.hash)}`));
+			const blockedBefore = blockedNow();
+			// Every undo records the block rows it changed (below), so undoing an undo is its exact inverse:
+			// the records get back the state that undo replaced, and its block rows are taken back. A row
+			// a record still rejects (its `suppressedHashes`) stays.
+			const undoEvent = event.undoes !== undefined && event.blocks ? this.reverseUndo(event) : this.undoChange(id, event);
+			const blockedAfter = blockedNow();
+			const pairs = (from: Set<string>, without: Set<string>) => [...from].filter((k) => !without.has(k)).map((k) => k.split("\u0000") as [string, string]);
+			const saved = this.db.prepare("SELECT data FROM events WHERE id=?").get(undoEvent);
+			const written: Event = { ...JSON.parse(String(saved!.data)), undoes: id, blocks: { added: pairs(blockedAfter, blockedBefore), removed: pairs(blockedBefore, blockedAfter) } };
+			this.db.prepare("UPDATE events SET data=? WHERE id=?").run(JSON.stringify(written), undoEvent);
+			return undoEvent;
+		});
+	}
+	/** Undoes an undo: the exact inverse of what `event` (an undo) changed, as long as the rest of the
+	 * scope still agrees with it. Records the redo does not touch may have changed since the undo. */
+	private reverseUndo(event: Event): string {
+		const previous = new Map(event.after.map((after) => [after.id, this.get(after.id)]));
+		// Whether any record changed since the undo in its scope or a scope whose block rows it changed,
+		// including a record another scope's event moved in or out (an undone adopt). Events that change
+		// no record (a captured message) do not count. With nothing in between the redo is the exact
+		// inverse, even of a block no record gives a reason for (learning blocks the text it replaces
+		// without a record rejecting it); only after other changes are the block rows checked against
+		// the store as it is now.
+		const scopes = [...new Set([event.scope, ...event.blocks!.added.map(([s]) => s), ...event.blocks!.removed.map(([s]) => s)])];
+		const inScopes = `IN (${scopes.map(() => "?").join(",")})`;
+		const since = Number(this.db.prepare("SELECT rowid FROM events WHERE id=?").get(event.id)!.rowid);
+		const changed = !!this.db.prepare(`SELECT 1 FROM events WHERE rowid>? AND ${CHANGED_EVENT_SQL} AND (scope ${inScopes}
+			OR EXISTS (SELECT 1 FROM json_each(data,'$.after') WHERE json_extract(value,'$.scope') ${inScopes})
+			OR EXISTS (SELECT 1 FROM json_each(data,'$.before') WHERE json_extract(value,'$.scope') ${inScopes})) LIMIT 1`)
+			.get(since, ...scopes, ...scopes, ...scopes);
+		const restored = event.after.map((after, i) => {
+			const current = previous.get(after.id);
+			return { ...(event.before[i] ?? { ...after, status: "forgotten" as const }), revision: after.revision + 1,
+				...(current?.reinforcedAt ? { reinforcedAt: current.reinforcedAt } : {}) };
+		});
+		const undoEvent = this.record("manual", `Undo ${event.id}`, restored, event.scope);
+		const rejected = this.db.prepare("SELECT 1 FROM memories WHERE scope=? AND EXISTS (SELECT 1 FROM json_each(data,'$.suppressedHashes') WHERE value=?) LIMIT 1");
+		const heldActive = this.db.prepare("SELECT 1 FROM memories WHERE scope=? AND hash=? AND json_extract(data,'$.status') NOT IN ('forgotten','conflicted') LIMIT 1");
+		const heldConflicted = this.db.prepare("SELECT 1 FROM memories WHERE scope=? AND hash=? AND json_extract(data,'$.status')='conflicted' LIMIT 1");
+		// A row a record now rejects stays (with nothing changed, none can: the undo added it).
+		for (const [scope, hash] of event.blocks!.added) if (!rejected.get(scope, hash)) this.db.prepare("DELETE FROM blocked WHERE scope=? AND hash=?").run(scope, hash);
+		for (const [scope, hash] of event.blocks!.removed) {
+			// The undo had lifted this text; putting the block back while a record now holds the same words
+			// and none rejects them would leave one text both confirmed and set aside. Something changed:
+			// refuse, and the user can mark the record again, which handles the twin.
+			if (changed && heldActive.get(scope, hash) && !rejected.get(scope, hash)) throw new CommandError("Memory changed since this event; undo refused");
+			this.db.prepare("INSERT OR IGNORE INTO blocked VALUES (?,?)").run(scope, hash);
+		}
+		// A text the restored records no longer reject keeps its block only while something else still
+		// calls for it. With an active record holding the words, nothing rejecting them and no record
+		// conflicted over them (a conflict settled since the undo), the block has no reason left.
+		if (changed) for (const m of restored) {
+			const now = new Set(m.suppressedHashes ?? []);
+			for (const hash of previous.get(m.id)?.suppressedHashes ?? [])
+				if (!now.has(hash) && heldActive.get(m.scope, hash) && !rejected.get(m.scope, hash) && !heldConflicted.get(m.scope, hash))
+					this.db.prepare("DELETE FROM blocked WHERE scope=? AND hash=?").run(m.scope, hash);
+		}
+		return undoEvent;
+	}
+	/** Undoes an event that is not itself a recorded undo. */
+	private undoChange(id: string, event: Event): string {
+		{
+			// The scope as the undo leaves it: a revived text another record still holds is not rejected.
+			const left = new Map(this.readMemories(event.scope).map((m) => [m.id, m]));
+			event.after.forEach((after, i) => left.set(after.id, event.before[i] ?? { ...after, status: "forgotten" }));
+			// An undo recorded before undos kept their block changes: undoing it (a redo) puts back the state
+			// it replaced, so what it added to the records' suppressions is not carried over.
+			const redo = event.actor === "manual" && event.reason.startsWith("Undo ");
+			const heldElsewhere = (after: DurableMemory) => [...left.values()].some((m) => m.id !== after.id && active(m)
+				&& m.scope === after.scope && fingerprint(m.content) === fingerprint(after.content));
 			const restored = event.after.map((after, i) => {
 				const current = this.get(after.id);
-				if (settled(current) !== settled(after)) throw new CommandError("Memory changed since this event; undo refused");
-				this.block(after);
-				return { ...(event.before[i] ?? { ...after, status: "forgotten" as const }), revision: after.revision + 1,
+				// An undo rejects the text the event brought in or back: a new record, a changed text, or a
+				// forgotten record made active again. A record whose text the event left as it was and did
+				// not revive (a pin, a record kept when a conflict was settled, one only taken off a partner
+				// list) gets its earlier state back without a new block. Text the event itself suppressed (a
+				// forget, a correction, a clear, the losing side of a settled conflict) stays suppressed:
+				// the event's `suppressedHashes` are carried over below.
+				const before = event.before[i];
+				const introduced = !before || fingerprint(before.content) !== fingerprint(after.content)
+					|| (before.status === "forgotten" && after.status !== "forgotten" && !heldElsewhere(after));
+				if (introduced) this.block(after);
+				return { ...(before ?? { ...after, status: "forgotten" as const }), revision: after.revision + 1,
 					...(current?.reinforcedAt ? { reinforcedAt: current.reinforcedAt } : {}),
-					suppressedHashes: [...new Set([...(event.before[i]?.suppressedHashes ?? []), ...(after.suppressedHashes ?? []), fingerprint(after.content)])] };
+					suppressedHashes: [...new Set([...(before?.suppressedHashes ?? []), ...(redo ? [] : after.suppressedHashes ?? []), ...(introduced ? [fingerprint(after.content)] : [])])] };
 			});
-			const undoEvent = this.record("manual", `Undo ${id}`, restored, event.scope);
+			// A record put back in a conflict is blocked again, as every path that sets one aside blocks it:
+			// a settle or resolve being undone had lifted that block. Not while an active record still
+			// holds the same words: those are not rejected.
+			for (const m of restored) if (m.status === "conflicted" && !heldElsewhere(m))
+				this.db.prepare("INSERT OR IGNORE INTO blocked VALUES (?,?)").run(m.scope, fingerprint(m.content));
+			// A record taken out of a conflict with its words unchanged (a settle or resolve being redone, a
+			// feedback "wrong" being undone) is the user's answer again: its block is lifted as resolve lifts
+			// it, the records the redone settle ruled out not counting. So is a text a redo brings back (a
+			// correction or a learned record the undo had taken away). Not a record whose restored state
+			// already rejected its own words (one an undo brought back from a forget): that block stays.
+			let written: DurableMemory[] = restored;
+			const ruledOut = new Set(restored.filter((m) => m.status === "forgotten" && this.get(m.id)?.status === "conflicted").map((m) => m.id));
+			restored.forEach((m, i) => {
+				const own = fingerprint(m.content), was = this.get(m.id);
+				if (!active(m) || (event.before[i]?.suppressedHashes ?? []).includes(own)) return;
+				const outOfConflict = was?.status === "conflicted" && fingerprint(was.content) === own;
+				const broughtBack = redo && !!was && (fingerprint(was.content) !== own || was.status === "forgotten");
+				if (outOfConflict || broughtBack) written = this.liftConfirmed(m.scope, own, written, ruledOut);
+			});
+			const undoEvent = this.record("manual", `Undo ${id}`, written, event.scope);
 			// Undoing dreaming is the user saying no: the restored records are left alone by dreaming -
 			// hygiene and model alike - until their content changes, or the next run would simply redo it.
 			if (event.reason.startsWith("Dream ")) for (const m of restored)
 				this.db.prepare("INSERT INTO dream_seen VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,attempts=excluded.attempts,at=excluded.at")
 					.run(m.id, m.revision, DREAM_REVERTED, Date.now());
 			return undoEvent;
-		});
+		}
 	}
 	/** An exact, consistent copy of the whole database — records, history, raw source evidence and job
 	 * state — taken from one read snapshot while Pi keeps running. Never inside a write transaction. */
@@ -1220,7 +1507,9 @@ export class MemoryStore {
 			});
 			const events = this.db.prepare("SELECT id,scope,data FROM events ORDER BY rowid").all().map((row) => {
 				const event = parseEvent(row.data, row.id, row.scope);
-				return { ...event, reason: redact(event.reason), before: event.before.map((m) => m && visible(m)), after: event.after.map(visible) };
+				// Hashes are left out of an export, the block rows an undo recorded included.
+				const { blocks: _blocks, ...rest } = event;
+				return { ...rest, reason: redact(event.reason), before: event.before.map((m) => m && visible(m)), after: event.after.map(visible) };
 			});
 			const sources = this.db.prepare("SELECT data,state FROM sources ORDER BY rowid").all().map((row) => {
 				const { content: _content, ...source } = parseSource(row.data);
@@ -1266,7 +1555,20 @@ export class MemoryStore {
 	}
 }
 
+/** A record's conflict partners with `id` added. Only a record already conflicted keeps its list (a
+ * record staged twice in one learning run, or set against a second record): any other starts afresh,
+ * so a stale list left on a record that became active again never puts an innocent record at stake. */
+const conflictPartnersAdd = (memory: DurableMemory, id: string): string[] =>
+	[...new Set([...(memory.status === "conflicted" ? memory.conflictsWith ?? [] : []).filter((other) => other !== id), id])].slice(-8);
 const fileStamp = () => new Date().toISOString().replace(/[:.]/gu, "-");
+/** The fingerprints of the claims a source holds, extracted once per source per block pass. */
+function cachedClaimHashes(cache: Map<string, Set<string>>, source: Source): Set<string> {
+	const cached = cache.get(source.id);
+	if (cached) return cached;
+	const hashes = new Set(extractStructuredMemories(source.content, Infinity).map((claim) => fingerprint(claim.content)));
+	cache.set(source.id, hashes);
+	return hashes;
+}
 /** Created empty, exclusively and private before anything is written: an existing file is never
  * overwritten, and the content never exists under looser permissions. A directory target receives
  * the default name; the default directory is private to the user. */
@@ -1313,7 +1615,12 @@ function parseEvent(data: unknown, id: unknown, scope: unknown): Event {
 		|| !Array.isArray(event.before) || !Array.isArray(event.after) || event.before.length !== event.after.length
 		|| !event.after.every((after, i) => isMemory(after) && (event.before[i] === null
 			|| (isMemory(event.before[i]) && event.before[i]!.id === after.id)))
-		|| new Set(event.after.map((m) => m.id)).size !== event.after.length) throw new Error("Invalid history record");
+		|| new Set(event.after.map((m) => m.id)).size !== event.after.length
+		|| (event.undoes !== undefined && (typeof event.undoes !== "string" || !event.undoes))
+		|| (event.blocks !== undefined && !(event.blocks && typeof event.blocks === "object"
+			&& [event.blocks.added, event.blocks.removed].every((list) => Array.isArray(list)
+				&& list.every((pair) => Array.isArray(pair) && pair.length === 2 && pair.every((v) => typeof v === "string" && !!v))))))
+		throw new Error("Invalid history record");
 	return event;
 }
 function isMemory(value: unknown): value is DurableMemory {
@@ -1329,6 +1636,7 @@ function isMemory(value: unknown): value is DurableMemory {
 		&& (m.reinforcedAt === undefined || (typeof m.reinforcedAt === "string" && Number.isFinite(Date.parse(m.reinforcedAt))))
 		&& (m.supersededBy === undefined || (typeof m.supersededBy === "string" && !!m.supersededBy && m.supersededBy.length <= 512 && m.supersededBy !== m.id))
 		&& (m.mergedFrom === undefined || (Array.isArray(m.mergedFrom) && m.mergedFrom.length <= 8 && m.mergedFrom.every((id) => typeof id === "string" && !!id && id.length <= 512)))
+		&& (m.conflictsWith === undefined || (Array.isArray(m.conflictsWith) && m.conflictsWith.length <= 8 && m.conflictsWith.every((id) => typeof id === "string" && !!id && id.length <= 512 && id !== m.id)))
 		&& Number.isInteger(m.revision) && m.revision > 0 && ["durable", "pinned"].includes(m.layer)
 		&& ["provisional", "confirmed", "forgotten", "conflicted"].includes(m.status);
 }

@@ -249,6 +249,144 @@ visible one from the same origin into a new record with a new id, which the filt
 on its own. A host that must keep a record away from every model should keep it in another
 store.
 
+## Managing a user's memory from the host
+
+```ts
+import { openMemoryAdmin } from 'pi-memory-evolution';
+
+const admin = openMemoryAdmin({ stateDir, scope: memberId, policy });  // the same values as the extension
+try {
+	const records = admin.list();             // JSON-safe objects, newest change first
+	const one = admin.get(records[0].id);     // plus evidence, quality and history
+	const { eventId } = admin.forget(one.id);
+	admin.undo(eventId);
+} finally { admin.close(); }
+```
+
+The admin interface is for a host's own settings page: the same operations as `/memory`,
+returning plain objects instead of text. It runs no model, reads none of the policy files, and
+is safe to open beside a running Pi on the same store, the way two Pi processes share one. It
+never imports a legacy ledger. A store that does not exist yet is an error (`MemoryAdminError`),
+so a mistyped directory is not shown as a user with no memories; pass `create: true` to open an
+empty one. `policy` takes the same value as the extension's and is checked the same way; a
+relative `stateDir` is resolved against the current directory. A host process outside Pi imports
+it through a TypeScript loader ([below](#loading-the-package-outside-pi)).
+
+| Method | Returns |
+|---|---|
+| `list({ scope?, include? })` | records; forgotten ones only with `include: "all"` |
+| `search(query, limit?)` | the `/memory search` match, dormant records included |
+| `get(id)` | one record with `history` (events that changed it, newest first) |
+| `profile()` | the preferences (records about the person rather than the work), not forgotten |
+| `conflicts()` | conflicted records and the records they contradict |
+| `correct(id, content)`, `forget(id)`, `pin(id)`, `unpin(id)` | `{ eventId }` |
+| `confirm(id)` | `{ eventId }`, or `{ eventId: null }` when it was already confirmed |
+| `conflict(id, otherId)` | `{ eventId }`: the user says two records contradict each other |
+| `resolve(keepId)` | `{ eventId }`: `keepId` is right; the records it conflicts with are forgotten |
+| `clear({ scope? })` | `{ eventIds, forgotten }`: every record forgotten, one event per scope |
+| `undo(eventId)` | reverts one event, including one the automatic loop recorded |
+| `export(target?)` | a private JSON file, as `/memory export` |
+| `dreamRuns(limit?)`, `undoDream(runId?)` | dreaming's run log and its undo |
+
+Each record carries `provenance`, read from its evidence: `stated` (the user said it),
+`inferred` (taken from a summary of the work), `observed` (a tool result showed it),
+`corrected` (set by hand) or `unknown` (written before evidence was recorded, which does not
+mean verified). `quality` gives the numbers recall ranks by: `freshness`, `dormant`, `aging`,
+`confirmedAt` and the combined `factor`. Content passes the same secret filter as
+`/memory show`. A `stated` record came from the user's own message; when its `evidence.method` is
+`model`, a model extracted and worded it from that message, so a page can show that.
+`learnedAt` is when the evidence behind the current text was recorded, and `evidence.sourceId`
+names the summary, message or tool result it came from. Provenance is where a claim came from and
+does not change when the user agrees with it: `userConfirmed` says that, after `confirm`, a
+resolved conflict or `/memory feedback <id> accurate`. A `correct` is the user's own text, with
+provenance `corrected` and confidence 1, and starts with `userConfirmed` false until the user
+confirms that text too. `confirm` records that assessment and nothing more: it does not take a
+conflicted record out of its conflict (that is `resolve`) and does not lift a block an undo kept on
+its words, so a record brought back by an undo and then confirmed is still not learned again as a
+new record.
+
+`quality.confidence` (0 to 1) is how far a record can be believed apart from its age, in the same
+order learning uses to decide what may replace what: a hand correction 1, the user's own
+statement of a preference or decision and a tool observation of progress 0.9, the user's own
+statement of a fact 0.75, a claim inferred from a summary 0.6, no evidence 0.4. The user's
+confirmation raises it to at least 0.95, a conflict caps it at 0.5 and feedback that it is wrong
+at 0.1. It is for display; recall ranks by `factor`, which counts age as well. Staleness is
+`freshness`, `aging` and `dormant`.
+
+A record becomes `conflicted` when learning meets a weaker statement that contradicts a stronger
+one (the weaker one is held back), when the user marks two records with `conflict`, or when
+feedback says it is wrong. In the stored record, only the conflicted side carries the list: the
+held-back record's `conflictsWith` names the one it contradicts, which stays active and stores
+nothing. The admin view shows the pair both ways round, so that active record lists the held-back
+one too. A record marked wrong by feedback stores no list of its own. Conflicted records are not injected or
+recalled. `resolve(keepId)` is the user's answer: the kept record is confirmed and the others are
+forgotten, with any other record in the scope that holds the same text, and kept from being
+learned again, in one event `undo` reverts as a whole. Marking two records with `conflict` keeps
+both texts from being learned again while the answer is open (not a text another active record
+still holds); `resolve` (here or through
+`/memory resolve`) lifts that for the kept text, unless a record in the scope with other words
+still rejects it (an undo or a correction that took those words out of it), other than a record
+the same answer rules out. Another conflicted
+record holding the kept words is forgotten with the losing side. That holds
+for a pinned partner too: pinning keeps a record in every digest, it does not exempt it from the
+user's answer. Records from an older release have no `conflictsWith`; resolving one of those
+confirms it alone, like `/memory resolve`.
+
+A record may be held back against more than one other (up to eight). Resolving, correcting or
+forgetting a record removes it from the lists of the records that named it; those stay conflicted
+and wait for their own answer. One whose list is then empty has no partner left: `resolve` on it
+confirms it alone. A record that becomes conflicted again later starts a new list, so a partner
+from an earlier, settled conflict is never put at stake. That holds for lists this release writes; a
+store an older release also writes to can hold a list that release did not keep up to date, so a
+host that shares a store with one checks the partners `get` shows before `resolve`. Being taken
+off a list does not restart a record's 30-day wait as a conflict. When learning, dreaming or
+`/memory versions` replaces a partner with a successor (`supersededBy`), the lists that named it
+name the successor instead, in the same event, so the held-back record still waits on the claim
+it contradicts and `resolve` settles that claim.
+
+`undo` gives each record of the event its earlier state back and keeps the text the event brought
+in, or brought back from forgotten, from being learned again. Text the event itself kept from being
+learned (a forget, a correction, a clear, the losing side of a settled conflict) stays that way.
+Text a record already had and kept (a record kept when a conflict was settled, pinned, or only
+taken off a list) is not blocked by the undo, except that a record put back in a conflict is
+blocked again, as it was while the conflict was open, unless an active record holds the same
+words; one an undo takes out of a conflict with its words unchanged has its block lifted, as
+`resolve` lifts it, unless the state it gets back already rejected its own words. Each undo keeps
+the block changes it made, so undoing an undo (a redo) is its exact inverse: the records get back
+the state that undo replaced and its blocks are taken back, exactly as they were. Undoing the redo
+in turn ends exactly where the first undo did. Other records may change between an undo and its
+redo. A redo always keeps a block a record now rejects. When a record in the undo's scope changed
+since the undo (a captured message changes none), a redo that would block again words another active record now
+holds, with nothing rejecting them, is refused as "Memory changed since this event" (mark the
+record again instead, which handles the twin), and a block the redo leaves with no reason (an
+active record holds the words, none rejects them, none is conflicted over them) is lifted. An undo that forgets a record
+does not take it off the lists of records held back against it; those lists skip forgotten records,
+so `resolve` on such a record confirms it alone, and redoing the undone event makes the list whole
+again. A record an undo brings back from a forget, a correction or a clear is shown
+and recalled again, but its words stay kept from being learned again as a new record: the undo
+brings the record back, not the learning that was stopped.
+
+One admin works on the whole store, every scope in it: `list` and `clear` take a scope, but `get`,
+`correct`, `forget`, `undo` and the dream calls act on any id they are given. A host that keeps
+several projects in one store and acts for one of them opens the admin with that scope,
+`openMemoryAdmin({ stateDir, scope })`. Then `list`, `search` and `clear` see only that scope,
+ids and event ids from another scope read as unknown, and the store-wide `export` and `undoDream`
+throw. `dreamRuns` stays store-wide; it returns run times, counts, cost, models and failure
+codes, not record text. Without `scope` nothing changes. A host that gives the extension a
+`scope` (one per user, [above](#one-capture-origin-per-user)) opens the admin with the same
+value, and a `forget` or `clear` there then holds for that user in every session.
+
+`clear` is `forget` for every record: it also stops pending learning of those texts and keeps the
+same texts from being learned again in that scope. `undo` brings the records back, not the learning
+that was stopped. For a fresh start, delete the store directory instead.
+
+A refused operation (an unknown id, a correction that is too short or too long, an undo of a
+record that changed since) throws `MemoryAdminError` with a message that can be shown to the
+user. `forget` and `clear` retire records; the text stays in history and backups. To erase a
+user's memory for good, delete their store directory while no Pi process is using it.
+
+The host `filter` does not apply here: this is the host's own view.
+
 ## Loading the package outside Pi
 
 The package ships TypeScript source, which Pi loads directly, also when a host extension

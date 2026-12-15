@@ -1,0 +1,247 @@
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { CommandError } from "./memory/command-error.ts";
+import { MemoryStore, type DurableMemory, type MemoryKind } from "./memory/memory-store.ts";
+import { evidencePriority, memoryQuality, type Evidence, type FeedbackVerdict, type MemoryFeedback } from "./memory/quality.ts";
+import { redact } from "./memory/privacy.ts";
+import { hostDreamPolicy, type DreamPolicy } from "./memory/dream-policy.ts";
+import { hostRoutingPolicy, type HostRoutingPolicy } from "./memory/routing-policy.ts";
+import { provenanceOf, type Provenance } from "./memory/provenance.ts";
+import { recallQuery, selectRelevantMemories } from "./memory/retriever.ts";
+
+export { CommandError as MemoryAdminError };
+export { provenanceOf, type Provenance };
+
+export interface AdminQuality {
+	/** 0–1; how much age has discounted the record. Pinned records stay at 1. */
+	freshness: number;
+	/** Past its kind's horizon: no longer injected unprompted, still stored and recallable. */
+	dormant: boolean;
+	/** Halfway to dormant; shown to the model as a caution. */
+	aging: boolean;
+	/** When later evidence last confirmed the record, or when it last changed. */
+	confirmedAt: string;
+	/** The combined ranking factor recall uses (freshness × evidence × feedback). */
+	factor: number;
+	/** 0–1; how far the record can be believed, apart from its age (see `confidenceOf`). */
+	confidence: number;
+}
+
+export interface AdminMemory {
+	id: string;
+	kind: MemoryKind;
+	/** Passed through the same secret filter as `/memory show`. */
+	content: string;
+	scope: string;
+	status: DurableMemory["status"];
+	layer: DurableMemory["layer"];
+	revision: number;
+	createdAt: string;
+	updatedAt: string;
+	/** Where the claim came from: `stated`, `inferred`, `observed`, `corrected` or `unknown`. */
+	provenance: Provenance;
+	/** When the evidence behind the current text was recorded (the record's creation when none was). */
+	learnedAt: string;
+	/** The user said the record is right (`confirm`, a resolved conflict, or `/memory feedback … accurate`). */
+	userConfirmed: boolean;
+	/** The records this one stands in conflict with, either way round; empty when there are none or when
+	 * a conflicted record was marked wrong by feedback rather than by a contradicting record. */
+	conflictsWith: string[];
+	evidence?: Evidence;
+	feedback?: MemoryFeedback;
+	supersededBy?: string;
+	mergedFrom?: string[];
+	quality: AdminQuality;
+}
+
+export interface AdminChange {
+	id: string;
+	before: { status: DurableMemory["status"]; layer: DurableMemory["layer"]; content: string } | null;
+	after: { status: DurableMemory["status"]; layer: DurableMemory["layer"]; content: string };
+}
+
+export interface AdminEvent {
+	id: string;
+	at: string;
+	scope: string;
+	/** `manual` for anything done through this API or `/memory`; otherwise what the automatic loop recorded. */
+	actor: string;
+	reason: string;
+	changes: AdminChange[];
+}
+
+export interface AdminMemoryDetail extends AdminMemory {
+	/** Events that changed this record, newest first (at most 20). */
+	history: AdminEvent[];
+}
+
+export interface MemoryAdmin {
+	/** Records, newest change first. Forgotten records are left out unless `include: "all"`. */
+	list(options?: { scope?: string; include?: "active" | "all" }): AdminMemory[];
+	/** The same topic search `/memory search` runs, dormant records included. */
+	search(query: string, limit?: number): AdminMemory[];
+	/** One record with its evidence and history, or undefined. */
+	get(id: string): AdminMemoryDetail | undefined;
+	/** Preferences, the records about the person rather than the work: not forgotten, newest change first.
+	 * Each carries its provenance, evidence and `learnedAt`, and is edited with `correct`, `confirm` or `forget`. */
+	profile(): AdminMemory[];
+	/** Every conflicted record, and every record a conflicted record contradicts, newest change first. */
+	conflicts(): AdminMemory[];
+	correct(id: string, content: string): { eventId: string };
+	/** The user says the record is right: its confidence rises and learning from a summary can no longer
+	 * replace it. `eventId` is null when this changes nothing (it was already confirmed). */
+	confirm(id: string): { eventId: string | null };
+	/** Mark two records as contradicting each other; both stop being injected until one is resolved. */
+	conflict(id: string, otherId: string): { eventId: string };
+	/** Settle a conflict: `keepId` is right. It is confirmed and every record it stands in conflict with
+	 * is forgotten, in one event `undo` reverts. */
+	resolve(keepId: string): { eventId: string };
+	forget(id: string): { eventId: string };
+	pin(id: string): { eventId: string };
+	unpin(id: string): { eventId: string };
+	/** Forget everything (or one scope). One event per scope, each undoable with `undo`. A tombstone,
+	 * like `forget`: to erase content for good, delete the state directory. */
+	clear(options?: { scope?: string }): { eventIds: string[]; forgotten: number };
+	/** Revert one event: any of the above, or a change the automatic loop made. */
+	undo(eventId: string): { eventId: string };
+	/** Write a private JSON export; refuses to overwrite an existing file. */
+	export(target?: string): { file: string; memories: number; events: number; sources: number };
+	dreamRuns(limit?: number): { id: string; startedAt: string; finishedAt: string; summary: Record<string, unknown> }[];
+	/** Undo one dream run (the latest that changed something, when no id is given). */
+	undoDream(runId?: string): { runId: string; undone: number; refused: number };
+	close(): void;
+}
+
+/** How far a record can be believed, apart from its age, as a number from 0 to 1. It follows the same
+ * evidence order learning uses to decide what may replace what (`evidencePriority`): a hand correction
+ * 1, the user's own statement of a preference or decision and a tool observation of progress 0.9, the
+ * user's own statement of a fact 0.75, a claim inferred from a summary 0.6, no recorded evidence 0.4.
+ * The user confirming it raises it to at least 0.95; a conflict caps it at 0.5, and feedback that it is
+ * wrong at 0.1. It is for display; recall ranks by `quality.factor`, which also counts age. */
+export function confidenceOf(memory: DurableMemory): number {
+	const base = [0.4, 0.6, 0.75, 0.9, 1][evidencePriority(memory.kind, memory.evidence?.basis)] ?? 0.4;
+	const accuracy = memory.feedback?.accuracy?.verdict;
+	let confidence = accuracy === "accurate" ? Math.max(base, 0.95) : base;
+	if (memory.status === "conflicted") confidence = Math.min(confidence, 0.5);
+	if (accuracy === "incorrect") confidence = Math.min(confidence, 0.1);
+	return confidence;
+}
+
+const copy = <T>(value: T): T => structuredClone(value);
+const view = (m: DurableMemory, now: number, partners: string[]): AdminMemory => {
+	const q = memoryQuality(m, now);
+	return {
+		id: m.id, kind: m.kind, content: redact(m.content), scope: m.scope, status: m.status, layer: m.layer,
+		revision: m.revision, createdAt: m.createdAt, updatedAt: m.updatedAt, provenance: provenanceOf(m),
+		learnedAt: m.evidence?.at ?? m.createdAt, userConfirmed: m.feedback?.accuracy?.verdict === "accurate", conflictsWith: partners,
+		...(m.evidence ? { evidence: copy(m.evidence) } : {}), ...(m.feedback ? { feedback: copy(m.feedback) } : {}),
+		...(m.supersededBy ? { supersededBy: m.supersededBy } : {}), ...(m.mergedFrom ? { mergedFrom: [...m.mergedFrom] } : {}),
+		quality: { freshness: q.freshness, dormant: q.dormant, aging: q.aging, confirmedAt: q.confirmedAt, factor: q.factor, confidence: confidenceOf(m) },
+	};
+};
+const state = (m: DurableMemory) => ({ status: m.status, layer: m.layer, content: redact(m.content) });
+
+export interface MemoryAdminOptions {
+	/** The same directory the extension uses. A relative path is resolved against the current directory. */
+	stateDir: string;
+	/** Bind the admin to one capture origin. A host that gives the extension a `scope` passes the same
+	 * value here, so `forget` and `clear` hold for that user wherever their sessions run. */
+	scope?: string;
+	/** The same `policy` the host gives the extension, so both open the store with one routing policy.
+	 * The admin runs no model; an invalid policy is refused here as it would be there. */
+	policy?: { routing?: HostRoutingPolicy; dream?: Partial<DreamPolicy> };
+	/** Create an empty store when there is none. Default false: a missing store is an error, so a
+	 * mistyped directory is not mistaken for a user with no memories. */
+	create?: boolean;
+}
+
+/** A JSON-shaped management interface over one store, for a host's own UI. It changes records only
+ * through the same operations `/memory` uses, so every change is recorded in history and undoable.
+ * It runs no model, reads no policy file and never imports legacy ledgers. It is safe beside a running
+ * Pi on the same store (SQLite WAL, the same as two Pi processes). Nothing here is used unless a host
+ * calls it. */
+export function openMemoryAdmin(options: MemoryAdminOptions): MemoryAdmin {
+	if (!options || typeof options.stateDir !== "string" || !options.stateDir) throw new Error("openMemoryAdmin needs a stateDir");
+	if (options.scope !== undefined && (typeof options.scope !== "string" || !options.scope)) throw new Error("openMemoryAdmin scope must be a non-empty string");
+	if (options.policy !== undefined && (!options.policy || typeof options.policy !== "object" || Array.isArray(options.policy))) throw new Error("Invalid host policy");
+	const routing = hostRoutingPolicy(options.policy?.routing);
+	hostDreamPolicy(options.policy?.dream);
+	const stateDir = resolve(options.stateDir);
+	if (options.create !== true && !existsSync(join(stateDir, "memory.sqlite"))) throw new CommandError(`No memory store in ${stateDir}`);
+	const store = new MemoryStore(stateDir, { policy: routing, legacyImport: false });
+	const bound = options.scope;
+	// With a bound scope, ids from another scope read as unknown and store-wide calls are refused.
+	const within = (scope?: string) => {
+		if (bound !== undefined && scope !== undefined && scope !== bound) throw new CommandError("Scope is outside this admin");
+		return bound ?? scope;
+	};
+	const byId = (id: string) => { const m = store.memory(id); return m && (bound === undefined || m.scope === bound) ? m : undefined; };
+	const own = (id: string) => { if (bound !== undefined && !byId(id)) throw new CommandError("Unknown memory id"); return id; };
+	const storeWide = <T>(run: () => T): T => { if (bound !== undefined) throw new CommandError("Not available to an admin bound to one scope"); return run(); };
+	// Conflict partners both ways round, from one pass over the store (the same rule as the store's
+	// conflictPartners, without a scan per record).
+	const partnerIndex = (records = store.readMemories(bound)) => {
+		const all = new Map(records.map((m) => [m.id, m]));
+		const index = new Map<string, Set<string>>();
+		const link = (a: string, b: string) => { if (!index.has(a)) index.set(a, new Set()); index.get(a)!.add(b); };
+		for (const m of all.values()) if (m.status === "conflicted") for (const id of m.conflictsWith ?? []) {
+			const other = all.get(id);
+			if (other && other.status !== "forgotten" && other.scope === m.scope) { link(m.id, id); link(id, m.id); }
+		}
+		return index;
+	};
+	const show = (records: DurableMemory[], index = partnerIndex()) => {
+		const now = Date.now();
+		return records.map((m) => view(m, now, m.status === "forgotten" ? [] : [...index.get(m.id) ?? []]));
+	};
+	const newestFirst = (a: DurableMemory, b: DurableMemory) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || a.id.localeCompare(b.id);
+	return {
+		list({ scope, include = "active" } = {}) {
+			// Partners share a scope, so the records read for the list are enough to find them.
+			const records = store.readMemories(within(scope));
+			return show(records.filter((m) => include === "all" || m.status !== "forgotten").sort(newestFirst), partnerIndex(records));
+		},
+		search(query, limit = 10) {
+			const records = store.readMemories(bound);
+			return show(selectRelevantMemories(records, recallQuery(query), limit, Date.now(), { includeDormant: true }), partnerIndex(records));
+		},
+		profile() {
+			const records = store.readMemories(bound);
+			return show(records.filter((m) => m.kind === "preference" && m.status !== "forgotten").sort(newestFirst), partnerIndex(records));
+		},
+		conflicts() {
+			const records = store.readMemories(bound);
+			const index = partnerIndex(records);
+			return show(records.filter((m) => m.status !== "forgotten"
+				&& (m.status === "conflicted" || index.has(m.id))).sort(newestFirst), index);
+		},
+		get(id) {
+			const m = byId(id);
+			if (!m) return undefined;
+			const history = store.memoryHistory(id).map((e) => ({ id: e.id, at: e.at, scope: e.scope, actor: e.actor, reason: redact(e.reason),
+				changes: e.after.map((after, i) => ({ id: after.id, before: e.before[i] ? state(e.before[i]!) : null, after: state(after) })) }));
+			return { ...show([m], partnerIndex(store.readMemories(m.scope)))[0]!, history };
+		},
+		correct: (id, content) => ({ eventId: store.act(own(id), "correct", content) }),
+		confirm: (id) => ({ eventId: store.feedback(own(id), "accurate" satisfies FeedbackVerdict) ?? null }),
+		conflict: (id, otherId) => ({ eventId: store.act(own(id), "conflict", own(otherId)) }),
+		resolve: (keepId) => ({ eventId: store.settleConflict(own(keepId)) }),
+		forget: (id) => ({ eventId: store.act(own(id), "forget") }),
+		pin: (id) => ({ eventId: store.act(own(id), "pin") }),
+		unpin: (id) => ({ eventId: store.act(own(id), "unpin") }),
+		clear({ scope } = {}) {
+			scope = within(scope);
+			const forgotten = store.readMemories(scope).filter((m) => m.status !== "forgotten").length;
+			return { eventIds: store.forgetAll(scope), forgotten };
+		},
+		undo(eventId) {
+			if (bound !== undefined && store.eventScope(eventId) !== bound) throw new CommandError("Unknown event id");
+			return { eventId: store.undo(eventId) };
+		},
+		export: (target) => storeWide(() => store.export(target)),
+		dreamRuns: (limit = 10) => store.dreamRuns(limit).map((r) => ({ id: r.id, startedAt: new Date(r.startedAt).toISOString(),
+			finishedAt: new Date(r.finishedAt).toISOString(), summary: r.data })),
+		undoDream: (runId) => storeWide(() => store.undoDreamRun(runId)),
+		close: () => store.close(),
+	};
+}
