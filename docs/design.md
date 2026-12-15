@@ -521,7 +521,8 @@ Status reports retrying/paused counts and up to five failed-job details with nex
 normal structural validation is still separate from model/job health.
 
 Capture is idempotent. Raw summaries are evidence only, never a parent recall fallback.
-Exact forgotten content cannot be re-added within its origin under another source/kind.
+Exact forgotten content cannot be re-added within its origin under another source/kind (in any
+origin, when a host fixes the capture origin; see embedding.md).
 Suppression also retires known repeating pending/failed sources, including formatted
 claims beyond the normal 16-claim ingestion quota, except the current valid replacement
 transaction's source. This conservatively skips the whole source's pending model pass;

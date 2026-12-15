@@ -112,7 +112,8 @@ directory).
 
 Local SQLite state lives in `~/.pi/agent/agent-suite/memory-evolution/`.
 `PI_CODING_AGENT_DIR` changes that prefix; different working directories share the
-same store by default.
+same store by default. Applications that run Pi for their own users can give each user a
+store and lock its policy: see [embedding](docs/embedding.md).
 
 Learning sends filtered source content to the active model, or an allowed fallback provider,
 and consumes that provider's quota. On Pi 1.8+ that usage appears in Pi's own session totals

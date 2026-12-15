@@ -28,7 +28,7 @@ const clean = (content: string, bytes: number) => clipBytes(redact(content).repl
  * with no new turns files nothing, and a later tail starts after the stretch an earlier one filed. A
  * /fork or /tree move to an earlier entry leaves that anchor off the path, so the shared turns can be
  * filed again; learning then sees the records they gave as candidates, as with any restatement. */
-export function sessionTail(ctx: ExtensionContext, filedTails: () => ReadonlySet<string>): { id: string; content: string; createdAt: string } | undefined {
+export function sessionTail(ctx: ExtensionContext, filedTails: () => ReadonlySet<string>, normalize: (text: string) => string = (text) => text): { id: string; content: string; createdAt: string } | undefined {
 	try {
 		const manager = ctx.sessionManager as { getSessionId?: () => string; getBranch?: () => Entry[] };
 		if (typeof manager.getSessionId !== "function" || typeof manager.getBranch !== "function") return undefined;
@@ -44,7 +44,7 @@ export function sessionTail(ctx: ExtensionContext, filedTails: () => ReadonlySet
 			if (type !== "message" || !message) continue;
 			if (message.role === "toolResult") tools++;
 			else if (message.role === "user") {
-				const ask = clean(text(message.content), MAX_TAIL_ASK_BYTES);
+				const ask = clean(normalize(text(message.content)), MAX_TAIL_ASK_BYTES);
 				if (ask && !COMMAND.test(ask)) turns.push({ ask, reply: "", at: Number(message.timestamp) || Date.now() });
 			} else if (message.role === "assistant" && turns.length) {
 				const reply = clean(text(message.content), MAX_TAIL_REPLY_BYTES);

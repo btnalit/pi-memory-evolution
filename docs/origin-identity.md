@@ -5,7 +5,8 @@ must clear. Nothing here describes current behavior beyond the first section.
 
 ## What an origin is today
 
-Every source and claim carries `scope`, the canonical (realpath) cwd it was captured in. It is
+Every source and claim carries `scope`, the canonical (realpath) cwd it was captured in, or the
+fixed opaque label a host sets for each of its users ([embedding](embedding.md#one-capture-origin-per-user)). It is
 **not** a recall boundary: automatic recall and `memory_recall` search the whole database. It is
 a **write-authority** boundary, deliberately:
 
@@ -13,7 +14,9 @@ a **write-authority** boundary, deliberately:
   (`memory-store.ts`, candidate selection; refusal `origin_replaces`);
 - progress observations nominate only project states of the current scope
   (`progress-targets.ts`, reason `other-origin`);
-- duplicate removal, suppression hashes (`blocked`) and `conflict` work within one scope;
+- duplicate removal, suppression hashes (`blocked`) and `conflict` work within one scope (one
+  exception: when a host fixes the scope, a blocked text is blocked in every scope; see
+  [embedding](embedding.md#one-capture-origin-per-user));
 - exact-ID `correct`/`forget` work from anywhere, but touch duplicates only in the record's scope.
 
 The rule is exact string equality. It never guesses which project a fact belongs to, and one

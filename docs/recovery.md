@@ -211,7 +211,7 @@ all Pi processes sharing that directory after changing policy. Defaults are:
 `fallbackModels` optionally contains exact `provider/model-id` strings, in priority order.
 Only models Pi reports available are considered. It does not override the default model
 or configure authentication. `crossProviderFallback: false` confines learning to the active
-model. Invalid policy fails closed with a fixed error, never prints configuration contents.
+model, and `fallbackModels` is then ignored. Invalid policy fails closed with a fixed error, never prints configuration contents.
 Local-model settings live in `locality.json` ([local and hosted models](#local-and-hosted-models)).
 
 Limits apply together:

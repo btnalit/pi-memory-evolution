@@ -9,7 +9,7 @@ const MAX_SCANNED = 4096;
 
 /** Read only the active branch; never index full session files or use injected/assistant
  * messages as a topic. Pi's context entries honor /tree, /resume and compaction tails. */
-export function recentUserMessages(ctx: ExtensionContext): string[] {
+export function recentUserMessages(ctx: ExtensionContext, normalize: (text: string) => string = (text) => text): string[] {
 	try {
 		const manager = ctx.sessionManager;
 		if (typeof manager.buildContextEntries !== "function") return [];
@@ -23,7 +23,7 @@ export function recentUserMessages(ctx: ExtensionContext): string[] {
 				if (message.role !== "user") continue;
 				const content = typeof message.content === "string" ? message.content
 					: message.content.filter((part) => part.type === "text").map((part) => part.text).join("\n");
-				const clean = clipBytes(redact(content), MAX_HISTORY_TURN_BYTES).trim();
+				const clean = clipBytes(redact(normalize(content)), MAX_HISTORY_TURN_BYTES).trim();
 				if (clean && !/^\/\w/u.test(clean)) {
 					// Repeated topic-less continuations must not consume every subject slot.
 					// Reset/unknown-topic messages are retained as hard inheritance barriers.

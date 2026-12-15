@@ -1,4 +1,5 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { originLabel } from "./origin.ts";
 import { completeMemory, type CompleteMemory } from "../adapter/pi-api.ts";
 import { aliasRequests, type MemoryStore, type RetryMode } from "./memory-store.ts";
 import { EvolutionError, failureCode, type FailureCode } from "./recovery.ts";
@@ -75,10 +76,10 @@ export async function evolve(store: MemoryStore, sourceId: string, ctx: Extensio
 	try {
 		signal.throwIfAborted();
 		const payload = {
-			source: { ...run.source, content: clipBytes(redactEvidence(run.source.kind, run.source.content), 32_000) },
+			source: { ...run.source, scope: originLabel(run.source.scope), content: clipBytes(redactEvidence(run.source.kind, run.source.content), 32_000) },
 			// The host already dropped every record this source never mentions, so the model judges a
 			// short list instead of searching a long one. Retrieval is the host's job; judgement is the model's.
-			existing: run.candidates.map(({ id, kind, content, layer, scope, searchTerms, evidence, feedback }) => ({ id, kind, content: clipBytes(redact(content), MAX_CLAIM_BYTES), layer, origin: scope, searchTerms, evidence, feedback })),
+			existing: run.candidates.map(({ id, kind, content, layer, scope, searchTerms, evidence, feedback }) => ({ id, kind, content: clipBytes(redact(content), MAX_CLAIM_BYTES), layer, origin: originLabel(scope), searchTerms, evidence, feedback })),
 			// The shown records to give aliases (aliasRequests): left out when there are none.
 			aliasesFor: undefined as string[] | undefined,
 		};

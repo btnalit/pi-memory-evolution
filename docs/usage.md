@@ -383,7 +383,9 @@ State lives under Pi's public agent directory (`getAgentDir()`). By default:
 ```
 
 If `PI_CODING_AGENT_DIR` is set, replace `~/.pi/agent` with that directory. Using a
-different agent directory means a different database. Changing cwd does **not** hide
+different agent directory means a different database. `PI_MEMORY_EVOLUTION_DIR` names the
+store directory itself, for an application embedding the extension ([embedding](embedding.md)); a value with leading or
+trailing whitespace is refused when the extension loads. Changing cwd does **not** hide
 memories in that database or create a recall boundary.
 
 SQLite transactions/WAL protect concurrent processes and interrupted commits.
@@ -402,7 +404,8 @@ within the source origin, and the model must identify the same subject/fact, not
 matching port or path. Cross-origin variants are not automatically merged or overwritten.
 Exact-ID manual corrections/forget work from any session and affect the selected record
 and exact duplicates within its origin, **not identical text from unrelated origins**.
-Suppression hashes likewise remain origin-qualified. Arbitrary paraphrases or semantic
+Suppression hashes likewise remain origin-qualified, except that when a host fixes the
+capture origin a blocked text is blocked in every origin (see [embedding](embedding.md#one-capture-origin-per-user)). Arbitrary paraphrases or semantic
 identity across origins cannot be resolved reliably by a local hash. These safeguards
 may leave ambiguous variants for inspection rather than guessing which one to retire.
 Subdirectories and worktrees of one repository are separate origins today; the
@@ -462,7 +465,7 @@ These are optional direct controls, **not approval gates**:
 /memory unpin <id>
 /memory conflict <id> <other-id>       # suppress both
 /memory resolve <id>                  # restore this conflicted side; other stays suppressed
-/memory adopt <id>                    # optionally label a legacy claim with this directory
+/memory adopt <id>                    # optionally label a legacy claim with this directory (a host's scope when embedded)
 ```
 
 A refused command says why in one warning: an unknown operation, a usage error, an unknown
