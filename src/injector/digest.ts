@@ -17,7 +17,9 @@ export const DIGEST_BUDGET = { rows: 3, bytes: 2048 };
  * - `provenance` (an embedded host, docs/embedding.md): who the claim comes from (`stated`,
  *   `inferred`, `observed`, `corrected`, `unknown`, see provenance.ts), then the method, as in
  *   `inferred/local`, words a host can show its user as they are.
- * Only the label differs: the stored evidence, and which records are shown, are the same. */
+ * The stored evidence and the ranking are the same in both. The label counts against the byte budget,
+ * though, so near the limit an excerpt can be cut at another point, and a last record can fit in one
+ * mode and not the other. */
 export type EvidenceWords = "basis" | "provenance";
 
 /** No rolling expiry that disguises old data as new; trust guidance is never clipped. */

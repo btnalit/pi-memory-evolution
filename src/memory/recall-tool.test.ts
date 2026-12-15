@@ -80,3 +80,16 @@ test("aging records say how old they are, and dormant ones say they are stale", 
 	assert.equal(retrieveMemories([old], "NextTime-AI 的 RS1 进度", 3, now).selected.length, 0, "dormant records are never pushed unasked");
 	assert.doesNotMatch(recall([memory("f", "NextTime-AI 的 RS1 样本存放在 /data/rs1。")], "NextTime-AI 的 RS1 样本", now).text, /"age"|"stale"/u);
 });
+
+test("memory_recall keeps the stored basis in its evidence label unless a host asks for provenance", () => {
+	const stated = memory("s", "Victor 的 NAS 用 RouterOS 做网关。", { evidence: { basis: "user_statement", method: "model", sourceId: "u1", at: day(2) } });
+	const plain = memory("p", "NAS 网关的管理端口是 8291。", { evidence: { basis: "summary", method: "local", sourceId: "s1", at: day(2) } });
+	const standalone = recall([stated, plain], "NAS 网关", now).text;
+	assert.match(standalone, /"evidence":"user_statement\/model"/u);
+	assert.match(standalone, /"evidence":"summary\/local"/u);
+	assert.equal(recall([stated, plain], "NAS 网关", now, undefined, "basis").text, standalone);
+	const hosted = recall([stated, plain], "NAS 网关", now, undefined, "provenance").text;
+	assert.match(hosted, /"evidence":"stated\/model"/u);
+	assert.match(hosted, /"evidence":"inferred\/local"/u);
+	assert.doesNotMatch(hosted, /user_statement|summary\//u);
+});

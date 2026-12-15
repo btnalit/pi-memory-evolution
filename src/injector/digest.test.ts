@@ -46,7 +46,8 @@ test('neighbouring sentences keep the space between them, and Chinese stays unsp
 
 // The standalone label is the 0.12.x one, byte for byte: the expected text below was produced by the
 // 0.12.x digest (commit 1018b5b, before the host options) from these records. Only an embedded host
-// asks for provenance words, and those change the evidence label and nothing else.
+// asks for provenance words. With room to spare they change only the evidence label; near the byte
+// budget the label's length can also change where an excerpt is cut (see EvidenceWords).
 const at='2026-09-01T00:00:00.000Z',fixedNow=Date.parse('2026-09-10T00:00:00Z');
 const labelled=(id:string,content:string,extra:Partial<DurableMemory>={}):DurableMemory=>({id,kind:'fact',scope:'/project',content,status:'provisional',layer:'durable',revision:1,sourceEntryId:'s0',createdAt:at,updatedAt:at,...extra});
 const ev=(basis:any,method:any,sourceId:string)=>({basis,method,sourceId,at});
@@ -72,7 +73,7 @@ test('standalone evidence labels are the 0.12.x basis words, byte for byte',()=>
 	assert.equal(digest,STANDALONE_0_12);
 	assert.equal(buildRuntimeDigest(evidenceRows,'Atlas database',fixedNow,new Set(),{rows:6,bytes:4096},undefined,'basis'),STANDALONE_0_12);
 });
-test('provenance words change the evidence label and nothing else',()=>{
+test('with room to spare, provenance words change only the evidence label',()=>{
 	const shown:string[]=[];
 	const host=buildRuntimeDigest(evidenceRows,'Atlas database',fixedNow,new Set(),{rows:6,bytes:4096},shown,'provenance')!;
 	const rows=(text:string)=>text.split('\n').filter(l=>l.startsWith('{')).map(l=>JSON.parse(l));

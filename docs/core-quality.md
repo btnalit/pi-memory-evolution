@@ -31,8 +31,9 @@ A standalone install shows these basis/method words in the digest and `memory_re
 provenance instead, a word a host can show its user as is: `user_statement` as `stated`,
 `summary` as `inferred`, `tool_observation` as `observed`, `manual_correction` as `corrected`,
 and a record without evidence as `unknown`. There a digest line reads `inferred/local`, not
-`summary/local`. Only the label differs: the stored evidence, and which records are shown, are the
-same. `stated/model` means the user said it and a learning model wrote it down, in its own words.
+`summary/local`. The stored evidence and the ranking are the same in both. The label counts
+against the digest's byte budget, though, so near the limit an excerpt can be cut at another point,
+and a last record can fit in one mode and not the other. `stated/model` means the user said it and a learning model wrote it down, in its own words.
 A dreaming merge or rewrite keeps the basis of the records it combines, so it never turns an
 inferred record into a stated one or the other way round.
 
