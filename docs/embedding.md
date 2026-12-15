@@ -202,14 +202,16 @@ digests up by one, starting at 1 each time the extension is loaded (a new sessio
 within one), so it orders the digests of one load only; `signal` alone decides whether to place one. Shutdown also ends
 the wait at once.
 
+Where the text goes is up to the host; if the callback throws or its promise rejects, the turn
+goes on without memory. `memory_recall` answers as a tool result and is not affected by the
+callback.
+
 In an embedded extension, each line of the digest and of `memory_recall` has an `evidence` label
 that starts with the record's provenance (a standalone install shows the stored basis instead):
 `stated` (the user said it), `inferred` (concluded from a session summary), `observed` (from a
 tool result), `corrected` (the user corrected it) or `unknown`, then how it was extracted, as in
 `inferred/local` or `stated/model` (the user said it, and a learning model wrote it down). A host
-that shows the digest can mark inferred lines from it without a lookup. Where the text goes is up to the host; if the callback throws or its
-promise rejects, the turn goes on without memory. `memory_recall` answers as a tool
-result and is not affected.
+that shows the digest can mark inferred lines from it without a lookup.
 
 ## Filtering what the agent sees
 
