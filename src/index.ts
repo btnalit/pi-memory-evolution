@@ -12,7 +12,7 @@ import { learningIntent } from "./memory/learning.ts";
 import { nominateProgress } from "./memory/progress-targets.ts";
 import { recentUserMessages } from "./adapter/session-context.ts";
 import { inspectProgress } from "./adapter/progress-observation.ts";
-import { buildRuntimeDigest } from "./injector/digest.ts";
+import { buildRuntimeDigest, type EvidenceWords } from "./injector/digest.ts";
 import { recall } from "./memory/recall-tool.ts";
 import { inactiveBranch } from "./adapter/branch.ts";
 import { sessionTail } from "./adapter/session-tail.ts";
@@ -222,6 +222,9 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	const hostScope = dependencies.scope !== undefined ? checkHostScope(dependencies.scope) : undefined;
 	const hosted = dependencies.host === true || hostPolicy !== undefined || hostScope !== undefined || dependencies.normalizePrompt !== undefined
 		|| dependencies.onDigest !== undefined || dependencies.filter !== undefined || dependencies.requestHeaders !== undefined;
+	// How the digest and memory_recall word evidence: a host gets provenance words it can show its
+	// user (`inferred/local`); a standalone install keeps the 0.12.x basis words (`summary/local`).
+	const evidenceWords: EvidenceWords = hosted ? "provenance" : "basis";
 	let normalizeFailed = false;
 	const normalize = promptNormalizer(hosted, dependencies.normalizePrompt, () => { normalizeFailed = true; });
 	/** Where a capture is filed: the host's fixed origin, else the session's working directory. */
@@ -636,7 +639,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			const query = resolveRecallQuery(promptText, recentUserMessages(ctx, normalize));
 			const { all, shown } = query.query ? visible("digest", ctx) : { all: [], shown: [] };
 			const { selected, diagnostics } = retrieveMemories(shown, query);
-			digest = buildRuntimeDigest(selected, query, Date.now(), inactiveBranch(ctx, selected), undefined, ids);
+			digest = buildRuntimeDigest(selected, query, Date.now(), inactiveBranch(ctx, selected), undefined, ids, evidenceWords);
 			// The host's fields first: the text is clipped at 8000 bytes, and a long candidate list must not cut them.
 			// The filter is asked only when the prompt gave something to search for; without a query there is no count to give.
 			lastRecall = diagnosticText({ ...(dependencies.filter && query.query ? { hostHiddenRecords: all.length - shown.length } : {}), ...(dependencies.onDigest ? { delivery: 'host' } : {}),
@@ -708,7 +711,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			if (lifetime.signal.aborted || signal?.aborted) throw new Error("Memory recall cancelled");
 			try {
 				// The filter is asked only when the query has words to search for, as for the digest.
-				const result = recall(() => visible("recall", ctx).shown, params.query, Date.now(), (selected) => inactiveBranch(ctx, selected));
+				const result = recall(() => visible("recall", ctx).shown, params.query, Date.now(), (selected) => inactiveBranch(ctx, selected), evidenceWords);
 				return { content: [{ type: "text" as const, text: result.text }], details: { matches: result.selected.length } };
 			} catch { throw new Error("Memory recall failed; inspect /memory status. No memory update was performed."); }
 		},

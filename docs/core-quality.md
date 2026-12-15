@@ -25,13 +25,18 @@ Literal `/memory correct` creates `manual_correction/manual` evidence. Manual ac
 identifiers and their actual before/after states are retained in event history; they do
 not imply a separate raw-summary row.
 
-The digest and `memory_recall` show the basis by its provenance, a word a
-[host](embedding.md) can show its user as is: `user_statement` as `stated`, `summary` as
-`inferred`, `tool_observation` as `observed`, `manual_correction` as `corrected`, and a record
-without evidence as `unknown`. A digest line reads `inferred/local`, not `summary/local`; the
-stored evidence is unchanged. `stated/model` means the user said it and a learning model wrote it
-down, in its own words. A dreaming merge or rewrite keeps the basis of the records it combines, so
-it never turns an inferred record into a stated one or the other way round.
+A standalone install shows these basis/method words in the digest and `memory_recall`, as in
+0.12.x (`summary/local`); they are also the words the dreaming and learning prompts use. In an
+[embedded](embedding.md) extension the digest and `memory_recall` show the basis by its
+provenance instead, a word a host can show its user as is: `user_statement` as `stated`,
+`summary` as `inferred`, `tool_observation` as `observed`, `manual_correction` as `corrected`,
+and a record without evidence as `unknown`. There a digest line reads `inferred/local`, not
+`summary/local`, and `stated/model` means the user said it and a learning model wrote it down, in
+its own words. The stored evidence and the ranking are the same in both. The label counts against
+the digest's byte budget, though, so near the limit an excerpt can be cut at another point, and a
+last record can fit in one mode and not the other.
+A dreaming merge or rewrite keeps the basis of the records it combines, so it never turns an
+inferred record into a stated one or the other way round.
 
 The model's allowed output fields remain kind/content/replaces/searchTerms, plus an optional
 `aliases` map for shown records it leaves standing (recall hints only, never evidence). It cannot
@@ -178,8 +183,9 @@ general entity/coreference recognition.
 accuracy and exclusion reasons. Diagnostics still omit memory bodies and are capped at
 8 KB in memory. `/memory show` includes persisted evidence/feedback and current quality.
 The digest reserves its trust guidance, stays within three claims / 2048 UTF-8 bytes,
-and adds evidence provenance/method (see above) and `aging` (freshness below 0.85). Its source label points
-to the current evidence when known; legacy records fall back to their original source.
+and adds evidence basis/method (provenance/method when embedded, see above) and `aging` (the
+record is past half of its kind's dormancy horizon). Its source label points to the current
+evidence when known; legacy records fall back to their original source.
 An `accurate` label means a user assessment, not independent verification.
 
 ## Explicit feedback without an approval workflow

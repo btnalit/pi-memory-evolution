@@ -9,9 +9,8 @@ Without `createMemoryEvolution()` and its options, the extension behaves as befo
 the store lives under Pi's agent directory (or `PI_MEMORY_EVOLUTION_DIR`, which a standalone
 install can also set, see [usage](usage.md#local-storage-and-provenance)), the optional
 `recovery.json`, `locality.json` and `dream.json` files apply, and messages are read as typed.
-One change from this release reaches every install, embedded or not: the digest and
-`memory_recall` label each record's evidence by its provenance and method (such as
-`inferred/local`) instead of its basis (`summary/local`), see [core quality](core-quality.md).
+The digest and `memory_recall` keep their evidence labels too (`summary/local`); only an embedded
+extension words them by provenance (`inferred/local`), see [core quality](core-quality.md).
 
 An extension created with `createMemoryEvolution()` is *embedded*: it always runs with a host
 policy (`{}` when none is given), imports no old JSONL ledgers on its own, and removes a host's
@@ -203,13 +202,16 @@ digests up by one, starting at 1 each time the extension is loaded (a new sessio
 within one), so it orders the digests of one load only; `signal` alone decides whether to place one. Shutdown also ends
 the wait at once.
 
-Each line of the digest has an `evidence` label that starts with the record's provenance:
+Where the text goes is up to the host; if the callback throws or its promise rejects, the turn
+goes on without memory. `memory_recall` answers as a tool result and is not affected by the
+callback.
+
+In an embedded extension, each line of the digest and of `memory_recall` has an `evidence` label
+that starts with the record's provenance (a standalone install shows the stored basis instead):
 `stated` (the user said it), `inferred` (concluded from a session summary), `observed` (from a
 tool result), `corrected` (the user corrected it) or `unknown`, then how it was extracted, as in
 `inferred/local` or `stated/model` (the user said it, and a learning model wrote it down). A host
-that shows the digest can mark inferred lines from it without a lookup. Where the text goes is up to the host; if the callback throws or its
-promise rejects, the turn goes on without memory. `memory_recall` answers as a tool
-result and is not affected.
+that shows the digest can mark inferred lines from it without a lookup.
 
 ## Filtering what the agent sees
 
