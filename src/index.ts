@@ -19,7 +19,7 @@ import { sessionTail } from "./adapter/session-tail.ts";
 import { evolveRouted, routeCandidates, modelKey } from './memory/scheduler.ts';
 import { localityOf } from "./memory/locality.ts";
 import { clipBytes, fingerprint, redact } from "./memory/privacy.ts";
-import { completeMemory, type CompleteMemory, type UsageSink } from "./adapter/pi-api.ts";
+import { completeMemory, HEADER_VALUE, isReservedHeader, RESERVED_HEADER_PREFIXES, RESERVED_HEADERS, type CompleteMemory, type UsageSink } from "./adapter/pi-api.ts";
 import { RECOVERY_POLL_MS, EvolutionError, failureCode } from "./memory/recovery.ts";
 import { modelLabel } from './memory/diagnostics.ts';
 import { INVALID_POLICY_MESSAGE } from './memory/routing-policy.ts';
@@ -82,6 +82,30 @@ export interface HostOptions {
 	 * throws or returns anything but `true` (a promise included) is left out.
 	 * `/memory` commands are the user's own view and are not filtered. */
 	filter?: (memory: Readonly<DurableMemory>, use: "digest" | "recall") => boolean;
+	/** Extra HTTP headers for this extension's own background model calls, so a host can tell them
+	 * apart from the user's turns in its gateway or billing. Called once per call with what the call
+	 * is for and whose it is (`BackgroundCall`); the foreground conversation is never touched. Names
+	 * reserved for credentials, framing or a provider's own protocol (`RESERVED_HEADERS`,
+	 * `RESERVED_HEADER_PREFIXES`) are dropped: the provider SDK sets the API key after the tags are
+	 * added, and a tag of the same name would replace it, so this list is what keeps credentials
+	 * intact. A tag also never replaces a header Pi assembled before it (Pi's session headers, the
+	 * model's configured headers): such a tag is skipped. Entries that are not valid header names and
+	 * values are dropped, and so is a value longer than `MAX_TAG_VALUE_LENGTH` or a tag past
+	 * `MAX_TAGS_LENGTH` for the call in all, so a long tag cannot make the server refuse the call. It must be synchronous; a promise, or a
+	 * throw, sends the call without tags: tagging never decides a call. */
+	requestHeaders?: (purpose: "learning" | "dreaming", call: BackgroundCall) => Record<string, string>;
+}
+
+/** Whose background model call `HostOptions.requestHeaders` is tagging. */
+export interface BackgroundCall {
+	/** The Pi session making the call. Learning can run for a source an earlier session captured
+	 * (recovery after a restart); `sourceId` then names that session, this the one paying for it. */
+	sessionId?: string;
+	/** The host's `scope` (for example the user's account id), when it set one. */
+	scope?: string;
+	/** Learning only: the captured summary, message or tool result being learned from. Dreaming works
+	 * over the whole store and has none. */
+	sourceId?: string;
 }
 
 /** The record a host `filter` receives (read-only, deep-frozen). */
@@ -108,6 +132,14 @@ export interface HostDigest {
 }
 /** The environment variable that moves the store without code; `HostOptions.stateDir` wins over it. */
 export const STATE_DIR_ENV = "PI_MEMORY_EVOLUTION_DIR";
+/** An HTTP header name (RFC 9110 token). */
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u;
+export { isReservedHeader, RESERVED_HEADERS, RESERVED_HEADER_PREFIXES };
+/** The longest tag value sent, in characters (one byte each, as fetch sends them). Servers refuse a
+ * request whose headers are too large (often 8 KB in all) with 431, so a long tag would fail the call. */
+export const MAX_TAG_VALUE_LENGTH = 1024;
+/** The most all of one call's tags may take together, names and values counted. */
+export const MAX_TAGS_LENGTH = 4096;
 
 /** A store path must be non-empty and carry no surrounding whitespace, which `resolve` would keep as part of a relative name. */
 const isPlainPath = (path: string): boolean => path.length > 0 && path.trim() === path;
@@ -148,7 +180,7 @@ function standIns(ctx: ExtensionContext, store: MemoryStore): string {
 }
 
 /** Every key `createMemoryEvolution` accepts; any other is refused at load. */
-const HOST_OPTION_KEYS = ["stateDir", "policy", "scope", "normalizePrompt", "onDigest", "filter"] as const;
+const HOST_OPTION_KEYS = ["stateDir", "policy", "scope", "normalizePrompt", "onDigest", "filter", "requestHeaders"] as const;
 
 /** The extension a host registers instead of the package's default entry, with its own settings:
  * `pi.extensions` (or Pi's SDK) points at a file whose default export is `createMemoryEvolution({...})`. */
@@ -159,13 +191,13 @@ export function createMemoryEvolution(options: HostOptions = {}): (pi: Extension
 	const unknown = Object.keys(options).filter((key) => !(HOST_OPTION_KEYS as readonly string[]).includes(key));
 	if (unknown.length) throw new Error(`Unknown createMemoryEvolution option: ${unknown.join(", ")} (expected ${HOST_OPTION_KEYS.join(", ")})`);
 	// Only the host settings pass through; test-only dependencies cannot be smuggled in.
-	const { stateDir, policy, scope, normalizePrompt, onDigest, filter } = options;
+	const { stateDir, policy, scope, normalizePrompt, onDigest, filter, requestHeaders } = options;
 	// A callback that is not a function would fail on every prompt or hide every record without a word.
-	for (const [name, value] of Object.entries({ onDigest, filter }))
+	for (const [name, value] of Object.entries({ onDigest, filter, requestHeaders }))
 		if (value !== undefined && typeof value !== "function") throw new Error(`createMemoryEvolution: ${name} must be a function`);
 	return (pi) => memoryEvolution(pi, { host: true, ...(stateDir !== undefined ? { stateDir } : {}), ...(policy !== undefined ? { policy } : {}),
 		...(scope !== undefined ? { scope } : {}), ...(normalizePrompt !== undefined ? { normalizePrompt } : {}),
-		...(onDigest !== undefined ? { onDigest } : {}), ...(filter !== undefined ? { filter } : {}) });
+		...(onDigest !== undefined ? { onDigest } : {}), ...(filter !== undefined ? { filter } : {}), ...(requestHeaders !== undefined ? { requestHeaders } : {}) });
 }
 
 /** The host's `policy`, refused at load when it is not an object of `routing` and `dream`: a typo
@@ -189,7 +221,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	const hostDream = hostPolicy ? hostDreamPolicy(hostPolicy.dream) : undefined;
 	const hostScope = dependencies.scope !== undefined ? checkHostScope(dependencies.scope) : undefined;
 	const hosted = dependencies.host === true || hostPolicy !== undefined || hostScope !== undefined || dependencies.normalizePrompt !== undefined
-		|| dependencies.onDigest !== undefined || dependencies.filter !== undefined;
+		|| dependencies.onDigest !== undefined || dependencies.filter !== undefined || dependencies.requestHeaders !== undefined;
 	let normalizeFailed = false;
 	const normalize = promptNormalizer(hosted, dependencies.normalizePrompt, () => { normalizeFailed = true; });
 	/** Where a capture is filed: the host's fixed origin, else the session's working directory. */
@@ -207,6 +239,13 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		: join((await import("@earendil-works/pi-coding-agent")).getAgentDir(), "agent-suite", "memory-evolution"));
 	// A record the filter returns a promise for is hidden, so the host is told once, and /memory status keeps saying so.
 	let asyncFilter = false;
+	/** Reserved header names the host's tags tried to set, for `/memory status`. */
+	const reservedHeaders = new Set<string>();
+	/** Tag names skipped because Pi had already assembled them (its session headers, the model's own). */
+	const presentHeaders = new Set<string>();
+	/** Tag names dropped because a value, or all the tags together, were too long to send safely. */
+	const longHeaders = new Set<string>();
+	let asyncHeaders = false;
 	let digestTimeouts = 0;
 	let digestSeq = 0;
 	/** Aborts the digest a host may still be placing; replaced on each prompt, aborted at shutdown. */
@@ -236,6 +275,48 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			} catch { return false; }
 		});
 		return { all, shown };
+	};
+	/** The host's tags for one background call, when it asked for any. */
+	const tagged = (complete: CompleteMemory, purpose: "learning" | "dreaming", sourceId?: string): CompleteMemory => {
+		const tag = dependencies.requestHeaders;
+		if (!tag) return complete;
+		return (c, prompt, input, s, onUsage, extras) => {
+			const headers: Record<string, string> = {};
+			try {
+				let sessionId: string | undefined;
+				try { sessionId = c.sessionManager.getSessionId(); } catch { /* no session: left out */ }
+				const call: BackgroundCall = { ...(sessionId ? { sessionId } : {}), ...(hostScope !== undefined ? { scope: hostScope } : {}), ...(sourceId ? { sourceId } : {}) };
+				const value: unknown = tag(purpose, call);
+				if (typeof (value as { then?: unknown } | null)?.then === "function") {
+					// An async callback is a host mistake: the call goes untagged, and its rejection is not left unhandled.
+					(value as Promise<unknown>).then(undefined, () => {});
+					if (!asyncHeaders) { asyncHeaders = true; notify(c, "The host's requestHeaders returned a promise, so background model calls go untagged. It must return headers synchronously.", "warning"); }
+				} else if (value && typeof value === "object" && !Array.isArray(value)) {
+					// One entry per name whatever its case, the last one winning, as an HTTP client would send it.
+					const byName = new Map<string, [string, string]>();
+					for (const [k, v] of Object.entries(value)) {
+						if (!HEADER_NAME.test(k)) continue;
+						const lower = k.toLowerCase();
+						// A reserved name is reported even with a value that could not be sent anyway.
+						if (isReservedHeader(lower)) { reservedHeaders.add(lower); continue; }
+						if (typeof v !== "string" || !HEADER_VALUE.test(v)) continue;
+						// Spaces and tabs at either end are trimmed, as fetch trims them: HTTP/2 refuses such a
+						// value (RFC 9113 8.2.1), and the AWS SDK signs it trimmed but sends it as given, so on
+						// Bedrock it would fail every call.
+						byName.delete(lower); byName.set(lower, [k, v.replace(/^[\t ]+|[\t ]+$/gu, "")]);
+					}
+					// A tag never makes a call fail: one too long for a server's header limit is dropped, as are
+					// the ones past the total, in the order the host gave them.
+					let used = 0;
+					for (const [k, v] of byName.values()) {
+						if (v.length > MAX_TAG_VALUE_LENGTH || used + k.length + v.length > MAX_TAGS_LENGTH) { longHeaders.add(k.toLowerCase()); continue; }
+						used += k.length + v.length; headers[k] = v;
+					}
+				}
+			} catch { /* tagging is the host's; it never decides the call */ }
+			return complete(c, prompt, input, s, onUsage, { ...extras, headers: { ...headers, ...extras?.headers },
+				onSkipped: (names) => { for (const name of names) presentHeaders.add(name); extras?.onSkipped?.(names); } });
+		};
 	};
 	let store: MemoryStore | undefined;
 	// Embedded, old JSONL ledgers in the store directory are not imported on first open: a file planted
@@ -341,7 +422,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				const signal = AbortSignal.any([lifetime.signal, ...(retry !== 'auto' && contextSignal ? [contextSignal] : [])]);
 				const primaryModel = ctx.model;
 				const primary = primaryModel ? modelKey(primaryModel) : undefined;
-				const complete = dependencies.complete ?? completeMemory;
+				const complete = tagged(dependencies.complete ?? completeMemory, "learning", id);
 				const onUsage = sessionUsage(ctx, id);
 				const applied = await evolveRouted(getStore(), id, ctx, signal,
 					onUsage ? (c, prompt, input, s) => complete(c, prompt, input, s, onUsage) : complete, retry, timeoutMs, announceRoute(ctx, "learning"));
@@ -447,7 +528,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				if (!manual) await untilIdle(ctx, lifetime.signal);
 				if (lifetime.signal.aborted) return undefined;
 				const signal = AbortSignal.any([lifetime.signal, ...(manual && ctx.signal ? [ctx.signal] : [])]);
-				const result = await runDream(getStore(), ctx, signal, { policy, manual, complete: dependencies.complete,
+				const result = await runDream(getStore(), ctx, signal, { policy, manual, complete: dependencies.requestHeaders ? tagged(dependencies.complete ?? completeMemory, "dreaming") : dependencies.complete,
 					onUsage: sessionUsage(ctx, "dream", "background dreaming"), timeoutMs: dependencies.timeoutMs,
 					onRoute: announceRoute(ctx, "dreaming") });
 				if (!manual && changedSomething(result) && ctx.hasUI && getStore().takeNotice(`dream:${result.runId}`))
@@ -645,7 +726,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				if (operation === "status") {
 					// No model is not a route: captured sources wait, unclaimed, until Pi has one selected.
 					const model = ctx.model ? modelLabel(`${ctx.model.provider}/${ctx.model.id}`) : undefined;
-					text = `${current.status()}\nCurrent model: ${model ?? 'none selected; captured sources wait until one is'}\nRoutes: ${standIns(ctx, current)} (at most ${current.policy.sourceModels} models per source)\n${model ? current.budgetStatus(model, Date.now(), { provider: ctx.model!.provider, pricing: ctx.model!.cost }) : 'Shared model budget: no model selected.'}\n${dreamStatus(current)}\nCapture origin: ${scope}${hostScope ? ' (set by the host)' : ''}\nRecall: all origins, topic-based${hosted ? `\nHost prompt normalizer: ${dependencies.normalizePrompt ? 'host function' : 'leading HTML comments removed'}${normalizeFailed ? '; the host function failed at least once, the default was used' : ''}` : ''}\nRecovery polling: every ${(dependencies.pollMs ?? RECOVERY_POLL_MS) / 1000}s while Pi is running${hostRouting ? "\nPolicy: set by the host; recovery.json, locality.json and dream.json are not read" : ""}${asyncFilter ? "\nHost filter: returned a promise at least once; the records it did so for were hidden" : ""}${digestTimeouts ? `\nHost digest callback: did not finish within ${(dependencies.onDigestTimeoutMs ?? ON_DIGEST_TIMEOUT_MS) / 1000}s on ${digestTimeouts} prompt(s); those turns went on without waiting for it` : ""}`;
+					text = `${current.status()}\nCurrent model: ${model ?? 'none selected; captured sources wait until one is'}\nRoutes: ${standIns(ctx, current)} (at most ${current.policy.sourceModels} models per source)\n${model ? current.budgetStatus(model, Date.now(), { provider: ctx.model!.provider, pricing: ctx.model!.cost }) : 'Shared model budget: no model selected.'}\n${dreamStatus(current)}\nCapture origin: ${scope}${hostScope ? ' (set by the host)' : ''}\nRecall: all origins, topic-based${hosted ? `\nHost prompt normalizer: ${dependencies.normalizePrompt ? 'host function' : 'leading HTML comments removed'}${normalizeFailed ? '; the host function failed at least once, the default was used' : ''}` : ''}\nRecovery polling: every ${(dependencies.pollMs ?? RECOVERY_POLL_MS) / 1000}s while Pi is running${hostRouting ? "\nPolicy: set by the host; recovery.json, locality.json and dream.json are not read" : ""}${asyncFilter ? "\nHost filter: returned a promise at least once; the records it did so for were hidden" : ""}${digestTimeouts ? `\nHost digest callback: did not finish within ${(dependencies.onDigestTimeoutMs ?? ON_DIGEST_TIMEOUT_MS) / 1000}s on ${digestTimeouts} prompt(s); those turns went on without waiting for it` : ""}${reservedHeaders.size ? `\nHost request headers: ${[...reservedHeaders].sort().join(", ")} dropped; those names are reserved for credentials, framing or the provider's protocol` : ""}${presentHeaders.size ? `\nHost request headers: ${[...presentHeaders].sort().join(", ")} skipped; Pi's session or the model's configuration already sets them` : ""}${longHeaders.size ? `\nHost request headers: ${[...longHeaders].sort().join(", ")} dropped; a value may be at most ${MAX_TAG_VALUE_LENGTH} characters and all tags together ${MAX_TAGS_LENGTH}` : ""}${asyncHeaders ? "\nHost request headers: the callback returned a promise, so background calls go untagged" : ""}`;
 				}
 				else if (operation === "learning") text = `Last learning capture (transient, not proof of updates):\n${lastLearning}\n${current.processingStatus()}`;
 				else if (operation === "explain") {

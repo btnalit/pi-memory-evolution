@@ -152,9 +152,9 @@ turns them on: `crossProviderFallback` is `false`, so learning uses only the act
 An invalid `policy`, `scope` or `normalizePrompt` throws when the extension loads. Pi reports
 that on stderr and runs the session without memory, so a host should check its startup output
 rather than expect a crash; it never runs with a policy it did not intend. Options that are not an
-object, an unknown option, or an `onDigest` or `filter` that is not a function, makes
-`createMemoryEvolution` throw as soon as it is called: in the host's own code when it embeds Pi
-through the SDK, or while Pi imports a `pi.extensions` file, which Pi reports as a failed load in
+object, an unknown option, or an `onDigest`, `filter` or `requestHeaders` that is not a function,
+makes `createMemoryEvolution` throw as soon as it is called: in the host's own code when it embeds
+Pi through the SDK, or while Pi imports a `pi.extensions` file, which Pi reports as a failed load in
 the same way.
 
 The policy lock covers the policy files, not the database. An agent that can write to the
@@ -248,6 +248,70 @@ read. Those still work over the whole store, and dreaming may merge a hidden rec
 visible one from the same origin into a new record with a new id, which the filter then judges
 on its own. A host that must keep a record away from every model should keep it in another
 store.
+
+## Telling background calls apart
+
+```ts
+export default createMemoryEvolution({
+	stateDir,
+	scope: memberId,
+	requestHeaders: (purpose, call) => ({ 'X-Memory-Purpose': purpose, 'X-Memory-Member': call.scope ?? '', 'X-Memory-Session': call.sessionId ?? '' }),
+});
+```
+
+Learning and dreaming make their own model calls in the background, through the same provider
+and credentials as the user's turns. `requestHeaders` adds HTTP headers to those calls only, so a
+gateway or billing system can count them separately. It is called once per call, with `purpose`
+set to `"learning"` or `"dreaming"` and `call` saying whose call it is: `sessionId`, the Pi session
+making it; `scope`, the host's own `scope` when it set one; and for learning `sourceId`, the
+captured summary, message or tool result being learned from. Learning can run for a source an
+earlier session captured (after a restart); its `sourceId` then names that session, while
+`sessionId` is the one making the call. Each attempt is tagged, including a retry or a stand-in
+model after a failure. The user's own turns never carry these headers.
+
+A tag only adds a header. Names reserved for credentials, a provider's or gateway's session and
+routing, framing or a provider's own protocol are dropped, whatever their case, and named in
+`/memory status`: `Authorization`, `Cookie`, `Host`, `Content-Length`, `Content-Type`,
+`Transfer-Encoding`, `User-Agent`, `X-API-Key`, `api-key`, `session_id`, `X-Session-Id` and the
+others in `RESERVED_HEADERS`, and any name starting with one of `RESERVED_HEADER_PREFIXES`, such as
+`anthropic-`, `openai-`, `x-goog-`, `x-vertex-ai-` (Vertex AI's request type, which decides
+whether a call is billed pay-as-you-go or against provisioned throughput), `cf-aig-`, `x-amz-`, `x-amzn-`, `amz-sdk-` (the AWS SDK's retry headers, which it signs:
+a second field of the same name would break the signature of every Bedrock call), `typesafe-`, `copilot-`,
+`x-openrouter-`, `x-opencode-` and `nvcf-` (NVIDIA's `NVCF-POLL-SECONDS`, which decides when a
+call answers with a 202 to poll instead of the reply) (`isReservedHeader(name)` tells whether a name
+is one).
+Protocol names that would decide the call are reserved too: Google's `X-Server-Timeout` (the
+server-side deadline), `Idempotency-Key` (a gateway may replay one cached answer for a reused
+key) and `X-HTTP-Method-Override` with its spellings `X-HTTP-Method` and `X-Method-Override`
+(Google's front end then treats the POST as another method, and every Gemini call fails). So is `HTTP2-Settings`, a connection header HTTP/2 refuses: Bedrock's SDK speaks HTTP/2, and
+such a tag would fail every call. A
+reserved name is named in status even when its value is not a valid header value. The list was
+checked against the headers the provider SDKs of Pi 1.9 set, including Azure OpenAI's `api-key`
+and the AWS SDK's `amz-sdk-request` and `amz-sdk-invocation-id`. Tags go out with lower-case names,
+so an SDK that sets a header of the same name itself replaces the tag rather than sending it twice; a
+later Pi can add one, so a host still keeps to its own prefix. That list is what protects the provider's credentials: the provider SDK sets the API
+key and some headers of its own after the tags are added, and a caller's header of the same name
+would replace them. The tags are added after Pi has assembled its own headers (Pi's session
+headers, the model's headers from `models.json`), and a name already there is left as it was: the
+tag is skipped and `/memory status` says so. A host's own prefix such as `X-Memory-` is the safe
+choice. A name given twice in different cases is sent once, with the last value.
+Entries that are not valid header names or values are dropped (a value must be
+plain ASCII, so percent-encode anything else, such as an accented name or Chinese text: the AWS SDK
+signs a value as UTF-8 while Node sends Latin-1 one byte a character, so on Bedrock `café` would fail
+the call). Spaces and tabs at either end of a value
+are trimmed, as fetch trims them: HTTP/2 refuses such a value, and on Bedrock it would fail the call.
+A value longer than 1024 characters (`MAX_TAG_VALUE_LENGTH`) is dropped too, and so is any tag that would take one call's tags past 4096 characters, names
+and values counted (`MAX_TAGS_LENGTH`), in the order the function returned them: servers refuse a
+request with headers that large, and a tag must not make the call fail. `/memory status` names
+the tags dropped for length. The function must be synchronous: if it
+throws, or returns a promise, the call goes out untagged, so tagging never stops learning; a
+promise also raises a warning once and a line in `/memory status`.
+
+The same headers go to whichever provider serves the call, including a fallback model on another
+provider, so put no secret in them unless `crossProviderFallback` is off. From Pi 1.8, which has
+`pi.appendUsage`, each call is also recorded as a session usage entry of kind `memory-evolution`.
+Before Pi 1.8 background calls do not appear in the session's totals at all, and these headers are
+the only way a gateway can attribute them.
 
 ## Managing a user's memory from the host
 
