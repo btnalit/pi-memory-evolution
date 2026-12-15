@@ -154,6 +154,35 @@ test('an invalid host scope fails at load', async () => {
 	await assert.rejects(memoryEvolution(pi, { host: true, scope: '', stateDir: join(tmpdir(), 'never-created'), env: {} }), /Invalid host scope/u);
 });
 
+test('a digest line names its provenance: stated, inferred, observed, corrected or unknown', async () => {
+	const { buildRuntimeDigest } = await import('./injector/digest.ts');
+	const { provenanceOf } = await import('./memory/provenance.ts');
+	const at = new Date().toISOString();
+	const base = { kind: 'fact' as const, scope: '/p', sourceEntryId: 's', createdAt: at, updatedAt: at, revision: 1, layer: 'durable' as const, status: 'confirmed' as const };
+	const rows = [
+		{ ...base, id: 'aaaaaaaaaaaaaaaaaaaaaaaa', content: 'Atlas database: Postgres 16 (stated).', evidence: { basis: 'user_statement', method: 'model', sourceId: 'u', at } },
+		{ ...base, id: 'bbbbbbbbbbbbbbbbbbbbbbbb', content: 'Atlas database: Postgres 16 (inferred).', evidence: { basis: 'summary', method: 'local', sourceId: 's', at } },
+		{ ...base, id: 'cccccccccccccccccccccccc', content: 'Atlas database: Postgres 16 (corrected).', evidence: { basis: 'manual_correction', method: 'manual', sourceId: 'm', at } },
+	] as any[];
+	const lines = buildRuntimeDigest(rows, 'Atlas database')!.split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l));
+	assert.deepEqual(lines.map((l) => l.evidence.split('/')[0]).sort(), ['corrected', 'inferred', 'stated']);
+	assert.deepEqual(rows.map(provenanceOf), ['stated', 'inferred', 'corrected']);
+	assert.equal(provenanceOf({} as any), 'unknown');
+	assert.equal(provenanceOf({ evidence: { basis: 'tool_observation' } } as any), 'observed');
+});
+
+test('a host digest callback that never settles holds a prompt for the timeout only', () => {
+	let calls = 0;
+	return hostFixture({ host: true, onDigestTimeoutMs: 50, onDigest: () => { calls++; return new Promise(() => {}); } }, async ({ call, command }) => {
+		await call('session_compact', compact('c1'));
+		const started = Date.now();
+		assert.equal(await call('before_agent_start', { prompt: 'Which database does Atlas use?', systemPrompt: 'Base' }), undefined, 'the system prompt is still never changed');
+		assert.ok(Date.now() - started < 2000, 'the turn went on');
+		assert.equal(calls, 1);
+		assert.match(await command('status'), /Host digest callback: did not finish within 0\.05s on 1 prompt\(s\)/u);
+	});
+});
+
 test('the marker is also removed from the session tail and the recent-turn topic', () => {
 	const strip = promptNormalizer(true);
 	let n = 0; const message = (m: object) => ({ id: `m${++n}`, type: 'message', message: { timestamp: Date.now(), ...m } });

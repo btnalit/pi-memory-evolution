@@ -9,6 +9,9 @@ Without `createMemoryEvolution()` and its options, the extension behaves as befo
 the store lives under Pi's agent directory (or `PI_MEMORY_EVOLUTION_DIR`, which a standalone
 install can also set, see [usage](usage.md#local-storage-and-provenance)), the optional
 `recovery.json`, `locality.json` and `dream.json` files apply, and messages are read as typed.
+One change from this release reaches every install, embedded or not: the digest and
+`memory_recall` label each record's evidence by its provenance and method (such as
+`inferred/local`) instead of its basis (`summary/local`), see [core quality](core-quality.md).
 
 An extension created with `createMemoryEvolution()` is *embedded*: it always runs with a host
 policy (`{}` when none is given), imports no old JSONL ledgers on its own, and removes a host's
@@ -148,7 +151,11 @@ turns them on: `crossProviderFallback` is `false`, so learning uses only the act
 
 An invalid `policy`, `scope` or `normalizePrompt` throws when the extension loads. Pi reports
 that on stderr and runs the session without memory, so a host should check its startup output
-rather than expect a crash; it never runs with a policy it did not intend.
+rather than expect a crash; it never runs with a policy it did not intend. Options that are not an
+object, an unknown option, or an `onDigest` or `filter` that is not a function, makes
+`createMemoryEvolution` throw as soon as it is called: in the host's own code when it embeds Pi
+through the SDK, or while Pi imports a `pi.extensions` file, which Pi reports as a failed load in
+the same way.
 
 The policy lock covers the policy files, not the database. An agent that can write to the
 store directory can still change `memory.sqlite` itself, so keep the directory outside what
@@ -160,6 +167,87 @@ says automatic runs are disabled by the host when the host turned them off. A ma
 
 Standalone, the files are read as before: `recovery.json` and `locality.json` once when a
 session opens the store, `dream.json` on every dreaming check.
+
+## Where the digest goes
+
+By default the recall digest for each prompt is appended to the system prompt
+([why](design.md#why-the-digest-is-appended-to-systemprompt-not-a-prompt-section)). The digest changes on most
+prompts, so a host that relies on prompt caching can take it instead:
+
+```ts
+export default createMemoryEvolution({
+	stateDir,
+	onDigest: async ({ text, ids, prompt, signal }) => {
+		// ...any await...
+		if (signal.aborted) return; // a newer prompt, a timeout or shutdown came first
+		/* place text where the host wants it, without awaiting after the check */
+	},
+});
+```
+
+With `onDigest`, the system prompt is never changed. The callback runs once per prompt, before
+the model call: `text` is exactly what would have been appended (undefined when nothing applies,
+including for an empty prompt, so the host can drop an earlier digest), `ids` are the full ids of the records it
+shows, and `prompt` is the prompt it answers, as memory read it after `normalizePrompt`. When
+recall itself fails, the callback still runs, with `text` undefined, no ids and `failed: true`, and
+the failure is reported as any other. The callback may be async: its promise is awaited
+before the model call, inside Pi's `before_agent_start` event, which Pi awaits as it does for the
+system-prompt digest. Every prompt waits for it, so keep it to placing the text and leave slow work
+such as network calls out of it. A prompt waits at most 5 seconds: after that the turn goes on
+without waiting, and `/memory status` counts the prompts that timed out. The callback itself is
+not cancelled, so it can still finish after its turn has started or after the next prompt has
+delivered a newer digest. `signal` tells it: it is aborted once the digest is no longer the one to
+place, when the wait runs out, the next prompt starts (empty or not) or the session shuts down. A
+callback that awaits anything checks it before it places the text, as above. `seq` counts the
+digests up by one, starting at 1 each time the extension is loaded (a new session, or a `/reload`
+within one), so it orders the digests of one load only; `signal` alone decides whether to place one. Shutdown also ends
+the wait at once.
+
+Each line of the digest has an `evidence` label that starts with the record's provenance:
+`stated` (the user said it), `inferred` (concluded from a session summary), `observed` (from a
+tool result), `corrected` (the user corrected it) or `unknown`, then how it was extracted, as in
+`inferred/local` or `stated/model` (the user said it, and a learning model wrote it down). A host
+that shows the digest can mark inferred lines from it without a lookup. Where the text goes is up to the host; if the callback throws or its
+promise rejects, the turn goes on without memory. `memory_recall` answers as a tool
+result and is not affected.
+
+## Filtering what the agent sees
+
+```ts
+export default createMemoryEvolution({
+	stateDir,
+	filter: (memory, use) => memory.kind !== 'fact' || use === 'recall',
+});
+```
+
+`filter` is called for each active record (not forgotten or conflicted ones, which the agent is
+never shown) before recall ranks them, with `use` set to `"digest"`
+for the automatic digest and `"recall"` for `memory_recall`; it is not called at all when there is
+nothing to search for: an empty prompt, a prompt with no searchable words and no earlier topic in
+the session to follow up on (a bare "continue" picks up the previous prompt's topic, and the filter
+is then called), a prompt that only switches topic (such as "new topic"), which drops the earlier
+one, or a recall query with no searchable words. A record it does not return `true`
+for, including when it throws, is treated as absent for that use: it is not shown and does not
+take a place another record could have had. The filter must be synchronous: a promise is not
+`true`, so each record the filter returns a promise for is hidden (an async filter hides
+everything), and the extension then warns once and says so in
+`/memory status`. The filter can only remove records; it cannot add or
+change one (it receives a frozen copy of each record, the same object again until the store
+next changes), and filtering changes nothing in the store.
+`/memory explain` reports how many records the filter hid from the last automatic recall as
+`hostHiddenRecords`, counted over the active records of the whole store, not only records that
+matched the prompt. The field is left out when the prompt gave memory nothing to search for (an
+empty prompt, one with no searchable words and no earlier topic in the session to follow up on, or
+one that only switches topic),
+because the filter was not asked then. `/memory` commands are the user's own view
+and are not filtered; a host that does not want the agent's user to see a record should not expose
+those commands for that user.
+
+The filter governs what the agent sees, not what the background learning and dreaming models
+read. Those still work over the whole store, and dreaming may merge a hidden record with a
+visible one from the same origin into a new record with a new id, which the filter then judges
+on its own. A host that must keep a record away from every model should keep it in another
+store.
 
 ## Loading the package outside Pi
 

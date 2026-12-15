@@ -102,6 +102,14 @@ interface Event {
 export type MemoryAction = "correct" | "forget" | "pin" | "unpin" | "conflict" | "resolve" | "adopt";
 export const MEMORY_KINDS = new Set<MemoryKind>(["fact", "preference", "decision", "project_state"]);
 const active = (m: DurableMemory) => m.status !== "forgotten" && m.status !== "conflicted";
+/** Freezes a value and everything inside it, in place. */
+export function deepFreeze<T>(value: T): T {
+	if (value && typeof value === "object" && !Object.isFrozen(value)) {
+		Object.freeze(value);
+		for (const inner of Object.values(value as object)) deepFreeze(inner);
+	}
+	return value;
+}
 /** The shown records a reply is asked to give aliases: active, not pinned and with none yet; the
  * drafts this very source filed first, then the rest in the order shown, at most MAX_ALIAS_RECORDS
  * (fewer when a tight context leaves room for fewer: the run's aliasLimit, set by evolve). The call that learns a summary is the one certain to show the drafts that summary filed, so they
@@ -126,7 +134,7 @@ const claimId = (scope: string, kind: MemoryKind, content: string) => fingerprin
 /** One transactional database: no cross-file commits, process locks or replay scans. */
 export class MemoryStore {
 	private db: Database;
-	private cache = new Map<string, { version: number; memories: DurableMemory[] }>();
+	private cache = new Map<string, { version: number; memories: DurableMemory[]; frozen?: ReadonlyMap<string, Readonly<DurableMemory>> }>();
 	readonly stateDir: string;
 	readonly policy: RoutingPolicy;
 	/** Embedded with one fixed host scope: a blocked text is blocked whatever origin it was blocked in,
@@ -342,6 +350,18 @@ export class MemoryStore {
 		catch (error) { this.db.exec("ROLLBACK"); this.cache.clear(); throw error; }
 	}
 	readMemories(scope?: string): DurableMemory[] {
+		return this.cached(scope).memories.map((m) => structuredClone(m));
+	}
+	/** Every record twice over, from one database version: `memories` as `readMemories()` returns them,
+	 * and `frozen`, deep-frozen copies keyed by id for a host callback that may read records but must
+	 * not change them. The frozen copies are shared until the database changes (any write clears
+	 * them), so a host may be handed the same object again. */
+	snapshot(): { memories: DurableMemory[]; frozen: ReadonlyMap<string, Readonly<DurableMemory>> } {
+		const entry = this.cached(undefined);
+		entry.frozen ??= new Map(entry.memories.map((m) => [m.id, deepFreeze(structuredClone(m))]));
+		return { memories: entry.memories.map((m) => structuredClone(m)), frozen: entry.frozen };
+	}
+	private cached(scope: string | undefined): { version: number; memories: DurableMemory[]; frozen?: ReadonlyMap<string, Readonly<DurableMemory>> } {
 		const version = Number(this.db.prepare("PRAGMA data_version").get()!.data_version);
 		const key = scope ?? "";
 		let cached = this.cache.get(key);
@@ -356,7 +376,7 @@ export class MemoryStore {
 			cached = { version, memories };
 			this.cache.set(key, cached);
 		}
-		return cached.memories.map((m) => structuredClone(m));
+		return cached;
 	}
 	private get(id: string): DurableMemory | undefined {
 		const row = this.db.prepare("SELECT scope,hash,data FROM memories WHERE id=?").get(id);

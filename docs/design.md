@@ -218,6 +218,10 @@ Revisit only with a measurement: on an Anthropic or OpenAI Responses model, comp
 it is adopted later, it should be opt-in, limited to models that report the capability, and
 keep other projects' records out of the persisted section.
 
+A host application that embeds the extension can take the digest through `onDigest` and keep the
+system prompt unchanged ([embedding](embedding.md#where-the-digest-goes)); where it puts the
+digest, and what that persists, is then the host's decision.
+
 A record captured on a `/tree` branch of the current session that is not the active one is
 labeled `"branch":"inactive (left via /tree)"`. The anchor is read from the source ID it already
 carries (the session, then a compaction's entry ID or the timestamp of the user message behind a
@@ -232,7 +236,7 @@ bytes): it is asked for by name, so it can afford more than what is pushed unpro
 The digest contains at most 3 claims within 2,048 UTF-8 bytes, with historical-data trust
 guidance reserved first and an explicit warning that selected matches are not the complete
 inventory. Each JSON row includes ID, kind, status, origin, source ID,
-stored update date, evidence basis/method, aging warning (with the `age` in days when set; `stale`
+stored update date, evidence provenance/method (see [evidence labels](core-quality.md)), aging warning (with the `age` in days when set; `stale`
 when dormant, which only an explicit lookup returns), optional explicit accuracy
 assessment, an optional `branch` label and a matching excerpt of up to 400 bytes. The excerpt spends any budget the best
 sentence leaves on its neighbours, which often carry the attribute it only names; they are cut
