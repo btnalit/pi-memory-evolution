@@ -49,7 +49,12 @@ export function criticalTokens(content: string): Set<string> {
 			if (t && t !== "-" && t !== "+") tokens.push(t);
 		}
 	}
-	for (const l of text.match(LITERALS) ?? []) { const t = clean(l); if (t.length > 1) tokens.push(t); }
+	// A versioned file name is read twice: "pi-memory-evolution-0.4.2.tgz" is a token, and the
+	// hyphenated-name rule also reads "pi-memory-evolution-0" out of it. No text can state that piece,
+	// this one included, so every merge, duplicate retire, hygiene cover and successor check of the
+	// record failed on it. A name is kept only when its own text states it: the file name is the item.
+	const own = content.toLowerCase();
+	for (const l of text.match(LITERALS) ?? []) { const t = clean(l); if (t.length > 1 && statesToken(own, t)) tokens.push(t); }
 	return new Set(tokens);
 }
 const NUMBER = /[\p{L}\p{N}_@:./#-]*\p{N}[\p{L}\p{N}_@:./#-]*/gu;

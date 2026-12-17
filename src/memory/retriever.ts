@@ -268,10 +268,11 @@ function evaluateOnce(memories: readonly DurableMemory[], prompt: RecallInput, n
 function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: number, options: RecallOptions) {
 	const plan = typeof prompt === 'string' ? resolveRecallQuery(prompt) : prompt;
 	const first = evaluateOnce(memories, plan, now, options);
-	if (!first.canRevive) return first;
+	if (!first.canRevive) return { ...first, revived: false };
 	const second = evaluateOnce(memories, plan, now, { ...options, revive: true, base: { documents: first.documents, frequency: first.frequency, qualities: first.qualities } });
 	// A revived answer is never linked: the second pass returns no documents for the records it revived.
-	return second.ranked.length ? second : first;
+	if (!second.ranked.length) return { ...first, revived: false };
+	return { ...second, revived: true };
 }
 type Document = { memory: DurableMemory } & DocumentFeatures;
 
@@ -349,8 +350,14 @@ function selectRanked(ranked: RankedMemory[], limit: number): DurableMemory[] {
 
 /** One evaluation for both injection and transient diagnostics; never persists queries. */
 export function retrieveMemories(memories: readonly DurableMemory[], prompt: RecallInput, limit = 3, now = Date.now(), options: RecallOptions = {}) {
-	const { ranked, diagnostics, documents, query, unknown, evaluated } = evaluate(memories, prompt, now, options);
+	const { ranked, diagnostics, documents, query, unknown, evaluated, revived } = evaluate(memories, prompt, now, options);
 	const selected = selectRanked(ranked, limit);
+	// Revived states are chosen by score like any others, so a newer state about something else never
+	// takes the place of the one the question named. The ones chosen are week-old states that answer
+	// the same short question at different times, so the newest leads. A project state is never
+	// reinforced, so its `updatedAt` is when it was last confirmed. The sort is stable: two states with
+	// the same time keep the order the scores gave them.
+	if (revived) selected.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
 	if (options.link !== false && selected.length < limit) {
 		const linked = linkNeighbour(selected, documents, query, unknown, evaluated);
 		if (linked) {
