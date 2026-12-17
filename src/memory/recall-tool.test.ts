@@ -73,6 +73,33 @@ test("the second pass only adds dormant states, and revives one for its subject,
 	for (const q of ["Any progress?", "进度如何", "Status?"]) assert.deepEqual(injected([release], q), [], q);
 });
 
+test("dormant states revived for one question are listed newest first", () => {
+	const ps = (id: string, content: string, age: number, searchTerms: string[] = []) => memory(id, content, { kind: "project_state", updatedAt: day(age), searchTerms });
+	const injected = (store: DurableMemory[], prompt: string) => retrieveMemories(store, prompt, 3, now).selected.map((m) => m.id);
+	// The older state names more of the question's words, so it scores higher; the newer one is the answer.
+	const tested = ps("tested", "[pending] INC-482 traced to the CoreDNS cache limit; DNS incident fix being tested.", 11, ["incident", "DNS", "CoreDNS"]);
+	const fixed = ps("fixed", "[done] INC-482 fixed; postmortem published.", 8, ["incident", "DNS", "postmortem"]);
+	assert.deepEqual(injected([tested, fixed], "Status of the DNS incident?"), ["fixed", "tested"]);
+	assert.deepEqual(injected([fixed, tested], "Status of the DNS incident?"), ["fixed", "tested"], "whatever order the store holds them in");
+	const booked = ps("booked", "[pending] 车子3万公里保养已预约，周六上午去4S店保养。", 12);
+	const serviced = ps("serviced", "[done] 车保养做完了。", 9);
+	assert.deepEqual(injected([booked, serviced], "车保养做了吗？"), ["serviced", "booked"]);
+});
+
+test("revived states are chosen by score and only then listed newest first", () => {
+	const ps = (id: string, content: string, age: number) => memory(id, content, { kind: "project_state", updatedAt: day(age) });
+	const injected = (store: DurableMemory[], prompt: string) => retrieveMemories(store, prompt, 3, now).selected.map((m) => m.id);
+	// Four dormant states answer "Stripe migration": three are about it, and the newest is about a ledger
+	// migration that only mentions Stripe, so it scores lowest. It must not take a slot from the others.
+	const store = [
+		ps("plan", "[pending] Stripe migration: plan approved.", 14),
+		ps("dry", "[pending] Stripe migration: dry run passed.", 12),
+		ps("cut", "[done] Stripe migration finished.", 10),
+		ps("ledger", "[pending] Ledger service migration for Stripe payouts started. Finance asked for a summary of the payout fees by region, currency and merchant tier before the quarterly review next month, with a note on refunds.", 9),
+	];
+	assert.deepEqual(injected(store, "Stripe migration status?"), ["cut", "dry", "plan"]);
+});
+
 test("aging records say how old they are, and dormant ones say they are stale", () => {
 	const old = memory("s", "NextTime-AI 的 RS1 样本采集进度：已导入 12 条。", { kind: "project_state", updatedAt: day(60) });
 	const text = recall([old], "NextTime-AI 的 RS1 进度", now).text;

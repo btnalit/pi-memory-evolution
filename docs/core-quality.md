@@ -126,7 +126,9 @@ migration, and a `[done]` record about something else does not answer it. A ques
 dormant project states only; a live record the first look turned down stays out, even if the dormant
 records change how rare its words are. It is skipped when no dormant project state shares a subject
 word with the question, and it scores only the dormant states, so on a large store a question nothing
-answers costs about what it did before. The digest marks a revived record `stale` with its age. A task
+answers costs about what it did before. The digest marks a revived record `stale` with its age. Revived
+records are chosen by score like any others; the ones chosen answer the same question at different
+times, so they are listed newest first. A task
 prompt, a follow-up or a bare phrase never revives one, and a revived record is never added as a
 linked neighbour. Other kinds keep their horizon.
 
