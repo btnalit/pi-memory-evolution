@@ -72,13 +72,29 @@ test("a pinned record keeps its date; a forgotten one is not brought back by bei
 	assert.equal(gone?.seen?.length, 2);
 }));
 
-test("a project state said again keeps its seven-day cap and gains no session", () => using((s) => {
-	const state = "## Progress\n- [in_progress] Migrating the billing service to the new queue.";
+test("a state not tagged finished, said again, keeps its seven-day cap and gains no session", () => using((s) => {
+	const lines = ["## Progress\n- [in_progress] Migrating the billing service to the new queue.", "## Progress\n- [done] Moved the billing cron to the new queue.",
+		"## Next Steps\n1. Continue the billing migration tomorrow.", "### Blocked\n- Waiting on the vendor key for the billing queue."];
+	for (const [i, state] of lines.entries()) {
+		s.capture(summary(`a${i}`, day(1), state));
+		const first = s.readMemories().find((m) => m.kind === "project_state" && state.includes(m.content.replace(/^(?:\[[^\]]+\]\s*)+/u, "")))!;
+		assert.ok(first, "the summary files a project state");
+		s.capture(summary(`b${i}`, day(5), state));
+		const after = s.readMemories().find((m) => m.id === first.id)!;
+		assert.equal(after.reinforcedAt, undefined, "stale progress repeated by a later summary is not kept alive");
+		assert.equal(after.seen, undefined);
+	}
+}));
+
+test("a finished project state said again in another session gains it and is refreshed", () => using((s) => {
+	const state = "## Progress\n### Done\n- Went over the mistakes notebook before bed, as usual.";
 	s.capture(summary("sA", day(1), state));
 	const first = s.readMemories().find((m) => m.kind === "project_state")!;
 	assert.ok(first, "the summary files a project state");
+	s.capture({ ...summary("sA", day(2), state), id: "tail:sA:end" });
+	assert.equal(s.readMemories().find((m) => m.id === first.id)!.reinforcedAt, undefined, "its own session carrying it forward is no new evidence");
 	s.capture(summary("sB", day(5), state));
 	const after = s.readMemories().find((m) => m.id === first.id)!;
-	assert.equal(after.reinforcedAt, undefined, "a stale state repeated by a later summary is not kept alive");
-	assert.equal(after.seen, undefined);
+	assert.deepEqual(after.seen, [["sA", "2026-11-01"], ["sB", "2026-11-05"]], "done again in another session: it happened again");
+	assert.equal(after.reinforcedAt, day(5), "so its week starts again");
 }));

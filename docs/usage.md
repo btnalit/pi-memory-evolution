@@ -187,7 +187,8 @@ rename the tool to hide the conflict; an old installation would still run its ho
     or undo is not written again. The first run reads everything; later runs read only what
     changed. A summary of another session that repeats a stored preference, decision or fact
     word for word adds its session to that record and refreshes it, unless the record was shown
-    to the agent in that session. A project state repeated this way keeps its seven-day cap.
+    to the agent in that session. A project state repeated this way is refreshed only when it is
+    tagged `[done]` (the thing was done again); any other state keeps its seven-day cap.
 
   Each group is one history entry, and `/memory dream undo` reverts a run. Records an undo
   restored are left alone until they change, so an undone change is not redone. Calls share the
@@ -357,7 +358,8 @@ history, correction, pinning and undo rather than treating generated claims as v
   pinning, alias enrichment, feedback and conflict resolution never move the evidence date,
   and nothing does except a replacement. The separate decay clock is moved only by a later
   source that mentions a record and either leaves it standing or reaffirms it outright — never
-  for project states, whose seven-day cap nothing resets, and not by a source that had to leave
+  for project states, whose seven-day cap nothing resets except another session's summary
+  saying a `[done]` state word for word again (the thing was done again), and not by a source that had to leave
   a record standing (a summary beside what you stated) while writing its own, different record
   about the same thing.
 - Ranking keeps **relevance, evidence, freshness and feedback separate**. Quality cannot
