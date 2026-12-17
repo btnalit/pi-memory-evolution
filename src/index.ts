@@ -137,6 +137,8 @@ export const STATE_DIR_ENV = "PI_MEMORY_EVOLUTION_DIR";
 export const PARENT_PI_ENV = "PI_MEMORY_EVOLUTION_PID";
 /** How many texts other extensions sent as prompts are remembered per session, to tell them apart from the user's. */
 const EXTENSION_TEXTS = 32;
+/** How many records shown to the agent are remembered per session, and for how many sessions. */
+const SHOWN_IDS = 512, SHOWN_SESSIONS = 16;
 /** An HTTP header name (RFC 9110 token). */
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u;
 export { isReservedHeader, RESERVED_HEADERS, RESERVED_HEADER_PREFIXES };
@@ -255,6 +257,20 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	 * one (so a replay is still theirs). A Pi without the `input` event leaves this empty. */
 	const voices = new Map<string, { human: boolean; sent: string[]; theirs: string[] }>();
 	const sessionOf = (ctx: ExtensionContext): string | undefined => { try { return ctx.sessionManager.getSessionId(); } catch { return undefined; } };
+	/** Records this process showed the agent in each session, by the digest or memory_recall: a later
+	 * summary of that session saying one again is the agent's echo, not the person saying it again, so it
+	 * adds no session to the record's habit count (memory-store `restate`). Kept in memory only. */
+	const shownIn = new Map<string, Set<string>>();
+	const noteShown = (ctx: ExtensionContext, ids: Iterable<string>): void => {
+		const session = sessionOf(ctx);
+		if (!session) return;
+		const set = shownIn.get(session) ?? new Set<string>();
+		shownIn.delete(session); shownIn.set(session, set);
+		for (const id of ids) { set.delete(id); set.add(id); }
+		for (const id of set) { if (set.size <= SHOWN_IDS) break; set.delete(id); }
+		for (const key of shownIn.keys()) { if (shownIn.size <= SHOWN_SESSIONS) break; shownIn.delete(key); }
+	};
+	const shownTo = (ctx: ExtensionContext): Iterable<string> => shownIn.get(sessionOf(ctx) ?? "") ?? [];
 	/** A session nobody typed in: a program's run, or one only other extensions prompted. Its summaries
 	 * are still learned from, but never count as the user's habits. */
 	const automated = (ctx: ExtensionContext): boolean => {
@@ -653,7 +669,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			if (typeof manager.getBranch === "function")
 				ancestors = manager.getBranch().filter((e) => e.type === "compaction" && e.id !== entry.id).map((e) => `compact:${session}:${e.id}`);
 		} catch { ancestors = undefined; }
-		if (getStore().capture({ id, scope: scopeOf(ctx), kind: "summary", content: entry.summary, createdAt: entry.timestamp, ...(automated(ctx) ? { automated: true as const } : {}) }, { ancestors })) void enqueue(id, ctx);
+		if (getStore().capture({ id, scope: scopeOf(ctx), kind: "summary", content: entry.summary, createdAt: entry.timestamp, ...(automated(ctx) ? { automated: true as const } : {}) }, { ancestors, shown: shownTo(ctx) })) void enqueue(id, ctx);
 	}));
 	// Who sent each prompt: Pi 1.x tells extensions before the prompt runs. Nothing is changed or stored here.
 	pi.on("input", guard((event, ctx) => {
@@ -720,6 +736,8 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			report(ctx, error);
 			digest = undefined; ids.length = 0; failed = true;
 		}
+		// Counted as shown whether or not a host places it: an echo wrongly kept out costs one session.
+		if (digest && ids.length) noteShown(ctx, ids);
 		if (dependencies.onDigest) {
 			// Pi awaits this handler before the model call, so a callback that never settles would hold
 			// every turn. Wait at most ON_DIGEST_TIMEOUT_MS, or until shutdown; the turn then goes on, the
@@ -759,7 +777,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		// the session going, so its stretch is filed when the session really ends.
 		if (ctx && !lifetime.signal.aborted && (event as { reason?: string } | undefined)?.reason !== "reload") try {
 			const tail = sessionTail(ctx, () => getStore().tailAnchors(), normalize);
-			if (tail) getStore().capture({ ...tail, scope: scopeOf(ctx), kind: "summary", ...(automated(ctx) ? { automated: true as const } : {}) });
+			if (tail) getStore().capture({ ...tail, scope: scopeOf(ctx), kind: "summary", ...(automated(ctx) ? { automated: true as const } : {}) }, { shown: shownTo(ctx) });
 		} catch { /* shutdown proceeds */ }
 		currentDigest?.abort();
 		lifetime.abort();
@@ -781,6 +799,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			try {
 				// The filter is asked only when the query has words to search for, as for the digest.
 				const result = recall(() => visible("recall", ctx).shown, params.query, Date.now(), (selected) => inactiveBranch(ctx, selected), evidenceWords);
+				noteShown(ctx, result.selected.map((m) => m.id));
 				return { content: [{ type: "text" as const, text: result.text }], details: { matches: result.selected.length } };
 			} catch { throw new Error("Memory recall failed; inspect /memory status. No memory update was performed."); }
 		},

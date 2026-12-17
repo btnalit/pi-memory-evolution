@@ -141,10 +141,11 @@ takes the keys of `dream.json` ([dreaming](dreaming.md)). The bounds are the sam
 files. An unknown key or a value out of bounds throws when the extension loads, as does a
 `policy` that is not an object or has a key other than `routing` and `dream`.
 
-The host defaults are the standalone defaults with two exceptions, both off until the host
+The host defaults are the standalone defaults with three exceptions, all off until the host
 turns them on: `crossProviderFallback` is `false`, so learning uses only the active model and
-`fallbackModels` is ignored, and `dream.enabled` is `false`, so dreaming runs only on a manual
-`/memory dream`. A host that wants fallback to approved models only sets
+`fallbackModels` is ignored; `dream.enabled` is `false`, so dreaming runs only on a manual
+`/memory dream`; and `dream.habits` is `false`, so no run looks for habits
+([dreaming](dreaming.md#phase-3--habits)). A host that wants fallback to approved models only sets
 `crossProviderFallback: true` with a `fallbackModels` allowlist
 ([recovery](recovery.md#optional-configuration)).
 
@@ -248,8 +249,10 @@ those commands for that user.
 The filter governs what the agent sees, not what the background learning and dreaming models
 read. Those still work over the whole store, and dreaming may merge a hidden record with a
 visible one from the same origin into a new record with a new id, which the filter then judges
-on its own. A host that must keep a record away from every model should keep it in another
-store.
+on its own. A habit dreaming writes from several records is a record of its own the same way, and
+the filter judges it without its records. One habit call reads one owner's records: the members
+of a store are never sent together or counted together. A host that must keep a record away from
+every model should keep it in another store.
 
 ## Telling background calls apart
 

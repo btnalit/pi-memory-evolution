@@ -23,7 +23,9 @@ assistant to remember them.
   the extension tidies its records:
   - free deterministic cleanup of duplicates, contained restatements and label fragments;
   - then a few model calls that merge related records into what still holds, retire the
-    superseded ones and date relative wording.
+    superseded ones and date relative wording;
+  - last, one call that finds your habits: something you said in 3 or more sessions over a week
+    or more becomes one preference, counted by the host from the sessions, never by the model.
 
   Every change is validated against the records it came from, and one command undoes a whole
   run.

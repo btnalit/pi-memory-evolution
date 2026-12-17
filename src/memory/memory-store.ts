@@ -21,6 +21,7 @@ import { emptyUntil, reliability, routeRecords, routeYields, seedFromHistory, un
 import { loadRoutingPolicy, type RoutingPolicy } from './routing-policy.ts';
 import { MAX_ANCESTORS, versionDrafts } from './versions.ts';
 import { CONFLICT_EXPIRY_MS, DREAM_REVERTED, type DreamContext } from './dream-select.ts';
+import { mergeSeen, seenOf, sessionOfSource, validHabit, validSeen, withSeen, type Habit, type SeenPair } from './seen.ts';
 
 export type RetryMode = boolean | 'auto' | 'fallback';
 const pausedSQL = (p: RoutingPolicy) => `(${PAUSED_SQL} OR calls>=${p.sourceCalls} OR call_ms>=${p.sourceTimeMs})`;
@@ -66,6 +67,13 @@ export interface DurableMemory {
 	 * record marked wrong by feedback has none. Older releases ignore the field and carry it through
 	 * their edits, so it is only meaningful while the record is conflicted. */
 	conflictsWith?: string[];
+	/** The sessions and days this record was said in, when more than its own source: a restatement in
+	 * another session, a duplicate dreaming retired into it, or a source that later reaffirmed it.
+	 * Habits are counted over these (see patterns.ts). Missing means only its own source said it.
+	 * Older releases ignore the field and carry it through their edits. */
+	seen?: SeenPair[];
+	/** On a habit dreaming found from other records: what it rests on (see patterns.ts). */
+	habit?: Habit;
 }
 export interface Source {
 	id: string;
@@ -428,6 +436,44 @@ export class MemoryStore {
 		}
 		if (touched) this.cache.clear();
 	}
+	/** A record said again, word for word, in a summary of a later session: before, the claim was
+	 * dropped as a duplicate and the session it came from was lost, so a habit stated once in each of
+	 * five sessions looked like one statement. Now the session joins the record's `seen` list, which
+	 * habits are counted over (patterns.ts), and the record's freshness is refreshed as a confirmation
+	 * is (`reinforce`): no event, no undo point, nothing a running result can go stale on. A session's
+	 * own repeats refresh it and add nothing. Not for a session nobody typed in, and not for a record
+	 * shown to the agent in that session (`capture`'s `shown`): a summary repeating what the agent was
+	 * told is the agent's echo, not the person saying it again. */
+	private restate(ids: Iterable<string>, source: Source): void {
+		const session = sessionOfSource(source.id), stamp = Date.parse(source.createdAt);
+		if (source.automated || !session || !Number.isFinite(stamp)) return;
+		let touched = false;
+		for (const id of ids) {
+			const memory = this.get(id);
+			if (!memory || !active(memory) || memory.habit) continue;
+			const pairs = seenOf(memory);
+			let next = pairs.some(([s]) => s === session) ? memory : withSeen(memory, mergeSeen(pairs, [[session, source.createdAt.slice(0, 10)]]));
+			if (memory.layer !== "pinned" && stamp > Math.max(Date.parse(memory.updatedAt), Date.parse(memory.reinforcedAt ?? "") || 0))
+				next = { ...next, reinforcedAt: new Date(stamp).toISOString() };
+			if (next === memory) continue;
+			if (!isMemory(next)) throw new Error("Invalid memory update");
+			this.db.prepare("UPDATE memories SET data=? WHERE id=?").run(JSON.stringify(next), id);
+			touched = true;
+		}
+		if (touched) this.cache.clear();
+	}
+	/** Dreaming's hygiene retired a duplicate into `id`: the sessions it was said in now count for the
+	 * record that stands. No event, like `restate`; an undo of the retirement brings the duplicate back
+	 * with its own sessions, and counting distinct sessions over both is unchanged by the overlap. */
+	addSeen(id: string, pairs: readonly SeenPair[]): void {
+		const memory = this.get(id);
+		if (!memory || !active(memory) || memory.habit || !pairs.length) return;
+		const next = withSeen(memory, mergeSeen(seenOf(memory), pairs));
+		if (JSON.stringify(next) === JSON.stringify(memory)) return;
+		if (!isMemory(next)) throw new Error("Invalid memory update");
+		this.db.prepare("UPDATE memories SET data=? WHERE id=?").run(JSON.stringify(next), id);
+		this.cache.clear();
+	}
 	private record(actor: string, reason: string, after: DurableMemory[], scope: string): string {
 		after = this.followReplacements(after);
 		const before = after.map((m) => this.get(m.id) ?? null);
@@ -439,6 +485,17 @@ export class MemoryStore {
 		after = after.map((memory, i) => {
 			const current = before[i]?.reinforcedAt;
 			return current && (!memory.reinforcedAt || Date.parse(current) > Date.parse(memory.reinforcedAt)) ? { ...memory, reinforcedAt: current } : memory;
+		});
+		// Where a record was said is kept the same way: whatever writes it, from whatever snapshot, the
+		// sessions it already had stay, and a source that takes it over (a reaffirmation, a newer
+		// version of a summary's draft) adds its own. A replacement is a new record and starts afresh.
+		after = after.map((memory, i) => {
+			const prior = before[i];
+			if (!prior || memory.habit) return memory;
+			let pairs = mergeSeen(seenOf(prior), seenOf(memory));
+			const session = memory.sourceEntryId !== prior.sourceEntryId ? sessionOfSource(memory.sourceEntryId) : undefined;
+			if (session) pairs = mergeSeen(pairs, [[session, memory.updatedAt.slice(0, 10)]]);
+			return withSeen(memory, pairs);
 		});
 		const at = new Date().toISOString();
 		const event: Event = { id: randomUUID(), at, actor, reason, scope, before, after };
@@ -514,7 +571,7 @@ export class MemoryStore {
 	 * `ancestors` names the earlier compaction summaries of this session on the active branch: their
 	 * heading-heuristic state drafts are earlier versions of this summary's (see versions.ts). Without
 	 * it - a host with no branch to read - nothing is versioned, because branches cannot be told apart. */
-	capture(input: Source, options: { ancestors?: readonly string[] } = {}): boolean {
+	capture(input: Source, options: { ancestors?: readonly string[]; shown?: Iterable<string> } = {}): boolean {
 		this.assertLearningReady();
 		if (!isSource(input)) throw new Error("Invalid memory source");
 		const ancestors = input.kind === "summary" && Array.isArray(options.ancestors)
@@ -525,10 +582,13 @@ export class MemoryStore {
 			this.db.prepare("INSERT INTO sources(id,data) VALUES (?,?)").run(source.id, JSON.stringify(source));
 			const claims = source.kind === "summary" ? extractStructuredMemories(source.content) : [];
 			const memories = new Map<string, DurableMemory>();
+			const repeated = new Set<string>();
 			for (const claim of claims) {
 				const memory = this.claim(source, claim);
 				if (memory && !memories.has(fingerprint(memory.content))) memories.set(fingerprint(memory.content), memory);
+				else if (!memory) repeated.add(claimId(source.scope, claim.kind, redact(claim.content).trim()));
 			}
+			for (const id of options.shown ?? []) repeated.delete(id);
 			let versions = "";
 			if (ancestors?.size) {
 				// The whole summary, not the 16 drafts the cap kept: an item past the cap is still listed.
@@ -541,6 +601,8 @@ export class MemoryStore {
 				versions = `${versioned.superseded ? `; earlier versions superseded=${versioned.superseded}` : ""}${versioned.carried ? `; carried forward=${versioned.carried}` : ""}`;
 			}
 			this.record("local", `Capture ${source.id}${versions}`, [...memories.values()], source.scope);
+			// After `record`: a draft this summary superseded or carried forward is already its own.
+			this.restate([...repeated].filter((id) => !memories.has(`version:${id}`)), source);
 			return true;
 		});
 	}
@@ -578,7 +640,9 @@ export class MemoryStore {
 	 * restatement of their content is still deduplicated rather than added beside them. */
 	private selectCandidates(source: Source): { memories: DurableMemory[]; candidates: DurableMemory[] } {
 		const targets = source.kind === "progress" ? this.resolveTargets(source) : undefined;
-		const scoped = this.readMemories(source.scope).filter((m) => m.scope === source.scope && active(m)
+		// A habit dreaming found is not learning's to edit: it is counted from other records, and stands or
+		// goes by their count (patterns.ts). A source that changes the habit changes those records.
+		const scoped = this.readMemories(source.scope).filter((m) => m.scope === source.scope && active(m) && !m.habit
 			&& (!targets || (m.kind === "project_state" && targets.has(m.id))))
 			.sort((a,b) => Date.parse(b.updatedAt)-Date.parse(a.updatedAt));
 		// Order is left alone deliberately. Containment filters; it must never rank. See limits.ts.
@@ -1063,6 +1127,33 @@ export class MemoryStore {
 		const source = parseSource(row.data);
 		return { kind: source.kind, content: source.content };
 	}
+	/** Sessions nobody typed in: every source captured from them was marked `automated`. */
+	automatedSessions(): Set<string> {
+		const automated = new Set<string>(), typed = new Set<string>();
+		for (const row of this.db.prepare("SELECT id, json_extract(data,'$.automated') AS automated FROM sources").all()) {
+			const session = sessionOfSource(String(row.id));
+			if (session) (row.automated ? automated : typed).add(session);
+		}
+		for (const session of typed) automated.delete(session);
+		return automated;
+	}
+	/** The records events wrote after `watermark`, a `historyWatermark()`: what changed since then. */
+	changedSince(watermark: number): Set<string> {
+		const ids = new Set<string>();
+		for (const row of this.db.prepare("SELECT data FROM events WHERE rowid>?").all(watermark))
+			for (const m of (JSON.parse(String(row.data)) as Event).after ?? []) if (m?.id) ids.add(m.id);
+		return ids;
+	}
+	/** Dreaming's list of habits found so far, and what it has read (patterns.ts parses it). */
+	habitState(): unknown {
+		const row = this.db.prepare("SELECT value FROM metadata WHERE key='dream_habits'").get();
+		try { return row ? JSON.parse(String(row.value)) : undefined; } catch { return undefined; }
+	}
+	setHabitState(value: object): void {
+		this.db.prepare("INSERT INTO metadata VALUES ('dream_habits',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(value));
+	}
+	/** Whether a text is blocked where a record of `scope` would be written. */
+	textBlocked(scope: string, content: string): boolean { return this.isBlocked(scope, fingerprint(content)); }
 	startDreamRun(id: string, data: object, now = Date.now()): void {
 		this.db.prepare("INSERT INTO dream_runs(id,started_at,data) VALUES (?,?,?)").run(id, now, JSON.stringify(data));
 	}
@@ -1381,7 +1472,8 @@ export class MemoryStore {
 			// confirmed record permanently un-undoable. It is also not part of what an undo restores -
 			// there is nothing to undo about having been mentioned - so the current stamp is carried
 			// forward onto the restored record rather than reverted with it.
-			const settled = (memory: DurableMemory | undefined) => memory && JSON.stringify({ ...memory, reinforcedAt: undefined });
+			// `seen` likewise: a restatement in another session writes no event either (see `restate`).
+			const settled = (memory: DurableMemory | undefined) => memory && JSON.stringify({ ...memory, reinforcedAt: undefined, seen: undefined });
 			for (const after of event.after)
 				if (settled(this.get(after.id)) !== settled(after)) throw new CommandError("Memory changed since this event; undo refused");
 			const blockedNow = () => new Set(this.db.prepare("SELECT scope,hash FROM blocked").all().map((r) => `${String(r.scope)}\u0000${String(r.hash)}`));
@@ -1654,6 +1746,7 @@ function isMemory(value: unknown): value is DurableMemory {
 		&& (m.supersededBy === undefined || (typeof m.supersededBy === "string" && !!m.supersededBy && m.supersededBy.length <= 512 && m.supersededBy !== m.id))
 		&& (m.mergedFrom === undefined || (Array.isArray(m.mergedFrom) && m.mergedFrom.length <= 8 && m.mergedFrom.every((id) => typeof id === "string" && !!id && id.length <= 512)))
 		&& (m.conflictsWith === undefined || (Array.isArray(m.conflictsWith) && m.conflictsWith.length <= 8 && m.conflictsWith.every((id) => typeof id === "string" && !!id && id.length <= 512 && id !== m.id)))
+		&& validSeen(m.seen) && validHabit(m.habit)
 		&& Number.isInteger(m.revision) && m.revision > 0 && ["durable", "pinned"].includes(m.layer)
 		&& ["provisional", "confirmed", "forgotten", "conflicted"].includes(m.status);
 }

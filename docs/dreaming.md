@@ -1,13 +1,13 @@
 # Dreaming: background memory consolidation — design and delivery plan
 
 **Status:** approved plan (2026-12-08). Phase 0 shipped in 0.7.0. Phases 1 and 2 are implemented
-for 0.8.0, with the changes the evaluation called for noted where they apply. Phase 3 is not
-implemented.
+for 0.8.0, with the changes the evaluation called for noted where they apply. Phase 3 (habits) is
+implemented for 0.13.0, as redesigned in its own review; there is no always-injected profile.
 Maintainer decisions:
 
 - The inflow fix (Phase 0) is in scope.
 - Model dreaming (Phase 2) **applies automatically by default**. Undo is the safety net, not an approval step.
-- Cross-session insights and a core profile come last (Phase 3).
+- Cross-session habits come last (Phase 3). The always-injected core profile once planned for it is dropped: habits reach the agent through the digest like every record.
 
 Learning, as shipped, reads **one source** and decides what it adds or replaces. Nothing ever looks
 at the records **together**. Successive summaries pile up restatements of the same work. Old states
@@ -479,30 +479,74 @@ because older releases reject unknown keys in `recovery.json`, and a downgrade m
 memory. An invalid `dream.json` disables only dreaming, and status names the file.
 
 ```json
-{ "enabled": true, "minHours": 24, "minSessions": 5, "minChanges": 40, "groupsPerRun": 24, "callsPerRun": 6 }
+{ "enabled": true, "minHours": 24, "minSessions": 5, "minChanges": 40, "groupsPerRun": 24, "callsPerRun": 6, "habits": true }
 ```
 
-## Phase 3 — later: insights and a core profile
+`habits` turns Phase 3's one call a run on or off; with it off, the habits already written are still
+counted, and retired when they no longer pass. Releases before 0.13.0 reject the key, so a
+`dream.json` that sets it turns dreaming off there; leave it out to keep the default. A host sets
+both under `policy.dream`, where dreaming and habits default to off ([embedding](embedding.md#host-set-policy)).
 
-These come only after Phase 2 merge quality has been measured on real stores for at least two weeks.
+## Phase 3 — habits
 
-- **Cross-session insights.** Recurring mistakes, workflows the user converges on, and preferences
-  shown across sessions. An insight must cite at least 2 records from at least 2 sessions, and it is
-  stored as an ordinary `decision` or `preference` with summary evidence. No new kind is added
-  unless the data contract changes deliberately.
-- **Core profile.** A small, always-injected layer of 1–2 KB, built from the strongest preferences
-  and decisions. Anthropic's warning applies: every injected byte is spent on every turn, and a
-  wrong note is carried everywhere. It needs a digest change and its own evaluation.
+Phases 1 and 2 tidy records; none of them says what a person keeps asking for across sessions. A
+person who wants the full check run before every pull request says so in many sessions, each time in
+other words. Before Phase 3 each wording was a separate preference, none stronger than a one-off,
+and a summary repeating one word for word was dropped as a duplicate, so the session it came from
+was lost too.
+
+**The model groups, the host counts.** Once per dreaming run, at most one call reads the person's
+live `preference` and `decision` records and groups the ones that state the same standing habit,
+however each is worded. For each pattern it lists the records it rests on, marks the ones where the
+assistant, not the person, said it, and names an earlier habit the pattern replaces. The host then
+checks everything it was told: every cited id must be one it sent; assistant restatements are
+dropped; records said only in sessions nobody typed in (see [usage](usage.md#what-happens-automatically))
+are dropped. It counts the distinct sessions and the days from the first to the last over what is
+left. A pattern **said in 3 or more sessions, across 7 or more days, the last time within 60 days**
+is a habit.
+
+**What a habit is.** One ordinary `preference` record, `summary` evidence with `model` method, with
+an optional `habit` field naming the records it rests on and the counts the host last made. It needs
+no new kind, evidence method or schema, and it reaches the agent the way every record does, through
+the digest and `memory_recall`, under a host's filter. A habit is retired as soon as a newer pattern
+replaces it (whether or not the newer one passes yet), and when it no longer passes, which a habit
+not said for 60 days soon does. It is written again if its sessions return. One the person forgets,
+corrects or undoes is never written again; its pattern is kept so the records that would state it
+join it rather than start it over.
+
+**Sessions, not counts.** A record carries the sessions and days it was said in (`seen`, at most 24
+pairs: the first and the newest). A summary that states a stored record word for word adds its
+session and refreshes the record's freshness instead of being dropped, with no event and no model
+call. Not when the session was a program's, and not when the record was shown to the agent in that
+session by the digest or `memory_recall`: then the summary is the agent's echo. A person's own
+statement that confirms a record adds its session too. Dreaming's hygiene and merges keep the
+sessions of the records they retire on the one that stands. The 30-day evaluation found this the
+signal that separates a habit from noise: the share of sessions a thing comes up in, never how often
+it was written down.
+
+**First run, then only what changed.** The first run reads every record (newest first, up to 64 KB;
+the rest waits for the next run): that is the backfill. Later runs read only the records changed since,
+beside the list of patterns found so far, which new records join by the pattern's id. The list
+(`dream_habits` metadata) keeps one-session patterns too, so a habit that builds up slowly is found.
+Each run reads one owner: a person's own projects together, but never two members of a host's store
+in one call or one pattern.
+
+**Not done, by decision.** No always-injected profile layer: every injected byte is spent on every
+turn and a wrong note is carried everywhere, and the digest already finds a habit when it is
+relevant. No approval step or automatic rollback: a habit is an ordinary record with ordinary undo.
+No process ancestry or session-file checks to tell programs apart; the speaker rules in
+[usage](usage.md#what-happens-automatically) do that.
 
 ## Compatibility
 
 | Addition | Older releases |
 |---|---|
 | Memory fields `supersededBy` (id) and `mergedFrom` (≤8 ids) | Ignored. Validation does not reject unknown fields, and records keep valid evidence |
+| Memory fields `seen` (≤24 session/day pairs) and `habit` (cites and counts) | Ignored. A habit is an ordinary preference to them, kept until forgotten |
 | Events with actor `local` or `model` | Existing values |
 | Evidence `{basis, model}` on merged records | Existing combinations only |
-| Tables `dream_runs` and `dream_seen`; metadata `dream`, `dream_lease` | Ignored |
-| `dream.json` | Not read |
+| Tables `dream_runs` and `dream_seen`; metadata `dream`, `dream_lease`, `dream_habits` | Ignored |
+| `dream.json` | Not read before 0.8.0; the `habits` key is rejected before 0.13.0, which turns dreaming off there |
 | Schema | Unchanged (7) |
 
 Downgrading keeps every record readable. Merged records stay merged. Undo and history keep working,
@@ -527,7 +571,7 @@ only lineage display and target resolution would be affected, never the records.
 
 **Release mapping.** Phase 0 ships alone as **0.7.0**. It has no model-call path and stops new
 noise. Phases 1 and 2 ship together as **0.8.0**, with dreaming on by default; their first runs clear
-the backlog. Phase 3 comes later.
+the backlog. Phase 3 (habits) ships in **0.13.0**, on by default where dreaming is.
 
 **Who runs the gates.** Both gates are pre-release checks, not per-install checks. The agent
 preparing the release runs them on a sandbox copy of a real store and records the sample and the
@@ -547,4 +591,4 @@ again.
 | **T2.3** | Execution: routing reuse without ledger credit, reservations, accounting, per-group transactions with generation and revision checks, successor pointers, `mergedFrom` | Unit tests; concurrency test with a learning write between selection and apply; usage entries on Pi 1.8; nothing recorded on Pi 0.85 |
 | **T2.4** | Automatic trigger on the recovery tick: idle and queue gates, yield to learning | Integration test on a real host (`test:pi`): a run happens only when idle and drained, and stops when work arrives |
 | **T2.5** | Evaluation and docs: `usage.md`, `recovery.md`, `design.md`, README and README.cn; release 0.8.0 | **Gate for automatic default:** a full backlog run on a sandbox copy of a real store with its default model must show 0 protected-record edits, 0 invented critical tokens, ≥90% of ≥30 randomly sampled operations judged correct (no lost fact, no wrong merge), the recall regression suite passing, and cost within the estimate. Below the gate, tighten prompts and validators and re-run. Do not ship it off by default instead. **Result (2026-12-08, measured store, Opus 5.5):** the first full run fell short. Fourteen constraints were refiled as states, scoring 25/30. The kind rules and the per-group salvage bound above were added, and a second full run on a fresh copy passed. It drained the backlog in 6 runs and 32 calls for $2.00 reported: 840 → 583 active records. Measured over every change: 0 protected edits and 0 critical tokens absent from what was shown. A random sample scored 29/30; the one miss filed a user's own environment rule as a decision instead of a preference (about 1 in 137 refiles). Undo of whole runs restored every group, with the database intact |
-| **T3** | Insights and core profile | Separate design review after two weeks of Phase 2 data |
+| **T3** | Habits: program text never the person's (Part 1), `seen` sessions and restatement refresh, one induction call a run, host counting, thresholds, replacement and expiry, `habits` policy key | Unit and end-to-end tests (incremental equals a full rebuild, one call, owners kept apart, undo and forget dismiss); a real-model sample, a simulated sweep with held-out personas and a sandbox copy of a real store, recorded in the PR |
