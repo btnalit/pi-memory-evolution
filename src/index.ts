@@ -132,6 +132,11 @@ export interface HostDigest {
 }
 /** The environment variable that moves the store without code; `HostOptions.stateDir` wins over it. */
 export const STATE_DIR_ENV = "PI_MEMORY_EVOLUTION_DIR";
+/** Set by a standalone Pi running this extension to its own process id, so a Pi it starts (a script or
+ * orchestrator calling `pi`, which inherits the environment) knows a program is talking to it. */
+export const PARENT_PI_ENV = "PI_MEMORY_EVOLUTION_PID";
+/** How many texts other extensions sent as prompts are remembered per session, to tell them apart from the user's. */
+const EXTENSION_TEXTS = 32;
 /** An HTTP header name (RFC 9110 token). */
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u;
 export { isReservedHeader, RESERVED_HEADERS, RESERVED_HEADER_PREFIXES };
@@ -159,6 +164,8 @@ export interface MemoryEvolutionDependencies extends HostOptions {
 	dreamScanMs?: number;
 	/** Test-only: how often background work re-checks a busy host before its model call. */
 	idlePollMs?: number;
+	/** Test-only: whether stdin and stdout are terminals. Production reads them from the process. */
+	tty?: { stdin: boolean; stdout: boolean };
 }
 /** Dreaming waits for Pi to be idle this long, and evaluates its trigger at most this often. */
 const DREAM_IDLE_MS = 5 * 60_000;
@@ -222,6 +229,53 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	const hostScope = dependencies.scope !== undefined ? checkHostScope(dependencies.scope) : undefined;
 	const hosted = dependencies.host === true || hostPolicy !== undefined || hostScope !== undefined || dependencies.normalizePrompt !== undefined
 		|| dependencies.onDigest !== undefined || dependencies.filter !== undefined || dependencies.requestHeaders !== undefined;
+	// Who is talking (Phase 3, part 1). Only a person's own words become user statements, and only a
+	// person's sessions count toward a habit. Three things are a program, never the user: a prompt
+	// another extension sent (input source `extension`); a Pi started by another Pi (the parent's
+	// marker in the inherited environment); and a print or JSON run with neither stdin nor stdout a
+	// terminal (a script). An embedded host is exempt from the last two: Pi's SDK reports its sessions
+	// as print mode and a server has no terminal, yet every prompt there is its user's.
+	const tty = dependencies.tty ?? { stdin: process.stdin.isTTY === true, stdout: process.stdout.isTTY === true };
+	const startedByPi = !hosted && ((): boolean => {
+		const mine = String(process.pid), seen = env[PARENT_PI_ENV];
+		if (seen && seen !== mine) return true;
+		env[PARENT_PI_ENV] = mine;
+		return false;
+	})();
+	const programProcess = (ctx: ExtensionContext): boolean => {
+		if (hosted) return false;
+		if (startedByPi) return true;
+		// A host that does not report `mode`: of Pi's modes only print has no UI.
+		const mode = (ctx as { mode?: string }).mode;
+		const scripted = mode !== undefined ? mode === "print" || mode === "json" : ctx.hasUI === false;
+		return scripted && !tty.stdin && !tty.stdout;
+	};
+	/** Sessions this process saw a prompt for, whether any of those came from the user, the (normalized)
+	 * texts other extensions sent there not yet seen as a message, and the messages already matched to
+	 * one (so a replay is still theirs). A Pi without the `input` event leaves this empty. */
+	const voices = new Map<string, { human: boolean; sent: string[]; theirs: string[] }>();
+	const sessionOf = (ctx: ExtensionContext): string | undefined => { try { return ctx.sessionManager.getSessionId(); } catch { return undefined; } };
+	/** A session nobody typed in: a program's run, or one only other extensions prompted. Its summaries
+	 * are still learned from, but never count as the user's habits. */
+	const automated = (ctx: ExtensionContext): boolean => {
+		if (programProcess(ctx)) return true;
+		const voice = voices.get(sessionOf(ctx) ?? "");
+		return !!voice && !voice.human;
+	};
+	/** Whether a user message is one another extension sent: each text it sent matches one message, so
+	 * the same words typed by the user later are still theirs. */
+	const sentByExtension = (ctx: ExtensionContext, text: string, at: number): boolean => {
+		const voice = voices.get(sessionOf(ctx) ?? "");
+		if (!voice) return false;
+		const key = `${at}\u0000${text.trim()}`;
+		if (voice.theirs.includes(key)) return true;
+		const index = voice.sent.indexOf(text.trim());
+		if (index < 0) return false;
+		voice.sent.splice(index, 1);
+		voice.theirs.push(key);
+		if (voice.theirs.length > EXTENSION_TEXTS) voice.theirs.shift();
+		return true;
+	};
 	// How the digest and memory_recall word evidence: a host gets provenance words it can show its
 	// user (`inferred/local`); a standalone install keeps the 0.12.x basis words (`summary/local`).
 	const evidenceWords: EvidenceWords = hosted ? "provenance" : "basis";
@@ -484,9 +538,12 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			: collected.map((m) => m.role === "user" ? { ...m, content: normalize(userText(m.content)) } as TurnMessage : m);
 		let capturedStatements = 0;
 		const intents: string[] = [];
+		// A program's prompts are not the user's words: no statement, no feedback verdict.
+		const program = programProcess(ctx);
 		for (const message of messages) {
 			if (message.role !== "user" || !Number.isFinite(message.timestamp)) continue;
 			const content = typeof message.content === "string" ? message.content : message.content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
+			if (program || sentByExtension(ctx, content, message.timestamp)) { intents.push("program"); continue; }
 			const feedback = feedbackCue(content);
 			const id = `user:${ctx.sessionManager.getSessionId()}:${message.timestamp}:${fingerprint(redact(content))}`;
 			if (feedback) {
@@ -511,7 +568,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			lastLearning = diagnosticText({ ...capture, stage: 'no-update-targets', nomination: nomination.diagnostics }); return;
 		}
 		const { id, kind, content, createdAt } = observed;
-		const captured = getStore().capture({ id, kind, content, createdAt, scope, targets: nomination.targets });
+		const captured = getStore().capture({ id, kind, content, createdAt, scope, targets: nomination.targets, ...(automated(ctx) ? { automated: true as const } : {}) });
 		lastLearning = diagnosticText({ ...capture, stage: captured ? 'progress-captured' : 'already-captured', source: id, nomination: nomination.diagnostics });
 		if (captured) void enqueue(id, ctx);
 	};
@@ -596,7 +653,19 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			if (typeof manager.getBranch === "function")
 				ancestors = manager.getBranch().filter((e) => e.type === "compaction" && e.id !== entry.id).map((e) => `compact:${session}:${e.id}`);
 		} catch { ancestors = undefined; }
-		if (getStore().capture({ id, scope: scopeOf(ctx), kind: "summary", content: entry.summary, createdAt: entry.timestamp }, { ancestors })) void enqueue(id, ctx);
+		if (getStore().capture({ id, scope: scopeOf(ctx), kind: "summary", content: entry.summary, createdAt: entry.timestamp, ...(automated(ctx) ? { automated: true as const } : {}) }, { ancestors })) void enqueue(id, ctx);
+	}));
+	// Who sent each prompt: Pi 1.x tells extensions before the prompt runs. Nothing is changed or stored here.
+	pi.on("input", guard((event, ctx) => {
+		const session = sessionOf(ctx);
+		if (session === undefined) return;
+		const voice = voices.get(session) ?? { human: false, sent: [], theirs: [] };
+		voices.set(session, voice);
+		if (event.source !== "extension") { if (!programProcess(ctx)) voice.human = true; return; }
+		const text = normalize(typeof event.text === "string" ? event.text : "").trim();
+		if (!text) return;
+		voice.sent.push(text);
+		if (voice.sent.length > EXTENSION_TEXTS) voice.sent.shift();
 	}));
 	pi.on("agent_end", guard((event, ctx) => {
 		lastTurnAt = Date.now();
@@ -690,7 +759,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		// the session going, so its stretch is filed when the session really ends.
 		if (ctx && !lifetime.signal.aborted && (event as { reason?: string } | undefined)?.reason !== "reload") try {
 			const tail = sessionTail(ctx, () => getStore().tailAnchors(), normalize);
-			if (tail) getStore().capture({ ...tail, scope: scopeOf(ctx), kind: "summary" });
+			if (tail) getStore().capture({ ...tail, scope: scopeOf(ctx), kind: "summary", ...(automated(ctx) ? { automated: true as const } : {}) });
 		} catch { /* shutdown proceeds */ }
 		currentDigest?.abort();
 		lifetime.abort();

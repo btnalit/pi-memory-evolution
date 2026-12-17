@@ -75,6 +75,9 @@ export interface Source {
 	createdAt: string;
 	/** Host-selected existing project-state IDs; tools cannot nominate their own targets. */
 	targets?: string[];
+	/** Captured in a session nobody typed in (a program's run, or one only other extensions prompted):
+	 * learned from as usual, never counted toward the user's habits. Older releases ignore it. */
+	automated?: true;
 }
 export interface EvolutionRun {
 	source: Source;
@@ -1612,6 +1615,7 @@ function isSource(value: unknown): value is Source {
 		&& ["summary", "user", "progress"].includes(s.kind) && typeof s.content === "string"
 		&& (s.kind === "progress" ? (Array.isArray(s.targets) && s.targets.length > 0 && s.targets.length <= 8
 			&& s.targets.every((id) => typeof id === "string" && !!id.trim()) && new Set(s.targets).size === s.targets.length) : s.targets === undefined)
+		&& (s.automated === undefined || s.automated === true)
 		&& typeof s.createdAt === "string" && Number.isFinite(Date.parse(s.createdAt));
 }
 function parseSource(data: unknown): Source {
