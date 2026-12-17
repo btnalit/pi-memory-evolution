@@ -443,14 +443,16 @@ export class MemoryStore {
 	 * is (`reinforce`): no event, no undo point, nothing a running result can go stale on. A session's
 	 * own repeats refresh it and add nothing. Not for a session nobody typed in, and not for a record
 	 * shown to the agent in that session (`capture`'s `shown`): a summary repeating what the agent was
-	 * told is the agent's echo, not the person saying it again. */
+	 * told is the agent's echo, not the person saying it again. Not for a project state either: its
+	 * seven-day cap is what retires stale progress, and nothing but a replacement resets it, the same
+	 * as for a confirmation; habits are counted over preferences and decisions only. */
 	private restate(ids: Iterable<string>, source: Source): void {
 		const session = sessionOfSource(source.id), stamp = Date.parse(source.createdAt);
 		if (source.automated || !session || !Number.isFinite(stamp)) return;
 		let touched = false;
 		for (const id of ids) {
 			const memory = this.get(id);
-			if (!memory || !active(memory) || memory.habit) continue;
+			if (!memory || !active(memory) || memory.habit || memory.kind === "project_state") continue;
 			const pairs = seenOf(memory);
 			let next = pairs.some(([s]) => s === session) ? memory : withSeen(memory, mergeSeen(pairs, [[session, source.createdAt.slice(0, 10)]]));
 			if (memory.layer !== "pinned" && stamp > Math.max(Date.parse(memory.updatedAt), Date.parse(memory.reinforcedAt ?? "") || 0))

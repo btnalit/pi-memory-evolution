@@ -622,5 +622,5 @@ Background consolidation ("dreaming"): summary versioning shipped in 0.7.0; dete
 and model dreaming ship in 0.8.0 (tables `dream_runs` and `dream_seen`); habits ship in 0.13.0
 (record fields `seen` and `habit`, metadata `dream_habits`). A record keeps the sessions and days
 it was said in, and a summary that restates it word for word adds its session instead of being
-dropped. There is no always-injected profile, by decision. See the
+dropped (not a project state, whose seven-day cap nothing but a replacement resets). There is no always-injected profile, by decision. See the
 [dreaming design and delivery plan](dreaming.md).

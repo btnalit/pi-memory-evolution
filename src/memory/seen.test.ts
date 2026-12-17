@@ -71,3 +71,14 @@ test("a pinned record keeps its date; a forgotten one is not brought back by bei
 	assert.equal(gone?.status, "forgotten");
 	assert.equal(gone?.seen?.length, 2);
 }));
+
+test("a project state said again keeps its seven-day cap and gains no session", () => using((s) => {
+	const state = "## Progress\n- [in_progress] Migrating the billing service to the new queue.";
+	s.capture(summary("sA", day(1), state));
+	const first = s.readMemories().find((m) => m.kind === "project_state")!;
+	assert.ok(first, "the summary files a project state");
+	s.capture(summary("sB", day(5), state));
+	const after = s.readMemories().find((m) => m.id === first.id)!;
+	assert.equal(after.reinforcedAt, undefined, "a stale state repeated by a later summary is not kept alive");
+	assert.equal(after.seen, undefined);
+}));

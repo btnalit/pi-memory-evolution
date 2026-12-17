@@ -523,7 +523,9 @@ join it rather than start it over.
 pairs: the first and the newest). A summary that states a stored record word for word adds its
 session and refreshes the record's freshness instead of being dropped, with no event and no model
 call. Not when the session was a program's, and not when the record was shown to the agent in that
-session by the digest or `memory_recall`: then the summary is the agent's echo. A person's own
+session by the digest or `memory_recall`: then the summary is the agent's echo. Not for a project
+state either: its seven-day cap is what retires stale progress, so a later summary that repeats an
+old `[in_progress]` line does not keep it alive (it is dropped as a duplicate, as before). A person's own
 statement that confirms a record adds its session too. Dreaming's hygiene and merges keep the
 sessions of the records they retire on the one that stands. The 30-day evaluation found this the
 signal that separates a habit from noise: the share of sessions a thing comes up in, never how often
