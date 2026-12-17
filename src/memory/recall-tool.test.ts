@@ -100,6 +100,25 @@ test("revived states are chosen by score and only then listed newest first", () 
 	assert.deepEqual(injected(store, "Stripe migration status?"), ["cut", "dry", "plan"]);
 });
 
+test("restatements of an older state never hide the newest state of what a specific question names", () => {
+	const ps = (id: string, content: string, age: number, scope = "/home/v/project") => memory(id, content, { kind: "project_state", updatedAt: day(age), scope });
+	const injected = (store: DurableMemory[], prompt: string, limit = 3) => retrieveMemories(store, prompt, limit, now).selected.map((m) => m.id);
+	const question = "Postgres staging migration cutover window status?";
+	// The older state names every word of the question; the newer one repeats four of them, so the
+	// redundancy rule counted it as a repeat and left it out. It is where the migration stands now.
+	const booked = ps("booked", "[pending] Postgres staging migration: cutover window booked for Friday night, runbook drafted, owners named.", 12);
+	const done = ps("done", "[done] Postgres staging migration cutover finished.", 9);
+	assert.deepEqual(injected([booked, done], question), ["done", "booked"]);
+	// With every place taken, it takes the place of the lowest-ranked record, never the top one's.
+	const brief = ps("booked", "[pending] Postgres staging migration: cutover window booked for Friday.", 12);
+	const dns = ps("dns", "[pending] Postgres staging migration cutover window: DNS change waits on the network team.", 13, "/home/v/infra");
+	const backup = ps("backup", "[done] Postgres staging migration cutover window backup taken.", 14, "/home/v/ops");
+	assert.deepEqual(injected([brief, dns, backup, done], question), ["done", "booked", "dns"]);
+	assert.deepEqual(injected([brief, dns, backup, done], question, 1), ["booked"], "with room for one record, the top one keeps it");
+	// A newer state from another origin is not this one's newest state.
+	assert.deepEqual(injected([brief, dns, backup, { ...done, scope: "/home/v/other" }], question), ["booked", "dns", "backup"]);
+});
+
 test("aging records say how old they are, and dormant ones say they are stale", () => {
 	const old = memory("s", "NextTime-AI 的 RS1 样本采集进度：已导入 12 条。", { kind: "project_state", updatedAt: day(60) });
 	const text = recall([old], "NextTime-AI 的 RS1 进度", now).text;
