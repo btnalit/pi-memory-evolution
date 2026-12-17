@@ -384,6 +384,12 @@ records and records already newer than the source are withheld too, since the pa
 limits automatic replacement authority, **not recall eligibility**. One origin can cover
 multiple projects. The prompt requires an explicitly identifiable same subject/fact and
 preservation of project/resource qualifications; matching cwd alone is not identity.
+The prompt also asks every `project_state` to start with its status in square brackets
+(`[done]`, `[in_progress]`, `[pending]`, `[blocked]`) and no other kind to start with one, because
+dreaming can merge or rewrite a state only when it carries one ([dreaming](dreaming.md)). It is a
+request, not a validator: a state that comes back without one is still kept, and dreaming leaves it
+as it is. On one real store, the model in use wrote 29 of its 30 states without one before the
+prompt asked.
 
 Output is validated JSON (an outer Markdown fence is tolerated), at most 80,000 bytes
 and 16 claims of 4–800 UTF-16 code units each. Fields are restricted to `kind`, `content`,

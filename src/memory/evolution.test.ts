@@ -13,6 +13,7 @@ import { estimatedCost, type CallOptions } from './processing-state.ts';
 import { features, mentions, specific } from './search.ts';
 import { memoryQuality } from './quality.ts';
 import { retrieveMemories } from './retriever.ts';
+import { openWork, statusTag } from './versions.ts';
 import type { CompleteMemory } from '../adapter/pi-api.ts';
 
 test('valid JSON claims; rejects extra actions, excessive output and unsupported kinds',()=>{
@@ -30,6 +31,19 @@ test('automatically applies valid model output, no approval and one call per sou
 	assert.equal(await evolve(store,'s1',host,AbortSignal.timeout(1000),complete),true);
 	assert.equal(await evolve(store,'s1',host,AbortSignal.timeout(1000),complete),false);
 	assert.equal(calls,1);assert.equal(store.readMemories().length,2);assert.match(store.history()[0].reason,/active\/model/);
+}));
+// Dreaming merges or rewrites a state only when it starts with a status tag (dream-contract filedAs),
+// and on one real store the model in use left it off 29 of 30 states. The prompt now names it, and
+// every example it gives is a tag dreaming reads, the three open ones as open work.
+test('the learning prompt asks every state for the status tag dreaming reads',()=>using(async(store)=>{
+	let system='';
+	await evolve(store,'s1',host,AbortSignal.timeout(1000),async(_ctx,s)=>{system=s;return {model:'test',text:'{"memories":[]}'};});
+	const named=/A project_state starts with its status in square brackets, such as ([^;]+);/u.exec(system)?.[1];
+	assert.ok(named,'the prompt names the leading status');
+	const examples=[...named!.matchAll(/\[[^\]]+\]/gu)].map((m)=>`${m[0]} Atlas release notes`);
+	assert.deepEqual(examples.map((e)=>statusTag(e)),['done','in_progress','pending','blocked']);
+	assert.deepEqual(examples.map((e)=>openWork(e)),[false,true,true,true]);
+	assert.match(system,/No other kind starts with one\./u);
 }));
 test('large valid bilingual output fits the new byte budget while oversized output is rejected',()=>{
 	const text=JSON.stringify({memories:Array.from({length:16},()=>({kind:'fact',content:'中'.repeat(480),searchTerms:Array.from({length:8},(_,i)=>`关键词${i}`+'中'.repeat(20))}))});

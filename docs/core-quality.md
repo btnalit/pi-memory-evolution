@@ -127,7 +127,12 @@ dormant project states only; a live record the first look turned down stays out,
 records change how rare its words are. It is skipped when no dormant project state shares a subject
 word with the question, and it scores only the dormant states, so on a large store a question nothing
 answers costs about what it did before. The digest marks a revived record `stale` with its age. Revived
-records are chosen by score like any others; the ones chosen answer the same question at different
+records are chosen by score like any others, with one exception: on a question specific enough for the
+redundancy rule (the best record matches three or more of its words), the newest state from the best
+record's origin that the rule would count as a repeat of it (two or more of its words, none it lacks) always
+gets a place, in an empty slot or else in place of the lowest-ranked record, because restatements of an
+older state must not hide where that thing stands now. Two shared words do not make a newer record the same
+thing, so a shorter question keeps its score order. The ones chosen answer the same question at different
 times, so they are listed newest first. A task
 prompt, a follow-up or a bare phrase never revives one, and a revived record is never added as a
 linked neighbour. Other kinds keep their horizon.

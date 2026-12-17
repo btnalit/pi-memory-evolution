@@ -373,14 +373,36 @@ function newestFirstWithinSame(selected: DurableMemory[], ranked: readonly Ranke
 	}
 }
 
+/** A revived answer is week-old states of what the question names, and the newest of them is where that
+ * thing stands. The redundancy rule in `selectRanked` keeps a state out when it repeats the question words
+ * of a better-scored one, so on a specific question (three or more matched words) restatements of an older
+ * state could hide the newest one. Whatever that rule would count as a repeat of the top record's words, from
+ * the same origin and kind, is a state of the same thing, and the newest of those always gets a place: a free
+ * one, or else the place of the lowest-ranked record other than the top one. A shorter question is left as it
+ * is: two shared words do not make a newer record a state of the same thing (a ledger migration that only
+ * mentions Stripe is not the Stripe migration), and the newest record leads a revived answer. */
+function keepNewestState(selected: DurableMemory[], ranked: readonly RankedMemory[], limit: number): void {
+	const top = ranked[0];
+	if (!top || limit < 2 || top.matches.length < 3) return;
+	const kin = JSON.stringify([top.memory.scope, top.memory.kind]);
+	let newest = top;
+	for (const r of ranked) if (r.matches.length >= 2 && r.matches.every((t) => top.matches.includes(t))
+		&& JSON.stringify([r.memory.scope, r.memory.kind]) === kin && Date.parse(r.memory.updatedAt) > Date.parse(newest.memory.updatedAt)) newest = r;
+	const key = fingerprint(JSON.stringify([newest.memory.scope, newest.memory.content]));
+	if (selected.some((m) => m.id === newest.memory.id || fingerprint(JSON.stringify([m.scope, m.content])) === key)) return;
+	if (selected.length < limit) selected.push(newest.memory); else selected[selected.length - 1] = newest.memory;
+}
+
 /** One evaluation for both injection and transient diagnostics; never persists queries. */
 export function retrieveMemories(memories: readonly DurableMemory[], prompt: RecallInput, limit = 3, now = Date.now(), options: RecallOptions = {}) {
 	const { ranked, diagnostics, documents, query, unknown, evaluated, revived } = evaluate(memories, prompt, now, options);
 	const selected = selectRanked(ranked, limit);
+	if (revived) keepNewestState(selected, ranked, limit);
 	// Revived states are chosen by score like any others, so a newer state about something else never
-	// takes the place of the one the question named. The ones chosen are week-old states that answer
-	// the same short question at different times, so the newest leads. A project state is never
-	// reinforced, so its `updatedAt` is when it was last confirmed. The sort is stable: two states with
+	// takes the place of the one the question named; only the newest state of that same thing is sure of
+	// a place (see keepNewestState). The ones chosen are week-old states that answer the same short
+	// question at different times, so the newest leads. A project state is never reinforced, so its
+	// `updatedAt` is when it was last confirmed. The sort is stable: two states with
 	// the same time keep the order the scores gave them.
 	if (revived) selected.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
 	else newestFirstWithinSame(selected, ranked);
