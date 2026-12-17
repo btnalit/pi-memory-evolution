@@ -84,9 +84,20 @@ test("dormant states revived for one question are listed newest first", () => {
 	const booked = ps("booked", "[pending] 车子3万公里保养已预约，周六上午去4S店保养。", 12);
 	const serviced = ps("serviced", "[done] 车保养做完了。", 9);
 	assert.deepEqual(injected([booked, serviced], "车保养做了吗？"), ["serviced", "booked"]);
-	// More states than the digest takes: the newest three are the ones shown.
-	const steps = [12, 11, 10, 9].map((age, i) => ps(`step${i}`, `[pending] Database migration to Postgres 16, step ${i + 1} of 4 running.`, age));
-	assert.deepEqual(injected(steps, "Is the database migration done?"), ["step3", "step2", "step1"]);
+});
+
+test("revived states are chosen by score and only then listed newest first", () => {
+	const ps = (id: string, content: string, age: number) => memory(id, content, { kind: "project_state", updatedAt: day(age) });
+	const injected = (store: DurableMemory[], prompt: string) => retrieveMemories(store, prompt, 3, now).selected.map((m) => m.id);
+	// Four dormant states answer "Stripe migration": three are about it, and the newest is about a ledger
+	// migration that only mentions Stripe, so it scores lowest. It must not take a slot from the others.
+	const store = [
+		ps("plan", "[pending] Stripe migration: plan approved.", 14),
+		ps("dry", "[pending] Stripe migration: dry run passed.", 12),
+		ps("cut", "[done] Stripe migration finished.", 10),
+		ps("ledger", "[pending] Ledger service migration for Stripe payouts started. Finance asked for a summary of the payout fees by region, currency and merchant tier before the quarterly review next month, with a note on refunds.", 9),
+	];
+	assert.deepEqual(injected(store, "Stripe migration status?"), ["cut", "dry", "plan"]);
 });
 
 test("aging records say how old they are, and dormant ones say they are stale", () => {
