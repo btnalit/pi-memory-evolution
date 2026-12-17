@@ -138,7 +138,12 @@ the model re-deriving content this origin already holds, and a record the host m
 source to mention being left standing beside it. The second means *not disputed by evidence
 that mentioned it* — never *verified* — so it feeds the clock and nothing else, and it is not
 counted for `project_state`, whose states go stale silently, nor for `progress` sources, whose
-candidates are host-nominated rather than measured. Confirmation never moves `updatedAt`: that
+candidates are host-nominated rather than measured. Nor is it counted when the source could not
+have retired the record (`mayReplace`, so a summary beside something the user stated) and wrote a
+record of its own, of the same kind, that mentions the shown record but leaves out some of what it
+says: a summary that recorded a new port left the stated port standing because it had to, and
+stamping the old port with the date of the change told a model answering from both that it had
+just been confirmed. A record of its own that holds everything the shown record says still counts. Confirmation never moves `updatedAt`: that
 is the replacement authority gate, and moving it would make a refreshed record refuse a
 legitimately older queued source. A known residual: a weak model that fails to supersede a
 false record keeps its clock alive by leaving it standing. That is the existing supersession
@@ -166,7 +171,15 @@ accuracy      = accurate: 1.05, incorrect: 0.50, otherwise: 1
 ```
 
 Incorrect assessments are excluded altogether by lifecycle guards; the defensive 0.50
-factor never makes them eligible. Pin/date/ID resolve remaining equal rank scores. The
+factor never makes them eligible. Pin/date/ID resolve remaining equal rank scores.
+
+Selected records of one origin and kind that match exactly the same words of the question are,
+to that question, the same thing: their scores differ only by evidence and age. Among such
+records the newest is listed first, in the places the scores gave the group, and all of them stay
+in the answer with their own evidence and dates. Without this, a port the user stated stayed
+first after a summary recorded that it had changed, because a user statement weighs more and a
+summary may not retire it. A group that holds a record with a human verdict (pinned, confirmed,
+a manual correction, or marked accurate) keeps its score order. The
 constants are conservative policy choices, not statistically calibrated accuracy or an
 online-learned ranker. Changing utility cannot increase source priority. Old records
 without evidence metadata get the neutral evidence factor 1, not fabricated authority.

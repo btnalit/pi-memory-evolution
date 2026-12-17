@@ -1,5 +1,5 @@
 import { openDatabase, type Database } from "./sqlite.ts";
-import { features, mentions } from "./search.ts";
+import { containment, features, mentions } from "./search.ts";
 import { MAX_ALIAS_RECORDS, MAX_CANDIDATES, MAX_CLAIMS, RELATED_CONTAINMENT } from "./limits.ts";
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -811,8 +811,21 @@ export class MemoryStore {
 			// dropping it would make project_state's rule silently load-bearing for both.
 			// project_state is excluded for the same reason - states go stale silently, and silence is far
 			// too weak to keep resetting the one seven-day safety cap that actually does work.
+			//
+			// Silence is not agreement when the source could not have retired the record and wrote a record
+			// of its own, of the same kind, about what that record names. A summary cannot replace what the
+			// user stated (`mayReplace`; the prompt says the host protects it), so a summary saying the port
+			// had changed left the old port standing because it had to. Confirming it then stamped the old
+			// port with the date of the change, and models answering from both could not tell which was
+			// current. When its own record leaves out some of what the shown one says, whether it agrees cannot
+			// be told, so it does not confirm. One whose record holds all of it (a restatement, perhaps with more),
+			// one that only mentions the record, and one that names it with identical content still do.
+			const ownWords = [...run.memories, ...after.values()].filter((m) => m.sourceEntryId === run.source.id && active(after.get(m.id) ?? m));
+			const spokeFor = (shown: DurableMemory) => !mayReplace(shown, incoming) && ownWords.some((own) => own.id !== shown.id && own.kind === shown.kind
+				&& mentions(features(`${own.content} ${(own.searchTerms ?? []).join(" ")}`), shown.content, shown.searchTerms) >= RELATED_CONTAINMENT
+				&& containment(features(own.content), features(shown.content)) < 1);
 			if (run.source.kind !== "progress") for (const shown of run.candidates)
-				if (shown.kind !== "project_state" && (!targets.has(shown.id) || reaffirmed.has(shown.id))) confirmed.add(shown.id);
+				if (shown.kind !== "project_state" && (reaffirmed.has(shown.id) || (!targets.has(shown.id) && !spokeFor(shown)))) confirmed.add(shown.id);
 			dropped.sort((a, b) => a.index - b.index);
 			// Judged over the claims the source could have taken: set-aside additions are neither kept nor broken.
 			const considered = salvage.total - ignored;

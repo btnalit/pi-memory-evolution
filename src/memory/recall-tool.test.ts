@@ -120,3 +120,27 @@ test("memory_recall keeps the stored basis in its evidence label unless a host a
 	assert.match(hosted, /"evidence":"inferred\/local"/u);
 	assert.doesNotMatch(hosted, /user_statement|summary\//u);
 });
+
+test("records a question cannot tell apart are listed newest first, unless a person settled one", () => {
+	const injected = (store: DurableMemory[], prompt: string) => retrieveMemories(store, prompt, 3, now).selected.map((m) => m.id);
+	const at = (age: number) => ({ updatedAt: day(age), createdAt: day(age) });
+	const stated = (age: number) => ({ basis: "user_statement" as const, method: "model" as const, sourceId: "u", at: day(age) });
+	const summed = (age: number) => ({ basis: "summary" as const, method: "local" as const, sourceId: "s", at: day(age) });
+	// The user stated the port; a summary later recorded the change. A summary may not retire what the user
+	// said, so both stand, match the same words, and the stated one scored higher on evidence alone.
+	const said = memory("said", "atlas 本地 Postgres 跑在 5433 端口。", { ...at(30), evidence: stated(30), searchTerms: ["postgres", "database port", "数据库端口"] });
+	const moved = memory("moved", "atlas 本地 Postgres 端口已改为 6543。", { ...at(25), evidence: summed(25), searchTerms: ["postgres", "database port", "数据库端口"] });
+	assert.deepEqual(injected([said, moved], "数据库端口？"), ["moved", "said"], "both are shown, the newer first");
+	assert.deepEqual(injected([moved, said], "数据库端口？"), ["moved", "said"], "whatever order the store holds them in");
+	const grafana = memory("grafana", "Dashboards are in Grafana at the ops folder \"prod-overview\".", { ...at(20), evidence: stated(20), searchTerms: ["monitoring", "dashboards", "Grafana"] });
+	const datadog = memory("datadog", "Dashboards moved from Grafana to Datadog.", { ...at(10), evidence: summed(10), searchTerms: ["monitoring", "dashboards", "Datadog"] });
+	assert.deepEqual(injected([grafana, datadog], "Where are the dashboards?"), ["datadog", "grafana"]);
+
+	// A person's verdict is not overruled by age: the group keeps the order its scores gave it.
+	assert.deepEqual(injected([{ ...said, status: "confirmed" }, moved], "数据库端口？"), ["said", "moved"]);
+	assert.deepEqual(injected([{ ...said, feedback: { accuracy: { verdict: "accurate", at: day(28), sourceId: "manual:check" } } }, moved], "数据库端口？"), ["said", "moved"]);
+	// A record that names more of the question is not the same thing to it, so it keeps its place.
+	const named = memory("named", "The Grafana dashboards for monitoring live in the ops folder.", { ...at(20), evidence: stated(20) });
+	const vague = memory("vague", "Some dashboards were renamed.", { ...at(5), evidence: summed(5) });
+	assert.deepEqual(injected([named, vague], "Where are the Grafana monitoring dashboards?")[0], "named");
+});

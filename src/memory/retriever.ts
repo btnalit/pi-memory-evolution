@@ -348,6 +348,30 @@ function selectRanked(ranked: RankedMemory[], limit: number): DurableMemory[] {
 	return selected;
 }
 
+/** Two records of one origin and kind that match exactly the same words of the question are, to the question,
+ * the same thing, and their scores differ only by evidence and age. The older one then led because it was
+ * worth more as evidence: a port the user stated stayed first after a summary recorded that it had changed,
+ * and a summary may not retire what the user said, so it stayed first for good. The newer record holds where
+ * that thing stands now, so among such records the newest leads, in the places the scores gave them; both are
+ * still shown, each with its own evidence and date. A record with a human verdict (pinned, confirmed, a manual
+ * correction or marked accurate) is never moved behind a newer one: its group keeps the score order. */
+function newestFirstWithinSame(selected: DurableMemory[], ranked: readonly RankedMemory[]): void {
+	const words = new Map(ranked.map((r) => [r.memory.id, [...new Set(r.matches)].sort()]));
+	const groups = new Map<string, number[]>();
+	selected.forEach((m, i) => {
+		const key = JSON.stringify([m.scope, m.kind, words.get(m.id) ?? [m.id]]);
+		groups.set(key, [...(groups.get(key) ?? []), i]);
+	});
+	const settled = (m: DurableMemory) => m.layer === "pinned" || m.status === "confirmed" || m.evidence?.basis === "manual_correction"
+		|| m.feedback?.accuracy?.verdict === "accurate";
+	for (const places of groups.values()) {
+		const members = places.map((i) => selected[i]);
+		if (members.length < 2 || members.some(settled)) continue;
+		members.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+		places.forEach((place, j) => { selected[place] = members[j]; });
+	}
+}
+
 /** One evaluation for both injection and transient diagnostics; never persists queries. */
 export function retrieveMemories(memories: readonly DurableMemory[], prompt: RecallInput, limit = 3, now = Date.now(), options: RecallOptions = {}) {
 	const { ranked, diagnostics, documents, query, unknown, evaluated, revived } = evaluate(memories, prompt, now, options);
@@ -358,6 +382,7 @@ export function retrieveMemories(memories: readonly DurableMemory[], prompt: Rec
 	// reinforced, so its `updatedAt` is when it was last confirmed. The sort is stable: two states with
 	// the same time keep the order the scores gave them.
 	if (revived) selected.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+	else newestFirstWithinSame(selected, ranked);
 	if (options.link !== false && selected.length < limit) {
 		const linked = linkNeighbour(selected, documents, query, unknown, evaluated);
 		if (linked) {
