@@ -227,6 +227,10 @@ tick, and the tick does nothing else while learning work is pending.
    among captured source ids, **or** at least `minChanges` (40) memory changes in history. A first
    run counts the backlog. On the measured store, sessions per active day ranged from 1 to 17 and
    changes per active day from 26 to 459, so the either-or keeps quiet users from never dreaming.
+   A week after the last run, one new session is enough: someone who works a session or two a week
+   otherwise waited three or four weeks for a run, and a habit they said in three sessions waited
+   with it (on the simulated sweep, 30-day habit recall for the quietest users rose from 0.21 to
+   0.30, all users 0.775 to 0.794, runs per quiet user from 2.9 to 5.5 in 60 days).
 6. The learning queue is drained. No source is pending or due, and this process has nothing queued.
 7. Pi is idle: the host reports itself idle (`ctx.isIdle()`, so no retry, compaction or queued
    continuation is running), no prompt is waiting to be read at `agent_settled`, and at least 5
@@ -498,7 +502,8 @@ was lost too.
 **The model groups, the host counts.** Once per dreaming run, at most one call reads the person's
 live `preference` and `decision` records and groups the ones that state the same standing habit,
 however each is worded. For each pattern it lists the records it rests on, marks the ones where the
-assistant, not the person, said it, and names an earlier habit the pattern replaces. The host then
+assistant, not the person, said it, and names any earlier habits the pattern replaces (a
+routine it had kept as two is replaced whole). The host then
 checks everything it was told: every cited id must be one it sent; assistant restatements are
 dropped; records said only in sessions nobody typed in (see [usage](usage.md#what-happens-automatically))
 are dropped. It counts the distinct sessions and the days from the first to the last over what is

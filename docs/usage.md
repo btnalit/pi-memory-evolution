@@ -167,8 +167,8 @@ rename the tool to hide the conflict; an old installation would still run its ho
   Internal `memory_recall` results and observations referencing this extension's own
   state directory are excluded from this evidence path.
 - **Dreaming** tidies the records about once a day ([design](dreaming.md)). It needs all of:
-  24 hours since the last run (6 hours while more groups wait than one run handles); new material (5 sessions or 40 changes, or groups left
-  waiting); an empty learning queue; Pi idle for 5 minutes; and no other Pi process dreaming.
+  24 hours since the last run (6 hours while more groups wait than one run handles); new material (5 sessions or 40 changes, a week and one new session, or
+  groups left waiting); an empty learning queue; Pi idle for 5 minutes; and no other Pi process dreaming.
 
   A run does three things:
   - It first retires exact duplicates, records another record already says word for word

@@ -50,7 +50,7 @@ If a later pattern replaces an earlier one (the user switched to a new routine),
 A record that says the assistant, not the user, stated the habit still states it: cite it, but list its id under assistantSaid as well.
 Report patterns seen in only one session too, under single, so nothing is lost; the host applies its own thresholds.
 
-You may also be given habits found earlier from older records, under habits, each with an id like h1. When records here state one of them, report that pattern with the habit's id under same and cite the records here that state it; you may reword the statement to fit them all. Leave out an earlier habit that no record here states. When a pattern replaces an earlier habit, give that habit's id under replaces; when it replaces another pattern in your answer, give that pattern's statement.
+You may also be given habits found earlier from older records, under habits, each with an id like h1. When records here state one of them, report that pattern with the habit's id under same and cite the records here that state it; you may reword the statement to fit them all. Leave out an earlier habit that no record here states. When a pattern replaces an earlier habit, give that habit's id under replaces; when it replaces another pattern in your answer, give that pattern's statement; when it replaces several, give a list.
 
 Answer with JSON only:
 {"patterns":[{"statement":"<one line, in the user's language>","same":null,"cites":["r1","r7"],"assistantSaid":[],"replaces":null}],"single":[{"statement":"...","same":null,"cites":["r3"]}]}`;
@@ -139,7 +139,7 @@ export function habitInput(records: readonly DurableMemory[], patterns: readonly
 	return { input, labels, habits, sent: sent.map((m) => m.id), left };
 }
 
-export interface Found { statement: string; same?: string; cites: string[]; replaces?: { key?: string; statement?: string } }
+export interface Found { statement: string; same?: string; cites: string[]; replaces?: { key?: string; statement?: string }[] }
 export interface Judged { found: Found[]; setAside: Record<string, number> }
 /** What the reply says, checked: every cite is a record it was shown, minus those it marked as said
  * by the assistant; a statement that would be redacted, or is no claim, is set aside. Throws on a reply
@@ -168,9 +168,11 @@ export function judgeHabits(text: string, input: Pick<HabitInput, "labels" | "ha
 		const same = typeof e.same === "string" ? input.habits.get(e.same) : undefined;
 		if (typeof e.same === "string" && e.same && !same) aside("unknown habit");
 		if (!cites.length) { aside("no records"); continue; }
-		const replaces = typeof e.replaces === "string" && e.replaces.trim()
-			? (input.habits.has(e.replaces) ? { key: input.habits.get(e.replaces)! } : { statement: e.replaces.trim() }) : undefined;
-		found.push({ statement, ...(same ? { same } : {}), cites, ...(replaces ? { replaces } : {}) });
+		// One older habit or pattern, or several when the model had kept one routine as two.
+		const replaces = (Array.isArray(e.replaces) ? e.replaces : [e.replaces])
+			.filter((x): x is string => typeof x === "string" && x.trim() !== "")
+			.map((x) => (input.habits.has(x) ? { key: input.habits.get(x)! } : { statement: x.trim() }));
+		found.push({ statement, ...(same ? { same } : {}), cites, ...(replaces.length ? { replaces } : {}) });
 	}
 	return { found, setAside };
 }
@@ -183,17 +185,21 @@ const newKey = () => randomBytes(6).toString("hex");
 export function joinFound(state: HabitState, owner: string, found: readonly Found[]): Map<string, string> {
 	const mine = state.patterns.filter((p) => p.owner === owner);
 	const byKey = new Map(mine.map((p) => [p.key, p]));
+	// Only patterns from earlier replies are matched by their records, each by one pattern of this reply:
+	// two patterns this reply tells apart stay apart, even when they cite some of the same records.
+	const earlier = new Set(mine);
 	const keys: string[] = [];
 	for (const f of found) {
 		let target = f.same ? byKey.get(f.same) : undefined;
 		if (!target) {
-			// The same pattern found again without its id (a full read): most of its records already belong to it.
+			// The same pattern found again without its id (a full read): more than half its records already belong to it.
 			let best = 0;
-			for (const p of mine) {
+			for (const p of earlier) {
 				const overlap = f.cites.filter((id) => p.cites.includes(id)).length;
-				if (overlap > best && overlap * 2 >= f.cites.length) { best = overlap; target = p; }
+				if (overlap > best && overlap * 2 > f.cites.length) { best = overlap; target = p; }
 			}
 		}
+		if (target) earlier.delete(target);
 		if (target) {
 			target.cites = [...new Set([...target.cites, ...f.cites])];
 			if (target.state !== "dismissed") target.statement = f.statement;
@@ -205,9 +211,10 @@ export function joinFound(state: HabitState, owner: string, found: readonly Foun
 	}
 	const replaced = new Map<string, string>();
 	found.forEach((f, i) => {
-		if (!f.replaces) return;
-		const older = f.replaces.key ?? keys[found.findIndex((g, j) => j !== i && fold(g.statement) === fold(f.replaces!.statement ?? ""))];
-		if (older && older !== keys[i] && byKey.has(older)) replaced.set(older, keys[i]!);
+		for (const r of f.replaces ?? []) {
+			const older = r.key ?? keys[found.findIndex((g, j) => j !== i && fold(g.statement) === fold(r.statement ?? ""))];
+			if (older && older !== keys[i] && byKey.has(older)) replaced.set(older, keys[i]!);
+		}
 	});
 	// A pattern replaced and replacing in the same reply keeps its place only as the replacer.
 	for (const older of replaced.keys()) if ([...replaced.values()].includes(older)) replaced.delete(older);

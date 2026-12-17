@@ -57,6 +57,7 @@ export function summarize(r: DreamReport): string {
 		+ (Object.keys(r.setAside ?? {}).length ? `; set aside: ${Object.entries(r.setAside).map(([k, n]) => `${n}× ${k}`).join(", ")}` : "");
 }
 
+const QUIET_WEEK_MS = 7 * 86_400_000;
 /** Whether an automatic run is due. Cheapest checks first; idle and scan throttling are the caller's. */
 export function dreamDue(store: MemoryStore, policy: DreamPolicy, now = Date.now()): { due: boolean; why: string } {
 	if (!policy.enabled) return { due: false, why: "disabled" };
@@ -68,7 +69,10 @@ export function dreamDue(store: MemoryStore, policy: DreamPolicy, now = Date.now
 		return { due: false, why: `next after ${new Date(Date.parse(state.lastRunAt) + hours * 3_600_000).toISOString()}` };
 	if (state.lastRunAt && !state.waiting) {
 		const material = store.dreamMaterial(state);
-		if (material.sessions < policy.minSessions && material.changes < policy.minChanges)
+		// A quiet user who works a session or two a week still gets a run each week they work: without
+		// it a habit said in three of their sessions waited weeks for the next run to be counted.
+		const quietWeek = material.sessions > 0 && now - Date.parse(state.lastRunAt) >= QUIET_WEEK_MS;
+		if (material.sessions < policy.minSessions && material.changes < policy.minChanges && !quietWeek)
 			return { due: false, why: `waiting for ${policy.minSessions} sessions or ${policy.minChanges} changes (now ${material.sessions} and ${material.changes})` };
 	}
 	if (store.learningBusy(now)) return { due: false, why: "learning has work" };
