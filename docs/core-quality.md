@@ -175,11 +175,12 @@ factor never makes them eligible. Pin/date/ID resolve remaining equal rank score
 
 Selected records of one origin and kind that match exactly the same words of the question are,
 to that question, the same thing: their scores differ only by evidence and age. Among such
-records the newest is listed first, in the places the scores gave the group, and all of them stay
-in the answer with their own evidence and dates. Without this, a port the user stated stayed
-first after a summary recorded that it had changed, because a user statement weighs more and a
-summary may not retire it. A group that holds a record with a human verdict (pinned, confirmed,
-a manual correction, or marked accurate) keeps its score order. The
+records the newest is listed first, in the places the scores gave the group, each with its own
+evidence and dates. The same records are selected, but the digest drops a last row that does not
+fit its 2,048 bytes, so the new order can change which record that cut falls on. Without this,
+a port the user stated stayed first after a summary recorded that it had changed, because a user
+statement weighs more and a summary may not retire it. A group that holds a record with a human
+verdict (pinned, confirmed, a manual correction, or marked accurate) keeps its score order. The
 constants are conservative policy choices, not statistically calibrated accuracy or an
 online-learned ranker. Changing utility cannot increase source priority. Old records
 without evidence metadata get the neutral evidence factor 1, not fabricated authority.

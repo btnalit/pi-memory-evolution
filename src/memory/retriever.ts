@@ -353,8 +353,9 @@ function selectRanked(ranked: RankedMemory[], limit: number): DurableMemory[] {
  * worth more as evidence: a port the user stated stayed first after a summary recorded that it had changed,
  * and a summary may not retire what the user said, so it stayed first for good. The newer record holds where
  * that thing stands now, so among such records the newest leads, in the places the scores gave them; both are
- * still shown, each with its own evidence and date. A record with a human verdict (pinned, confirmed, a manual
- * correction or marked accurate) is never moved behind a newer one: its group keeps the score order. */
+ * still selected, each with its own evidence and date, though the digest's byte limit can then cut a different
+ * last one. A record with a human verdict (pinned, confirmed, a manual correction or marked accurate) is never
+ * moved behind a newer one: its group keeps the score order. */
 function newestFirstWithinSame(selected: DurableMemory[], ranked: readonly RankedMemory[]): void {
 	const words = new Map(ranked.map((r) => [r.memory.id, [...new Set(r.matches)].sort()]));
 	const groups = new Map<string, number[]>();
