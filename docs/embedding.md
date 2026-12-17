@@ -320,7 +320,7 @@ the only way a gateway can attribute them.
 ```ts
 import { openMemoryAdmin } from 'pi-memory-evolution';
 
-const admin = openMemoryAdmin({ stateDir, scope: memberId, policy });  // the same values as the extension
+const admin = openMemoryAdmin({ stateDir, policy });  // the user's store and policy; no scope (below)
 try {
 	const records = admin.list();             // JSON-safe objects, newest change first
 	const one = admin.get(records[0].id);     // plus evidence, quality and history
@@ -433,14 +433,17 @@ and recalled again, but its words stay kept from being learned again as a new re
 brings the record back, not the learning that was stopped.
 
 One admin works on the whole store, every scope in it: `list` and `clear` take a scope, but `get`,
-`correct`, `forget`, `undo` and the dream calls act on any id they are given. A host that keeps
-several projects in one store and acts for one of them opens the admin with that scope,
+`correct`, `forget`, `undo` and the dream calls act on any id they are given. That is the admin a
+host with one store per user opens, also when it gives the extension a `scope`
+([above](#one-capture-origin-per-user)): records the store learned before the host set its scope
+keep their working-directory or `legacy` origin and are still recalled, so only an admin without a
+scope lists them and clears them. A `forget` or `clear` there holds for that user in every session,
+since with a `scope` a blocked text is blocked in the whole store. A host that keeps several
+projects in one store and acts for one of them opens the admin with that scope,
 `openMemoryAdmin({ stateDir, scope })`. Then `list`, `search` and `clear` see only that scope,
 ids and event ids from another scope read as unknown, and the store-wide `export` and `undoDream`
 throw. `dreamRuns` stays store-wide; it returns run times, counts, cost, models and failure
-codes, not record text. Without `scope` nothing changes. A host that gives the extension a
-`scope` (one per user, [above](#one-capture-origin-per-user)) opens the admin with the same
-value, and a `forget` or `clear` there then holds for that user in every session.
+codes, not record text. Without `scope` nothing changes.
 
 `clear` is `forget` for every record: it also stops pending learning of those texts and keeps the
 same texts from being learned again in that scope. `undo` brings the records back, not the learning

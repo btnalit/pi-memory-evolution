@@ -144,8 +144,10 @@ const state = (m: DurableMemory) => ({ status: m.status, layer: m.layer, content
 export interface MemoryAdminOptions {
 	/** The same directory the extension uses. A relative path is resolved against the current directory. */
 	stateDir: string;
-	/** Bind the admin to one capture origin. A host that gives the extension a `scope` passes the same
-	 * value here, so `forget` and `clear` hold for that user wherever their sessions run. */
+	/** Bind the admin to one capture origin, for a store that keeps several projects apart by origin.
+	 * A host with one store per user leaves it out, even when it gives the extension a `scope`:
+	 * records learned before that scope was set keep their old origin and are still recalled, and a
+	 * bound admin can neither list nor clear them. */
 	scope?: string;
 	/** The same `policy` the host gives the extension, so both open the store with one routing policy.
 	 * The admin runs no model; an invalid policy is refused here as it would be there. */
