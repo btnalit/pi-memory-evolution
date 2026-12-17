@@ -336,7 +336,9 @@ history, correction, pinning and undo rather than treating generated claims as v
   pinning, alias enrichment, feedback and conflict resolution never move the evidence date,
   and nothing does except a replacement. The separate decay clock is moved only by a later
   source that mentions a record and either leaves it standing or reaffirms it outright — never
-  for project states, whose seven-day cap nothing resets.
+  for project states, whose seven-day cap nothing resets, and not by a source that had to leave
+  a record standing (a summary beside what you stated) while writing its own, different record
+  about the same thing.
 - Ranking keeps **relevance, evidence, freshness and feedback separate**. Quality cannot
   rescue an unrelated/weak lexical match. `useful` is not `accurate`; neither is independent
   verification. Repeated retrieval or repeated positive feedback earns no cumulative boost.

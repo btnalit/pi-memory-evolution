@@ -572,6 +572,41 @@ test('no source confirms a project state, by silence or otherwise',()=>using(asy
 		'project states go stale silently, so silence must never keep resetting their expiry');
 }));
 
+// A summary may not retire what the user stated, so a summary that recorded a change leaves the stated
+// record standing because it has to, not because it agrees. Taking that silence for agreement stamped the
+// old port with the date of the change, and a model answering from both was told the old one had just been
+// confirmed. Such a source does not confirm a record it wrote its own record about; one that only mentions
+// it, or one that writes about something else, still does.
+test('a source that could not retire a record does not confirm it by writing its own about the same thing',()=>using(async(store)=>{
+	const at=(i:number)=>new Date(Date.parse('2026-03-01T00:00:00.000Z')+i*86400_000).toISOString();
+	store.capture({id:'u1',scope:'/project',kind:'user',createdAt:at(0),content:'The Atlas database listens on port 5433.'});
+	store.finishEvolution(store.beginEvolution('u1')!,[{kind:'fact',content:'The Atlas database listens on port 5433.'}],'fake/model');
+	const stated=store.readMemories().find(m=>m.content.includes('5433')&&m.evidence?.basis==='user_statement')!;
+	assert.ok(stated,'fixture: the user stated the port');
+
+	store.capture({id:'s2',scope:'/project',kind:'summary',createdAt:at(30),content:'## Critical Context\n- The Atlas database port was changed to 6543.'});
+	const changed=store.beginEvolution('s2')!;
+	assert.ok(changed.candidates.some(c=>c.id===stated.id),'fixture: the stated port is shown');
+	store.finishEvolution(changed,[{kind:'fact',content:'The Atlas database now listens on port 6543.'}],'fake/model');
+	const after=store.readMemories().find(m=>m.id===stated.id)!;
+	assert.equal(after.reinforcedAt,undefined,'a summary that recorded a new port must not confirm the old one');
+	assert.equal(after.status,'provisional','and it still cannot retire what the user said');
+	assert.ok(store.readMemories().some(m=>m.content.includes('6543')),'the change is kept beside it');
+
+	store.capture({id:'s3',scope:'/project',kind:'summary',createdAt:at(60),content:'## Critical Context\n- The Atlas database listens on port 5433; backups run nightly at 02:00.'});
+	const other=store.beginEvolution('s3')!;
+	assert.ok(other.candidates.some(c=>c.id===stated.id),'fixture: the stated port is shown again');
+	store.finishEvolution(other,[{kind:'fact',content:'Nightly backups run at 02:00.'}],'fake/model');
+	assert.equal(store.readMemories().find(m=>m.id===stated.id)!.reinforcedAt,at(60),
+		'a source that mentions the record and writes about something else still confirms it');
+
+	store.capture({id:'s4',scope:'/project',kind:'summary',createdAt:at(90),content:'## Critical Context\n- The Atlas database listens on port 5433.'});
+	const same=store.beginEvolution('s4')!;
+	store.finishEvolution(same,[{kind:'fact',content:'The Atlas database listens on port 5433.',replaces:stated.id}],'fake/model');
+	assert.equal(store.readMemories().find(m=>m.id===stated.id)!.reinforcedAt,at(90),
+		'and naming it with identical content is still an outright reaffirmation');
+}));
+
 // Dormancy is the whole point of the time metadata, so it must never become silent deletion: a
 // dormant record stops being offered for injection but stays stored, stays recallable on request
 // and stays a learning candidate, which is the only channel through which anything can revive it.
