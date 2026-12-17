@@ -73,6 +73,22 @@ test("the second pass only adds dormant states, and revives one for its subject,
 	for (const q of ["Any progress?", "进度如何", "Status?"]) assert.deepEqual(injected([release], q), [], q);
 });
 
+test("dormant states revived for one question are listed newest first", () => {
+	const ps = (id: string, content: string, age: number, searchTerms: string[] = []) => memory(id, content, { kind: "project_state", updatedAt: day(age), searchTerms });
+	const injected = (store: DurableMemory[], prompt: string) => retrieveMemories(store, prompt, 3, now).selected.map((m) => m.id);
+	// The older state names more of the question's words, so it scores higher; the newer one is the answer.
+	const tested = ps("tested", "[pending] INC-482 traced to the CoreDNS cache limit; DNS incident fix being tested.", 11, ["incident", "DNS", "CoreDNS"]);
+	const fixed = ps("fixed", "[done] INC-482 fixed; postmortem published.", 8, ["incident", "DNS", "postmortem"]);
+	assert.deepEqual(injected([tested, fixed], "Status of the DNS incident?"), ["fixed", "tested"]);
+	assert.deepEqual(injected([fixed, tested], "Status of the DNS incident?"), ["fixed", "tested"], "whatever order the store holds them in");
+	const booked = ps("booked", "[pending] 车子3万公里保养已预约，周六上午去4S店保养。", 12);
+	const serviced = ps("serviced", "[done] 车保养做完了。", 9);
+	assert.deepEqual(injected([booked, serviced], "车保养做了吗？"), ["serviced", "booked"]);
+	// More states than the digest takes: the newest three are the ones shown.
+	const steps = [12, 11, 10, 9].map((age, i) => ps(`step${i}`, `[pending] Database migration to Postgres 16, step ${i + 1} of 4 running.`, age));
+	assert.deepEqual(injected(steps, "Is the database migration done?"), ["step3", "step2", "step1"]);
+});
+
 test("aging records say how old they are, and dormant ones say they are stale", () => {
 	const old = memory("s", "NextTime-AI 的 RS1 样本采集进度：已导入 12 条。", { kind: "project_state", updatedAt: day(60) });
 	const text = recall([old], "NextTime-AI 的 RS1 进度", now).text;

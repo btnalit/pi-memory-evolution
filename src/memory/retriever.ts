@@ -271,7 +271,13 @@ function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: 
 	if (!first.canRevive) return first;
 	const second = evaluateOnce(memories, plan, now, { ...options, revive: true, base: { documents: first.documents, frequency: first.frequency, qualities: first.qualities } });
 	// A revived answer is never linked: the second pass returns no documents for the records it revived.
-	return second.ranked.length ? second : first;
+	if (!second.ranked.length) return first;
+	// Every revived record is a week-old state that is most of what a short question asked, so they
+	// answer the same question at different times: the newest one leads, whatever their scores. A
+	// project state is never reinforced, so its `updatedAt` is when it was last confirmed too. The
+	// sort is stable: two states with the same time keep the order the scores gave them.
+	second.ranked.sort((a, b) => Date.parse(b.memory.updatedAt) - Date.parse(a.memory.updatedAt));
+	return second;
 }
 type Document = { memory: DurableMemory } & DocumentFeatures;
 
