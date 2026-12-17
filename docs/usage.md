@@ -464,7 +464,7 @@ These are optional direct controls, **not approval gates**:
 /memory pin <id>
 /memory unpin <id>
 /memory conflict <id> <other-id>       # suppress both
-/memory resolve <id>                  # restore this conflicted side; other stays suppressed
+/memory resolve <id>                  # restore this conflicted side, unblocking its words; other stays suppressed
 /memory adopt <id>                    # optionally label a legacy claim with this directory (a host's scope when embedded)
 ```
 
@@ -509,7 +509,15 @@ observation can refresh it, even if the observed state is still unchanged/pendin
 Manual correction clears old search aliases rather than attaching them to new content.
 
 Undo reverses claim changes only when the affected records have not changed since;
-it is not a database rollback. Suppression hashes remain, and jobs are not reopened.
+it is not a database rollback, and jobs are not reopened. Text the undone event brought in,
+or brought back from forgotten, is kept from being learned again, and text the event itself
+suppressed (a forget, a correction, the losing side of a settled conflict) stays suppressed. A record
+whose text the event left alone, such as a pin or a feedback verdict, gets its earlier state
+back with no new block. One the undo takes out of a conflict (a `conflict` or an `incorrect`
+verdict undone) has its block lifted, as `resolve` lifts it, and one it puts back in a
+conflict (a `resolve` undone) is blocked again. Undoing an undo reverses it, blocks included. The
+[embedding guide](embedding.md#managing-a-users-memory-from-the-host) has the full rules,
+which `/memory` and the host's admin interface share.
 Suppression retires pending sources known to repeat that fact, not just its first parent.
 This skips the entire pending model pass for those sources; unrelated local claims remain,
 but unlearned prose may need to be restated in a new source. Job state `done` also includes
