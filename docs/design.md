@@ -542,7 +542,9 @@ accounting are added; known v6 model waits are separated from source backoff. Ol
 Old failures below the cap are due immediately, with unknown cause/time explicitly labeled.
 The source/alias/retry contract is validated on read.
 These detect structural corruption, not all well-formed edits by an owner of the database.
-Undo does not clear suppression hashes or reopen jobs. Forget/undo is not secure erasure.
+Undo never reopens jobs. It keeps what the event suppressed suppressed and blocks the text the
+event brought in; a record whose text the event left alone gets no new block, and one taken back
+out of a conflict has its block lifted (rules in `docs/embedding.md`). Forget/undo is not secure erasure.
 
 ## Existing data and commands
 
