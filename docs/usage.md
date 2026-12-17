@@ -185,9 +185,9 @@ rename the tool to hide the conflict; an old installation would still run its ho
     last 60, becomes one `preference` record the digest and `memory_recall` find like any other.
     It is retired when a newer habit replaces it or when you stop saying it, and one you forget
     or undo is not written again. The first run reads everything; later runs read only what
-    changed. A summary that repeats a stored preference, decision or fact word for word adds its
-    session to that record and refreshes it, unless the record was shown to the agent in that
-    session. A project state repeated this way keeps its seven-day cap.
+    changed. A summary of another session that repeats a stored preference, decision or fact
+    word for word adds its session to that record and refreshes it, unless the record was shown
+    to the agent in that session. A project state repeated this way keeps its seven-day cap.
 
   Each group is one history entry, and `/memory dream undo` reverts a run. Records an undo
   restored are left alone until they change, so an undone change is not redone. Calls share the

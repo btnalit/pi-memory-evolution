@@ -38,10 +38,10 @@ test("a session's own repeats, a session nobody typed in and what the agent was 
 	const id = rule(s).id;
 	s.capture({ ...summary("sA", day(2)), id: "tail:sA:end" });
 	assert.equal(rule(s).seen, undefined, "the same session twice is one session");
-	assert.equal(rule(s).reinforcedAt, day(2), "though it is still fresher");
+	assert.equal(rule(s).reinforcedAt, undefined, "and its later summary carrying the bullet forward is not new evidence");
 	s.capture(summary("bot", day(3), RULE, { automated: true }));
 	assert.equal(rule(s).seen, undefined);
-	assert.equal(rule(s).reinforcedAt, day(2), "a program's summary refreshes nothing either");
+	assert.equal(rule(s).reinforcedAt, undefined, "a program's summary refreshes nothing either");
 	s.capture(summary("sB", day(4)), { shown: [id] });
 	assert.equal(rule(s).seen, undefined, "the agent repeating what it was told is not the person saying it");
 	s.capture(summary("sC", day(5)), { shown: ["someone-else"] });

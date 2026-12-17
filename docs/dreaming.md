@@ -520,9 +520,11 @@ corrects or undoes is never written again; its pattern is kept so the records th
 join it rather than start it over.
 
 **Sessions, not counts.** A record carries the sessions and days it was said in (`seen`, at most 24
-pairs: the first and the newest). A summary that states a stored record word for word adds its
-session and refreshes the record's freshness instead of being dropped, with no event and no model
-call. Not when the session was a program's, and not when the record was shown to the agent in that
+pairs: the first and the newest). A summary from another session that states a stored record word
+for word adds its session and refreshes the record's freshness instead of being dropped, with no
+event and no model call. A session's own later summaries change nothing: they carry its earlier
+bullets forward (on a real store copy 105 of 107 word-for-word repeats were that), which would keep
+a value the person has since changed looking fresh. Not when the session was a program's, and not when the record was shown to the agent in that
 session by the digest or `memory_recall`: then the summary is the agent's echo. Not for a project
 state either: its seven-day cap is what retires stale progress, so a later summary that repeats an
 old `[in_progress]` line does not keep it alive (it is dropped as a duplicate, as before). A person's own

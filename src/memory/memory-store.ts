@@ -441,7 +441,9 @@ export class MemoryStore {
 	 * five sessions looked like one statement. Now the session joins the record's `seen` list, which
 	 * habits are counted over (patterns.ts), and the record's freshness is refreshed as a confirmation
 	 * is (`reinforce`): no event, no undo point, nothing a running result can go stale on. A session's
-	 * own repeats refresh it and add nothing. Not for a session nobody typed in, and not for a record
+	 * own repeats change nothing: a session's later summaries carry its earlier bullets forward (on a
+	 * real store 105 of 107 word-for-word repeats were that), which is no new evidence and would keep a
+	 * value the person has since changed looking fresh. Not for a session nobody typed in, and not for a record
 	 * shown to the agent in that session (`capture`'s `shown`): a summary repeating what the agent was
 	 * told is the agent's echo, not the person saying it again. Not for a project state either: its
 	 * seven-day cap is what retires stale progress, and nothing but a replacement resets it, the same
@@ -454,7 +456,8 @@ export class MemoryStore {
 			const memory = this.get(id);
 			if (!memory || !active(memory) || memory.habit || memory.kind === "project_state") continue;
 			const pairs = seenOf(memory);
-			let next = pairs.some(([s]) => s === session) ? memory : withSeen(memory, mergeSeen(pairs, [[session, source.createdAt.slice(0, 10)]]));
+			if (pairs.some(([s]) => s === session)) continue;
+			let next = withSeen(memory, mergeSeen(pairs, [[session, source.createdAt.slice(0, 10)]]));
 			if (memory.layer !== "pinned" && stamp > Math.max(Date.parse(memory.updatedAt), Date.parse(memory.reinforcedAt ?? "") || 0))
 				next = { ...next, reinforcedAt: new Date(stamp).toISOString() };
 			if (next === memory) continue;
