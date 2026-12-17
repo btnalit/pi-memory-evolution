@@ -409,6 +409,7 @@ Every set-aside operation is counted by rule in the run report.
     `project_state` must start with a status tag and nothing else may carry one. The first
     evaluation run refiled fourteen "X must Y" constraints as states, which would have gone
     dormant within a week. The prompt now defines the kinds, and a requirement is a decision.
+    Learning's prompt asks for the same tag on every state it writes ([design](design.md)).
 - **Caps**
   - `retire` operations remove at most three quarters of a group's non-protected records. A merge
     keeps its inputs' content in the survivor, so it is bounded by its own size (at most 8 records).
