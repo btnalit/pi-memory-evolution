@@ -214,3 +214,31 @@ test('ids: the common spellings count, versions and encodings do not, and a bare
 	const node = rec('[done] Atlas moved from node-18 to node-22 and now runs node-22', '2027-01-05');
 	assert.ok(applied([node], { op: 'rewrite', group: 'g1', id: node.id, content: '[done] Atlas runs node-22' }));
 });
+
+// From a real store: a file name with a version in it gave a second token cut at the version,
+// "pi-memory-evolution-0" of "pi-memory-evolution-0.4.0.tgz", that no text states, its own included.
+test('every critical token is stated by its own text; a file name is one token', () => {
+	for (const text of [
+		'[done] Confirmed local and registry 0.4.2 package contents match. The old dist/pi-memory-evolution-0.4.0.tgz was stale.',
+		'pi-memory-evolution 0.7.0 is done. The store was backed up to backups/memory-2026-12-08T14-23-18Z-before-0.7.0.sqlite (993 memories).',
+		'升级前备份了 memory-2026-12-09T04-33-32Z-before-0.9.0.sqlite，共 993 条。',
+		'Release notes for atlas-api-2.4.1.tar.gz and node-18 builds, CVE-2024-3094/3095 fixed.',
+	]) {
+		const own = text.toLowerCase();
+		for (const t of criticalTokens(text)) assert.ok(statesToken(own, t), `${t} is not stated by its own text`);
+	}
+	assert.deepEqual([...criticalTokens('Unpacked pi-memory-evolution-0.4.2.tgz and compared.')], ['pi-memory-evolution-0.4.2.tgz']);
+	assert.ok(!statesToken('unpacked pi-memory-evolution-0.4.3.tgz and compared.', 'pi-memory-evolution-0.4.2.tgz'), 'another version is another file');
+});
+
+test('a record naming a versioned file can be merged, and only with the same file', () => {
+	const merge = (records: DurableMemory[], content: string) => applied(records, { op: 'merge', group: 'g1', ids: records.map((m) => m.id), kind: 'project_state', content, searchTerms: ['merge', '合并'] });
+	const a = rec('[done] Old dist/pi-memory-evolution-0.4.0.tgz was stale; registry 0.4.2 contents match.', '2027-01-05');
+	const b = rec('[done] Registry 0.4.2 contents match local; the old dist/pi-memory-evolution-0.4.0.tgz was stale and removed.', '2027-01-06');
+	assert.ok(merge([a, b], b.content));
+	assert.ok(!merge([a, rec('[done] Registry 0.4.2 contents match local; dist/pi-memory-evolution-0.4.1.tgz removed.', '2027-01-06')],
+		'[done] Registry 0.4.2 contents match local; dist/pi-memory-evolution-0.4.1.tgz removed.'));
+	// Hygiene: the longer record that names the same file covers the shorter one.
+	const contained = planHygiene([a, b], ctx, 1).flatMap((p) => p.retire).map((r) => r.id);
+	assert.deepEqual(contained, [a.id]);
+});
