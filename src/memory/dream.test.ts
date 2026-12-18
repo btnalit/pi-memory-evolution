@@ -7,7 +7,7 @@ import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { MemoryStore, type DurableMemory } from './memory-store.ts';
 import { openDatabase } from './sqlite.ts';
 import { fingerprint } from './privacy.ts';
-import { DEFAULT_DREAM_POLICY, loadDreamPolicy } from './dream-policy.ts';
+import { DEFAULT_DREAM_POLICY, loadDreamPolicy, PROBE_EVERY_WARNING } from './dream-policy.ts';
 import { planHygiene, selectGroups, type DreamContext, type DreamGroup } from './dream-select.ts';
 import { judgeDream } from './dream-contract.ts';
 import { dreamDue, runDream } from './dream.ts';
@@ -48,7 +48,17 @@ test('dream.json: missing means defaults; anything malformed turns dreaming off 
 		assert.equal(DEFAULT_DREAM_POLICY.resident, false, 'the resident block is off by default');
 		writeFileSync(join(dir, 'dream.json'), '{"habits":true,"resident":true}');
 		assert.deepEqual([loadDreamPolicy(dir).policy.habits, loadDreamPolicy(dir).policy.resident], [true, true]);
-		for (const bad of ['{"callsPerRun":0}', '{"surprise":1}', '{"enabled":"yes"}', '{"resident":1}', 'not json', '[]']) {
+		// The probe (T8 convention 7): on by default, every 4 versions; 0 turns it off; out of range reads as 4, said.
+		assert.equal(DEFAULT_DREAM_POLICY.probeEvery, 4);
+		for (const every of [0, 3, 8]) {
+			writeFileSync(join(dir, 'dream.json'), JSON.stringify({ probeEvery: every }));
+			assert.deepEqual(loadDreamPolicy(dir), { policy: { ...DEFAULT_DREAM_POLICY, probeEvery: every } });
+		}
+		for (const bad of ['{"probeEvery":2}', '{"probeEvery":9}', '{"probeEvery":4.5}', '{"probeEvery":"4"}', '{"probeEvery":null}']) {
+			writeFileSync(join(dir, 'dream.json'), bad);
+			assert.deepEqual(loadDreamPolicy(dir), { policy: DEFAULT_DREAM_POLICY, warning: PROBE_EVERY_WARNING }, `${bad}: dreaming stays on`);
+		}
+		for (const bad of ['{"callsPerRun":0}', '{"surprise":1}', '{"enabled":"yes"}', '{"resident":1}', '{"resident":1,"probeEvery":2}', 'not json', '[]']) {
 			writeFileSync(join(dir, 'dream.json'), bad);
 			const loaded = loadDreamPolicy(dir);
 			assert.equal(loaded.policy.enabled, false, bad); assert.equal(loaded.error, 'Invalid dream.json', bad);

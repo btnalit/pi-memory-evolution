@@ -10,6 +10,7 @@ import { DEFAULT_DREAM_POLICY } from './memory/dream-policy.ts';
 import { runDream } from './memory/dream.ts';
 import { HABIT_PROMPT } from './memory/patterns.ts';
 import { RESIDENT_HEADER } from './memory/resident.ts';
+import { openDatabase } from './memory/sqlite.ts';
 import type { CompleteMemory } from './adapter/pi-api.ts';
 
 // T7: the resident block in the system prompt (design doc "T7 实现约定" 1–8): only with habits and
@@ -154,4 +155,47 @@ test('a line said outright counts as shown with the person\'s words it rests on:
 			assert.equal((await sessionsOfRule(f)).includes('s-echo'), !on, on ? 'shown in the block: the repeat is the agent\'s echo' : 'control: not shown, the repeat counts');
 		} finally { await f.close(); }
 	}
+});
+
+/** Puts the check habit out on probe from `day`, as a settlement would have. */
+function outOnProbe(f: Awaited<ReturnType<typeof load>>, day: string) {
+	const db = openDatabase(join(f.project, 'state', 'memory.sqlite'));
+	try {
+		const state = JSON.parse((db.prepare("SELECT value FROM metadata WHERE key='profile_state'").get() as { value: string }).value);
+		state.clocks.local[f.project].probing = { [f.habit]: day };
+		db.prepare("UPDATE metadata SET value=? WHERE key='profile_state'").run(JSON.stringify(state));
+	} finally { db.close(); }
+}
+
+test('a habit out on probe is left out of the block; said again in a session of the person\'s own, it is back from the next session (T8)', async () => {
+	const f = await load({ habits: true, resident: true });
+	try {
+		outOnProbe(f, ago(1).slice(0, 10));
+		f.newSession('s-probe');
+		assert.equal(await f.prompt('hello'), undefined, 'out on probe: not in the block');
+		await f.compact('## Constraints & Preferences\n- Run the check before a PR (s1).');
+		assert.equal(await f.store((s) => s.profileState().state.clocks.local?.[f.project]?.probing), undefined, 'the capture ended the probe');
+		assert.equal(await f.prompt('hello again'), undefined, 'not back within the session');
+		f.newSession('s-after');
+		assert.match((await f.prompt('hello'))!, /Run the full check/u, 'said again after it went out: back');
+	} finally { await f.close(); }
+	// With the probe off, nothing is out on it: the line is back at once (T8 convention 10).
+	for (const policy of [{ habits: true, resident: true, probeEvery: 0 }]) {
+		const g = await load(policy);
+		try {
+			outOnProbe(g, ago(1).slice(0, 10));
+			assert.match((await g.prompt('hello'))!, /Run the full check/u);
+		} finally { await g.close(); }
+	}
+});
+
+test('a probe setting out of range in dream.json is read as 4 and said in the run report and in status (T8 convention 7)', async () => {
+	const f = await load({ habits: true, resident: true, probeEvery: 2 });
+	try {
+		await f.run('status');
+		assert.match(f.notes.at(-1)!, /dream\.json: probeEvery must be 0 or 3 to 8; 4 is used\./u);
+		(f.ctx as { model?: unknown }).model = { provider: 'fake', id: 'model' };
+		await f.run('dream');
+		assert.match(f.notes.at(-1)!, /failed: dream\.json: probeEvery must be 0 or 3 to 8; 4 is used/u);
+	} finally { await f.close(); }
 });

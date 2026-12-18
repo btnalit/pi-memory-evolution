@@ -33,6 +33,7 @@ import { checkHostScope, promptNormalizer, type NormalizePrompt } from './host-p
 import { changedSomething, dreamDue, runDream, summarize, type DreamReport } from './memory/dream.ts';
 import { planHygiene, selectGroups } from './memory/dream-select.ts';
 import { residentDropped, residentRows, residentText, type ResidentRow } from './memory/resident.ts';
+import { onProbe } from './memory/profile.ts';
 
 export { openMemoryAdmin, provenanceOf, confidenceOf, MemoryAdminError, type MemoryAdmin, type MemoryAdminOptions, type AdminMemory, type AdminMemoryDetail, type AdminEvent, type AdminChange, type AdminQuality, type Provenance } from "./admin.ts";
 
@@ -304,7 +305,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	const normalize = promptNormalizer(hosted, dependencies.normalizePrompt, () => { normalizeFailed = true; });
 	/** Where a capture is filed: the host's fixed origin, else the session's working directory. */
 	const scopeOf = (ctx: ExtensionContext): string => hostScope ?? cwdScope(ctx);
-	const dreamPolicy = (): { policy: DreamPolicy; error?: string } => hostDream ? { policy: { ...hostDream } } : loadDreamPolicy(stateDir);
+	const dreamPolicy = (): { policy: DreamPolicy; error?: string; warning?: string } => hostDream ? { policy: { ...hostDream } } : loadDreamPolicy(stateDir);
 	// Resolve Pi's public path only in the host, not in isolated dependency-injected tests.
 	// An empty or space-padded path would open the store under the process's working directory, inside the
 	// agent's reach: `resolve(' /srv/x')` is `<cwd>/ /srv/x`. Refuse both, from the option and the variable.
@@ -360,16 +361,25 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	 * only leave it, when the person turns one down since. No lines when it is off: both `habits` and
 	 * `resident` must be on, and a host that takes the digest itself (`onDigest`) gets none until it can
 	 * place the block too. Kept in memory only, so a reload puts it together again. */
-	const residentIn = new Map<string, { rows: ResidentRow[]; since: number }>();
+	const residentIn = new Map<string, { rows: ResidentRow[]; since: number; probe: boolean }>();
+	/** After a capture: a member out on probe said again in it is back from the next session (T8 convention 3). */
+	const probeAfterCapture = (ctx: ExtensionContext): void => {
+		if (!residentIn.get(sessionOf(ctx) ?? "")?.probe) return;
+		try { getStore().endProbe(); } catch (error) { report(ctx, error); }
+	};
 	const residentFor = (ctx: ExtensionContext): ResidentRow[] => {
 		const session = sessionOf(ctx) ?? "";
 		const store = getStore();
 		let entry = residentIn.get(session);
 		if (!entry) {
 			const { policy } = dreamPolicy();
-			const since = store.historyWatermark();
-			entry = { since, rows: policy.habits && policy.resident && !dependencies.onDigest
-				? residentRows({ records: store.readMemories(), scope: scopeOf(ctx), notOwn: store.notOwnSessions(), disowned: store.disownedSessions() }) : [] };
+			const on = policy.habits && policy.resident && !dependencies.onDigest, probe = on && policy.probeEvery > 0;
+			// A member out on probe said again since is back from this session on (T8 conventions 3, 4).
+			if (probe) store.endProbe();
+			const since = store.historyWatermark(), records = on ? store.readMemories() : [];
+			const byId = new Map(records.map((m) => [m.id, m]));
+			const probing = probe ? new Set(onProbe(store.profileState().state, (id) => byId.get(id)).keys()) : undefined;
+			entry = { since, probe, rows: on ? residentRows({ records, scope: scopeOf(ctx), notOwn: store.notOwnSessions(), disowned: store.disownedSessions(), ...(probing ? { probing } : {}) }) : [] };
 			residentIn.set(session, entry);
 			for (const key of residentIn.keys()) { if (residentIn.size <= SHOWN_SESSIONS) break; residentIn.delete(key); }
 		} else if (entry.rows.length) {
@@ -495,7 +505,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		const last = current.dreamRuns(1)[0];
 		const due = dreamDue(current, loaded.policy);
 		const lastText = last ? `last run ${new Date(last.startedAt).toISOString()} (${last.id}): ${summarize(last.data as unknown as DreamReport)}` : "never run";
-		return `Dreaming: ${lastText}; ${due.due ? "due once Pi is idle" : due.why}; about ${current.dreamState().waiting} group(s) waiting.`;
+		return `Dreaming: ${lastText}; ${due.due ? "due once Pi is idle" : due.why}; about ${current.dreamState().waiting} group(s) waiting.${loaded.warning ? ` dream.json: ${loaded.warning}.` : ""}`;
 	};
 	/** Cross-provider fallback stays on by default and never blocks a route. But a stand-in that takes
 	 * learning input off the user's own machine or network, to a hosted model they never listed in
@@ -534,6 +544,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				const applied = await evolveRouted(getStore(), id, ctx, signal,
 					onUsage ? (c, prompt, input, s) => complete(c, prompt, input, s, onUsage) : complete, retry, timeoutMs, announceRoute(ctx, "learning"));
 				if (!applied) return "skipped";
+				probeAfterCapture(ctx);
 				const used = getStore().routingInfo(id).model;
 				const stand = used && used !== primary ? routeCandidates(ctx, getStore()).find((m) => modelKey(m) === used) : undefined;
 				if (primary && used && used !== primary && ctx.hasUI && !(stand && leavesHome(ctx, stand)) && getStore().takeNotice(`fallback:${primary}:${used}`))
@@ -630,7 +641,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		if (!turn?.messages.length) return;
 		learnFromTurn(turn.ctx ?? fallback, turn.messages, turn.prompt);
 	};
-	const enqueueDream = (ctx: ExtensionContext, policy: DreamPolicy, manual: boolean): Promise<DreamReport | undefined> => {
+	const enqueueDream = (ctx: ExtensionContext, policy: DreamPolicy, manual: boolean, warning?: string): Promise<DreamReport | undefined> => {
 		queued++;
 		const task = work.then(async () => {
 			try {
@@ -640,7 +651,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				const signal = AbortSignal.any([lifetime.signal, ...(manual && ctx.signal ? [ctx.signal] : [])]);
 				const result = await runDream(getStore(), ctx, signal, { policy, manual, complete: dependencies.requestHeaders ? tagged(dependencies.complete ?? completeMemory, "dreaming") : dependencies.complete,
 					onUsage: sessionUsage(ctx, "dream", "background dreaming"), timeoutMs: dependencies.timeoutMs,
-					onRoute: announceRoute(ctx, "dreaming") });
+					onRoute: announceRoute(ctx, "dreaming"), ...(warning ? { warning } : {}) });
 				if (!manual && changedSomething(result) && ctx.hasUI && getStore().takeNotice(`dream:${result.runId}`))
 					notify(ctx, `Memory dreaming (run ${result.runId}) tidied ${result.groups} group(s): merged ${result.merged + result.mergedAway}→${result.merged}, retired ${result.retired}, rewritten ${result.rewritten}, retired ${result.hygiene.duplicates + result.hygiene.contained + result.hygiene.fragments} duplicate/contained/fragment record(s), and closed ${result.hygiene.conflicts} conflict(s) unresolved for 30 days. /memory dream undo reverts the whole run; /memory history lists each change.`, "info");
 				return result;
@@ -657,8 +668,8 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		if (now - lastDreamScan < (dependencies.dreamScanMs ?? DREAM_SCAN_MS)) return;
 		if (pendingTurn || !hostIdle(ctx) || now - lastTurnAt < (dependencies.dreamIdleMs ?? DREAM_IDLE_MS)) return;
 		lastDreamScan = now;
-		const { policy } = dreamPolicy();
-		if (dreamDue(getStore(), policy, now).due) await enqueueDream(ctx, policy, false);
+		const { policy, warning } = dreamPolicy();
+		if (dreamDue(getStore(), policy, now).due) await enqueueDream(ctx, policy, false, warning);
 	};
 	const recover = async (ctx: ExtensionContext): Promise<void> => {
 		try {
@@ -703,7 +714,10 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			if (typeof manager.getBranch === "function")
 				ancestors = manager.getBranch().filter((e) => e.type === "compaction" && e.id !== entry.id).map((e) => `compact:${session}:${e.id}`);
 		} catch { ancestors = undefined; }
-		if (getStore().capture({ id, scope: scopeOf(ctx), kind: "summary", content: entry.summary, createdAt: entry.timestamp, ...(automated(ctx) ? { automated: true as const } : {}) }, { ancestors, shown: shownTo(ctx) })) void enqueue(id, ctx);
+		if (getStore().capture({ id, scope: scopeOf(ctx), kind: "summary", content: entry.summary, createdAt: entry.timestamp, ...(automated(ctx) ? { automated: true as const } : {}) }, { ancestors, shown: shownTo(ctx) })) {
+			probeAfterCapture(ctx);
+			void enqueue(id, ctx);
+		}
 	}));
 	// Who sent each prompt: Pi 1.x tells extensions before the prompt runs. Nothing is changed or stored here.
 	pi.on("input", guard((event, ctx) => {
@@ -901,7 +915,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 						text = `Dream run ${result.runId}: undid ${result.undone} change group(s)${result.refused ? `; ${result.refused} refused because records changed since (use /memory correct or forget there)` : ""}${result.skipped ? `; ${result.skipped} profile entr${result.skipped === 1 ? "y" : "ies"} left as they are because they changed since` : ""}.`;
 					} else if (!id) {
 						if (loaded.error) throw new CommandError(`Dreaming is disabled: ${join(stateDir, "dream.json")} is invalid. Fix or remove it.`);
-						const result = await enqueueDream(ctx, loaded.policy, true);
+						const result = await enqueueDream(ctx, loaded.policy, true, loaded.warning);
 						text = !result ? lastError || "Dreaming did not run." : result.skipped && !result.events ? `Dreaming skipped: ${result.skipped}.`
 							: `Dream run ${result.runId}: ${summarize(result)}${result.skipped ? ` (${result.skipped})` : ""}.${result.events ? " /memory dream undo reverts it." : ""}`;
 					} else throw new CommandError("Usage: /memory dream [preview|undo [run-id]]");
