@@ -513,9 +513,16 @@ was lost too.
 live `preference` and `decision` records and groups the ones that state the same standing habit,
 however each is worded. For each pattern it lists the records it rests on, marks the ones where the
 assistant, not the person, said it, and names any earlier habits the pattern replaces (a
-routine it had kept as two is replaced whole). The host then
+routine it had kept as two is replaced whole). It also says whether the pattern is a lasting way of
+working or a one-off after all, what it is about (how the person works with the assistant, tools,
+format, process, or something else), and whether it is only about the project it was said in. The
+habits in the profile now are marked in what it reads, so it can tell the assistant following one
+from the person saying it. The host then
 checks everything it was told: every cited id must be one it sent; assistant restatements are
-dropped; records said only in sessions that are not the person's own are dropped: sessions nobody
+dropped; a pattern called a one-off is set aside; a statement that shares no word with any record it
+cites, where the two can be compared (both with Latin words, or both with CJK text), is set aside, as
+the model groups and words but adds nothing; numbers in the reply are never read. What a tool
+reported (`tool_observation` evidence) is never read for habits. Records said only in sessions that are not the person's own are dropped: sessions nobody
 typed in (see [usage](usage.md#what-happens-automatically)) and sessions the person marked with
 `/memory notmine --session`. So are records the person said are not their words (`/memory notmine`):
 those are never sent, and a record or session disowned after a habit cited it stops counting at the
@@ -536,7 +543,8 @@ captured sources and `seen`; nothing is the model's number and nothing new is st
 
 **What a habit is.** One ordinary `preference` record, `summary` evidence with `model` method, with
 an optional `habit` field naming the records it rests on and the counts the host last made, and a
-`profile` field while it is in the person's profile: `basis` (`inferred` for a counted habit),
+`profile` field while it is in the person's profile: `basis` (`inferred` for a counted habit,
+`explicit` for one the person said outright, below),
 `applies` (`global` or the one project it holds in), the `version` it joined or last moved in, and
 `since`. It needs no new kind, evidence method or schema, and it reaches the agent the way every
 record does, through the digest and `memory_recall`, under a host's filter.
@@ -578,6 +586,28 @@ habit again; its pattern is kept so the records that would state it join it rath
 over. Taking the forget or the correction back brings the habit back as it was, with no event from
 dreaming. Habits a release before this one wrote are judged again at their clock's first version.
 
+**Said outright.** A habit the person said outright joins sooner. When a pattern rests on a record
+filed as their own words or their correction (`user_statement` or `manual_correction` evidence, not
+taken back with `/memory notmine`, said in one of their own sessions; a correction counts from the
+day it was made, so only once a session says it again), and that run's reply calls it lasting, it
+joins at that run, in one `profile_change` event at the version its clock is on, with `basis:
+explicit`: no three sessions, no version to wait for. It is a habit record like any other, and the
+person's own record is left as it is. It leaves by the same exit line as any member, at a version.
+If the person takes away what it rests on (forgets or corrects that record, marks it not theirs,
+disows its sessions, or a newer statement of theirs replaces it), the next run takes it out in one
+`profile_change` event, leaving its record's habit as it was so the event shows what it rested on, and
+turns the pattern down; only what they say outright in a session that starts after the day of that
+run brings it back. If they undo that leaving, it stays: only what they take away after the undo
+takes it out again. An inferred habit never replaces it, nor one they say outright in the same run
+(a replacement waiting on it is dropped); a newer one said outright does. A habit in the profile that
+the person then says outright becomes theirs in one `profile_change` event listing it as `rebased`,
+its habit counted again so it names what it now rests on;
+nothing turns one back into an inferred habit but undoing that event, and after that undo only what
+they say outright in a later session makes it theirs again. Every way in (a version, a replacement, said outright) needs the pattern to be
+about how the person works with the assistant, tools, format or process; a habit already in the
+profile is never taken out for that. The model can narrow where a habit applies to the one project
+it is about (the project of its newest evidence), never widen it.
+
 **Undoing a version.** `/memory profile undo [N] [global]` takes back version N of the profile here
 (the project, or everywhere with `global`); without N, the newest version here that changed
 something and was not undone. `/memory undo <id>` on a `profile_version` or `profile_change` event
@@ -590,8 +620,8 @@ member the version only counted again is not touched, so a version is never undo
 do not stop it, and are not taken back. A record the person changed since, with any event of theirs
 other than an undo of a version, or one a later version changed, is left as it is, and the command
 lists it with the reason. The undo restores only those fields, in one `profile_undo` event per scope
-naming the event it undoes, the owner, the place, the version, and what it took out, brought back and
-moved back; if every record is left as it is, nothing is written. An undo of an undo puts back what
+naming the event it undoes, the owner, the place, the version, and what it took out, brought back,
+moved back and turned back between said outright and inferred (`rebased`); if every record is left as it is, nothing is written. An undo of an undo puts back what
 the undo changed, the same way, and undoing that is the person's undo once more. A later version is
 undone first to reach an earlier one, and the anchor its undo left does not stand in the way.
 

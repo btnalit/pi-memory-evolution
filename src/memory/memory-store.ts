@@ -1848,14 +1848,17 @@ export class MemoryStore {
 		// joining was taken back while its record stays live (one an older release wrote) is turned down.
 		const back = new Set([...done.values()].flatMap((g) => Object.keys(g.replacedBy)));
 		const declined = new Set(now.filter((m, i) => member(was[i]!) && active(m) && !m.profile && m.habit?.key).map((m) => m.id));
-		const state = back.size || declined.size ? this.habitState() as { replaced?: Record<string, string>; patterns?: { key: string; owner: string; state?: string }[] } | null | undefined : undefined;
+		const state = back.size || declined.size ? this.habitState() as { replaced?: Record<string, string>; patterns?: { key: string; owner: string; state?: string; dismissedOn?: string }[] } | null | undefined : undefined;
 		if (state && typeof state === "object" && !Array.isArray(state)) {
 			let changed = false;
 			if (state.replaced && typeof state.replaced === "object") {
 				for (const rid of back) if (rid in state.replaced) { delete state.replaced[rid]; changed = true; }
 				if (changed && !Object.keys(state.replaced).length) delete state.replaced;
 			}
-			if (Array.isArray(state.patterns)) for (const p of state.patterns) if (p && declined.has(habitId(p.owner, p.key))) { p.state = "dismissed"; changed = true; }
+			// Turned down today: only what the person says outright after today brings it back (T5 convention 3).
+			if (Array.isArray(state.patterns)) for (const p of state.patterns) if (p && declined.has(habitId(p.owner, p.key)) && p.state !== "dismissed") {
+				p.state = "dismissed"; p.dismissedOn = (heldAt ?? new Date().toISOString()).slice(0, 10); changed = true;
+			}
 			if (changed) this.setHabitState(state);
 		}
 		return { event: events[0], events, undone: now.map((m) => m.id), skipped, covered };

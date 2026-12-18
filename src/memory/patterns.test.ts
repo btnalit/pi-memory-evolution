@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DurableMemory } from './memory-store.ts';
 import { fingerprint } from './privacy.ts';
-import { emptyHabitState, habitInput, habitMaterial, judgeHabits, joinFound, countPattern, parseHabitState, ownerOf, listOrder,
-	HABIT_DATA_DAYS, HABIT_SESSIONS, HABIT_SPAN_DAYS, type HabitState } from './patterns.ts';
+import { emptyHabitState, habitInput, habitMaterial, judgeHabits, joinFound, countPattern, parseHabitState, ownerOf, listOrder, wordedFrom,
+	HABIT_DATA_DAYS, HABIT_SESSIONS, HABIT_SPAN_DAYS, HABIT_PROMPT, type HabitState } from './patterns.ts';
 import { mergeSeen, seenOf, withSeen, MAX_SEEN } from './seen.ts';
 import { dayBook, EXIT_FLOOR_DAYS, type SourceDay } from './data-days.ts';
 
@@ -85,19 +85,19 @@ test('list: past its budget the newest patterns are listed, and every dismissed 
 });
 
 test('a reply is checked: unknown ids, assistant restatements and redacted statements never count', () => {
-	const records = [pref('rule one', 's1', 9), pref('rule two', 's2', 5)];
+	const records = [pref('Run the tests before pushing, rule one', 's1', 9), pref('Tests before every push, rule two', 's2', 5)];
 	const input = habitInput(records, pattern(emptyHabitState(), [records[0]!]).patterns);
 	const judged = judgeHabits(JSON.stringify({ patterns: [
 		{ statement: 'Run tests before pushing', same: 'h1', cites: ['r1', 'r2', 'r9'], assistantSaid: ['r2'] },
 		{ statement: 'Use token sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789', cites: ['r1'] },
 		{ statement: 'Only the assistant said this', cites: ['r2'], assistantSaid: ['r2'] },
-		{ statement: 'Points at a habit that was never shown', same: 'h7', cites: ['r1'], replaces: 'h1' },
-	], single: [{ statement: 'A one-session rule', cites: ['r2'] }] }), input);
+		{ statement: 'Points at a habit about tests that was never shown', same: 'h7', cites: ['r1'], replaces: 'h1' },
+	], single: [{ statement: 'A one-session rule about tests', cites: ['r2'] }] }), input);
 	assert.equal(judged.found.length, 3);
 	assert.deepEqual(judged.found[0], { statement: 'Run tests before pushing', same: 'k1', cites: [records[0]!.id] });
 	assert.deepEqual(judged.found[1]!.replaces, [{ key: 'k1' }]);
 	// Several replaced at once, as ids or statements; empty entries are dropped.
-	const several = judgeHabits(JSON.stringify({ patterns: [{ statement: 'One new routine', cites: ['r1'], replaces: ['h1', 'the other half', '', 7] }] }), input);
+	const several = judgeHabits(JSON.stringify({ patterns: [{ statement: 'One new routine for tests', cites: ['r1'], replaces: ['h1', 'the other half', '', 7] }] }), input);
 	assert.deepEqual(several.found[0]!.replaces, [{ key: 'k1' }, { statement: 'the other half' }]);
 	assert.equal(judged.found[1]!.same, undefined);
 	assert.deepEqual(judged.setAside, { 'unknown record': 1, 'said by the assistant': 2, statement: 1, 'no records': 1, 'unknown habit': 1 });
@@ -194,4 +194,70 @@ test('state: anything malformed is read as none, so the next run reads everythin
 	assert.equal(parseHabitState({ version: 1, read: { local: { watermark: 'x', backlog: [] } }, patterns: [] }), undefined);
 	assert.equal(parseHabitState({ version: 1, read: {}, patterns: [{ key: 'k', owner: 'local', statement: 'ok rule', cites: [], state: 'odd' }] }), undefined);
 	assert.ok(parseHabitState({ version: 1, read: { local: { watermark: 3, backlog: ['a'] } }, patterns: [{ key: 'k', owner: 'local', statement: 'ok rule', cites: ['a'] }] }));
+});
+
+// T5: what the reply says about each pattern, and what the host checks of it (design doc "T5 实现约定" 5, 6, 7, 10, 11).
+test('a reply\'s one-off is set aside; lasting, category and scope are read as given, anything else ignored, its numbers included', () => {
+	const records = [pref('Use pnpm for installs', 's1', 9), pref('Installs go through pnpm', 's2', 5)];
+	const input = habitInput(records, []);
+	const judged = judgeHabits(JSON.stringify({ patterns: [
+		{ statement: 'Use pnpm for installs', cites: ['r1', 'r2'], lasting: true, category: 'tools', scope: 'anywhere', sessions: 99, days: 40, applies: 'global' },
+		{ statement: 'Use pnpm for this one install', cites: ['r1'], lasting: false, category: 'tools' },
+		{ statement: 'pnpm installs, maybe', cites: ['r2'], lasting: 'yes', category: 'packages', scope: 'everywhere' },
+	] }), input);
+	assert.deepEqual(judged.found, [
+		{ statement: 'Use pnpm for installs', cites: [records[0]!.id, records[1]!.id], lasting: true, category: 'tools', scope: 'anywhere' },
+		{ statement: 'pnpm installs, maybe', cites: [records[1]!.id] },
+	], 'only lasting true counts as said; an unknown category or scope is no answer; numbers are never read (I1)');
+	assert.deepEqual(judged.setAside, { 'one-off': 1 });
+	// The host counts, whatever the reply claimed: two sessions.
+	const state = emptyHabitState(), lasting = new Set<string>();
+	joinFound(state, 'local', judged.found, lasting);
+	assert.deepEqual([...lasting], [state.patterns[0]!.key]);
+	assert.equal(state.patterns[0]!.category, 'tools');
+	assert.equal(state.patterns[0]!.scope, 'anywhere');
+	assert.equal(countPattern(state.patterns[0]!, new Map(records.map((m) => [m.id, m])), new Set(), bookOf(records)).habit.sessions, 2);
+	// A later reply without an answer keeps the last one; a new answer replaces it.
+	joinFound(state, 'local', [{ statement: 'Use pnpm for installs', same: state.patterns[0]!.key, cites: [records[0]!.id] }]);
+	assert.equal(state.patterns[0]!.category, 'tools');
+	joinFound(state, 'local', [{ statement: 'Use pnpm for installs', same: state.patterns[0]!.key, cites: [records[0]!.id], category: 'process' }]);
+	assert.equal(state.patterns[0]!.category, 'process');
+	assert.match(HABIT_PROMPT, /"lasting":true,"category":"process","scope":"anywhere"/u);
+});
+
+test('a statement shares a word with a record it cites, or is set aside; one in a script no record shares is kept unchecked', () => {
+	assert.equal(wordedFrom('Run the full check before a PR', ['Always run npm run check first']), 'same');
+	assert.equal(wordedFrom('Deploy to production on Fridays', ['Always run npm run check first']), 'other', 'adds what its records do not say');
+	assert.equal(wordedFrom('The user prefers that, always', ['The user would always use it']), 'not compared', 'only common words: nothing to compare');
+	assert.equal(wordedFrom('提交前先跑完整检查', ['Always run npm run check first']), 'not compared', 'Chinese over English records');
+	assert.equal(wordedFrom('提交前先跑完整检查', ['用户希望提交前跑检查', 'Run the check']), 'same', 'CJK pairs');
+	assert.equal(wordedFrom('周五才部署', ['提交前跑检查']), 'other', 'CJK with nothing in common');
+	const records = [pref('Run the check before a PR', 's1', 9), pref('Run the check before pushing', 's2', 5)];
+	const judged = judgeHabits(JSON.stringify({ patterns: [
+		{ statement: 'Run the check before a PR', cites: ['r1', 'r2'] },
+		{ statement: 'Deploy on Fridays only', cites: ['r1'] },
+		{ statement: '提交前先跑检查', cites: ['r2'] },
+	] }), habitInput(records, []));
+	assert.deepEqual(judged.found.map((f) => f.statement), ['Run the check before a PR', '提交前先跑检查']);
+	assert.deepEqual(judged.setAside, { 'statement not in its records': 1 });
+	assert.equal(judged.notCompared, 1);
+});
+
+test('habits are found in the person\'s words, not in what a tool reported; habits in the profile are marked resident in the input', () => {
+	const tool = pref('Tests run with npm test', 's1', 3, { evidence: { basis: 'tool_observation', method: 'local', sourceId: 'progress:s1:1', at: ago(3) } });
+	const said = pref('Run npm test before pushing', 's2', 3);
+	assert.deepEqual(habitMaterial([tool, said], new Set()).map((m) => m.id), [said.id]);
+	const state = pattern(pattern(emptyHabitState(), [said]), [said], 'Another habit', 'k2');
+	const input = JSON.parse(habitInput([said], state.patterns, undefined, new Set(['k2'])).input) as { habits: unknown[] };
+	assert.deepEqual(input.habits, [{ id: 'h1', statement: 'Run the full check before opening a PR' }, { id: 'h2', statement: 'Another habit', resident: true }]);
+});
+
+test('the list\'s new working fields are read wide: one that does not read is dropped, never the list', () => {
+	const state = pattern(emptyHabitState(), [pref('x', 's1', 3)]);
+	Object.assign(state.patterns[0]!, { category: 'snacks', scope: 'galaxy', dismissedOn: 'yesterday' });
+	const parsed = parseHabitState(JSON.parse(JSON.stringify(state)))!;
+	assert.ok(parsed, 'still read');
+	assert.deepEqual(Object.keys(parsed.patterns[0]!).sort(), ['cites', 'key', 'owner', 'statement']);
+	Object.assign(state.patterns[0]!, { category: 'format', scope: 'project', dismissedOn: '2026-11-30' });
+	assert.deepEqual(parseHabitState(JSON.parse(JSON.stringify(state)))!.patterns[0], state.patterns[0]);
 });
