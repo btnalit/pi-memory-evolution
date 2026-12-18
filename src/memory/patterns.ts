@@ -40,6 +40,9 @@ const RECORD_CHARS = 400;
 const STATEMENT_CHARS = 300;
 /** Patterns kept per origin: the ones whose records were said longest ago go first. */
 export const MAX_PATTERNS = 300;
+/** Of the MAX_HABIT_CITES records a habit keeps, at most this many are kept for being what it was said
+ * outright on, so every place it was said keeps room (T4 convention 20). */
+export const MAX_BASIS_KEPT = 56;
 const DAY_MS = 86_400_000;
 const HABIT_KINDS: ReadonlySet<string> = new Set(["preference", "decision"]);
 /** Records whose evidence is the person's own words or their correction: what a habit said outright
@@ -434,11 +437,18 @@ export function countPattern(p: Pattern, byId: ReadonlyMap<string, DurableMemory
 	// evidence there; it never widens (T5 convention 7). A person's anchor stands as it is.
 	if (applies === GLOBAL && p.scope === "project" && since.length) applies = since.findLast((m) => isPathScope(m.scope))?.scope ?? applies;
 	const place = standing(evidence, clockOf(book, applies, [...book.byScope.keys()].filter((scope) => ownerOf(scope) === p.owner)), anchor);
-	// The newest MAX_HABIT_CITES records, but what it was said outright on is kept first: an old statement
-	// pushed out would read as one the person took back (T5 convention 4).
-	const keptBasis = cites.filter((m) => basis.has(m)).slice(-MAX_HABIT_CITES), room = MAX_HABIT_CITES - keptBasis.length;
-	const keptOthers = room > 0 ? cites.filter((m) => !basis.has(m)).slice(-room) : [];
-	const kept = cites.filter((m) => keptBasis.includes(m) || keptOthers.includes(m));
+	// MAX_HABIT_CITES records are kept, and the next count reads only them (T4 convention 20). First what it
+	// was said outright on, newest first, at most MAX_BASIS_KEPT: an old statement pushed out would read as
+	// one the person took back (T5 convention 4). Then the newest record of each place it was said that
+	// is not kept yet, the places in the order of their newest record: cut to the newest alone, a habit
+	// said in two projects would narrow to one whenever its newest records all fell there, and widen again
+	// at the next one elsewhere. Then the newest of the rest.
+	const newestFirst = [...cites].reverse(), keep = new Set<DurableMemory>();
+	for (const m of newestFirst) if (basis.has(m) && keep.size < MAX_BASIS_KEPT) keep.add(m);
+	const placed = new Set([...keep].map((m) => m.scope));
+	for (const m of newestFirst) if (keep.size < MAX_HABIT_CITES && !placed.has(m.scope)) { keep.add(m); placed.add(m.scope); }
+	for (const m of newestFirst) { if (keep.size >= MAX_HABIT_CITES) break; keep.add(m); }
+	const kept = cites.filter((m) => keep.has(m)), keptBasis = kept.filter((m) => basis.has(m));
 	const habit: Habit = { cites: kept.map((m) => m.id), sessions: firstOf.size, days: span, lastAt: new Date(last).toISOString(), key: p.key };
 	p.cites = habit.cites;
 	const basisLast = [...basis].flatMap((m) => said(m).map(([s, day]) => book.firstDay.get(s) ?? day)).sort().at(-1);

@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DurableMemory } from './memory-store.ts';
 import { fingerprint } from './privacy.ts';
-import { dayBook, EXIT_FLOOR_DAYS, type SourceDay } from './data-days.ts';
-import { countPattern, emptyHabitState, habitId, restorePatterns, type HabitState } from './patterns.ts';
+import { appliesOf, dayBook, EXIT_FLOOR_DAYS, type SourceDay } from './data-days.ts';
+import { countPattern, emptyHabitState, habitId, MAX_BASIS_KEPT, restorePatterns, type HabitState } from './patterns.ts';
 import { checkProfilePlan, member, planProfile, recoverClock, SETTLE_DATA_DAYS, undoHeader, type Clock, type ProfileContext, type ProfilePlan } from './profile.ts';
 import { MAX_HABIT_CITES } from './seen.ts';
 import { seenOf } from './seen.ts';
@@ -733,7 +733,7 @@ test('an inferred member the person then says outright becomes theirs in one cha
 	assert.deepEqual(w.run(), [], 'once');
 });
 
-test('cites are cut to the newest 64, but what it was said outright on is kept first', () => {
+test('cites are cut to 64: what it was said outright on first, then the newest', () => {
 	const w = new World();
 	const [old] = w.add(own('Always use pnpm for installs', 'u0', 90));
 	const said = w.add(...Array.from({ length: MAX_HABIT_CITES + 6 }, (_, i) => pref(`pnpm, again ${i}`, `s${i}`, 80 - i)));
@@ -744,6 +744,60 @@ test('cites are cut to the newest 64, but what it was said outright on is kept f
 	assert.deepEqual(count.basis, [old!.id]);
 	assert.equal(count.basisLast, day(90));
 	assert.ok(!count.habit.cites.includes(said[0]!.id), 'the oldest summary record is the one that goes');
+});
+
+test('a habit said in two projects stays everywhere however many of its newest records fall in one (T4 convention 20, F8)', () => {
+	const w = new World();
+	const q = w.add(...Array.from({ length: 5 }, (_, i) => pref(`lint q ${i}`, `q${i}`, 200 - i, '/q')));
+	const p = w.add(...Array.from({ length: 70 }, (_, i) => pref(`lint p ${i}`, `p${i}`, 190 - i, '/p')));
+	w.pattern('k1', [...q, ...p]);
+	const pattern = w.habits.patterns[0]!;
+	const count = () => countPattern(pattern, w.byId, w.notOwn, w.ctx().book);
+	const first = count();
+	assert.equal(first.applies, 'global');
+	assert.equal(first.habit.cites.length, MAX_HABIT_CITES);
+	assert.ok(first.habit.cites.includes(q[4]!.id), 'the newest record from /q is kept');
+	assert.ok(!first.habit.cites.includes(q[3]!.id) && !first.habit.cites.includes(p[0]!.id), 'the rest go oldest first');
+	// Each count reads only what the last one kept: before T4 convention 20 the second one read 64 records
+	// from /p and narrowed to it, and the next record from /q widened it again.
+	for (let round = 0; round < 3; round++) {
+		pattern.cites.push(...w.add(...Array.from({ length: 30 }, (_, i) => pref(`lint p+ ${round} ${i}`, `r${round}${i}`, 110 - round * 30 - i, '/p'))).map((m) => m.id));
+		assert.equal(count().applies, 'global', `round ${round}`);
+		assert.ok(pattern.cites.includes(q[4]!.id));
+	}
+});
+
+test('cutting cites never changes where a habit applies, nor drops all of what it was said outright on (T4 convention 20)', () => {
+	let seed = 7;
+	const rand = (n: number) => { seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648; return seed % n; };
+	for (let k = 0; k < 150; k++) {
+		const w = new World();
+		const places = 1 + rand(k % 3 === 0 ? 80 : 4), size = 1 + rand(160), stated = rand(3) === 0 ? rand(size + 1) : 0;
+		const scopes = Array.from({ length: places }, (_, i) => i === 0 && rand(2) ? 'legacy' : `/s${i}`);
+		const records = w.add(...Array.from({ length: size }, (_, i) => {
+			const scope = scopes[rand(places)]!, at = 400 - i;
+			return i < stated ? own(`said ${k} ${i}`, `o${k}x${i}`, at, scope) : pref(`seen ${k} ${i}`, `s${k}x${i}`, at, scope);
+		}));
+		w.pattern('k', records);
+		const pattern = w.habits.patterns[0]!;
+		const before = appliesOf(records.map((m) => m.scope));
+		const first = countPattern(pattern, w.byId, w.notOwn, w.ctx().book);
+		assert.equal(first.applies, before, `case ${k}: counted on every record`);
+		assert.ok(pattern.cites.length <= MAX_HABIT_CITES);
+		assert.equal(appliesOf(pattern.cites.map((id) => w.get(id).scope)), before, `case ${k}: the records kept apply where all of them do`);
+		assert.equal(countPattern(pattern, w.byId, w.notOwn, w.ctx().book).applies, before, `case ${k}: and the next count reads the same`);
+		if (stated) assert.ok(first.basis.length >= Math.min(stated, MAX_BASIS_KEPT), `case ${k}: what it was said outright on stays`);
+	}
+	// Said outright 64 times in one project: what it was said on still leaves room for the other project.
+	const w = new World();
+	const [elsewhere] = w.add(pref('tabs elsewhere', 'e0', 300, '/q'));
+	const stated = w.add(...Array.from({ length: MAX_HABIT_CITES }, (_, i) => own(`tabs ${i}`, `t${i}`, 200 - i, '/p')));
+	w.pattern('k', [elsewhere!, ...stated]);
+	const count = countPattern(w.habits.patterns[0]!, w.byId, w.notOwn, w.ctx().book);
+	assert.equal(count.applies, 'global');
+	assert.ok(count.habit.cites.includes(elsewhere!.id));
+	assert.equal(count.basis.length, MAX_HABIT_CITES - 1, 'the newest of the rest fill up to 64');
+	assert.ok(!count.basis.includes(stated[0]!.id), 'the oldest statement is the one that goes');
 });
 
 test('the model may narrow where a habit applies to one project, never widen it (T5 convention 7)', () => {

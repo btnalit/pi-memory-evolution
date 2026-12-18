@@ -2,7 +2,7 @@
  "rules": "real",
  "gates": "daily",
  "users": 30,
- "seconds": 1712,
+ "seconds": 1602,
  "results": {
   "stress": {
    "sparse": {
@@ -164,14 +164,14 @@
     "published4v": 0.927,
     "publishedLow6v": 0.933,
     "recallEver": 1,
-    "stalePerUserVersion": 0.02,
+    "stalePerUserVersion": 0.018,
     "breakLost": 0,
-    "pausefadeStillInAfter4Versions": 0.033,
+    "pausefadeStillInAfter4Versions": 0,
     "pausefadeN": 30,
-    "pausefadeMeasurable": 0.033,
-    "undo1BatchOk": 0.868,
+    "pausefadeMeasurable": 0,
+    "undo1BatchOk": 0.888,
     "undo1BatchOkPlaced": null,
-    "undoEvents": 423,
+    "undoEvents": 376,
     "medVersion": 2,
     "medCalToPublished": 14,
     "activeDaysMean": 215.1,
@@ -189,11 +189,11 @@
      "pause": "1 1 1",
      "project": "1 1 1"
     },
-    "agreement": 0.917,
-    "agreementMembers": 0.993,
+    "agreement": 0.996,
+    "agreementMembers": 0.996,
     "dreamRunsPerUser": 215.1,
     "failures": {
-     "undo global vN: Nothing undone: N record(s) changed since by a later change": 32,
+     "undo global vN: Nothing undone: N record(s) changed since by a later change": 25,
      "undo /p vN: Nothing undone: N record(s) changed since by a later change": 9,
      "undo /q vN: Nothing undone: N record(s) changed since by a later change": 1
     },

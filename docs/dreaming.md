@@ -542,7 +542,10 @@ side of midnight UTC falls on two days (a known limit). Everything here is count
 captured sources and `seen`; nothing is the model's number and nothing new is stored.
 
 **What a habit is.** One ordinary `preference` record, `summary` evidence with `model` method, with
-an optional `habit` field naming the records it rests on and the counts the host last made, and a
+an optional `habit` field naming the records it rests on and the counts the host last made (at most
+64 records, and the next count reads only those: first what it was said outright on, up to 56, then
+the newest record of each project or origin it was said in, then the newest of the rest, so the cut
+never changes where it applies), and a
 `profile` field while it is in the person's profile: `basis` (`inferred` for a counted habit,
 `explicit` for one the person said outright, below),
 `applies` (`global` or the one project it holds in), the `version` it joined or last moved in, and
