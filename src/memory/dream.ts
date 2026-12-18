@@ -269,7 +269,7 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 	const versions = store.profileVersions();
 	// A state that cannot be read: each clock goes on from its newest version event, so no version is numbered twice.
 	if (lost) report.failures.push("profile: state unreadable, clocks recovered from history");
-	const plans = planProfile(state, replaced, { byId: new Map(memories.map((m) => [m.id, m])), notOwn, book: dayBook(store.sourceDays(), notOwn),
+	const plans = planProfile(state, replaced, { byId: new Map(memories.map((m) => [m.id, m])), notOwn, disowned: store.disownedSessions(), book: dayBook(store.sourceDays(), notOwn),
 		now: Date.now(), runId: report.runId, blocked: (scope, text) => store.textBlocked(scope, text), reverted: (m) => reverted(m, dctx),
 		join: options.policy.habits, clocks: (owner, applies) => clocks.clocks[owner]?.[applies] ?? recoverClock(versions, owner, applies),
 		warn: (line) => report.failures.push(line), lasting }, report.setAside);

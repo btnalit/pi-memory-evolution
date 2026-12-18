@@ -388,6 +388,11 @@ export const stands = (m: DurableMemory, notOwn: ReadonlySet<string>): boolean =
  * only the person's own acts leave one like this (T5 convention 4). */
 export const turnedDown = (m: DurableMemory, notOwn: ReadonlySet<string>): boolean =>
 	!!m.notMine || (STATED.has(m.evidence?.basis ?? "") && !stands(m, notOwn));
+/** When the person's act turned such a record down: the `notmine` stamp; else the latest of its own
+ * change (a forget, a correction, a newer statement in its place) and the person disowning one of its
+ * sessions (`disowned`: session → when, `MemoryStore.disownedSessions`). */
+export const turnedDownAt = (m: DurableMemory, disowned: ReadonlyMap<string, string>): string =>
+	m.notMine ?? [m.updatedAt, ...seenOf(m).map(([session]) => disowned.get(session)).filter((at): at is string => !!at)].sort().at(-1)!;
 /** What a pattern rests on, as the host counts it: its records followed through merges to the one
  * that stands now, of its own owner and still the person's own words, their sessions less those that
  * are not the person's own (`ownSession`). Each session counts once, on its first day (`book`). A

@@ -1,7 +1,7 @@
 import type { DurableMemory } from "./memory-store.ts";
 import { isPathScope } from "./origin.ts";
 import { appliesOf, clockOf, GLOBAL, type Applies, type DayBook } from "./data-days.ts";
-import { countPattern, habitId, MAX_PATTERNS, newPatternKey, ownerOf, PROFILE_CATEGORIES, turnedDown, type Count, type HabitState, type Pattern } from "./patterns.ts";
+import { countPattern, habitId, MAX_PATTERNS, newPatternKey, ownerOf, PROFILE_CATEGORIES, turnedDown, turnedDownAt, type Count, type HabitState, type Pattern } from "./patterns.ts";
 import type { Profile } from "./seen.ts";
 
 /**
@@ -174,6 +174,9 @@ export interface ProfileContext {
 	byId: ReadonlyMap<string, DurableMemory>;
 	/** Sessions that are not the person's own (`MemoryStore.notOwnSessions`). */
 	notOwn: ReadonlySet<string>;
+	/** The sessions the person disowned, and when (`MemoryStore.disownedSessions`): when what a habit said
+	 * outright rests on was taken away (T5 convention 4). */
+	disowned?: ReadonlyMap<string, string>;
 	/** The clocks habits are counted by (data-days.ts). */
 	book: DayBook;
 	now: number;
@@ -199,9 +202,9 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 	const at = new Date(ctx.now).toISOString(), today = at.slice(0, 10);
 	const plans: ProfilePlan[] = [];
 	const aside = (why: string) => { setAside[why] = (setAside[why] ?? 0) + 1; };
-	// Turned down on the day the person acted, when that is known: only what they say outright after
-	// that day brings the pattern back (I7, T5 convention 3).
-	const dismiss = (p: Pattern, on?: string) => { if (p.state !== "dismissed") { p.state = "dismissed"; p.dismissedOn = (on ?? at).slice(0, 10); } };
+	// Turned down on the day of the run that saw it: only what the person says outright in a session that
+	// starts after that day brings the pattern back (I7, T5 convention 3).
+	const dismiss = (p: Pattern) => { if (p.state !== "dismissed") { p.state = "dismissed"; p.dismissedOn = today; } };
 	// 1. What the person did to a habit record. Forgetting it, undoing it or marking it wrong took it
 	// out with their own event, and a correction made it their own statement (`act`): the pattern is
 	// turned down and never written again. Taking that back brings the pattern back, with no event.
@@ -210,8 +213,8 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 	for (const p of state.patterns) {
 		const existing = ctx.byId.get(habitId(p.owner, p.key));
 		if (!existing) continue;
-		if (!active(existing)) { if (p.state !== "expired") dismiss(p, existing.updatedAt); continue; }
-		if (!existing.habit) { dismiss(p, existing.updatedAt); continue; }
+		if (!active(existing)) { if (p.state !== "expired") dismiss(p); continue; }
+		if (!existing.habit) { dismiss(p); continue; }
 		// Back in the profile (an undone forget or correction): the person took the turning down back.
 		// A habit record live but out of the profile is one whose joining they undid: still turned down.
 		if (p.state === "dismissed" && member(existing) && !ctx.reverted(existing)) { p.state = undefined; delete p.dismissedOn; }
@@ -233,10 +236,14 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 	const holdable = (p: Pattern): boolean => !!p.category && PROFILE_CATEGORIES.has(p.category);
 	/** Said outright, as this run reads it (T5 convention 3): it rests on the person's own words that
 	 * still stand (I5), this reply called it lasting, it is about something the profile holds, and it is
-	 * not already past its exit line. One the person turned down, only on what they said after that day. */
+	 * not already past its exit line. One the person turned down, only on what they said after that day;
+	 * a member the person kept as it was with an undo (`heldAt`), only on what they said after that day
+	 * (convention 8, as convention 15: else undoing its becoming theirs would not hold). */
 	const outright = (id: string): boolean => {
 		const p = patternOf.get(id), count = counts.get(id);
 		if (!p || !count || !lasting.has(p.key) || !holdable(p) || !count.basis.length || count.standing.gone) return false;
+		const kept = ctx.byId.get(id), heldOn = kept && member(kept) ? kept.profile!.heldAt?.slice(0, 10) : undefined;
+		if (heldOn && !(count.basisLast && count.basisLast > heldOn)) return false;
 		if (p.state !== "dismissed") return true;
 		const on = p.dismissedOn ?? ctx.byId.get(id)?.updatedAt.slice(0, 10) ?? today;
 		return !!count.basisLast && count.basisLast > on;
@@ -245,8 +252,9 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 	// 2. Replacements the model claimed: this run's, and earlier ones still waiting (`state.replaced`).
 	// A claim is only that until it is carried out, so the table is dreaming's working state. The newest
 	// claim wins and the table never has a cycle (two habits flipping back and forth would otherwise
-	// both leave). What the person said outright is replaced only by what they said outright (I6),
-	// judged first, whatever record carries the older one (T5 convention 9). A claim whose newer pattern
+	// both leave). What the person said outright, or says outright in this run, is replaced only by what
+	// they said outright (I6), judged first, whatever record carries the older one; the claim is dropped,
+	// so the older one can become theirs in this run (T5 convention 9). A claim whose newer pattern
 	// the person turned down, or that has left the list, no longer holds. A claim is judged before it is
 	// used and touches no pattern until it is carried out (convention 17): the older pattern stays in
 	// the list and is counted as before while it waits, so a claim set aside loses nothing it was shown.
@@ -271,7 +279,7 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 	let listed = listedAt();
 	for (const [older, { owner, by }] of replaced) {
 		const oldId = habitId(owner, older), newId = habitId(owner, by), old = ctx.byId.get(oldId);
-		if (explicit(old) && !outright(newId)) { aside(INFERRED_FOR_EXPLICIT); continue; }
+		if ((explicit(old) || outright(oldId)) && !outright(newId)) { aside(INFERRED_FOR_EXPLICIT); continue; }
 		if (old && active(old) && old.habit) { claim(oldId, newId); continue; }
 		// A candidate no live record stands on is replaced at once, as there is nothing to carry out;
 		// unless the newer one was turned down or is not listed.
@@ -280,7 +288,7 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 	}
 	for (const [oldId, newId] of pending) {
 		const old = ctx.byId.get(oldId);
-		if (explicit(old) && !outright(newId)) { aside(INFERRED_FOR_EXPLICIT); pending.delete(oldId); }
+		if ((explicit(old) || outright(oldId)) && !outright(newId)) { aside(INFERRED_FOR_EXPLICIT); pending.delete(oldId); }
 		else if (!old || !active(old) || !old.habit) pending.delete(oldId);
 		// The person undid this very replacement: the claim is not made again (convention 15).
 		else if (old.habit.kept?.includes(newId)) { aside("profile: replacement the person undid"); pending.delete(oldId); }
@@ -329,17 +337,19 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 
 	// What was said outright no longer resting on anything the person said (T5 convention 4). When what
 	// they did took it away, it leaves now and is turned down, in its own event; a replacement carried
-	// out above came first. A person's undo of that leaving holds against the acts it already saw.
+	// out above came first. Its habit is left as it was, so the event shows what it rested on. One the
+	// person kept with an undo (`heldAt`) leaves only for what they did after that; what they did before
+	// it is theirs to have kept, and is not reported (convention 15).
 	for (const p of state.patterns) {
 		const id = habitId(p.owner, p.key), m = ctx.byId.get(id), count = counts.get(id)!;
 		if (!m || !member(m) || m.profile!.basis !== "explicit" || !m.habit || touched.has(id) || count.basis.length || ctx.reverted(m)) continue;
 		const former = m.habit.cites.map((cid) => ctx.byId.get(cid)).filter((r): r is DurableMemory => !!r && turnedDown(r, ctx.notOwn));
-		if (!former.length) { ctx.warn?.(`profile: ${id} was said outright and rests on nothing the person said, kept as it is`); continue; }
-		const act = former.map((r) => r.notMine ?? r.updatedAt).sort().at(-1)!;
-		if (m.profile!.heldAt && act <= m.profile!.heldAt) continue;
+		const act = former.map((r) => turnedDownAt(r, ctx.disowned ?? new Map())).sort().at(-1);
+		if (m.profile!.heldAt && (!act || act <= m.profile!.heldAt)) continue;
+		if (!act) { ctx.warn?.(`profile: ${id} was said outright and rests on nothing the person said, kept as it is`); continue; }
 		plans.push(change({ owner: ownerOf(m.scope), applies: m.profile!.applies, added: [], removed: [id], moved: [] },
-			[[{ ...m, status: "forgotten", revision: m.revision + 1, habit: count.habit }, m]]));
-		dismiss(p, act);
+			[[{ ...m, status: "forgotten", revision: m.revision + 1 }, m]]));
+		dismiss(p);
 	}
 
 	// The fast lane (T5 convention 3): what the person said outright joins now, between versions, at the

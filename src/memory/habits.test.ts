@@ -558,4 +558,13 @@ test('said outright in one session, a lasting habit joins at the next dream; a o
 	assert.equal(pattern.dismissedOn, new Date().toISOString().slice(0, 10));
 	await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
 	assert.equal(s.readMemories().find((m) => m.id === habit.id)!.status, 'forgotten', 'not written again');
+	assert.ok(s.readMemories().find((m) => m.id === habit.id)!.habit!.cites.includes(rule.id), 'its habit left as it was: what it rested on shows');
+	// The person undoes that leaving: kept as it was, run after run, with nothing reported (#126 review N2).
+	const archived = s.history().find((e) => e.kind === 'profile_change' && e.profile?.removed.includes(habit.id))!;
+	s.undo(archived.id);
+	for (let i = 0; i < 3; i++) {
+		const again = await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
+		assert.deepEqual(again.failures, [], `run ${i + 1}: nothing to report`);
+		assert.ok(member(s.readMemories().find((m) => m.id === habit.id)!), `run ${i + 1}: still in the profile`);
+	}
 }));

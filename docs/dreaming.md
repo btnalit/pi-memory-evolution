@@ -594,12 +594,15 @@ joins at that run, in one `profile_change` event at the version its clock is on,
 explicit`: no three sessions, no version to wait for. It is a habit record like any other, and the
 person's own record is left as it is. It leaves by the same exit line as any member, at a version.
 If the person takes away what it rests on (forgets or corrects that record, marks it not theirs,
-disowns its sessions, or a newer statement of theirs replaces it), the next run takes it out in one
-`profile_change` event and turns the pattern down; only what they say outright in a session that
-starts after that day brings it back. An inferred habit never replaces it; a newer one said outright
-does. A habit in the profile that the person then says outright becomes theirs in one
-`profile_change` event listing it as `rebased`; nothing turns one back into an inferred habit but
-undoing that event. Every way in (a version, a replacement, said outright) needs the pattern to be
+disows its sessions, or a newer statement of theirs replaces it), the next run takes it out in one
+`profile_change` event, leaving its record's habit as it was so the event shows what it rested on, and
+turns the pattern down; only what they say outright in a session that starts after the day of that
+run brings it back. If they undo that leaving, it stays: only what they take away after the undo
+takes it out again. An inferred habit never replaces it, nor one they say outright in the same run
+(a replacement waiting on it is dropped); a newer one said outright does. A habit in the profile that
+the person then says outright becomes theirs in one `profile_change` event listing it as `rebased`;
+nothing turns one back into an inferred habit but undoing that event, and after that undo only what
+they say outright in a later session makes it theirs again. Every way in (a version, a replacement, said outright) needs the pattern to be
 about how the person works with the assistant, tools, format or process; a habit already in the
 profile is never taken out for that. The model can narrow where a habit applies to the one project
 it is about (the project of its newest evidence), never widen it.

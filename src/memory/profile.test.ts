@@ -30,6 +30,8 @@ class World {
 	clocks: Record<string, Record<string, Clock>> = {};
 	habits: HabitState = emptyHabitState();
 	notOwn = new Set<string>();
+	/** Sessions the person disowned, and when. */
+	disowned = new Map<string, string>();
 	reverted = new Set<string>();
 	setAside: Record<string, number> = {};
 	/** Patterns this run's reply called lasting (T5 convention 3), and what the run reported. */
@@ -41,7 +43,7 @@ class World {
 	}
 	ctx(join = true): ProfileContext {
 		const said = [...this.byId.values()].filter((m) => !m.habit).flatMap((m) => seenOf(m).map(([session, d]) => ({ session, scope: m.scope, day: d })));
-		return { byId: new Map(this.byId), notOwn: this.notOwn, book: dayBook([...said, ...this.sources], this.notOwn), now, runId: 'run1',
+		return { byId: new Map(this.byId), notOwn: this.notOwn, disowned: this.disowned, book: dayBook([...said, ...this.sources], this.notOwn), now, runId: 'run1',
 			blocked: () => false, reverted: (m) => this.reverted.has(m.id), join, clocks: (owner, applies) => this.clocks[owner]?.[applies],
 			lasting: this.lasting, warn: (line) => this.warnings.push(line) };
 	}
@@ -614,9 +616,34 @@ test('an inferred habit never replaces one said outright, whatever record carrie
 	v.run(true, new Map([['k9', { owner: 'local', by: 'k2' }]]));
 	assert.deepEqual(v.setAside, { 'profile: inferred cannot replace explicit': 1 });
 	assert.equal(v.get(legacy).status, 'provisional');
+
+	// A claim waiting on an inferred member the person now says outright: dropped, and the member becomes
+	// theirs in this run; the newer habit qualifying later does not take it out (#126 review B2).
+	const x = new World();
+	x.sources.push(...work('/a', ...span(60, 7)));
+	const pnpm = x.pattern('k1', three(x, 'pnpm'), 'Use pnpm for installs');
+	x.habits.patterns[0]!.category = 'tools';
+	x.run();
+	assert.equal(x.get(pnpm).profile!.basis, 'inferred', 'fixture: joined at a version');
+	const later = x.pattern('k2', x.add(pref('yarn 0', 'yarn0', 5)), 'Use yarn for installs');
+	x.habits.patterns[1]!.category = 'tools';
+	x.habits.replaced = { [pnpm]: later };
+	x.habits.patterns[0]!.cites.push(x.add(own('Always use pnpm for installs', 'u9', 3))[0]!.id);
+	x.lasting.add('k1');
+	const [rebase, ...rest] = x.run();
+	assert.equal(rest.length, 0);
+	assert.deepEqual(rebase!.header.rebased, [pnpm]);
+	assert.equal(x.get(pnpm).profile!.basis, 'explicit');
+	assert.equal(x.habits.replaced, undefined, 'the claim is dropped, not kept waiting');
+	assert.deepEqual(x.setAside, { 'profile: inferred cannot replace explicit': 1 });
+	x.lasting.clear();
+	x.habits.patterns[1]!.cites.push(...three(x, 'yarn', '/a', [30, 22, 15]).map((m) => m.id));
+	x.run(true, new Map([['k1', { owner: 'local', by: 'k2' }]]));
+	assert.ok(member(x.get(pnpm)), 'still theirs once the newer one qualifies');
+	assert.equal(x.setAside['profile: inferred cannot replace explicit'], 2);
 });
 
-test('what it rests on taken back by the person: the next dream archives it in one change and turns it down; only what they say outright after that day brings it back', () => {
+test('what it rests on taken back by the person: the next dream archives it in one change and turns it down; only what they say outright after the day of that dream brings it back', () => {
 	const w = between();
 	const [rule] = w.add(own('Always use pnpm for installs', 'u1', 40));
 	const id = outright(w, 'k1', [rule!]);
@@ -629,15 +656,16 @@ test('what it rests on taken back by the person: the next dream archives it in o
 	assert.equal(plan!.kind, 'profile_change');
 	assert.deepEqual(plan!.header, { owner: 'local', applies: '/a', version: 2, added: [], removed: [id], moved: [] });
 	assert.equal(w.get(id).status, 'forgotten');
+	assert.ok(w.get(id).habit!.cites.includes(rule!.id), 'its habit is left as it was: the event shows what it rested on');
 	assert.equal(w.habits.patterns[0]!.state, 'dismissed');
-	assert.equal(w.habits.patterns[0]!.dismissedOn, day(10), 'turned down on the day the person acted');
+	assert.equal(w.habits.patterns[0]!.dismissedOn, day(0), 'turned down on the day of the run that saw it (T5 convention 3)');
 	assert.deepEqual(w.run(), [], 'one event for one leaving');
 
 	// Said again the day it was turned down: not back (that is what undo is for). A later session: back, on the same record.
-	w.habits.patterns[0]!.cites.push(w.add(own('pnpm for installs, really', 'u2', 10))[0]!.id);
+	w.habits.patterns[0]!.cites.push(w.add(own('pnpm for installs, really', 'u2', 0))[0]!.id);
 	w.lasting.add('k1');
 	assert.deepEqual(w.run(), [], 'not on what was said that day');
-	w.habits.patterns[0]!.cites.push(w.add(own('Installs go through pnpm', 'u3', 9))[0]!.id);
+	w.habits.patterns[0]!.cites.push(w.add(own('Installs go through pnpm', 'u3', -1))[0]!.id);
 	const [back] = w.run();
 	assert.deepEqual(back!.header.added, [id]);
 	assert.equal(w.get(id).profile!.basis, 'explicit');
@@ -656,7 +684,34 @@ test('what it rests on taken back by the person: the next dream archives it in o
 	assert.ok(member(v.get(vid)));
 	v.byId.set(said!.id, { ...said!, status: 'forgotten', updatedAt: ago(5), revision: 2 });
 	assert.deepEqual(v.run()[0]!.header.removed, [vid]);
-	assert.equal(v.habits.patterns[0]!.dismissedOn, day(5));
+	assert.equal(v.habits.patterns[0]!.dismissedOn, day(0));
+});
+
+test('what it rests on taken away before the person kept it with an undo stays kept, unreported; taken away after, it leaves; a disowned session counts from when it was disowned', () => {
+	const setup = (heldDaysAgo: number) => {
+		const w = between();
+		const [rule] = w.add(own('Always use pnpm for installs', 'u1', 40));
+		const id = outright(w, 'k1', [rule!]);
+		w.run();
+		w.lasting.clear();
+		// The person kept it as it was with an undo (the anchor), then disowned the session it was said in, 3 days ago.
+		w.byId.set(id, { ...w.get(id), profile: { ...w.get(id).profile!, heldAt: ago(heldDaysAgo) } });
+		w.notOwn.add('u1');
+		w.disowned.set('u1', ago(3));
+		return { w, id, rule: rule! };
+	};
+	// Disowned after the anchor: it leaves, turned down on the day of this run, though the record itself last changed 40 days ago.
+	const after = setup(5);
+	assert.equal(after.rule.updatedAt, ago(40), 'fixture: the record is older than the act');
+	assert.deepEqual(after.w.run()[0]!.header.removed, [after.id]);
+	assert.equal(after.w.habits.patterns[0]!.dismissedOn, day(0));
+	// Disowned before the anchor: what the person kept stays, and nothing is reported, run after run, even once its count no longer cites the record.
+	const before = setup(1);
+	assert.deepEqual(before.w.run(), []);
+	before.w.byId.set(before.id, { ...before.w.get(before.id), habit: { ...before.w.get(before.id).habit!, cites: [] } });
+	assert.deepEqual(before.w.run(), []);
+	assert.ok(member(before.w.get(before.id)));
+	assert.deepEqual(before.w.warnings, []);
 });
 
 test('an inferred member the person then says outright becomes theirs in one change, listed as rebased; its undo lists it again', () => {

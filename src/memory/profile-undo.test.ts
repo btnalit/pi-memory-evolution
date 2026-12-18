@@ -375,4 +375,14 @@ test('a member the person then says outright becomes theirs in one change; undoi
 	const undo = events(dir).find((e) => e.id === undone)!;
 	assert.equal(undo.kind, 'profile_undo');
 	assert.deepEqual(undo.profile!.rebased, [habit.id]);
+	// The undo holds (#126 review B1): said again after it only by a summary, and called lasting, it stays
+	// inferred, as its words are still the ones from before the undo. Said by the person in a later session: theirs.
+	s.capture(said('s9', 0, 'Run the check before a PR (s9).'));
+	await dream(s, [{ ...CHECK, lasting: true }]);
+	assert.equal(get(s, habit.id).profile!.basis, 'inferred', 'not on what was said before the undo');
+	const again = 'user:u10:1';
+	s.capture({ id: again, scope: '/p', kind: 'user', content: 'Really, always run the check before a PR.', createdAt: ago(-1) });
+	s.finishEvolution(s.beginEvolution(again)!, [{ kind: 'preference', content: 'Always run the check before a PR, every time.' }], 'model');
+	await dream(s, [{ ...CHECK, lasting: true }]);
+	assert.equal(get(s, habit.id).profile!.basis, 'explicit', 'on what they said after it');
 }));
