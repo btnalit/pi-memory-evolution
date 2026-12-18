@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { MemoryStore, type DurableMemory } from './memory-store.ts';
-import { noticeLine, noticeText, parseNoticeMarks, turnedDownText, type NoticeEvent } from './profile-notice.ts';
+import { mergeNotice, noticeLine, noticeText, parseNoticeMarks, turnedDownText, type NoticeEvent } from './profile-notice.ts';
 import type { ProfileHeader } from './profile.ts';
 import { openDatabase } from './sqlite.ts';
 
@@ -43,6 +43,29 @@ test('long lists and long texts are cut, and secrets in a habit never reach the 
 	const cut = noticeLine({ id: 'e', kind: 'profile_version', header: header('/p', 1, { added: ['l', 'k'] }), after: [long, secret] });
 	assert.ok(cut.includes('…"') && !cut.includes('carefully'), cut);
 	assert.ok(!cut.includes('ghp_1234'), cut);
+	// Cut by characters as a person counts them: never half of a surrogate pair (#130 review r1, N3).
+	const wide = record('w', `${'a'.repeat(78)}😀😀 and more`);
+	const half = noticeLine({ id: 'e', kind: 'profile_version', header: header('/p', 1, { added: ['w'] }), after: [wide] });
+	assert.ok(half.includes(`"${'a'.repeat(78)}😀…"`), half);
+	assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(half), 'no lone surrogate');
+});
+
+test('one change filed in several scopes is one line: lists together, records together, the first event\'s id', () => {
+	const a = record('a', 'Run the full check before opening a pull request', 'inferred', 'global'), b = record('b', 'Indent with tabs', 'inferred', 'global');
+	const version = mergeNotice([
+		{ id: 'e1', kind: 'profile_version', header: header('global', 1, { added: ['a'] }), after: [a] },
+		{ id: 'e2', kind: 'profile_version', header: header('global', 1, { added: ['b'], moved: ['m'] }), after: [b] },
+	]);
+	assert.equal(noticeLine(version), 'Profile version 1 (everywhere): added "Run the full check before opening a pull request", "Indent with tabs"; 1 moved. Undo: /memory profile undo 1 global');
+	const old = record('o', 'Use npm for installs'), now = record('n', 'Use pnpm for installs');
+	const change = mergeNotice([
+		{ id: 'ev3', kind: 'profile_change', header: header('/p', 2, { removed: ['o'], replaced: ['o'], change: 'abc' }), after: [old] },
+		{ id: 'ev4', kind: 'profile_change', header: header('/p', 2, { added: ['n'], change: 'abc' }), after: [now] },
+	]);
+	assert.equal(noticeLine(change), 'Profile (this project): added "Use pnpm for installs"; removed "Use npm for installs". Undo: /memory undo ev3');
+	assert.deepEqual(change.header.replaced, ['o']);
+	const one: NoticeEvent = { id: 'x', kind: 'profile_version', header: header('/p', 1, { added: ['a'] }), after: [a] };
+	assert.equal(mergeNotice([one]), one, 'one event is itself');
 });
 
 test('the notice: older changes counted before the newest ones, and D after a clock\'s newest line only when above 0', () => {
@@ -63,13 +86,14 @@ test('what was said is read wide: entries out of shape are dropped, anything els
 	for (const bad of [undefined, null, [], { version: 2, floor: 0, seen: {} }, { version: 1, floor: -1, seen: {} }, { version: 1, floor: 0, seen: [] }]) assert.equal(parseNoticeMarks(bad), undefined);
 });
 
+type Fields = { scope?: string; [field: string]: unknown };
 /** A store with clock /p's versions 1..9 written as version events, and the person's own events in between. */
-function withVersions(fn: (s: MemoryStore, put: (event: object) => void, version: (n: number, applies?: string) => void) => void) {
+function withVersions(fn: (s: MemoryStore, put: (event: Fields) => void, version: (n: number, applies?: string) => void) => void) {
 	const dir = mkdtempSync(join(tmpdir(), 'pme-notice-'));
 	const s = new MemoryStore(dir);
 	const db = openDatabase(join(dir, 'memory.sqlite'));
 	let n = 0;
-	const put = (event: object) => { n++; db.prepare('INSERT INTO events VALUES (?,?,?)').run(`ev${n}`, '/p', JSON.stringify({ id: `ev${n}`, at: '2026-01-01T00:00:00.000Z', scope: '/p', reason: 'test', ...event })); };
+	const put = (event: Fields) => { n++; const scope = event.scope ?? '/p'; db.prepare('INSERT INTO events VALUES (?,?,?)').run(`ev${n}`, scope, JSON.stringify({ id: `ev${n}`, at: '2026-01-01T00:00:00.000Z', scope, reason: 'test', ...event })); };
 	const version = (v: number, applies = '/p') => put({ actor: 'model', before: [], after: [], kind: 'profile_version', profile: header(applies, v) });
 	try { fn(s, put, version); } finally { db.close(); s.close(); rmSync(dir, { recursive: true, force: true }); }
 }
@@ -115,5 +139,54 @@ test('taking what to say: per clock that applies, newest 3 with the rest counted
 		assert.deepEqual(s.takeProfileNotices('local', ['global', '/p']).clocks.map((c) => c.events.length), [0, 0], 'said once');
 		const there = s.takeProfileNotices('local', ['global', '/q']).clocks[1]!;
 		assert.deepEqual([there.applies, there.events.map((e) => e.header.applies)], ['/q', ['/q']], 'another project\'s waits for that project');
+	});
+});
+
+test('one line per change in the store too: a version or a change between versions filed in several scopes is one line, counted once toward the 3; one event of it undone is all of it undone', () => {
+	withVersions((s, put) => {
+		const whole = (m: DurableMemory) => ({ ...m, sourceEntryId: m.id, layer: 'durable' }) as DurableMemory;
+		const a = whole({ ...record('a', 'Run the full check before opening a pull request', 'inferred', 'global'), scope: '/a' } as DurableMemory);
+		const b = whole({ ...record('b', 'Indent with tabs', 'inferred', 'global'), scope: '/b' } as DurableMemory);
+		// Version v of everywhere's clock, its records in two projects: two events (#130 review r1, B1).
+		const twice = (v: number) => {
+			put({ scope: '/a', actor: 'model', before: [null], after: [a], kind: 'profile_version', profile: header('global', v, { added: ['a'] }) });
+			put({ scope: '/b', actor: 'model', before: [null], after: [b], kind: 'profile_version', profile: header('global', v, { added: ['b'] }) });
+		};
+		twice(1);
+		let said = s.takeProfileNotices('local', ['global']).clocks[0]!;
+		assert.equal(said.events.length, 1);
+		assert.equal(said.more, 0);
+		assert.equal(noticeLine(said.events[0]!), 'Profile version 1 (everywhere): added "Run the full check before opening a pull request", "Indent with tabs". Undo: /memory profile undo 1 global');
+		for (let v = 2; v <= 5; v++) twice(v);
+		said = s.takeProfileNotices('local', ['global']).clocks[0]!;
+		assert.deepEqual([said.events.map((e) => e.header.version), said.more], [[3, 4, 5], 1], 'the 3 newest changes, not the 3 newest events');
+		// A replacement carried out between versions, its old record in one project and its new in another.
+		const o = whole({ ...record('o', 'Use npm for installs', 'inferred', 'global'), scope: '/a' } as DurableMemory);
+		const n = whole({ ...record('n', 'Use pnpm for installs', 'inferred', 'global'), scope: '/b' } as DurableMemory);
+		const change = (key: string) => {
+			put({ scope: '/a', actor: 'model', before: [o], after: [{ ...o, status: 'forgotten', revision: o.revision + 1 }], kind: 'profile_change', profile: { ...header('global', 5, { removed: ['o'], replaced: ['o'], change: key }), dataDays: undefined } });
+			put({ scope: '/b', actor: 'model', before: [null], after: [n], kind: 'profile_change', profile: { ...header('global', 5, { added: ['n'], change: key }), dataDays: undefined } });
+		};
+		change('c1'); // ev11, ev12
+		const first = 'ev11';
+		said = s.takeProfileNotices('local', ['global']).clocks[0]!;
+		assert.deepEqual(said.events.map((e) => noticeLine(e)), [`Profile (everywhere): added "Use pnpm for installs"; removed "Use npm for installs". Undo: /memory undo ${first}`]);
+		// The same once more, its second event undone since: the whole change stands undone and is not said.
+		change('c2'); // ev13, ev14
+		put({ scope: '/b', actor: 'manual', undoes: 'ev14', before: [n], after: [{ ...n, status: 'forgotten', revision: n.revision + 1 }] });
+		assert.deepEqual(s.takeProfileNotices('local', ['global']).clocks[0]!.events, []);
+	});
+});
+
+test('D leaves out what the person took back: a forget undone does not count, and counts again when that undo is undone (#130 review r1, N1)', () => {
+	withVersions((s, put, version) => {
+		const a = record('a', 'Habit a');
+		version(1);
+		put({ actor: 'manual', before: [a], after: [gone(a)] }); // ev2: forget
+		assert.equal(s.turnedDown('local', '/p'), 1);
+		put({ actor: 'manual', undoes: 'ev2', before: [gone(a)], after: [a] }); // ev3: undo the forget
+		assert.equal(s.turnedDown('local', '/p'), 0, 'taken back');
+		put({ actor: 'manual', undoes: 'ev3', before: [a], after: [gone(a)] }); // ev4: undo the undo
+		assert.equal(s.turnedDown('local', '/p'), 1, 'the forget stands again; ev4 itself is the same habit, once');
 	});
 });

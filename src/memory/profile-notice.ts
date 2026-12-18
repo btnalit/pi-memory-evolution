@@ -46,10 +46,26 @@ export interface NoticeClock { applies: string; events: NoticeEvent[]; more: num
 export const saysSomething = (h: ProfileHeader): boolean =>
 	h.added.length + h.removed.length + h.moved.length + (h.rebased?.length ?? 0) + (h.replaced?.length ?? 0) > 0;
 
+/** The events of one change as one (T9 convention 5): a version's events, or those of one change between
+ * versions, written one per scope their records are filed in. Their lists and records together, under the
+ * first event's id, which the undo command names (an undo by event takes the whole change, T6 convention 13). */
+export function mergeNotice(events: readonly NoticeEvent[]): NoticeEvent {
+	const [first] = events;
+	if (!first) throw new Error("mergeNotice: no events");
+	if (events.length === 1) return first;
+	const union = (pick: (h: ProfileHeader) => readonly string[] | undefined) => [...new Set(events.flatMap((e) => pick(e.header) ?? []))];
+	const header: ProfileHeader = { ...first.header, added: union((h) => h.added), removed: union((h) => h.removed), moved: union((h) => h.moved) };
+	const rebased = union((h) => h.rebased), replaced = union((h) => h.replaced);
+	if (rebased.length) header.rebased = rebased; else delete header.rebased;
+	if (replaced.length) header.replaced = replaced; else delete header.replaced;
+	return { id: first.id, kind: first.kind, header, after: events.flatMap((e) => e.after) };
+}
+
 const where = (applies: string) => (applies === GLOBAL ? "everywhere" : "this project");
+/** Cut by characters as a person counts them (code points), never inside a surrogate pair. */
 const short = (text: string) => {
-	const one = redact(text).replace(/\s+/gu, " ").trim();
-	return one.length > NOTICE_TEXT_CHARS ? `${one.slice(0, NOTICE_TEXT_CHARS - 1)}…` : one;
+	const one = [...redact(text).replace(/\s+/gu, " ").trim()];
+	return one.length > NOTICE_TEXT_CHARS ? `${one.slice(0, NOTICE_TEXT_CHARS - 1).join("")}…` : one.join("");
 };
 function named(ids: readonly string[], byId: ReadonlyMap<string, DurableMemory>, tag: (m: DurableMemory) => string = () => ""): string {
 	const list = ids.map((id) => byId.get(id)).filter((m): m is DurableMemory => !!m);

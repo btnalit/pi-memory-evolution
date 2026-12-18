@@ -24,7 +24,7 @@ import { CONFLICT_EXPIRY_MS, DREAM_REVERTED, disowned, type DreamContext } from 
 import { MAX_KEPT, mergeSeen, seenOf, sessionOfSource, validHabit, validProfile, validSeen, withSeen, type Habit, type Profile, type SeenPair } from './seen.ts';
 import { checkProfilePlan, groupHeader, member, onProbe, parseProfileState, probeAfter, probeOf, PROFILE_EVENT_KINDS, recoverClock, restoreStanding, standingOf, undoHeader, undoUnits, validHeader, type ProfileEventKind, type ProfileHeader, type ProfilePlan, type ProfileState, type Clock } from './profile.ts';
 import { habitId, ownerOf, parseHabitState, sessionDays } from './patterns.ts';
-import { NOTICE_LINES, parseNoticeMarks, saysSomething, TURNED_DOWN_VERSIONS, type NoticeClock, type NoticeEvent, type NoticeMarks } from './profile-notice.ts';
+import { mergeNotice, NOTICE_LINES, parseNoticeMarks, saysSomething, TURNED_DOWN_VERSIONS, type NoticeClock, type NoticeEvent, type NoticeMarks } from './profile-notice.ts';
 import { dayBook, type SourceDay } from './data-days.ts';
 
 export type RetryMode = boolean | 'auto' | 'fallback';
@@ -1320,19 +1320,22 @@ export class MemoryStore {
 		return this.profileState().state.clocks[owner]?.[applies] ?? recoverClock(this.profileVersions(), owner, applies);
 	}
 	/** D (T9 convention 6): the inferred members of one clock that the person's own act (forget, correct,
-	 * notmine on the habit, a profile undo) took out of the profile within its last 8 versions, each habit
-	 * once. Undoing a version that put one in counts; a move does not, nor one said outright, nor one that
-	 * left later at a settlement (a session disowned since is dreaming's event). */
+	 * a profile undo) took out of the profile within its last 8 versions, each habit once. Undoing a
+	 * version that put one in counts; a move does not, nor one said outright, nor one that left later at a
+	 * settlement (a session disowned since is dreaming's event), nor an act of theirs that stands undone
+	 * (it counts again when that undo is undone). */
 	turnedDown(owner: string, applies: string): number {
 		const version = this.clockOf(owner, applies)?.version;
 		if (!version) return 0;
 		const start = Number(this.db.prepare(`SELECT MIN(rowid) AS n FROM events WHERE json_extract(data,'$.kind')='profile_version' AND json_extract(data,'$.profile.owner')=?
 			AND json_extract(data,'$.profile.applies')=? AND json_extract(data,'$.profile.version')>=?`).get(owner, applies, Math.max(1, version - TURNED_DOWN_VERSIONS + 1))?.n ?? 0);
 		const ids = new Set<string>();
-		for (const row of this.db.prepare("SELECT data FROM events WHERE rowid>=? AND json_extract(data,'$.actor')='manual'").all(start)) {
+		for (const row of this.db.prepare("SELECT id,data FROM events WHERE rowid>=? AND json_extract(data,'$.actor')='manual'").all(start)) {
 			let event: Partial<Event>;
 			try { event = JSON.parse(String(row.data)) as Partial<Event>; } catch { continue; }
 			if (!Array.isArray(event.after) || !Array.isArray(event.before)) continue;
+			// Taken back since: the person's own undo says it was not a turn-down (T9 convention 6, #130 N1).
+			if (this.undoneNow(String(row.id))) continue;
 			event.after.forEach((now, i) => {
 				const was = event.before![i];
 				if (!was || !member(was) || was.profile!.basis !== "inferred" || was.profile!.applies !== applies || ownerOf(was.scope) !== owner) return;
@@ -1357,14 +1360,22 @@ export class MemoryStore {
 			const clocks: NoticeClock[] = [];
 			for (const applies of places) {
 				const from = marks.seen[owner]?.[applies] ?? marks.floor;
-				const events: NoticeEvent[] = [];
+				// One line per change (T9 convention 5): a version's events, one per scope its records are filed
+				// in, are one line, and so are the events of one change between versions (their `change` key).
+				const units = new Map<string, { events: NoticeEvent[]; undone: boolean }>();
 				if (from < top) for (const r of this.db.prepare(`SELECT id,scope,data FROM events WHERE rowid>? AND json_extract(data,'$.actor')<>'manual'
 					AND json_extract(data,'$.kind') IN ('profile_version','profile_change') AND json_extract(data,'$.profile.owner')=? AND json_extract(data,'$.profile.applies')=? ORDER BY rowid`).all(from, owner, applies)) {
 					const event = parseEvent(r.data, r.id, r.scope);
-					if ((event.kind !== "profile_version" && event.kind !== "profile_change") || !validHeader(event.profile, event.kind) || !saysSomething(event.profile)) continue;
-					if (this.undoneNow(String(r.id))) continue;
-					events.push({ id: String(r.id), kind: event.kind, header: event.profile, after: event.after });
+					if ((event.kind !== "profile_version" && event.kind !== "profile_change") || !validHeader(event.profile, event.kind)) continue;
+					const key = event.kind === "profile_version" ? `v${event.profile.version}` : event.profile.change ? `c${event.profile.change}` : `e${r.id}`;
+					const unit = units.get(key) ?? { events: [], undone: false };
+					unit.events.push({ id: String(r.id), kind: event.kind, header: event.profile, after: event.after });
+					// A change is undone as a whole (T6 convention 13): one event of it standing undone is all of it.
+					unit.undone ||= this.undoneNow(String(r.id));
+					units.set(key, unit);
 				}
+				// Merged first, then judged: a unit that says nothing or stands undone is passed over.
+				const events = [...units.values()].filter((u) => !u.undone).map((u) => mergeNotice(u.events)).filter((e) => saysSomething(e.header));
 				clocks.push({ applies, events: events.slice(-NOTICE_LINES), more: Math.max(0, events.length - NOTICE_LINES), turnedDown: events.length ? this.turnedDown(owner, applies) : 0 });
 				(marks.seen[owner] ??= {})[applies] = top;
 			}

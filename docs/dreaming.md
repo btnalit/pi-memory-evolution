@@ -624,19 +624,26 @@ session of the owner's, a project's only in that project. One line per change: a
 it added and removed and how many it moved or made stated, with `/memory profile undo N` (`... N
 global` for everywhere) to take it back; a change between versions (a habit said outright joining or
 becoming stated, a replacement carried out, one archived when the person took back what it rested
-on) says the same with `/memory undo <event-id>`. What the person did themselves is not said back to
-them, nor a change that stands undone. At most the 3 newest lines per place are said; older ones are
-counted and are in `/memory history`. Without a UI nothing is said and nothing is marked said. What
-was said is kept per owner and place as the last event said (metadata `profile_notice`); if it cannot
-be read it is set to now and nothing older is said, and `/memory status` says so.
+on) says the same with `/memory undo <event-id>`. A change whose records are filed in several scopes
+is still one line: a version's events are one line, and so are those of one change between versions
+(their shared `change` key), whose undo names the first of them and takes back all of it. What the
+person did themselves is not said back to them, nor a change that stands undone (one of its events
+undone is all of it). At most the 3 newest lines per place are said; older ones are counted and are
+in `/memory history`. Without a UI nothing is said and nothing is marked said. Nor while habits are
+off: versions still settle then and members still leave at their line, but none of it is said or
+marked said, so the first session after habits are turned on again says the newest 3 lines per place
+and counts the rest. What was said is kept per owner and place as the last event said (metadata
+`profile_notice`); if it cannot be read it is set to now and nothing older is said, and
+`/memory status` says so.
 
 **Turned down (D).** For each place, D is how many inferred members the person took out themselves
-(forget, correct, notmine on the habit, or undoing the version that put one in) within the last 8
-versions of that place's clock, each habit once; a move, a habit said outright and one that left at
-a settlement do not count. It is a reminder that the profile may be learning the wrong things, said
-after a place's newest notice line when above 0 and always in `/memory status`, which shows per
-place the version, the members (stated and inferred), how many are out on probe, and D, whether
-habits and the resident block are on and why not, and this session's block (lines and bytes).
+(forget, correct, or undoing the version that put one in) within the last 8 versions of that place's
+clock, each habit once; a move, a habit said outright and one that left at a settlement do not
+count, nor an act of the person's that stands undone (it counts again if that undo is undone). It is
+a reminder that the profile may be learning the wrong things, said after a place's newest notice
+line when above 0 and always in `/memory status`, which shows per place the version, the members
+(stated and inferred), how many are out on probe, and D, whether habits and the resident block are
+on and why not, and this session's block (lines and bytes).
 `/memory profile` lists the members that apply here, with how each got in, where it applies, the
 version it joined in, when it was last said (the first day of its newest evidence session) and
 whether it is out on probe.

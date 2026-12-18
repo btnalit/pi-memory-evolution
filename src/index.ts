@@ -394,11 +394,13 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	const placesOf = (scope: string): string[] => (isPathScope(scope) ? ["global", scope] : ["global"]);
 	let noticeReset = false;
 	/** At a session's first prompt: what dreaming changed in the profile that applies here since it was last
-	 * said, once, to the person and never to the model (T9 conventions 1–5). Without a UI nothing is said
-	 * and nothing is marked said. */
+	 * said, once, to the person and never to the model (T9 conventions 1–5). Without a UI, or with habits
+	 * off, nothing is said and nothing is marked said: turned on again, the first session says the newest
+	 * lines of what changed meanwhile (T9 convention 3). */
 	const announceProfile = (ctx: ExtensionContext): void => {
 		if (!ctx.hasUI) return;
 		try {
+			if (!dreamPolicy().policy.habits) return;
 			const scope = scopeOf(ctx), taken = getStore().takeProfileNotices(ownerOf(scope), placesOf(scope));
 			if (taken.reset) noticeReset = true;
 			const text = noticeText(taken.clocks);

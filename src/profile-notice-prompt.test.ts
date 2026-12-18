@@ -158,6 +158,29 @@ test('nothing is said, and nothing marked said, without a UI; nor a version that
 	} finally { g.close(); }
 });
 
+test('with habits off nothing is said and nothing marked said; turned on again, the next session says what changed meanwhile, once', async () => {
+	const f = await load();
+	try {
+		// Version 1 settled, then the person turns habits off before any session saw it (#130 review r1, N4; T9 convention 3).
+		writeFileSync(join(f.stateDir, 'dream.json'), JSON.stringify({ habits: false }));
+		const e = await f.extension();
+		await e.prompt('hello');
+		e.newSession('s-off-2');
+		await e.prompt('hello');
+		assert.deepEqual(said_(e.notes, /^Profile/u), [], 'habits off: not said');
+		writeFileSync(join(f.stateDir, 'dream.json'), JSON.stringify({ habits: true }));
+		await e.prompt('hello again');
+		assert.deepEqual(said_(e.notes, /^Profile/u), [], 'turned on mid-session: waits for the next session');
+		e.newSession('s-on');
+		await e.prompt('hello');
+		assert.deepEqual(said_(e.notes, /^Profile/u), [VERSION_LINE], 'not marked said while off: said now');
+		e.newSession('s-on-2');
+		await e.prompt('hello');
+		assert.equal(said_(e.notes, /^Profile/u).length, 1, 'once');
+		await e.shutdown();
+	} finally { f.close(); }
+});
+
 test('what was said, unreadable, is set to now: nothing older is said, and status says so', async () => {
 	const f = await load();
 	try {
