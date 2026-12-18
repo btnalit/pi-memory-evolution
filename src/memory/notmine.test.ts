@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
@@ -119,3 +120,27 @@ test('dreaming neither retires a disowned record into another nor another into i
 	assert.equal(byId(s, brief.id).supersededBy, undefined);
 	assert.notEqual(byId(s, twin.id).supersededBy, brief.id, 'its twin went nowhere into it');
 }));
+
+test('a stamp an older release kept through its own correction neither stops the store nor keeps the record out of dreaming', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'pme-notmine-old-'));
+	try {
+		let s = new MemoryStore(dir);
+		const brief = stated(s, 'sA', 30, 'Run the full check before a pull request.');
+		s.capture({ id: 'compact:sB:1', scope: '/p', kind: 'summary', content: '## Constraints & Preferences\n- run the full check before a pull request', createdAt: ago(20) });
+		const twin = s.readMemories().find((m) => m.content === 'run the full check before a pull request')!;
+		s.notMine([brief.id]);
+		s.close();
+		// An older release ignores the stamp: the person corrects the record there and the stamp stays.
+		const db = new DatabaseSync(join(dir, 'memory.sqlite'));
+		db.prepare("UPDATE memories SET data=json_set(data,'$.evidence.basis','manual_correction','$.evidence.method','manual') WHERE id=?").run(brief.id);
+		db.close();
+		s = new MemoryStore(dir);
+		try {
+			const back = byId(s, brief.id);
+			assert.equal(back.evidence?.basis, 'manual_correction');
+			assert.ok(back.notMine, 'the stale stamp is still stored');
+			const ctx = s.dreamContext(Date.now() + 7 * 86_400_000);
+			assert.ok(planHygiene(s.readMemories(), ctx).some((p) => p.retire.some((r) => r.id === twin.id && r.by === brief.id)), 'theirs again: the twin goes into it');
+		} finally { s.close(); }
+	} finally { rmSync(dir, { recursive: true, force: true }); }
+});

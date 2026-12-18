@@ -69,7 +69,8 @@ export interface DurableMemory {
 	/** When the person said this record is not their own words (`/memory notmine`), as on a brief
 	 * another program typed into their session. It then rests on a summary and dreaming leaves it
 	 * alone. Their own statement or correction of it later makes it theirs again. Older releases ignore
-	 * the field and carry it through their edits. */
+	 * the field and carry it through their edits, so it is only meaningful while the record rests on a
+	 * summary. */
 	notMine?: string;
 }
 export interface Source {
@@ -1687,7 +1688,7 @@ function isMemory(value: unknown): value is DurableMemory {
 		&& (m.supersededBy === undefined || (typeof m.supersededBy === "string" && !!m.supersededBy && m.supersededBy.length <= 512 && m.supersededBy !== m.id))
 		&& (m.mergedFrom === undefined || (Array.isArray(m.mergedFrom) && m.mergedFrom.length <= 8 && m.mergedFrom.every((id) => typeof id === "string" && !!id && id.length <= 512)))
 		&& (m.conflictsWith === undefined || (Array.isArray(m.conflictsWith) && m.conflictsWith.length <= 8 && m.conflictsWith.every((id) => typeof id === "string" && !!id && id.length <= 512 && id !== m.id)))
-		&& (m.notMine === undefined || (typeof m.notMine === "string" && Number.isFinite(Date.parse(m.notMine)) && m.evidence?.basis === "summary"))
+		&& (m.notMine === undefined || (typeof m.notMine === "string" && Number.isFinite(Date.parse(m.notMine))))
 		&& Number.isInteger(m.revision) && m.revision > 0 && ["durable", "pinned"].includes(m.layer)
 		&& ["provisional", "confirmed", "forgotten", "conflicted"].includes(m.status);
 }
