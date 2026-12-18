@@ -6,6 +6,9 @@ import { join } from 'node:path';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { MemoryStore, type DurableMemory, type Source } from './memory-store.ts';
 import { DEFAULT_DREAM_POLICY } from './dream-policy.ts';
+
+// Habits are off by default (until the settled Phase 3 design lands); these tests turn them on.
+const HABITS = { ...DEFAULT_DREAM_POLICY, habits: true };
 import { runDream } from './dream.ts';
 import { emptyHabitState, HABIT_PROMPT, habitId, parseHabitState } from './patterns.ts';
 import { retrieveMemories } from './retriever.ts';
@@ -54,7 +57,7 @@ test('a habit said in four sessions over three weeks is written once, as a prefe
 	s.capture(said('s4', 4, 'Never open a PR without running the check first.'));
 	s.capture(said('s4', 4, 'Use the staging bucket for this migration only.', { id: 'compact:s4:noise' }));
 	const complete = grouping([CHECK, NOISE]);
-	const report = await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete });
+	const report = await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
 	assert.equal(complete.inputs.length, 1, 'at most one habit call a run');
 	assert.equal(complete.inputs[0]!.records.length, 5, 'the first run reads every record: the backfill');
 	const [habit, ...more] = habits(s);
@@ -66,7 +69,7 @@ test('a habit said in four sessions over three weeks is written once, as a prefe
 	const found = retrieveMemories(s.readMemories(), 'what do I do before opening a pull request', 5).selected.map((m) => m.id);
 	assert.ok(found.includes(habit!.id), 'reaches the agent the way every record does');
 	// A run with nothing new to read makes no call and changes nothing.
-	await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete });
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
 	assert.equal(complete.inputs.length, 1);
 	assert.equal(habits(s)[0]!.revision, habit!.revision);
 }));
@@ -74,11 +77,11 @@ test('a habit said in four sessions over three weeks is written once, as a prefe
 test('later runs read only what changed, beside the habits found so far, and the count follows', using(async (s) => {
 	for (const [session, days] of [['s1', 30], ['s2', 22], ['s3', 15]] as const) s.capture(said(session, days, `Run the check before a PR (${session}).`));
 	const complete = grouping([{ ...CHECK, same: CHECK.statement }]);
-	await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete });
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
 	assert.equal(habits(s)[0]!.habit!.sessions, 3);
 	s.capture(said('s4', 6, 'Run the test suite before opening the pull request, always.'));
 	s.capture(said('s5', 2, 'Unrelated: the staging bucket is read-only on Fridays.'));
-	await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete });
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
 	const second = complete.inputs[1]!;
 	assert.deepEqual(second.records.map((r) => r.content).sort(), ['Run the test suite before opening the pull request, always.', 'Unrelated: the staging bucket is read-only on Fridays.']);
 	assert.deepEqual(second.habits, [{ id: 'h1', statement: CHECK.statement }]);
@@ -90,7 +93,7 @@ test('later runs read only what changed, beside the habits found so far, and the
 	const fresh = new MemoryStore(dir);
 	try {
 		for (const m of s.readMemories().filter((r) => !r.habit)) fresh.capture(said(m.sourceEntryId.split(':')[1]!, Math.round((Date.now() - Date.parse(m.createdAt)) / 86_400_000), m.content));
-		await runDream(fresh, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete: grouping([CHECK]) });
+		await runDream(fresh, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete: grouping([CHECK]) });
 		const rebuilt = parseHabitState(fresh.habitState())!.patterns.map((p) => [p.statement, p.cites.map((id) => fresh.readMemories().find((m) => m.id === id)!.content).sort()]);
 		assert.deepEqual(rebuilt, full.map(([statement, cites]) => [statement, (cites as string[]).map((id) => s.readMemories().find((m) => m.id === id)!.content).sort()]));
 		assert.equal(habits(fresh)[0]!.habit!.sessions, 4);
@@ -100,11 +103,11 @@ test('later runs read only what changed, beside the habits found so far, and the
 test('a newer routine retires the one it replaces at once, and a forgotten or undone habit is never written again', using(async (s) => {
 	const YARN: Group = { statement: 'Use yarn for installs', match: /yarn/iu };
 	for (const [session, days] of [['s1', 50], ['s2', 42], ['s3', 35]] as const) s.capture(said(session, days, `Install dependencies with yarn (${session}).`));
-	await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete: grouping([YARN]) });
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete: grouping([YARN]) });
 	const old = habits(s)[0]!;
 	assert.equal(old.content, YARN.statement);
 	for (const [session, days] of [['s4', 20], ['s5', 12], ['s6', 5]] as const) s.capture(said(session, days, `Install dependencies with pnpm now (${session}).`));
-	await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true,
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true,
 		complete: grouping([{ statement: 'Use pnpm for installs', match: /pnpm/iu, replaces: YARN.statement }]) });
 	const now = new Map(s.readMemories().map((m) => [m.id, m]));
 	const pnpm = habits(s).find((m) => m.content === 'Use pnpm for installs' && live(m))!;
@@ -115,19 +118,19 @@ test('a newer routine retires the one it replaces at once, and a forgotten or un
 	s.act(pnpm.id, 'forget');
 	s.capture(said('s7', 1, 'Install dependencies with pnpm, as always.'));
 	const complete = grouping([{ statement: 'Use pnpm for installs', match: /pnpm/iu, same: 'Use pnpm for installs' }]);
-	await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete });
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
 	assert.equal(complete.inputs.length, 1, 'its records are still read, so they join it');
 	assert.equal(habits(s).filter(live).length, 0);
 }));
 
 test('undoing the run that wrote a habit dismisses it; sessions nobody typed in and assistant echoes never count', using(async (s) => {
 	for (const [session, days] of [['s1', 30], ['s2', 22], ['s3', 15]] as const) s.capture(said(session, days, `Run the check before a PR (${session}).`));
-	await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete: grouping([CHECK]) });
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete: grouping([CHECK]) });
 	assert.equal(habits(s).filter(live).length, 1);
 	const undone = s.undoDreamRun();
 	assert.ok(undone.undone >= 1);
 	s.capture(said('s4', 3, 'Run the check before a PR (s4).'));
-	await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete: grouping([{ ...CHECK, same: CHECK.statement }]) });
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete: grouping([{ ...CHECK, same: CHECK.statement }]) });
 	assert.equal(habits(s).filter(live).length, 0, 'the person undid it');
 
 	const dir = mkdtempSync(join(tmpdir(), 'pme-habits-'));
@@ -139,7 +142,7 @@ test('undoing the run that wrote a habit dismisses it; sessions nobody typed in 
 		t.capture(said('s3', 15, 'The assistant reminded me: run the check before a PR.'));
 		t.capture(said('s4', 8, 'Check before every pull request, no exceptions.'));
 		const complete = grouping([CHECK], /assistant reminded/u);
-		await runDream(t, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete });
+		await runDream(t, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
 		assert.equal(complete.inputs[0]!.records.length, 3, 'a record only a program ever said is not read at all');
 		assert.equal(habits(t).length, 0, 'two sessions of the person\'s own are not a habit');
 	} finally { t.close(); rmSync(dir, { recursive: true, force: true }); }
@@ -148,13 +151,13 @@ test('undoing the run that wrote a habit dismisses it; sessions nobody typed in 
 test('with habits off nothing is read or added, but a habit that no longer passes is still retired', using(async (s) => {
 	for (const [session, days] of [['s1', 30], ['s2', 22], ['s3', 15]] as const) s.capture(said(session, days, `Run the check before a PR (${session}).`));
 	const off = grouping([CHECK]);
-	await runDream(s, host, AbortSignal.timeout(5000), { policy: { ...DEFAULT_DREAM_POLICY, habits: false }, manual: true, complete: off });
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: { ...HABITS, habits: false }, manual: true, complete: off });
 	assert.equal(off.inputs.length, 0); assert.equal(habits(s).length, 0);
-	await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete: grouping([CHECK]) });
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete: grouping([CHECK]) });
 	const habit = habits(s)[0]!;
 	// Its records are forgotten, and habits are then turned off: the count no longer passes, so it goes.
 	for (const m of s.readMemories().filter((r) => !r.habit && live(r))) s.act(m.id, 'forget');
-	await runDream(s, host, AbortSignal.timeout(5000), { policy: { ...DEFAULT_DREAM_POLICY, habits: false }, manual: true, complete: off });
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: { ...HABITS, habits: false }, manual: true, complete: off });
 	assert.equal(off.inputs.length, 0);
 	assert.equal(s.readMemories().find((m) => m.id === habit.id)!.status, 'forgotten');
 }));
@@ -171,7 +174,7 @@ test('an owner with hundreds of patterns: the call lists the newest and every di
 	}
 	s.setHabitState(state);
 	const complete = grouping([]);
-	await runDream(s, host, AbortSignal.timeout(20_000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete });
+	await runDream(s, host, AbortSignal.timeout(20_000), { policy: HABITS, manual: true, complete });
 	const listed = new Set((complete.inputs[0]?.habits ?? []).map((h) => Number(h.statement.slice(8, 11))));
 	assert.ok(listed.size > 100 && listed.size < 300, `the list's budget still holds (${listed.size} listed)`);
 	for (let i = 200; i < 300; i++) assert.ok(listed.has(i), `newest pattern ${i} is listed`);
@@ -183,8 +186,8 @@ test('a host\'s members are read one at a time and never grouped together', usin
 		for (const [session, days] of [['1', 30], ['2', 22], ['3', 15]] as const)
 			s.capture(said(`${scope}-s${session}`, days, `Run the check before a PR (${scope} ${session}).`, { id: `compact:${scope}-s${session}:${days}`, scope }));
 	const complete = grouping([CHECK]);
-	await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete });
-	await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete });
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
 	assert.equal(complete.inputs.length, 2);
 	for (const input of complete.inputs) {
 		const owners = new Set(input.records.map((r) => /tenant-(a|b)/u.exec(r.content)![1]));
@@ -210,20 +213,20 @@ test('records the person said are not their words are no habit material: never r
 	assert.ok([...own, ...brief].every((m) => m.evidence?.basis === 'user_statement'), 'fixture: filed as the person\'s words');
 	const { events } = s.notMine(brief.map((m) => m.id));
 	const complete = grouping([{ ...CHECK, same: CHECK.statement }]);
-	await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete });
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
 	assert.deepEqual(complete.inputs[0]!.records.map((r) => r.content).sort(), own.map((m) => m.content).sort(), 'disowned records are not read');
 	assert.equal(habits(s).filter(live).length, 0, 'two sessions of the person\'s own are not a habit');
 
 	// Undone: the brief is filed as theirs again, so it is read again and the habit passes on four sessions.
 	s.undo(events[0]!);
-	await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete });
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
 	const [habit] = habits(s).filter(live);
 	assert.ok(habit, 'four sessions, theirs again');
 	assert.equal(habit.habit!.sessions, 4);
 
 	// Disowned after the habit was written: the next count drops them and the habit expires.
 	s.notMine(brief.map((m) => m.id));
-	await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete });
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
 	const after = s.readMemories().find((m) => m.id === habit.id)!;
 	assert.equal(after.status, 'forgotten', 'a habit resting on what was not theirs does not stand');
 	assert.ok(after.habit!.cites.every((id) => own.some((m) => m.id === id)), 'it counts only their own records');

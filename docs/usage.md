@@ -178,7 +178,8 @@ rename the tool to hide the conflict; an old installation would still run its ho
     model, which proposes merges, retirements and rewrites. The host checks every operation
     against the records shown: no new numbers, paths or negations; status from the newest
     evidence; no protected record touched; evidence never raised.
-  - Last, one call groups your `preference` and `decision` records into habits
+  - Last, with habits on (`"habits": true` in `dream.json`; off by default for now), one call
+    groups your `preference` and `decision` records into habits
     ([details](dreaming.md#phase-3--habits)). The model only groups them; the host checks every
     record it cites and counts the sessions, leaving out what the assistant said and sessions a
     program ran. Something you said in 3 or more sessions, across 7 or more days and within the
@@ -187,13 +188,14 @@ rename the tool to hide the conflict; an old installation would still run its ho
     or undo is not written again. The first run reads everything; later runs read only what
     changed. A summary of another session that repeats a stored preference, decision or fact
     word for word adds its session to that record and refreshes it, unless the record was shown
-    to the agent in that session. A project state repeated this way keeps its seven-day cap.
+    to the agent in that session, whether or not habits are on, so the sessions are there when
+    you turn them on. A project state repeated this way keeps its seven-day cap.
 
   Each group is one history entry, and `/memory dream undo` reverts a run. Records an undo
   restored are left alone until they change, so an undone change is not redone. Calls share the
   hourly and daily ceilings and leave learning at least half the hourly reservations.
   `/memory status` shows the last run and what is set aside. Configure or disable it in
-  `dream.json`; `"habits": false` keeps the rest and finds no habits.
+  `dream.json`; habits are off unless it sets `"habits": true`.
 - Update nomination is separate from answering a query: explicit operation resources and
   project names nominate up to 8 active, unpinned states in the same capture origin,
   prioritizing pending states without a per-path top-2 or answer-deduplication gate.

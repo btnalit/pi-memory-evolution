@@ -145,7 +145,8 @@ The host defaults are the standalone defaults with three exceptions, all off unt
 turns them on: `crossProviderFallback` is `false`, so learning uses only the active model and
 `fallbackModels` is ignored; `dream.enabled` is `false`, so dreaming runs only on a manual
 `/memory dream`; and `dream.habits` is `false`, so no run looks for habits
-([dreaming](dreaming.md#phase-3--habits)). A host that wants fallback to approved models only sets
+([dreaming](dreaming.md#phase-3--habits)). Habits are off in the standalone defaults too for now,
+but the host default stays `false` when the standalone default is turned on. A host that wants fallback to approved models only sets
 `crossProviderFallback: true` with a `fallbackModels` allowlist
 ([recovery](recovery.md#optional-configuration)).
 

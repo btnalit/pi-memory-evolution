@@ -227,7 +227,7 @@ tick, and the tick does nothing else while learning work is pending.
    among captured source ids, **or** at least `minChanges` (40) memory changes in history. A first
    run counts the backlog. On the measured store, sessions per active day ranged from 1 to 17 and
    changes per active day from 26 to 459, so the either-or keeps quiet users from never dreaming.
-   A week after the last run, one new session is enough: someone who works a session or two a week
+   With habits on, a week after the last run one new session is enough: someone who works a session or two a week
    otherwise waited three or four weeks for a run, and a habit they said in three sessions waited
    with it (on the simulated sweep, 30-day habit recall for the quietest users rose from 0.21 to
    0.30, all users 0.775 to 0.794, runs per quiet user from 2.9 to 5.5 in 60 days).
@@ -483,15 +483,23 @@ because older releases reject unknown keys in `recovery.json`, and a downgrade m
 memory. An invalid `dream.json` disables only dreaming, and status names the file.
 
 ```json
-{ "enabled": true, "minHours": 24, "minSessions": 5, "minChanges": 40, "groupsPerRun": 24, "callsPerRun": 6, "habits": true }
+{ "enabled": true, "minHours": 24, "minSessions": 5, "minChanges": 40, "groupsPerRun": 24, "callsPerRun": 6, "habits": false }
 ```
 
-`habits` turns Phase 3's one call a run on or off; with it off, the habits already written are still
+`habits` turns Phase 3's one call a run, and the weekly run for quiet users, on or off. It is off by
+default for now (see [Phase 3](#phase-3--habits)); with it off, the habits already written are still
 counted, and retired when they no longer pass. Releases before 0.13.0 reject the key, so a
 `dream.json` that sets it turns dreaming off there; leave it out to keep the default. A host sets
 both under `policy.dream`, where dreaming and habits default to off ([embedding](embedding.md#host-set-policy)).
 
 ## Phase 3 — habits
+
+**Status: off by default.** This release ships the foundation: where each record was said (`seen`),
+restatements across sessions, the one habit call and the host's count, all described below. The
+settled design ([phase 3 profile spec](phase3-profile/phase3-profile-spec.md)) changes how a habit
+enters, leaves and reaches the agent, and habits are turned on by default only once it lands and
+passes its acceptance lines. Until then `"habits": true` in `dream.json` turns on the rules below;
+`seen` is recorded either way.
 
 Phases 1 and 2 tidy records; none of them says what a person keeps asking for across sessions. A
 person who wants the full check run before every pull request says so in many sessions, each time in

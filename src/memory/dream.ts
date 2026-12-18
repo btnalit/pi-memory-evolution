@@ -69,9 +69,10 @@ export function dreamDue(store: MemoryStore, policy: DreamPolicy, now = Date.now
 		return { due: false, why: `next after ${new Date(Date.parse(state.lastRunAt) + hours * 3_600_000).toISOString()}` };
 	if (state.lastRunAt && !state.waiting) {
 		const material = store.dreamMaterial(state);
-		// A quiet user who works a session or two a week still gets a run each week they work: without
-		// it a habit said in three of their sessions waited weeks for the next run to be counted.
-		const quietWeek = material.sessions > 0 && now - Date.parse(state.lastRunAt) >= QUIET_WEEK_MS;
+		// With habits on, a quiet user who works a session or two a week still gets a run each week they
+		// work: without it a habit said in three of their sessions waited weeks for the next run to be
+		// counted. With habits off nothing waits on it, so the thresholds stand as they were.
+		const quietWeek = policy.habits && material.sessions > 0 && now - Date.parse(state.lastRunAt) >= QUIET_WEEK_MS;
 		if (material.sessions < policy.minSessions && material.changes < policy.minChanges && !quietWeek)
 			return { due: false, why: `waiting for ${policy.minSessions} sessions or ${policy.minChanges} changes (now ${material.sessions} and ${material.changes})` };
 	}
