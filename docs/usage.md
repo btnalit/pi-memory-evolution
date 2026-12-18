@@ -197,7 +197,8 @@ rename the tool to hide the conflict; an old installation would still run its ho
 
   Each group is one history entry, and `/memory dream undo` reverts a run. Records an undo
   restored are left alone until they change, so an undone change is not redone. A profile version
-  is undone with `/memory profile undo`, record by record; dreaming may change those records again
+  is undone with `/memory profile undo`, record by record (each change is said once at the next
+  session's start, with the command that undoes it); dreaming may change those records again
   only on evidence from after the undo ([dreaming](dreaming.md#phase-3--habits)). Calls share the
   hourly and daily ceilings and leave learning at least half the hourly reservations.
   `/memory status` shows the last run and what is set aside. Configure or disable it in
@@ -484,6 +485,7 @@ These are optional direct controls, **not approval gates**:
 /memory dream                         # tidy now: hygiene, then model operations; skips time and idle gates, not budgets
 /memory dream preview                 # what a run would do, with no model call and no change
 /memory dream undo [run-id]           # undo a run (default: the latest that changed something)
+/memory profile                       # the profile here: each member, stated or inferred, where it applies, when last said
 /memory profile undo [N] [global]     # take back profile version N here (default: the newest); record by record
 /memory export [path]                 # readable JSON: every record (all statuses) + full history; no source evidence
 /memory backup [path]                 # exact SQLite copy from a consistent snapshot, while Pi keeps running

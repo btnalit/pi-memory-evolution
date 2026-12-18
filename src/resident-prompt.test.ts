@@ -269,7 +269,7 @@ test('when the probe check fails at a session\'s first prompt, the block is fixe
 		f.newSession('s-fail');
 		const first = (await f.prompt('hello'))!;
 		assert.equal(MemoryStore.prototype.endProbe, endProbe, 'fixture: the check was tried and failed');
-		assert.match(f.notes.at(-1)!, /Memory operation failed/u, 'the failure is reported');
+		assert.ok(f.notes.some((n) => /Memory operation failed/u.test(n)), 'the failure is reported');
 		assert.ok(first.includes('Use pnpm for installs (stated)') && !first.includes('Run the full check'), 'the block as the probe is stored: the stated line, not the one out on probe');
 		assert.equal(await f.prompt('hello again'), first, 'not put together again on the next prompt: no line is added within the session');
 		f.newSession('s-next');

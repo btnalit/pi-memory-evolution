@@ -618,6 +618,29 @@ about how the person works with the assistant, tools, format or process; a habit
 profile is never taken out for that. The model can narrow where a habit applies to the one project
 it is about (the project of its newest evidence), never widen it.
 
+**Being told.** What dreaming changed in the profile is said once, as a notice to the person (never
+to the model), at the first prompt of the next session it applies to: everywhere's changes in any
+session of the owner's, a project's only in that project. One line per change: a version says what
+it added and removed and how many it moved or made stated, with `/memory profile undo N` (`... N
+global` for everywhere) to take it back; a change between versions (a habit said outright joining or
+becoming stated, a replacement carried out, one archived when the person took back what it rested
+on) says the same with `/memory undo <event-id>`. What the person did themselves is not said back to
+them, nor a change that stands undone. At most the 3 newest lines per place are said; older ones are
+counted and are in `/memory history`. Without a UI nothing is said and nothing is marked said. What
+was said is kept per owner and place as the last event said (metadata `profile_notice`); if it cannot
+be read it is set to now and nothing older is said, and `/memory status` says so.
+
+**Turned down (D).** For each place, D is how many inferred members the person took out themselves
+(forget, correct, notmine on the habit, or undoing the version that put one in) within the last 8
+versions of that place's clock, each habit once; a move, a habit said outright and one that left at
+a settlement do not count. It is a reminder that the profile may be learning the wrong things, said
+after a place's newest notice line when above 0 and always in `/memory status`, which shows per
+place the version, the members (stated and inferred), how many are out on probe, and D, whether
+habits and the resident block are on and why not, and this session's block (lines and bytes).
+`/memory profile` lists the members that apply here, with how each got in, where it applies, the
+version it joined in, when it was last said (the first day of its newest evidence session) and
+whether it is out on probe.
+
 **Undoing a version.** `/memory profile undo [N] [global]` takes back version N of the profile here
 (the project, or everywhere with `global`); without N, the newest version here that changed
 something and was not undone. `/memory undo <id>` on a `profile_version` or `profile_change` event
