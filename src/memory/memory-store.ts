@@ -66,6 +66,11 @@ export interface DurableMemory {
 	 * record marked wrong by feedback has none. Older releases ignore the field and carry it through
 	 * their edits, so it is only meaningful while the record is conflicted. */
 	conflictsWith?: string[];
+	/** When the person said this record is not their own words (`/memory notmine`), as on a brief
+	 * another program typed into their session. It then rests on a summary and dreaming leaves it
+	 * alone. Their own statement or correction of it later makes it theirs again. Older releases ignore
+	 * the field and carry it through their edits. */
+	notMine?: string;
 }
 export interface Source {
 	id: string;
@@ -439,6 +444,12 @@ export class MemoryStore {
 		after = after.map((memory, i) => {
 			const current = before[i]?.reinforcedAt;
 			return current && (!memory.reinforcedAt || Date.parse(current) > Date.parse(memory.reinforcedAt)) ? { ...memory, reinforcedAt: current } : memory;
+		});
+		// Disowned, then said or corrected by the person themselves: theirs again.
+		after = after.map((memory) => {
+			if (!memory.notMine || memory.evidence?.basis === "summary") return memory;
+			const { notMine: _theirs, ...rest } = memory;
+			return rest;
 		});
 		const at = new Date().toISOString();
 		const event: Event = { id: randomUUID(), at, actor, reason, scope, before, after };
@@ -1366,6 +1377,28 @@ export class MemoryStore {
 			return [...byScope].map(([s, changes]) => this.record("manual", "clear", changes, s));
 		});
 	}
+	/** The person says these records are not their own words: each that was filed as their statement
+	 * now rests on what it was read from, a summary of that session, and dreaming leaves it alone. Nothing
+	 * is deleted, `updatedAt` stays (so an old record is not made fresh again), and there is one event
+	 * per scope, so `/memory undo` puts them back. Records that are unknown, retired, conflicted or not
+	 * filed as the person's statement are skipped, with the reason. */
+	notMine(ids: readonly string[]): { events: string[]; changed: number; skipped: [string, string][] } {
+		return this.transaction(() => {
+			const at = new Date().toISOString();
+			const byScope = new Map<string, DurableMemory[]>();
+			const skipped: [string, string][] = [];
+			for (const id of new Set(ids)) {
+				const old = this.get(id);
+				const why = !old ? "unknown id" : !active(old) ? `${old.status}`
+					: old.evidence?.basis !== "user_statement" ? `not filed as your words (${old.evidence?.basis ?? "no evidence"})` : undefined;
+				if (why || !old) { skipped.push([id, why ?? "unknown id"]); continue; }
+				const next: DurableMemory = { ...old, evidence: { ...old.evidence!, basis: "summary" }, notMine: at, revision: old.revision + 1 };
+				byScope.set(old.scope, [...(byScope.get(old.scope) ?? []), next]);
+			}
+			const events = [...byScope].map(([s, changes]) => this.record("manual", "Not mine", changes, s));
+			return { events, changed: [...byScope.values()].reduce((n, list) => n + list.length, 0), skipped };
+		});
+	}
 	history(scope?: string): Event[] {
 		return this.db.prepare(scope ? "SELECT id,scope,data FROM events WHERE scope=? ORDER BY rowid DESC LIMIT 10" : "SELECT id,scope,data FROM events ORDER BY rowid DESC LIMIT 10")
 			.all(...(scope ? [scope] : [])).map((row) => parseEvent(row.data, row.id, row.scope));
@@ -1654,6 +1687,7 @@ function isMemory(value: unknown): value is DurableMemory {
 		&& (m.supersededBy === undefined || (typeof m.supersededBy === "string" && !!m.supersededBy && m.supersededBy.length <= 512 && m.supersededBy !== m.id))
 		&& (m.mergedFrom === undefined || (Array.isArray(m.mergedFrom) && m.mergedFrom.length <= 8 && m.mergedFrom.every((id) => typeof id === "string" && !!id && id.length <= 512)))
 		&& (m.conflictsWith === undefined || (Array.isArray(m.conflictsWith) && m.conflictsWith.length <= 8 && m.conflictsWith.every((id) => typeof id === "string" && !!id && id.length <= 512 && id !== m.id)))
+		&& (m.notMine === undefined || (typeof m.notMine === "string" && Number.isFinite(Date.parse(m.notMine)) && m.evidence?.basis === "summary"))
 		&& Number.isInteger(m.revision) && m.revision > 0 && ["durable", "pinned"].includes(m.layer)
 		&& ["provisional", "confirmed", "forgotten", "conflicted"].includes(m.status);
 }

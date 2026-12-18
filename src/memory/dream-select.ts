@@ -67,7 +67,9 @@ const HYGIENE_MIN_FEATURES = 5;
 export function planHygiene(memories: readonly DurableMemory[], ctx: DreamContext, capRatio = 0.25): HygienePlan[] {
 	const plans: HygienePlan[] = [];
 	const byScope = new Map<string, DurableMemory[]>();
-	for (const m of memories) if (active(m)) (byScope.get(m.scope) ?? byScope.set(m.scope, []).get(m.scope)!).push(m);
+	// A record the person said is not theirs takes no part: nothing is retired into it, and it is never
+	// retired into a record of theirs.
+	for (const m of memories) if (active(m) && !m.notMine) (byScope.get(m.scope) ?? byScope.set(m.scope, []).get(m.scope)!).push(m);
 	for (const [scope, records] of byScope) {
 		let budget = Math.max(1, Math.floor(records.length * capRatio));
 		const gone = new Set<string>();
@@ -156,7 +158,7 @@ function debtOf(m: DurableMemory, neighbours: DurableMemory[], ctx: DreamContext
  * are formed first; similarity groups then form around the highest-debt changed records, with at
  * most `GROUP_CONTEXT` unchanged records already looked at as context. */
 export function selectGroups(memories: readonly DurableMemory[], ctx: DreamContext, cap: number): { groups: DreamGroup[]; waiting: number } {
-	const universe = memories.filter((m) => active(m) && m.layer !== "pinned" && !ctx.pendingTargets.has(m.id) && !ctx.recentlyChanged.has(m.id) && !reverted(m, ctx));
+	const universe = memories.filter((m) => active(m) && !m.notMine && m.layer !== "pinned" && !ctx.pendingTargets.has(m.id) && !ctx.recentlyChanged.has(m.id) && !reverted(m, ctx));
 	const byId = new Map(universe.map((m) => [m.id, m]));
 	const vocab = new Map(universe.map((m) => [m.id, features(m.content)]));
 	const similarity = (a: string, b: string) => { const fa = vocab.get(a)!, fb = vocab.get(b)!;
