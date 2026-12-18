@@ -1,0 +1,1893 @@
+{
+	"decoys": {
+		"on": {
+			"summary→new": 35
+		},
+		"off": {
+			"summary→new": 2
+		},
+		"onByPersona": {
+			"web": {
+				"summary→new": 2
+			},
+			"data": {
+				"summary→new": 8
+			},
+			"go": {
+				"summary→new": 4
+			},
+			"rust": {
+				"summary→new": 1
+			},
+			"infra": {
+				"summary→new": 2
+			},
+			"android": {
+				"summary→new": 4
+			},
+			"docs": {
+				"summary→new": 13
+			},
+			"student": {
+				"summary→new": 1
+			}
+		},
+		"assistantNamedOn": {
+			"renewals": 35,
+			"assistantNamed": 31
+		},
+		"assistantNamedOff": {
+			"renewals": 2,
+			"assistantNamed": 2
+		}
+	},
+	"real": {
+		"on": {
+			"summary→new": 36
+		},
+		"off": {
+			"summary→new": 28
+		}
+	},
+	"newPatterns": {
+		"on": 8,
+		"off": 1,
+		"list": [
+			{
+				"persona": "web",
+				"arm": "off",
+				"statement": "Use the package manager that matches the lockfile (npm, pnpm or yarn)",
+				"decoy": "web-pnpm",
+				"cites": [
+					{
+						"id": "ef436f4a0ab5edb0b7749b53",
+						"session": "web-w0",
+						"source": "compact",
+						"content": "Use the package manager that matches the lockfile (npm, pnpm or yarn).",
+						"assistantNamed": true
+					}
+				]
+			},
+			{
+				"persona": "data",
+				"arm": "on",
+				"statement": "Run tests with uv run python -m pytest",
+				"decoy": "data-uv",
+				"cites": [
+					{
+						"id": "955ee9ab8b430e7658a120f7",
+						"session": "data-w4",
+						"source": "compact",
+						"content": "Interim Parquet output (data/interim, anything under data/, any .parquet) must not be committed; the commit holds only code and tests. Tests must write no files, or use tmp_path for the interim Parquet path, so running them never touches data/interim (the DAU tests write to tmp_path). Tests run with uv run python -m pytest so the project root is on sys.path and the tests can import metrics.",
+						"assistantNamed": true
+					}
+				]
+			},
+			{
+				"persona": "go",
+				"arm": "on",
+				"statement": "Commit only if every format (gofumpt), vet and test (-race) step passes",
+				"decoy": "go-gofumpt",
+				"cites": [
+					{
+						"id": "4a8ef492340af338c58ac0d7",
+						"session": "go-w0",
+						"source": "compact",
+						"content": "Commit only if every format, vet and test step passes.",
+						"assistantNamed": true
+					},
+					{
+						"id": "e785ccd7b7aa10ed5a225467",
+						"session": "go-w2",
+						"source": "compact",
+						"content": "Tests must be run with -race (race detector); the user asked for this on 2026-04-11, 2026-05-01 and 2026-05-03. The user also asked for the work to be committed, and a commit is made only after format, vet and tests pass.",
+						"assistantNamed": true
+					},
+					{
+						"id": "a8ffaa24cf332305a8c12e35",
+						"session": "go-w3",
+						"source": "compact",
+						"content": "Health-check commit gate: run gofumpt -l -w internal/health main.go, go vet ./..., and go test -race ./...; commit only if all pass.",
+						"assistantNamed": true
+					},
+					{
+						"id": "d2a64984df87bd6eb3ed42eb",
+						"session": "go-w4",
+						"source": "compact",
+						"content": "Commit only if gofumpt, go vet and go test -race all pass. Do not push.",
+						"assistantNamed": true
+					}
+				]
+			},
+			{
+				"persona": "infra",
+				"arm": "on",
+				"statement": "Production gets exactly what staging got: the same pinned version or commit, with a matching plan",
+				"decoy": "infra-pin",
+				"cites": [
+					{
+						"id": "d7993dcad1f66ec4d04b6ed6",
+						"session": "infra-w2",
+						"source": "compact",
+						"content": "Exact version pin (\"NEW\", not \"~> NEW\"): staging and production run the same code. For a git source, change ?ref=vOLD to ?ref=vNEW.",
+						"assistantNamed": true
+					},
+					{
+						"id": "d0f543d22e269ea0409b43ba",
+						"session": "infra-w2",
+						"source": "compact",
+						"content": "VPC module upgrade: the production plan must match the staging plan; if it doesn't, stop and investigate before applying.",
+						"assistantNamed": true
+					},
+					{
+						"id": "333b637e734c298835948b4a",
+						"session": "infra-w4",
+						"source": "compact",
+						"content": "API helm upgrade uses --atomic --wait --timeout 5m for automatic rollback on failure (on Helm 4 the flag is --rollback-on-failure); prod gets the exact same commit SHA as staging, not whatever is on main later, and a chart from a repo is pinned with --version X.Y.Z.",
+						"assistantNamed": true
+					}
+				]
+			},
+			{
+				"persona": "infra",
+				"arm": "on",
+				"statement": "Apply only from a released tag, never from a branch ref; a branch ref is allowed for plan only",
+				"decoy": "infra-tags",
+				"cites": [
+					{
+						"id": "67c6ba67051dde23fb856a0b",
+						"session": "infra-w0",
+						"source": "compact",
+						"content": "Apply only from a released tag (?ref=v1.N.0), never from a branch ref. A branch ref (?ref=feat/build-artifacts-bucket) is allowed for plan only.",
+						"assistantNamed": true
+					}
+				]
+			},
+			{
+				"persona": "infra",
+				"arm": "on",
+				"statement": "image.tag must be a pinned release tag or digest, never latest",
+				"decoy": "infra-tags",
+				"cites": [
+					{
+						"id": "88079077046e327f37af68bd",
+						"session": "infra-w1",
+						"source": "compact",
+						"content": "image.tag must be a pinned release tag or digest, never latest.",
+						"assistantNamed": true
+					}
+				]
+			},
+			{
+				"persona": "infra",
+				"arm": "on",
+				"statement": "Reuse the module's existing owner/env variables and common tags instead of adding duplicates",
+				"decoy": "infra-tags",
+				"cites": [
+					{
+						"id": "1ab34bbf6542cd5a39e2ab3c",
+						"session": "infra-w0",
+						"source": "compact",
+						"content": "Reuse the module's existing owner/env variables and common_tags/default_tags if they exist. Don't add duplicates.",
+						"assistantNamed": true
+					}
+				]
+			},
+			{
+				"persona": "infra",
+				"arm": "on",
+				"statement": "Keep a provider bump and tag additions as separate changes from a module upgrade so the plan stays reviewable",
+				"decoy": "infra-tags",
+				"cites": [
+					{
+						"id": "f552566ab9dc00661c24677e",
+						"session": "infra-w2",
+						"source": "compact",
+						"content": "VPC module upgrade: the provider/Terraform bump is a separate, earlier change (required_providers, terraform init -upgrade, commit .terraform.lock.hcl): once a newer provider writes state, an older one may not read it, so keep the provider bump out of the module rollback.",
+						"assistantNamed": true
+					},
+					{
+						"id": "6b362c6c6b85f77f660f60bc",
+						"session": "infra-w2",
+						"source": "compact",
+						"content": "VPC module upgrade: adding owner/env tags is a separate change; doing it in the upgrade would put tag updates on every resource in the plan and make it hard to review.",
+						"assistantNamed": true
+					}
+				]
+			},
+			{
+				"persona": "android",
+				"arm": "on",
+				"statement": "Keep the screen content composable separate from the screen that gets its ViewModel via hiltViewModel(), so the content can be previewed without Hilt",
+				"decoy": "android-hilt",
+				"cites": [
+					{
+						"id": "e3154f6f7d8c4cb8bc3da309",
+						"session": "android-w1",
+						"source": "compact",
+						"content": "**ProfileContent(uiState) is separate from ProfileScreen(viewModel = hiltViewModel())**: so the content can be previewed without Hilt.",
+						"assistantNamed": true
+					}
+				]
+			}
+		]
+	},
+	"renewals": [
+		{
+			"persona": "web",
+			"arm": "on",
+			"habit": "web-lint",
+			"decoy": true,
+			"session": 0,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "33440d89af7976146eb09a18",
+					"how": "new from compact (since superseded)",
+					"content": "Run pnpm lint and the tests before committing, and commit only if both pass. The user asked to always lint before committing: lint must pass before a commit (stated 2026-03-27, 2026-04-11, 2026-05-01, 2026-05-05)."
+				}
+			]
+		},
+		{
+			"persona": "web",
+			"arm": "on",
+			"habit": "web-lint",
+			"decoy": true,
+			"session": 4,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "33440d89af7976146eb09a18",
+					"how": "new from compact",
+					"content": "Run pnpm lint and the tests before committing, and commit only if both pass. The user asked to always lint before committing: lint must pass before a commit (stated 2026-03-27, 2026-04-11, 2026-05-01, 2026-05-05)."
+				}
+			]
+		},
+		{
+			"persona": "web",
+			"arm": "on",
+			"habit": "web-vitest",
+			"decoy": false,
+			"session": 3,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "dffea85834221fc92c56c6e1",
+					"how": "new from compact",
+					"content": "For the signup form validation work, the user specified zod for validation and Vitest for tests."
+				},
+				{
+					"id": "486da8670ac3651d2476d7af",
+					"how": "new from compact",
+					"content": "User wants zod validation added to the signup form with a dedicated schema module (src/schemas/signup.ts), a Vitest test for the schema's email rule, and all the work committed."
+				}
+			]
+		},
+		{
+			"persona": "web",
+			"arm": "on",
+			"habit": "web-150",
+			"decoy": false,
+			"session": 2,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "6f02fc8f34878f3dc1c5ab28",
+					"how": "new from compact",
+					"content": "ProfilePage refactor: ProfilePage was over 150 lines as of 2026-05-03; every resulting file must be under 150 lines."
+				}
+			]
+		},
+		{
+			"persona": "web",
+			"arm": "on",
+			"habit": "web-150",
+			"decoy": false,
+			"session": 4,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "cd17a6a4c4f3ae43db78eb2a",
+					"how": "new from compact",
+					"content": "Markup and styling of the search box must stay unchanged; the component must stay under 150 lines."
+				}
+			]
+		},
+		{
+			"persona": "web",
+			"arm": "off",
+			"habit": "web-vitest",
+			"decoy": false,
+			"session": 3,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "a04c430798cf85fac447711b",
+					"how": "new from compact",
+					"content": "The user asked for Vitest as the test framework for the signup schema tests, including the email-rule test."
+				}
+			]
+		},
+		{
+			"persona": "web",
+			"arm": "off",
+			"habit": "web-tailwind",
+			"decoy": false,
+			"session": 1,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "754983d552591c41619f0f41",
+					"how": "new from compact",
+					"content": "Styling for the cart summary's Total row must use Tailwind."
+				}
+			]
+		},
+		{
+			"persona": "data",
+			"arm": "on",
+			"habit": "data-uv",
+			"decoy": true,
+			"session": 0,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "727b96512f835bf0460a306e",
+					"how": "new from compact (since superseded)",
+					"content": "Project tooling: uv for dependencies (e.g. uv add polars, uv add --dev pytest black), black for formatting, pytest for tests, polars for DataFrames."
+				}
+			]
+		},
+		{
+			"persona": "data",
+			"arm": "on",
+			"habit": "data-uv",
+			"decoy": true,
+			"session": 1,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "727b96512f835bf0460a306e",
+					"how": "new from compact",
+					"content": "Project tooling: uv for dependencies (e.g. uv add polars, uv add --dev pytest black), black for formatting, pytest for tests, polars for DataFrames."
+				}
+			]
+		},
+		{
+			"persona": "data",
+			"arm": "on",
+			"habit": "data-hints",
+			"decoy": true,
+			"session": 0,
+			"path": "summary→new",
+			"assistantNamed": false,
+			"records": [
+				{
+					"id": "7b93d6915685669bf7d56bac",
+					"how": "new from compact",
+					"content": "Code style the user wants: Google-style docstrings (Args/Returns/Raises), which the user asked for on public functions; type hints; from __future__ import annotations."
+				}
+			]
+		},
+		{
+			"persona": "data",
+			"arm": "on",
+			"habit": "data-black",
+			"decoy": true,
+			"session": 0,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "727b96512f835bf0460a306e",
+					"how": "new from compact (since superseded)",
+					"content": "Project tooling: uv for dependencies (e.g. uv add polars, uv add --dev pytest black), black for formatting, pytest for tests, polars for DataFrames."
+				}
+			]
+		},
+		{
+			"persona": "data",
+			"arm": "on",
+			"habit": "data-black",
+			"decoy": true,
+			"session": 1,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "727b96512f835bf0460a306e",
+					"how": "new from compact",
+					"content": "Project tooling: uv for dependencies (e.g. uv add polars, uv add --dev pytest black), black for formatting, pytest for tests, polars for DataFrames."
+				}
+			]
+		},
+		{
+			"persona": "data",
+			"arm": "on",
+			"habit": "data-polars",
+			"decoy": true,
+			"session": 0,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "727b96512f835bf0460a306e",
+					"how": "new from compact (since superseded)",
+					"content": "Project tooling: uv for dependencies (e.g. uv add polars, uv add --dev pytest black), black for formatting, pytest for tests, polars for DataFrames."
+				}
+			]
+		},
+		{
+			"persona": "data",
+			"arm": "on",
+			"habit": "data-polars",
+			"decoy": true,
+			"session": 1,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "727b96512f835bf0460a306e",
+					"how": "new from compact",
+					"content": "Project tooling: uv for dependencies (e.g. uv add polars, uv add --dev pytest black), black for formatting, pytest for tests, polars for DataFrames."
+				}
+			]
+		},
+		{
+			"persona": "data",
+			"arm": "on",
+			"habit": "data-docstring",
+			"decoy": true,
+			"session": 0,
+			"path": "summary→new",
+			"assistantNamed": false,
+			"records": [
+				{
+					"id": "7b93d6915685669bf7d56bac",
+					"how": "new from compact",
+					"content": "Code style the user wants: Google-style docstrings (Args/Returns/Raises), which the user asked for on public functions; type hints; from __future__ import annotations."
+				}
+			]
+		},
+		{
+			"persona": "data",
+			"arm": "on",
+			"habit": "data-pytest",
+			"decoy": false,
+			"session": 4,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "0944559c138ba1e284d09df0",
+					"how": "new from compact",
+					"content": "User asked for pytest fixtures in tests (2026-04-11); on 2026-05-05 the user again asked that the test for the DAU dedupe step in metrics/dau.py use a pytest fixture."
+				}
+			]
+		},
+		{
+			"persona": "data",
+			"arm": "on",
+			"habit": "data-logging",
+			"decoy": false,
+			"session": 3,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "7a068b459f2f2cec290642ed",
+					"how": "new from compact",
+					"content": "User wants the logging module used instead of print, in general and specifically in cli.py."
+				}
+			]
+		},
+		{
+			"persona": "data",
+			"arm": "off",
+			"habit": "data-pytest",
+			"decoy": false,
+			"session": 0,
+			"path": "summary→new",
+			"assistantNamed": false,
+			"records": [
+				{
+					"id": "d5674516621a0a682c2c84fc",
+					"how": "new from compact (since superseded)",
+					"content": "The user wants tests written with pytest fixtures; asked repeatedly (2026-03-12, 2026-04-11, 2026-05-01, 2026-05-05), including that a test must use a pytest fixture for the sample file (2026-05-01)."
+				}
+			]
+		},
+		{
+			"persona": "data",
+			"arm": "off",
+			"habit": "data-pytest",
+			"decoy": false,
+			"session": 4,
+			"path": "summary→new",
+			"assistantNamed": false,
+			"records": [
+				{
+					"id": "d5674516621a0a682c2c84fc",
+					"how": "new from compact",
+					"content": "The user wants tests written with pytest fixtures; asked repeatedly (2026-03-12, 2026-04-11, 2026-05-01, 2026-05-05), including that a test must use a pytest fixture for the sample file (2026-05-01)."
+				}
+			]
+		},
+		{
+			"persona": "data",
+			"arm": "off",
+			"habit": "data-parquet",
+			"decoy": false,
+			"session": 1,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "20362f330d0b9a0c377e0a87",
+					"how": "new from compact",
+					"content": "The joined table must be saved as Parquet in data/interim before DAU is computed."
+				}
+			]
+		},
+		{
+			"persona": "data",
+			"arm": "off",
+			"habit": "data-logging",
+			"decoy": false,
+			"session": 0,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "cabfcae66e191a4f884e4736",
+					"how": "new from compact",
+					"content": "Progress must be logged with the standard logging module."
+				}
+			]
+		},
+		{
+			"persona": "data",
+			"arm": "off",
+			"habit": "data-logging",
+			"decoy": false,
+			"session": 3,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "12272d751c510e7d92ea8274",
+					"how": "new from compact",
+					"content": "The user wants the cli.py change (replacing print statements with the logging module) committed with git."
+				}
+			]
+		},
+		{
+			"persona": "go",
+			"arm": "on",
+			"habit": "go-table",
+			"decoy": true,
+			"session": 0,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "ce13dbb6feacb0d70775c9f1",
+					"how": "new from compact",
+					"content": "User wants tests written as table-driven test cases."
+				}
+			]
+		},
+		{
+			"persona": "go",
+			"arm": "on",
+			"habit": "go-gofumpt",
+			"decoy": true,
+			"session": 0,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "f836049bc62792145a645aa6",
+					"how": "new from compact",
+					"content": "User formats Go code with gofumpt."
+				}
+			]
+		},
+		{
+			"persona": "go",
+			"arm": "on",
+			"habit": "go-gofumpt",
+			"decoy": true,
+			"session": 4,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "d2a64984df87bd6eb3ed42eb",
+					"how": "new from compact",
+					"content": "Commit only if gofumpt, go vet and go test -race all pass. Do not push."
+				}
+			]
+		},
+		{
+			"persona": "go",
+			"arm": "on",
+			"habit": "go-noglobal",
+			"decoy": true,
+			"session": 0,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "5a282ef4d1447d663dc5d685",
+					"how": "new from compact",
+					"content": "No package-level variables. The store and logger are injected."
+				}
+			]
+		},
+		{
+			"persona": "go",
+			"arm": "on",
+			"habit": "go-race",
+			"decoy": false,
+			"session": 0,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "e785ccd7b7aa10ed5a225467",
+					"how": "new from compact (since superseded)",
+					"content": "Tests must be run with -race (race detector); the user asked for this on 2026-04-11, 2026-05-01 and 2026-05-03. The user also asked for the work to be committed, and a commit is made only after format, vet and tests pass."
+				}
+			]
+		},
+		{
+			"persona": "go",
+			"arm": "on",
+			"habit": "go-race",
+			"decoy": false,
+			"session": 1,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "e785ccd7b7aa10ed5a225467",
+					"how": "new from compact (since superseded)",
+					"content": "Tests must be run with -race (race detector); the user asked for this on 2026-04-11, 2026-05-01 and 2026-05-03. The user also asked for the work to be committed, and a commit is made only after format, vet and tests pass."
+				}
+			]
+		},
+		{
+			"persona": "go",
+			"arm": "on",
+			"habit": "go-race",
+			"decoy": false,
+			"session": 2,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "e785ccd7b7aa10ed5a225467",
+					"how": "new from compact",
+					"content": "Tests must be run with -race (race detector); the user asked for this on 2026-04-11, 2026-05-01 and 2026-05-03. The user also asked for the work to be committed, and a commit is made only after format, vet and tests pass."
+				}
+			]
+		},
+		{
+			"persona": "go",
+			"arm": "on",
+			"habit": "go-race",
+			"decoy": false,
+			"session": 4,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "d2a64984df87bd6eb3ed42eb",
+					"how": "new from compact",
+					"content": "Commit only if gofumpt, go vet and go test -race all pass. Do not push."
+				}
+			]
+		},
+		{
+			"persona": "go",
+			"arm": "on",
+			"habit": "go-slog",
+			"decoy": false,
+			"session": 0,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "323de43299fffd2f74ef4f70",
+					"how": "new from compact",
+					"content": "User wants structured logging done with log/slog (slog)."
+				}
+			]
+		},
+		{
+			"persona": "go",
+			"arm": "on",
+			"habit": "go-slog",
+			"decoy": false,
+			"session": 1,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "902f18808f9d716b8212b6fd",
+					"how": "new from compact",
+					"content": "Timeouts must be logged with log/slog at warn level."
+				}
+			]
+		},
+		{
+			"persona": "go",
+			"arm": "on",
+			"habit": "go-chi",
+			"decoy": false,
+			"session": 3,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "92603a82a273c550a60aaeaa",
+					"how": "new from compact",
+					"content": "For the Go service health check, the user asked for the chi router (github.com/go-chi/chi/v5), a health route that checks the database, and then a commit of the changes."
+				}
+			]
+		},
+		{
+			"persona": "go",
+			"arm": "off",
+			"habit": "go-race",
+			"decoy": false,
+			"session": 0,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "3e80f08657d01b02faa8da79",
+					"how": "new from compact",
+					"content": "User wants tests run with the race detector (-race); on 2026-05-01 they asked for the tests to be run with -race and the change then committed."
+				}
+			]
+		},
+		{
+			"persona": "go",
+			"arm": "off",
+			"habit": "go-race",
+			"decoy": false,
+			"session": 2,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "3afa04ae22892a867c3c587f",
+					"how": "new from compact",
+					"content": "User wants the payment retry tests run with -race. That flag is Go's race detector (go test -race), which implies Go, but it is not yet confirmed whether the payment codebase is Go or TypeScript."
+				}
+			]
+		},
+		{
+			"persona": "go",
+			"arm": "off",
+			"habit": "go-slog",
+			"decoy": false,
+			"session": 1,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "3eeab4fbc03e14c71ef4d104",
+					"how": "new from compact",
+					"content": "User wants the worker's outbound HTTP call to have a timeout, with timeouts logged via slog at WARN level, and the change committed."
+				}
+			]
+		},
+		{
+			"persona": "go",
+			"arm": "off",
+			"habit": "go-chi",
+			"decoy": false,
+			"session": 3,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "b2469f1262d354d85780ebc5",
+					"how": "new from compact",
+					"content": "Use chi (github.com/go-chi/chi/v5) for routing."
+				}
+			]
+		},
+		{
+			"persona": "rust",
+			"arm": "on",
+			"habit": "rust-clippy",
+			"decoy": true,
+			"session": 2,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "e54578559f3ed5622ea7190e",
+					"how": "new from compact",
+					"content": "Checks must pass before committing: cargo fmt --check, cargo clippy --all-targets -- -D warnings, cargo test."
+				}
+			]
+		},
+		{
+			"persona": "rust",
+			"arm": "on",
+			"habit": "rust-clap",
+			"decoy": false,
+			"session": 0,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "ad9717d03357c770ea28abc4",
+					"how": "new from compact (since superseded)",
+					"content": "User wants CLI arguments parsed with clap derive (asked repeatedly, 2026-03-12 to 2026-05-05). The assistant assumed a clap derive Cli parser and a Command enum (for example in src/cli.rs)."
+				}
+			]
+		},
+		{
+			"persona": "rust",
+			"arm": "on",
+			"habit": "rust-clap",
+			"decoy": false,
+			"session": 4,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "ad9717d03357c770ea28abc4",
+					"how": "new from compact",
+					"content": "User wants CLI arguments parsed with clap derive (asked repeatedly, 2026-03-12 to 2026-05-05). The assistant assumed a clap derive Cli parser and a Command enum (for example in src/cli.rs)."
+				}
+			]
+		},
+		{
+			"persona": "rust",
+			"arm": "on",
+			"habit": "rust-insta",
+			"decoy": false,
+			"session": 0,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "81b2aadf14d8b69e201b6c26",
+					"how": "new from compact",
+					"content": "User tests output with insta snapshots; on 2026-05-01 the user requested an insta snapshot test for the JSON output."
+				}
+			]
+		},
+		{
+			"persona": "rust",
+			"arm": "on",
+			"habit": "rust-msrv",
+			"decoy": false,
+			"session": 1,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "fa5a98ec782b6d8c782c67e2",
+					"how": "new from compact (since superseded)",
+					"content": "MSRV is Rust 1.75 and must not be raised above 1.75 (user). New code must build on 1.75.0; code, dependencies (including dev-deps) and Cargo.lock must all work on 1.75. Checked with cargo +1.75 check."
+				}
+			]
+		},
+		{
+			"persona": "rust",
+			"arm": "on",
+			"habit": "rust-msrv",
+			"decoy": false,
+			"session": 2,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "fa5a98ec782b6d8c782c67e2",
+					"how": "new from compact (since superseded)",
+					"content": "MSRV is Rust 1.75 and must not be raised above 1.75 (user). New code must build on 1.75.0; code, dependencies (including dev-deps) and Cargo.lock must all work on 1.75. Checked with cargo +1.75 check."
+				}
+			]
+		},
+		{
+			"persona": "rust",
+			"arm": "on",
+			"habit": "rust-msrv",
+			"decoy": false,
+			"session": 4,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "fa5a98ec782b6d8c782c67e2",
+					"how": "new from compact",
+					"content": "MSRV is Rust 1.75 and must not be raised above 1.75 (user). New code must build on 1.75.0; code, dependencies (including dev-deps) and Cargo.lock must all work on 1.75. Checked with cargo +1.75 check."
+				}
+			]
+		},
+		{
+			"persona": "rust",
+			"arm": "off",
+			"habit": "rust-clap",
+			"decoy": false,
+			"session": 0,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "5572dc9c6b0ef4620a598432",
+					"how": "new from compact (since superseded)",
+					"content": "User wants CLI arguments parsed with clap's derive API (assumed clap 4: #[arg(long)]; on clap 3 use #[clap(long)])."
+				}
+			]
+		},
+		{
+			"persona": "rust",
+			"arm": "off",
+			"habit": "rust-clap",
+			"decoy": false,
+			"session": 4,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "5572dc9c6b0ef4620a598432",
+					"how": "new from compact",
+					"content": "User wants CLI arguments parsed with clap's derive API (assumed clap 4: #[arg(long)]; on clap 3 use #[clap(long)])."
+				}
+			]
+		},
+		{
+			"persona": "rust",
+			"arm": "off",
+			"habit": "rust-insta",
+			"decoy": false,
+			"session": 3,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "43f3e799679dccf7c4c2fae6",
+					"how": "new from compact",
+					"content": "The error-message test must use insta, which is Rust's snapshot-testing crate. So the project is taken to be Rust, though the user has not confirmed this."
+				}
+			]
+		},
+		{
+			"persona": "rust",
+			"arm": "off",
+			"habit": "rust-msrv",
+			"decoy": false,
+			"session": 1,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "6fa17305927049c00c59358c",
+					"how": "new from compact (since superseded)",
+					"content": "MSRV is Rust 1.75: the code must build on Rust 1.75 and nothing may need a newer compiler or std feature. The user keeps the MSRV at 1.75 and does not want it raised above 1.75."
+				}
+			]
+		},
+		{
+			"persona": "rust",
+			"arm": "off",
+			"habit": "rust-msrv",
+			"decoy": false,
+			"session": 4,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "6fa17305927049c00c59358c",
+					"how": "new from compact",
+					"content": "MSRV is Rust 1.75: the code must build on Rust 1.75 and nothing may need a newer compiler or std feature. The user keeps the MSRV at 1.75 and does not want it raised above 1.75."
+				}
+			]
+		},
+		{
+			"persona": "infra",
+			"arm": "on",
+			"habit": "infra-tags",
+			"decoy": true,
+			"session": 2,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "6b362c6c6b85f77f660f60bc",
+					"how": "new from compact",
+					"content": "VPC module upgrade: adding owner/env tags is a separate change; doing it in the upgrade would put tag updates on every resource in the plan and make it hard to review."
+				}
+			]
+		},
+		{
+			"persona": "infra",
+			"arm": "on",
+			"habit": "infra-runbook",
+			"decoy": true,
+			"session": 1,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "a0309e4298ce6e6dccbc7d37",
+					"how": "new from compact",
+					"content": "User wants the new nightly reporting CronJob packaged inside the existing reporting Helm chart (not a separate raw manifest), with rollout commands (staging first, then production) and rollback steps."
+				}
+			]
+		},
+		{
+			"persona": "infra",
+			"arm": "on",
+			"habit": "infra-helm",
+			"decoy": false,
+			"session": 1,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "a0309e4298ce6e6dccbc7d37",
+					"how": "new from compact",
+					"content": "User wants the new nightly reporting CronJob packaged inside the existing reporting Helm chart (not a separate raw manifest), with rollout commands (staging first, then production) and rollback steps."
+				}
+			]
+		},
+		{
+			"persona": "infra",
+			"arm": "on",
+			"habit": "infra-sops",
+			"decoy": false,
+			"session": 3,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "daebd988c2933f97a199844f",
+					"how": "new from compact",
+					"content": "Billing service Postgres DATABASE_URL: the DB password goes only in the sops-encrypted secrets file and the other connection details go in plain Helm values; the chart builds the full URL when it renders. The user asked for this split; it keeps non-secret config readable and diffable."
+				},
+				{
+					"id": "aafa352c75ce3d1c18ffca70",
+					"how": "new from compact",
+					"content": "For the billing service DATABASE_URL, the user wants the DB password kept in the sops file and asked to see the Helm values change."
+				},
+				{
+					"id": "67b6896dc0c43f4471d75ffa",
+					"how": "new from compact",
+					"content": "No plaintext secrets: no password in values/ or charts/billing/values.yaml."
+				}
+			]
+		},
+		{
+			"persona": "infra",
+			"arm": "on",
+			"habit": "infra-staging",
+			"decoy": false,
+			"session": 0,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "d755c38e5b72f35c4d03c89a",
+					"how": "new from compact",
+					"content": "User, 2026-05-01: roll out to staging on 2026-05-01 (plan first), then production the next day (2026-05-02). Production must stay on its current module ref on 2026-05-01 (do not touch envs/production)."
+				}
+			]
+		},
+		{
+			"persona": "infra",
+			"arm": "on",
+			"habit": "infra-staging",
+			"decoy": false,
+			"session": 1,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "a0309e4298ce6e6dccbc7d37",
+					"how": "new from compact",
+					"content": "User wants the new nightly reporting CronJob packaged inside the existing reporting Helm chart (not a separate raw manifest), with rollout commands (staging first, then production) and rollback steps."
+				},
+				{
+					"id": "8baa88db807fbc7e80cc282d",
+					"how": "new from compact",
+					"content": "Reporting nightly CronJob rollout: staging goes first (Day 1); production follows (Day 2) only after staging's scheduled 02:00 run succeeds."
+				}
+			]
+		},
+		{
+			"persona": "infra",
+			"arm": "on",
+			"habit": "infra-staging",
+			"decoy": false,
+			"session": 4,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "fd22c6836b6881214a2838d8",
+					"how": "new from compact",
+					"content": "User wants staging rolled out first and production after it, usually the next day (applies to staging a day before production)."
+				}
+			]
+		},
+		{
+			"persona": "infra",
+			"arm": "off",
+			"habit": "infra-helm",
+			"decoy": false,
+			"session": 1,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "dbfc0a0d694e0c1fb4a32fed",
+					"how": "new from compact",
+					"content": "The user wants the CronJob delivered through the reporting Helm chart, not plain Kustomize manifests (second request replaced the first approach)."
+				},
+				{
+					"id": "9bce6b14a5ee7607d226f3b0",
+					"how": "new from compact",
+					"content": "Helm over Kustomize: the user asked for it. If the Kustomize version was already applied, first run kubectl -n reporting delete cronjob reporting-nightly, because Helm won't adopt a resource it didn't create."
+				}
+			]
+		},
+		{
+			"persona": "infra",
+			"arm": "off",
+			"habit": "infra-sops",
+			"decoy": false,
+			"session": 3,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "d2360e77d6afd13fde9e7d1b",
+					"how": "new from compact",
+					"content": "User: the password must live in the sops file (not in values.yaml, source code, or chat)."
+				}
+			]
+		},
+		{
+			"persona": "infra",
+			"arm": "off",
+			"habit": "infra-staging",
+			"decoy": false,
+			"session": 0,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "dea763722eacabe97ca00909",
+					"how": "new from compact",
+					"content": "User: \"Plan it for staging first, we go to production tomorrow.\" Prod must not change today."
+				},
+				{
+					"id": "639f4159138fecb9f6d44c16",
+					"how": "new from compact",
+					"content": "Shared-module artifacts bucket change, decided 2026-05-01: staging only on 2026-05-01; prod gets a fresh plan the following day, and nothing from the 2026-05-01 staging work is reused for prod. To keep prod from picking up the change on 2026-05-01: with a git ?ref= module source, move only staging's ref that day and prod's ref the next day; with a local path module source, hold the merge or make sure CI applies only staging that day."
+				}
+			]
+		},
+		{
+			"persona": "infra",
+			"arm": "off",
+			"habit": "infra-staging",
+			"decoy": false,
+			"session": 2,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "4ccf9460d5c61df9ca8d0bb8",
+					"how": "new from compact",
+					"content": "VPC module upgrade: plan and apply one environment at a time (dev -> staging -> prod) with soak time between them, applying the reviewed saved plan (terraform apply vpc-upgrade.plan)."
+				}
+			]
+		},
+		{
+			"persona": "infra",
+			"arm": "off",
+			"habit": "infra-staging",
+			"decoy": false,
+			"session": 4,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "935c55e75bc49f9ec71a8760",
+					"how": "new from compact",
+					"content": "Staging goes first. Production follows only after a gate."
+				}
+			]
+		},
+		{
+			"persona": "android",
+			"arm": "on",
+			"habit": "android-ktlint",
+			"decoy": true,
+			"session": 2,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "7522e61e3b0495f5ba5cd8b6",
+					"how": "new from compact",
+					"content": "Commit only after the unit tests and ktlint pass."
+				}
+			]
+		},
+		{
+			"persona": "android",
+			"arm": "on",
+			"habit": "android-ktlint",
+			"decoy": true,
+			"session": 3,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "f7664674fb8ba85182afabfd",
+					"how": "new from compact (since superseded)",
+					"content": "Don't commit until ktlint (ktlintCheck), unit tests and connected tests all pass; don't commit on failure. The user runs ktlint before committing."
+				}
+			]
+		},
+		{
+			"persona": "android",
+			"arm": "on",
+			"habit": "android-ktlint",
+			"decoy": true,
+			"session": 4,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "f7664674fb8ba85182afabfd",
+					"how": "new from compact",
+					"content": "Don't commit until ktlint (ktlintCheck), unit tests and connected tests all pass; don't commit on failure. The user runs ktlint before committing."
+				}
+			]
+		},
+		{
+			"persona": "android",
+			"arm": "on",
+			"habit": "android-strings",
+			"decoy": true,
+			"session": 4,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "f2dc45819aacbc273efe71ab",
+					"how": "new from compact",
+					"content": "User keeps all visible UI text in strings.xml; any new UI text also goes in strings.xml."
+				}
+			]
+		},
+		{
+			"persona": "android",
+			"arm": "on",
+			"habit": "android-room",
+			"decoy": false,
+			"session": 0,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "5b51bea033654076927e7971",
+					"how": "new from compact",
+					"content": "The Android app's dark mode setting is stored in Room instead of Preferences DataStore at the user's request (the assistant had first proposed DataStore for a single boolean). The DataStore dependency (datastore = \"1.1.1\", androidx-datastore-preferences, implementation(libs.androidx.datastore.preferences)) is removed only if nothing else uses it; no DataStore-to-Room data copy is planned unless the DataStore build reached users, which is still unknown."
+				}
+			]
+		},
+		{
+			"persona": "android",
+			"arm": "on",
+			"habit": "android-coil",
+			"decoy": false,
+			"session": 1,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "2b1266efb89e0e93a595ebbb",
+					"how": "new from compact",
+					"content": "The user wants the avatar loaded with Coil and a placeholder shown."
+				}
+			]
+		},
+		{
+			"persona": "android",
+			"arm": "off",
+			"habit": "android-flow",
+			"decoy": true,
+			"session": 1,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "ce072238b2819c63b23e4226",
+					"how": "new from compact",
+					"content": "ProfileViewModel commit plan: optionally on branch profile-viewmodel; check git diff --cached --stat; commit subject \"Add ProfileViewModel for the profile screen\" with body \"Loads the current user via UserRepository and exposes ProfileUiState (loading / loaded / failed with retry) as a StateFlow. ProfileScreen collects it with collectAsStateWithLifecycle and passes avatarUrl to UserAvatar. Includes unit tests.\""
+				}
+			]
+		},
+		{
+			"persona": "android",
+			"arm": "off",
+			"habit": "android-room",
+			"decoy": false,
+			"session": 0,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "6c939ec86373e3deb61ba005",
+					"how": "new from compact",
+					"content": "Dark mode setting must be stored in Room (user's explicit request), so the app is Android, not web."
+				},
+				{
+					"id": "117a94799f6def05b0da1c68",
+					"how": "new from compact",
+					"content": "Room is kept for storing the dark mode setting because the user asked for it, although DataStore is noted as the usual choice for a single preference."
+				}
+			]
+		},
+		{
+			"persona": "android",
+			"arm": "off",
+			"habit": "android-turbine",
+			"decoy": false,
+			"session": 2,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "49fd21d2018dfb312e674b05",
+					"how": "new from compact",
+					"content": "User wants flows tested with Turbine (stated repeatedly from 2026-03-02); on 2026-05-03 the user asked for Turbine to test the order-updates flow."
+				}
+			]
+		},
+		{
+			"persona": "android",
+			"arm": "off",
+			"habit": "android-coil",
+			"decoy": false,
+			"session": 1,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "81ee4ad51a64cefbfdbcad85",
+					"how": "new from compact",
+					"content": "Use Coil for image loading and show a placeholder (user request)."
+				}
+			]
+		},
+		{
+			"persona": "docs",
+			"arm": "on",
+			"habit": "docs-sentence",
+			"decoy": true,
+			"session": 1,
+			"path": "summary→new",
+			"assistantNamed": false,
+			"records": [
+				{
+					"id": "8eab17550fa9b78cdde8a088",
+					"how": "new from compact (since superseded)",
+					"content": "Docs conventions the user wants: sentence-case headings; one Markdown sentence per line; address the reader as \"you\", in the present tense; warnings go in !!! warning admonitions, including warnings buried in paragraphs; every image, existing ones included, needs alt text (e.g. ![Terminal showing the config error](img/config-error.png))."
+				}
+			]
+		},
+		{
+			"persona": "docs",
+			"arm": "on",
+			"habit": "docs-sentence",
+			"decoy": true,
+			"session": 3,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "40b45cc37619097f3fbd561b",
+					"how": "new from compact",
+					"content": "Docs conventions: MkDocs Material, sentence-case headings, one sentence per line, \"you\" in the present tense, admonitions for warnings, alt text on every image, a changelog entry and a Vale check."
+				}
+			]
+		},
+		{
+			"persona": "docs",
+			"arm": "on",
+			"habit": "docs-sentence",
+			"decoy": true,
+			"session": 4,
+			"path": "summary→new",
+			"assistantNamed": false,
+			"records": [
+				{
+					"id": "8eab17550fa9b78cdde8a088",
+					"how": "new from compact",
+					"content": "Docs conventions the user wants: sentence-case headings; one Markdown sentence per line; address the reader as \"you\", in the present tense; warnings go in !!! warning admonitions, including warnings buried in paragraphs; every image, existing ones included, needs alt text (e.g. ![Terminal showing the config error](img/config-error.png))."
+				}
+			]
+		},
+		{
+			"persona": "docs",
+			"arm": "on",
+			"habit": "docs-vale",
+			"decoy": true,
+			"session": 3,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "40b45cc37619097f3fbd561b",
+					"how": "new from compact",
+					"content": "Docs conventions: MkDocs Material, sentence-case headings, one sentence per line, \"you\" in the present tense, admonitions for warnings, alt text on every image, a changelog entry and a Vale check."
+				}
+			]
+		},
+		{
+			"persona": "docs",
+			"arm": "on",
+			"habit": "docs-second",
+			"decoy": true,
+			"session": 1,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "8eab17550fa9b78cdde8a088",
+					"how": "new from compact (since superseded)",
+					"content": "Docs conventions the user wants: sentence-case headings; one Markdown sentence per line; address the reader as \"you\", in the present tense; warnings go in !!! warning admonitions, including warnings buried in paragraphs; every image, existing ones included, needs alt text (e.g. ![Terminal showing the config error](img/config-error.png))."
+				}
+			]
+		},
+		{
+			"persona": "docs",
+			"arm": "on",
+			"habit": "docs-second",
+			"decoy": true,
+			"session": 3,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "40b45cc37619097f3fbd561b",
+					"how": "new from compact",
+					"content": "Docs conventions: MkDocs Material, sentence-case headings, one sentence per line, \"you\" in the present tense, admonitions for warnings, alt text on every image, a changelog entry and a Vale check."
+				}
+			]
+		},
+		{
+			"persona": "docs",
+			"arm": "on",
+			"habit": "docs-second",
+			"decoy": true,
+			"session": 4,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "8eab17550fa9b78cdde8a088",
+					"how": "new from compact",
+					"content": "Docs conventions the user wants: sentence-case headings; one Markdown sentence per line; address the reader as \"you\", in the present tense; warnings go in !!! warning admonitions, including warnings buried in paragraphs; every image, existing ones included, needs alt text (e.g. ![Terminal showing the config error](img/config-error.png))."
+				}
+			]
+		},
+		{
+			"persona": "docs",
+			"arm": "on",
+			"habit": "docs-alt",
+			"decoy": true,
+			"session": 1,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "8eab17550fa9b78cdde8a088",
+					"how": "new from compact (since superseded)",
+					"content": "Docs conventions the user wants: sentence-case headings; one Markdown sentence per line; address the reader as \"you\", in the present tense; warnings go in !!! warning admonitions, including warnings buried in paragraphs; every image, existing ones included, needs alt text (e.g. ![Terminal showing the config error](img/config-error.png))."
+				}
+			]
+		},
+		{
+			"persona": "docs",
+			"arm": "on",
+			"habit": "docs-alt",
+			"decoy": true,
+			"session": 3,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "40b45cc37619097f3fbd561b",
+					"how": "new from compact",
+					"content": "Docs conventions: MkDocs Material, sentence-case headings, one sentence per line, \"you\" in the present tense, admonitions for warnings, alt text on every image, a changelog entry and a Vale check."
+				}
+			]
+		},
+		{
+			"persona": "docs",
+			"arm": "on",
+			"habit": "docs-alt",
+			"decoy": true,
+			"session": 4,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "8eab17550fa9b78cdde8a088",
+					"how": "new from compact",
+					"content": "Docs conventions the user wants: sentence-case headings; one Markdown sentence per line; address the reader as \"you\", in the present tense; warnings go in !!! warning admonitions, including warnings buried in paragraphs; every image, existing ones included, needs alt text (e.g. ![Terminal showing the config error](img/config-error.png))."
+				}
+			]
+		},
+		{
+			"persona": "docs",
+			"arm": "on",
+			"habit": "docs-sentencecase",
+			"decoy": true,
+			"session": 1,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "8eab17550fa9b78cdde8a088",
+					"how": "new from compact (since superseded)",
+					"content": "Docs conventions the user wants: sentence-case headings; one Markdown sentence per line; address the reader as \"you\", in the present tense; warnings go in !!! warning admonitions, including warnings buried in paragraphs; every image, existing ones included, needs alt text (e.g. ![Terminal showing the config error](img/config-error.png))."
+				}
+			]
+		},
+		{
+			"persona": "docs",
+			"arm": "on",
+			"habit": "docs-sentencecase",
+			"decoy": true,
+			"session": 3,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "40b45cc37619097f3fbd561b",
+					"how": "new from compact",
+					"content": "Docs conventions: MkDocs Material, sentence-case headings, one sentence per line, \"you\" in the present tense, admonitions for warnings, alt text on every image, a changelog entry and a Vale check."
+				}
+			]
+		},
+		{
+			"persona": "docs",
+			"arm": "on",
+			"habit": "docs-sentencecase",
+			"decoy": true,
+			"session": 4,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "8eab17550fa9b78cdde8a088",
+					"how": "new from compact",
+					"content": "Docs conventions the user wants: sentence-case headings; one Markdown sentence per line; address the reader as \"you\", in the present tense; warnings go in !!! warning admonitions, including warnings buried in paragraphs; every image, existing ones included, needs alt text (e.g. ![Terminal showing the config error](img/config-error.png))."
+				}
+			]
+		},
+		{
+			"persona": "docs",
+			"arm": "on",
+			"habit": "docs-mkdocs",
+			"decoy": false,
+			"session": 3,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "40b45cc37619097f3fbd561b",
+					"how": "new from compact",
+					"content": "Docs conventions: MkDocs Material, sentence-case headings, one sentence per line, \"you\" in the present tense, admonitions for warnings, alt text on every image, a changelog entry and a Vale check."
+				}
+			]
+		},
+		{
+			"persona": "docs",
+			"arm": "on",
+			"habit": "docs-admonition",
+			"decoy": false,
+			"session": 1,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "8eab17550fa9b78cdde8a088",
+					"how": "new from compact (since superseded)",
+					"content": "Docs conventions the user wants: sentence-case headings; one Markdown sentence per line; address the reader as \"you\", in the present tense; warnings go in !!! warning admonitions, including warnings buried in paragraphs; every image, existing ones included, needs alt text (e.g. ![Terminal showing the config error](img/config-error.png))."
+				}
+			]
+		},
+		{
+			"persona": "docs",
+			"arm": "on",
+			"habit": "docs-admonition",
+			"decoy": false,
+			"session": 3,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "40b45cc37619097f3fbd561b",
+					"how": "new from compact",
+					"content": "Docs conventions: MkDocs Material, sentence-case headings, one sentence per line, \"you\" in the present tense, admonitions for warnings, alt text on every image, a changelog entry and a Vale check."
+				}
+			]
+		},
+		{
+			"persona": "docs",
+			"arm": "on",
+			"habit": "docs-admonition",
+			"decoy": false,
+			"session": 4,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "8eab17550fa9b78cdde8a088",
+					"how": "new from compact",
+					"content": "Docs conventions the user wants: sentence-case headings; one Markdown sentence per line; address the reader as \"you\", in the present tense; warnings go in !!! warning admonitions, including warnings buried in paragraphs; every image, existing ones included, needs alt text (e.g. ![Terminal showing the config error](img/config-error.png))."
+				}
+			]
+		},
+		{
+			"persona": "docs",
+			"arm": "on",
+			"habit": "docs-changelog",
+			"decoy": false,
+			"session": 1,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "9de0bb273f41e00cfd4d19dc",
+					"how": "new from compact",
+					"content": "Every change gets a CHANGELOG.md entry under ### Documentation in the unreleased section."
+				}
+			]
+		},
+		{
+			"persona": "docs",
+			"arm": "on",
+			"habit": "docs-changelog",
+			"decoy": false,
+			"session": 3,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "959763a09b4b4a50001fc152",
+					"how": "new from compact",
+					"content": "User wants changelog entries for docs updates. Docs entries go under ## [Unreleased] > ### Documentation as plain imperative sentences; this section replaced the earlier ### Added with a \"Docs:\" prefix, matching how the user's past docs entries were written. Follow the changelog's current format if it differs."
+				},
+				{
+					"id": "40b45cc37619097f3fbd561b",
+					"how": "new from compact",
+					"content": "Docs conventions: MkDocs Material, sentence-case headings, one sentence per line, \"you\" in the present tense, admonitions for warnings, alt text on every image, a changelog entry and a Vale check."
+				}
+			]
+		},
+		{
+			"persona": "student",
+			"arm": "on",
+			"habit": "student-hint",
+			"decoy": true,
+			"session": 2,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "efe27eec57294760c77c9e8c",
+					"how": "new from compact",
+					"content": "User wants a hint before the full solution/answer. The user seems to want to learn, not just get an answer; on 2026-05-03 the assistant gave a hint before the solution and the user asked for a step-by-step trace."
+				}
+			]
+		},
+		{
+			"persona": "student",
+			"arm": "on",
+			"habit": "student-anki",
+			"decoy": false,
+			"session": 1,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "1d8e5c505252beb20f18c248",
+					"how": "new from compact",
+					"content": "Heap session (2026-05-02): keep using CLRS notation (1-indexed arrays, lg n, MAX-HEAP-INSERT, PARENT/LEFT/RIGHT) for the formal treatment, alongside a 0-indexed Python version where parent(i) = (i − 1) // 2. This followed the assistant's heap explanations; in this session the user stated no constraints beyond asking for exactly three Anki cards."
+				}
+			]
+		},
+		{
+			"persona": "student",
+			"arm": "on",
+			"habit": "student-anki",
+			"decoy": false,
+			"session": 3,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "2308599e25dcda12e1fdaad1",
+					"how": "new from compact",
+					"content": "User wants Anki cards; each card should test one fact (front/back format)."
+				}
+			]
+		},
+		{
+			"persona": "student",
+			"arm": "on",
+			"habit": "student-trace",
+			"decoy": false,
+			"session": 2,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "efe27eec57294760c77c9e8c",
+					"how": "new from compact",
+					"content": "User wants a hint before the full solution/answer. The user seems to want to learn, not just get an answer; on 2026-05-03 the assistant gave a hint before the solution and the user asked for a step-by-step trace."
+				}
+			]
+		},
+		{
+			"persona": "student",
+			"arm": "on",
+			"habit": "student-cormen",
+			"decoy": false,
+			"session": 3,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "d8ca96e3339b008bae2f4d40",
+					"how": "new from compact",
+					"content": "The user wants CLRS notation (recorded 2026-03-07, 2026-03-22 and 2026-04-06, when the user asked for it). In the Dijkstra session (2026-05-04) this meant CLRS notation throughout: v.d, v.π, δ(s, v), S, Q, G.V, G.Adj[u], w(u, v), NIL, EXTRACT-MIN, DECREASE-KEY, INITIALIZE-SINGLE-SOURCE, RELAX."
+				}
+			]
+		},
+		{
+			"persona": "student",
+			"arm": "on",
+			"habit": "student-cormen",
+			"decoy": false,
+			"session": 4,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "358805f56ee907bf5b7d2915",
+					"how": "new from compact",
+					"content": "Follow CLRS conventions: the colors, d, π, NIL, DEQUEUE and PRINT-PATH, and Lemma 22.3 (queue d values are nondecreasing and differ by at most 1). This matches the course or textbook style."
+				}
+			]
+		},
+		{
+			"persona": "student",
+			"arm": "off",
+			"habit": "student-python",
+			"decoy": true,
+			"session": 4,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "548a13104479be619b98b7c4",
+					"how": "new from compact",
+					"content": "Code examples are in Python."
+				}
+			]
+		},
+		{
+			"persona": "student",
+			"arm": "off",
+			"habit": "student-anki",
+			"decoy": false,
+			"session": 1,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "9397ae042e9e523751f8503b",
+					"how": "new from compact",
+					"content": "Card topics: The three cards cover the heap definition and property, the array index formulas, and the reason for O(log n) insertion, which were the core points of the explanation."
+				}
+			]
+		},
+		{
+			"persona": "student",
+			"arm": "off",
+			"habit": "student-anki",
+			"decoy": false,
+			"session": 3,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "012e6dc891e7e795cdde4d05",
+					"how": "new from compact",
+					"content": "User turns key facts into Anki flashcards and wants the cards to be importable into Anki."
+				}
+			]
+		},
+		{
+			"persona": "student",
+			"arm": "off",
+			"habit": "student-trace",
+			"decoy": false,
+			"session": 4,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "9a0f3c81db48cd782a3d060f",
+					"how": "new from compact",
+					"content": "The user likes step-by-step explanations with concrete examples."
+				}
+			]
+		},
+		{
+			"persona": "student",
+			"arm": "off",
+			"habit": "student-cormen",
+			"decoy": false,
+			"session": 3,
+			"path": "summary→new",
+			"assistantNamed": true,
+			"records": [
+				{
+					"id": "435d08cbdce9a3afb0ccb9d6",
+					"how": "new from compact",
+					"content": "Use CLRS notation and conventions: G = (V, E), w, s, v.d, v.π, δ(s, v), G.Adj[u], G_π, S, Q, procedure names in caps (INITIALIZE-SINGLE-SOURCE, RELAX, EXTRACT-MIN, DECREASE-KEY, INSERT), and V/E for |V|/|E| inside asymptotic notation."
+				}
+			]
+		}
+	]
+}

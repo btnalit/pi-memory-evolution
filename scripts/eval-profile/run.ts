@@ -34,9 +34,13 @@ const bands = (args.get("bands") ?? BANDS.join(",")).split(",");
 const workers = Number(args.get("workers") ?? 4);
 const root = args.get("root") ?? (process.platform === "linux" ? "/dev/shm" : tmpdir());
 const out = args.get("out");
-const probe = args.has("probe") ? { every: Number(args.get("probe")), e: Number(args.get("echo") ?? 0.15), g: Number(args.get("speaker") ?? 0.9) } : undefined;
+const probe = args.has("probe") ? { every: Number(args.get("probe")), e: Number(args.get("echo") ?? 0.15), g: Number(args.get("speaker") ?? 0.9),
+	...(args.has("keep") ? { keep: Number(args.get("keep")) } : {}) } : undefined;
+// --keep k (F17): the reference rules count the person's own words for a line in the session's block with chance k.
+// The real code has no such check yet, so it is refused there rather than silently ignored.
+if (probe?.keep !== undefined && (rules === "real" || !(probe.keep >= 0 && probe.keep <= 1))) throw new Error("--keep takes a number in [0, 1], with reference rules only");
 const dynamicFor = (fidelity: Dynamic["fidelity"], seed: number): Dynamic | undefined =>
-	probe ? { probeEvery: probe.every, echo: { e: probe.e, g: probe.g }, fidelity, seed } : undefined;
+	probe ? { probeEvery: probe.every, echo: { e: probe.e, g: probe.g, ...(probe.keep === undefined ? {} : { keep: probe.keep }) }, fidelity, seed } : undefined;
 
 type Row = Record<string, unknown>;
 const results: Record<string, Record<string, Row>> = {};

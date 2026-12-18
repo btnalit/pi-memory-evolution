@@ -1,8 +1,8 @@
 // The rules as the spec writes them, applied straight to the observed evidence: #119's rule (A) and the
 // settled one (C). Independent of src/: they say what the code should do, so a gap between them and
 // the real code is the code's, and a gap between them and the spec's numbers is the simulation's.
-import { blockEchoes, type BlockEcho, type Fidelity, type Observed } from "./model.ts";
-import { HORIZON } from "./population.ts";
+import { blockEchoes, hash, type BlockEcho, type Fidelity, type Observed } from "./model.ts";
+import { HORIZON, rng } from "./population.ts";
 
 /** Cmax: C with the first draft's exit ruler, the longest of every gap rather than of the last 5 (the
  * spec's "C D3 Kcal7 abs max(14,2x max gap)" run in profile-main.json), to place a spec number that
@@ -113,6 +113,12 @@ export function evaluate(o: Observed, rules: Rules, dynamic?: Dynamic): Timeline
 				if (outOnProbe(key, today)) probing.add(key); else keys.add(key);
 			}
 			blocks.push({ session: s.id, day: today, scope: s.scope, keys, probing });
+			// F17's price: the person's own words for a line in this session's block count only with chance `keep`.
+			const keep = dynamic.echo.keep ?? 1;
+			if (keep < 1) for (const key of keys) {
+				const list = evidence.get(key), at = list?.findIndex((e) => e.session === s.id) ?? -1;
+				if (at >= 0 && rng(hash(`${dynamic.seed}|${o.person.id}|${s.id}|${key}|keep`))() >= keep) list!.splice(at, 1);
+			}
 			for (const b of blockEchoes(o, dynamic.seed, s, keys, dynamic.fidelity, dynamic.echo))
 				if (b.pattern && !b.assistant) addEvidence(b.pattern, { session: s.id, day: today, scope: s.scope });
 		}

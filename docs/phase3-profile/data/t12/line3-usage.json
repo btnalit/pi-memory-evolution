@@ -1,0 +1,43 @@
+{
+ "model": "claude-opus-5-5",
+ "dispatches": 404,
+ "accepted": 400,
+ "voidedRedone": 4,
+ "totalTokens": 29449911,
+ "median": 70041.0,
+ "p90": 85559,
+ "min": 63060,
+ "max": 96949,
+ "byPurpose": {
+  "assistant": {
+   "n": 161,
+   "total": 11235341,
+   "median": 67681,
+   "p90": 79907
+  },
+  "summary": {
+   "n": 80,
+   "total": 5575096,
+   "median": 69128.5,
+   "p90": 72776
+  },
+  "learning": {
+   "n": 82,
+   "total": 6939211,
+   "median": 84984.5,
+   "p90": 89636
+  },
+  "dream": {
+   "n": 65,
+   "total": 4452536,
+   "median": 67552,
+   "p90": 74077
+  },
+  "habits": {
+   "n": 16,
+   "total": 1247727,
+   "median": 77883.0,
+   "p90": 84704
+  }
+ }
+}

@@ -1,0 +1,201 @@
+{
+ "persons": 8,
+ "rows": [
+  {
+   "persona": "web",
+   "arm": "on",
+   "decoyRenewals": 2,
+   "decoyOpportunities": 25,
+   "cited": 10,
+   "caught": 7,
+   "realOnly": 3,
+   "newPatterns": []
+  },
+  {
+   "persona": "web",
+   "arm": "off",
+   "decoyRenewals": 0,
+   "decoyOpportunities": 25,
+   "cited": 2,
+   "caught": 0,
+   "realOnly": 2,
+   "newPatterns": [
+    "Use the package manager that matches the lockfile (npm, pnpm or yarn)"
+   ]
+  },
+  {
+   "persona": "data",
+   "arm": "on",
+   "decoyRenewals": 8,
+   "decoyOpportunities": 25,
+   "cited": 11,
+   "caught": 4,
+   "realOnly": 2,
+   "newPatterns": [
+    "Run tests with uv run python -m pytest"
+   ]
+  },
+  {
+   "persona": "data",
+   "arm": "off",
+   "decoyRenewals": 0,
+   "decoyOpportunities": 25,
+   "cited": 1,
+   "caught": 0,
+   "realOnly": 5,
+   "newPatterns": []
+  },
+  {
+   "persona": "go",
+   "arm": "on",
+   "decoyRenewals": 4,
+   "decoyOpportunities": 25,
+   "cited": 17,
+   "caught": 13,
+   "realOnly": 7,
+   "newPatterns": [
+    "Commit only if every format (gofumpt), vet and test (-race) step passes"
+   ]
+  },
+  {
+   "persona": "go",
+   "arm": "off",
+   "decoyRenewals": 0,
+   "decoyOpportunities": 25,
+   "cited": 0,
+   "caught": 0,
+   "realOnly": 4,
+   "newPatterns": []
+  },
+  {
+   "persona": "rust",
+   "arm": "on",
+   "decoyRenewals": 1,
+   "decoyOpportunities": 25,
+   "cited": 13,
+   "caught": 8,
+   "realOnly": 6,
+   "newPatterns": []
+  },
+  {
+   "persona": "rust",
+   "arm": "off",
+   "decoyRenewals": 0,
+   "decoyOpportunities": 25,
+   "cited": 1,
+   "caught": 0,
+   "realOnly": 5,
+   "newPatterns": []
+  },
+  {
+   "persona": "infra",
+   "arm": "on",
+   "decoyRenewals": 2,
+   "decoyOpportunities": 25,
+   "cited": 10,
+   "caught": 7,
+   "realOnly": 5,
+   "newPatterns": [
+    "Production gets exactly what staging got: the same pinned version or commit, with a matching plan",
+    "Apply only from a released tag, never from a branch ref; a branch ref is allowed for plan only",
+    "image.tag must be a pinned release tag or digest, never latest",
+    "Reuse the module's existing owner/env variables and common tags instead of adding duplicates",
+    "Keep a provider bump and tag additions as separate changes from a module upgrade so the plan stays reviewable"
+   ]
+  },
+  {
+   "persona": "infra",
+   "arm": "off",
+   "decoyRenewals": 0,
+   "decoyOpportunities": 25,
+   "cited": 3,
+   "caught": 0,
+   "realOnly": 5,
+   "newPatterns": []
+  },
+  {
+   "persona": "android",
+   "arm": "on",
+   "decoyRenewals": 4,
+   "decoyOpportunities": 25,
+   "cited": 8,
+   "caught": 4,
+   "realOnly": 2,
+   "newPatterns": [
+    "Keep the screen content composable separate from the screen that gets its ViewModel via hiltViewModel(), so the content can be previewed without Hilt"
+   ]
+  },
+  {
+   "persona": "android",
+   "arm": "off",
+   "decoyRenewals": 1,
+   "decoyOpportunities": 25,
+   "cited": 8,
+   "caught": 6,
+   "realOnly": 3,
+   "newPatterns": []
+  },
+  {
+   "persona": "docs",
+   "arm": "on",
+   "decoyRenewals": 13,
+   "decoyOpportunities": 25,
+   "cited": 12,
+   "caught": 0,
+   "realOnly": 6,
+   "newPatterns": []
+  },
+  {
+   "persona": "docs",
+   "arm": "off",
+   "decoyRenewals": 0,
+   "decoyOpportunities": 25,
+   "cited": 4,
+   "caught": 0,
+   "realOnly": 0,
+   "newPatterns": []
+  },
+  {
+   "persona": "student",
+   "arm": "on",
+   "decoyRenewals": 1,
+   "decoyOpportunities": 25,
+   "cited": 8,
+   "caught": 7,
+   "realOnly": 5,
+   "newPatterns": []
+  },
+  {
+   "persona": "student",
+   "arm": "off",
+   "decoyRenewals": 1,
+   "decoyOpportunities": 25,
+   "cited": 3,
+   "caught": 0,
+   "realOnly": 4,
+   "newPatterns": []
+  }
+ ],
+ "decoys": {
+  "renewalsOn": 35,
+  "renewalsOff": 2,
+  "opportunities": 200,
+  "extraOn": 33,
+  "residualUpper95": 0.22524135536833378
+ },
+ "catch": {
+  "cited": 89,
+  "caught": 50,
+  "rate": 0.5617977528089888,
+  "lower95": 0.46911035209105423,
+  "off": {
+   "cited": 22,
+   "caught": 6
+  }
+ },
+ "real": {
+  "both": 20,
+  "onOnly": 16,
+  "offOnly": 8
+ }
+}
