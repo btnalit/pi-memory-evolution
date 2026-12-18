@@ -35,7 +35,10 @@ test('the real code holds what reference C holds, version by version', async () 
 	const ref = evaluate(o, 'C').snapshots.filter((s) => s.scope === 'global');
 	assert.ok(real.snapshots.length >= 4, 'several versions');
 	assert.equal(real.snapshots.length, ref.length);
-	for (const [i, s] of real.snapshots.entries()) assert.deepEqual([...s.members].sort(), [...ref[i].members].sort(), `version ${s.version}`);
+	for (const [i, s] of real.snapshots.entries()) {
+		assert.deepEqual([...s.members].sort(), [...ref[i].members].sort(), `version ${s.version}`);
+		assert.deepEqual([...s.placed].sort(), [...ref[i].placed].sort(), `version ${s.version}: where each applies`);
+	}
 	assert.ok(real.snapshots.some((s) => s.members.size), 'the profile is not empty');
 	assert.ok(real.undo[1] > 0 && real.undo[0] === real.undo[1], `undo ${real.undo}`);
 	assert.deepEqual(real.failures, []);

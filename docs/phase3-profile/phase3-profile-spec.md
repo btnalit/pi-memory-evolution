@@ -2,7 +2,7 @@
 
 2026 年 12 月 18 日定稿
 
-> **实施状态：分批实施，默认关闭。** 本方案按任务板分成 PR-1 到 PR-9 依次合入 main，每一批都默认关闭（`dream.habits` 单机和宿主都为 `false`）；验收线 1–5 挂在最后打开默认值的开启 PR（PR-9）上，过线前不打开。已进 main 的批次：PR-1（#119，地基）、PR-2（数据日、进入门槛与退出线）、PR-3（画像成员与按版结算）、PR-4（按版撤销）、PR-5（明说快速通道：用户自己说的长期做法当版进画像，载体是习惯记录）、验收线 1 的仿真工具（T11：`scripts/eval-profile/`，结果见其中的 `RESULTS.md`；1 版后撤销的线按定稿规则改为重度 ≥ .89，见第 5 点的更正）；本行随每批更新。Implementation status: landing in batches PR-1…PR-9, all off by default; acceptance lines 1–5 gate the enabling PR (PR-9).
+> **实施状态：分批实施，默认关闭。** 本方案按任务板分成 PR-1 到 PR-9 依次合入 main，每一批都默认关闭（`dream.habits` 单机和宿主都为 `false`）；验收线 1–5 挂在最后打开默认值的开启 PR（PR-9）上，过线前不打开。已进 main 的批次：PR-1（#119，地基）、PR-2（数据日、进入门槛与退出线）、PR-3（画像成员与按版结算）、PR-4（按版撤销）、PR-5（明说快速通道：用户自己说的长期做法当版进画像，载体是习惯记录）、验收线 1 的仿真工具（T11：`scripts/eval-profile/`，结果见其中的 `RESULTS.md`；1 版后撤销的线按定稿规则改为重度 ≥ .89，见第 5 点的更正；有多个项目的人，撤销会被全局时钟上更早的适用范围变化挡住，按设计接受，见第 5 节，跟进 F8）；本行随每批更新。Implementation status: landing in batches PR-1…PR-9, all off by default; acceptance lines 1–5 gate the enabling PR (PR-9).
 
 > English summary: see the spec comment on PR #119 (https://github.com/btnalit/pi-memory-evolution/pull/119#issuecomment-7828416155). The result data behind every simulated and blind-test number here is in `data/` next to this file; it stays in the repository and is not shipped in the npm package. Reproduction scripts are not included, except the acceptance-line-1 harness in `scripts/eval-profile/` (results in its `RESULTS.md`, data in `data/t11/`).
 >
@@ -158,6 +158,7 @@
 
 - 撤销一条版本事件 = 把这版进的移出、出的放回。只比对在不在册、画像标记、范围这几个字段，不比对整条记录。
 - 某一组后来被用户改过（否定、替换、手动改），跳过这一组，其余照撤，并告诉用户哪几条没动。
+- 有多个项目的人：一条项目条目在第二个项目里也出现后，会在全局时钟的下一版移成全局。全局时钟按所有项目的数据日走，比单个项目快，所以这常常发生在本项目下一版之前。这时撤销本项目那一版，这条按设计跳过，并在报告里列出。全局条目被下一个全局版收窄到项目，也一样处理。（跟进 F8：仿真里一版后撤销被挡住的，全是这类适用范围变化或成员进出，没有只改了版本号或时间的。）
 - 为什么要改：现在的撤销拿整条记录比对，而每次梦境续命都会改记录（引用、更新时间），于是几乎总被判成“后来被改过”而整次拒绝。
 
 | 撤销成功率（训练，稀疏/普通/重度） | 现在的整条比对 | 只比在册字段 |

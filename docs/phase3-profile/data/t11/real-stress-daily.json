@@ -2,7 +2,7 @@
  "rules": "real",
  "gates": "daily",
  "users": 30,
- "seconds": 1371,
+ "seconds": 1712,
  "results": {
   "stress": {
    "sparse": {
@@ -19,6 +19,7 @@
     "pausefadeN": 29,
     "pausefadeMeasurable": 0.364,
     "undo1BatchOk": 0.863,
+    "undo1BatchOkPlaced": null,
     "undoEvents": 226,
     "medVersion": 2,
     "medCalToPublished": 43,
@@ -38,6 +39,7 @@
      "project": "0.567 0.733 0.8"
     },
     "agreement": 0.993,
+    "agreementMembers": 0.993,
     "dreamRunsPerUser": 64.8,
     "failures": {
      "undo global vN: Nothing undone: N record(s) changed since by a later change": 5,
@@ -58,6 +60,7 @@
      "pausefadeN": 29,
      "pausefadeMeasurable": 0.364,
      "undo1BatchOk": 0.925,
+     "undo1BatchOkPlaced": 0.844,
      "undoEvents": 212,
      "medVersion": 2,
      "medCalToPublished": 43,
@@ -92,6 +95,7 @@
     "pausefadeN": 28,
     "pausefadeMeasurable": 0.038,
     "undo1BatchOk": 0.901,
+    "undo1BatchOkPlaced": null,
     "undoEvents": 365,
     "medVersion": 2,
     "medCalToPublished": 20,
@@ -111,6 +115,7 @@
      "project": "0.867 0.933 1"
     },
     "agreement": 0.997,
+    "agreementMembers": 0.997,
     "dreamRunsPerUser": 148.7,
     "failures": {
      "undo /p vN: Nothing undone: N record(s) changed since by a later change": 16,
@@ -130,6 +135,7 @@
      "pausefadeN": 28,
      "pausefadeMeasurable": 0.038,
      "undo1BatchOk": 0.944,
+     "undo1BatchOkPlaced": 0.883,
      "undoEvents": 341,
      "medVersion": 2,
      "medCalToPublished": 20,
@@ -164,6 +170,7 @@
     "pausefadeN": 30,
     "pausefadeMeasurable": 0.033,
     "undo1BatchOk": 0.868,
+    "undo1BatchOkPlaced": null,
     "undoEvents": 423,
     "medVersion": 2,
     "medCalToPublished": 14,
@@ -182,7 +189,8 @@
      "pause": "1 1 1",
      "project": "1 1 1"
     },
-    "agreement": 0.993,
+    "agreement": 0.917,
+    "agreementMembers": 0.993,
     "dreamRunsPerUser": 215.1,
     "failures": {
      "undo global vN: Nothing undone: N record(s) changed since by a later change": 32,
@@ -203,6 +211,7 @@
      "pausefadeN": 30,
      "pausefadeMeasurable": 0,
      "undo1BatchOk": 0.905,
+     "undo1BatchOkPlaced": 0.874,
      "undoEvents": 357,
      "medVersion": 2,
      "medCalToPublished": 14,

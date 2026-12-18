@@ -22,6 +22,8 @@ export interface Tally {
 	/** Still in 4 versions after the stop, of those in at the stop: [still, in at the stop, of them with 4 versions left]. */
 	pausefade: [number, number, number];
 	undo1: [number, number];
+	/** The reference rules only: undo1, but a record that has moved since (where it applies) also stops it, as it does the real code. */
+	undo1Placed: [number, number];
 	/** The version a lasting habit is first published in, and its calendar day. */
 	toVersion: number[];
 	toPublishedCal: number[];
@@ -33,7 +35,7 @@ export interface Tally {
 	activeDays: number;
 }
 export const emptyTally = (): Tally => ({
-	users: 0, versions: 0, recall4v: [0, 0], lowFreqRecall6v: [0, 0], recallEver: [0, 0], stale: 0, breakLost: [0, 0], pausefade: [0, 0, 0], undo1: [0, 0],
+	users: 0, versions: 0, recall4v: [0, 0], lowFreqRecall6v: [0, 0], recallEver: [0, 0], stale: 0, breakLost: [0, 0], pausefade: [0, 0, 0], undo1: [0, 0], undo1Placed: [0, 0],
 	toVersion: [], toPublishedCal: [], byKind: {}, activeDays: 0, gate4v: [0, 0], gateLow6v: [0, 0],
 });
 
@@ -103,11 +105,19 @@ export function score(o: Observed, timeline: Timeline, into: Tally): void {
 	if (timeline.undo) { into.undo1[0] += timeline.undo[0]; into.undo1[1] += timeline.undo[1]; }
 	else for (const event of timeline.versionEvents) {
 		const own = timeline.snapshots.filter((s) => s.scope === event.scope);
-		const next = own.find((s) => s.version === event.version + 1);
+		const at = own.find((s) => s.version === event.version), next = own.find((s) => s.version === event.version + 1);
 		if (!next) continue;
 		into.undo1[1]++;
-		if ([...event.changed].every(([key, inAfter]) => next.members.has(key) === inAfter)) into.undo1[0]++;
+		const kept = [...event.changed].every(([key, inAfter]) => next.members.has(key) === inAfter);
+		if (kept) into.undo1[0]++;
+		into.undo1Placed[1]++;
+		if (kept && [...event.changed].every(([key, inAfter]) => !inAfter || whereIn(at, key) === whereIn(next, key))) into.undo1Placed[0]++;
 	}
+}
+/** Where a member applies in a snapshot, from its `key@applies` entries. */
+function whereIn(s: Snapshot | undefined, key: string): string | undefined {
+	for (const p of s?.placed ?? []) if (p.startsWith(`${key}@`)) return p.slice(key.length + 1);
+	return undefined;
 }
 
 function pauseFade(item: Item, held: (Snapshot & { items: Set<string> })[], versionOn: (day: number) => number, into: Tally): void {
@@ -141,6 +151,7 @@ export function summary(t: Tally) {
 		pausefadeN: t.pausefade[1],
 		pausefadeMeasurable: ratio([t.pausefade[0], t.pausefade[2]]),
 		undo1BatchOk: ratio(t.undo1),
+		undo1BatchOkPlaced: ratio(t.undo1Placed),
 		undoEvents: t.undo1[1],
 		medVersion: median(t.toVersion),
 		medCalToPublished: median(t.toPublishedCal),

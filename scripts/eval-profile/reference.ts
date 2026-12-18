@@ -8,8 +8,8 @@ import { HORIZON } from "./population.ts";
  * spec's "C D3 Kcal7 abs max(14,2x max gap)" run in profile-main.json), to place a spec number that
  * came from that run. */
 export type Rules = "A" | "C" | "Cmax";
-/** Who is in the profile when a clock settles a version. */
-export interface Snapshot { scope: string; version: number; day: number; members: Set<string> }
+/** Who is in the profile when a clock settles a version; `placed`: each of them as `key@applies`. */
+export interface Snapshot { scope: string; version: number; day: number; members: Set<string>; placed?: Set<string> }
 export interface Timeline {
 	snapshots: Snapshot[];
 	versionEvents: VersionEvent[];
@@ -108,7 +108,7 @@ export function evaluate(o: Observed, rules: Rules): Timeline {
 					if (want !== members.has(key)) { changed.set(key, want); if (want) members.add(key); else { members.delete(key); if (replacedBy.has(key) && !want) gone.add(key); } }
 				}
 			}
-			snapshots.push({ scope, version, day: today, members: new Set(members) });
+			snapshots.push({ scope, version, day: today, members: new Set(members), placed: new Set([...members].map((k) => `${k}@${appliesOf(k, today)}`)) });
 			if (changed.size) versionEvents.push({ scope, version, day: today, changed });
 		}
 	}
