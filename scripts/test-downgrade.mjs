@@ -57,6 +57,7 @@ try {
 		const habit = all.find((m) => m.habit && m.status !== 'forgotten');
 		assert.ok(habit, 'fixture: a habit was written');
 		assert.equal(habit.profile?.applies, '/p', 'fixture: in the profile');
+		assert.ok(habit.habit.key, 'fixture: the habit carries its pattern\'s key');
 		assert.ok(s.history().some((e) => e.kind === 'profile_version'), 'fixture: a version event');
 		assert.ok(s.profileState().state.clocks.local, 'fixture: the profile state');
 		const repeated = all.find((m) => m.content === 'Run the check before a PR (s1).');
@@ -88,6 +89,7 @@ try {
 		const habit = byId.get(ids.habit);
 		assert.equal(habit.layer, 'pinned');
 		assert.ok(habit.habit?.cites.length, 'the habit keeps what it rests on');
+		assert.ok(habit.habit.key, 'and its pattern\'s key');
 		assert.equal(habit.profile?.applies, '/p', 'and its place in the profile');
 		assert.equal(s.profileState().lost, false, 'the profile state is still readable');
 		assert.ok(s.history().some((e) => e.kind === 'profile_version' && e.profile?.added.includes(ids.habit)), 'the version event still says what it did');

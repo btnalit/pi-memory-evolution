@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { DurableMemory } from './memory-store.ts';
 import { fingerprint } from './privacy.ts';
 import { dayBook, EXIT_FLOOR_DAYS, type SourceDay } from './data-days.ts';
-import { countPattern, emptyHabitState, habitId, type HabitState } from './patterns.ts';
+import { countPattern, emptyHabitState, habitId, restorePatterns, type HabitState } from './patterns.ts';
 import { checkProfilePlan, member, planProfile, recoverClock, SETTLE_DATA_DAYS, type Clock, type ProfileContext, type ProfilePlan } from './profile.ts';
 import { seenOf } from './seen.ts';
 
@@ -189,9 +189,13 @@ test('a replacement waits for the newer pattern to qualify; until then the older
 	w.habits.patterns = [{ key: 'new', owner: 'local', statement: 'Use pnpm', cites: [young.id] }];
 	assert.deepEqual(w.run(true, new Map([['old', { owner: 'local', by: 'new' }]])), [], 'the newer one does not qualify yet: nothing at once');
 	assert.ok(member(w.get(oldId)));
+	assert.deepEqual(w.habits.replaced, { [oldId]: habitId('local', 'new') }, 'remembered: its pattern has left the list');
 	w.sources.push(...work('/a', ...span(9, 7)));
 	const [, a] = versions(w.run());
 	assert.deepEqual([a!.header.removed, a!.header.replaced], [[oldId], [oldId]], 'its pattern was replaced: it leaves as replaced, not as absent');
+	assert.equal(w.get(oldId).supersededBy, habitId('local', 'new'));
+	w.run();
+	assert.equal(w.habits.replaced, undefined, 'gone, so no longer remembered');
 	// An explicit entry is never replaced by an inferred habit (I6).
 	const v = new World();
 	v.sources.push(...work('/a', ...span(60, 7)));
@@ -201,6 +205,88 @@ test('a replacement waits for the newer pattern to qualify; until then the older
 	v.pattern('inferred', three(v, 'spaces', '/a', [29, 21, 14]));
 	assert.deepEqual(v.run(true, new Map([['said', { owner: 'local', by: 'inferred' }]])).filter((p) => p.kind === 'profile_change'), []);
 	assert.deepEqual(v.setAside, { 'profile: inferred replacing explicit': 1 });
+});
+
+test('a replacement whose newer habit is already a member only takes the older one out, at once', () => {
+	const w = new World();
+	w.sources.push(...work('/a', ...span(60, 7)));
+	const yarn = w.pattern('yarn', three(w, 'yarn'), 'Use yarn');
+	const pnpm = w.pattern('pnpm', three(w, 'pnpm', '/a', [29, 21, 14]), 'Use pnpm');
+	w.run();
+	assert.ok(member(w.get(yarn)) && member(w.get(pnpm)), 'fixture: both members');
+	const before = w.get(pnpm);
+	// The model now says pnpm replaces yarn; its pattern leaves the list (joinFound).
+	w.habits.patterns = w.habits.patterns.filter((p) => p.key !== 'yarn');
+	const plans = w.run(true, new Map([['yarn', { owner: 'local', by: 'pnpm' }]]));
+	assert.deepEqual(plans.map((p) => [p.kind, p.header]), [['profile_change', { owner: 'local', applies: '/a', version: 1, added: [], removed: [yarn], moved: [], replaced: [yarn] }]]);
+	assert.deepEqual(plans[0]!.groups[0]!.changes.map((m) => m.id), [yarn], 'the newer member is not written');
+	assert.equal(w.get(yarn).status, 'forgotten'); assert.equal(w.get(yarn).supersededBy, pnpm);
+	assert.deepEqual(w.get(pnpm), before);
+	w.run();
+	assert.equal(w.habits.replaced, undefined);
+});
+
+test('a replacement waiting for its newer habit happens at once when that one qualifies, without the model saying it again', () => {
+	const w = new World();
+	w.sources.push(...work('/a', ...span(60, 7)));
+	const oldId = w.pattern('old', three(w, 'yarn'));
+	w.run();
+	const young = w.add(pref('pnpm 0', 'pnpm0', 10))[0]!;
+	w.habits.patterns = [{ key: 'new', owner: 'local', statement: 'Use pnpm', cites: [young.id] }];
+	assert.deepEqual(w.run(true, new Map([['old', { owner: 'local', by: 'new' }]])), []);
+	w.habits.patterns[0]!.cites.push(...w.add(pref('pnpm 1', 'pnpm1', 6), pref('pnpm 2', 'pnpm2', 2)).map((m) => m.id));
+	const [swap] = w.run();
+	const newId = habitId('local', 'new');
+	assert.deepEqual([swap!.kind, swap!.header.added, swap!.header.removed, swap!.header.replaced], ['profile_change', [newId], [oldId], [oldId]]);
+	assert.ok(member(w.get(newId)));
+	assert.equal(w.get(oldId).supersededBy, newId);
+});
+
+test('a record an older release edited out of shape keeps its profile field but is no member, and is judged again at its next version', () => {
+	const w = new World();
+	w.sources.push(...work('/a', ...span(60, 7)));
+	const id = w.pattern('k1', three(w, 'check'));
+	w.run();
+	const m = w.get(id);
+	assert.ok(member(m));
+	assert.equal(member({ ...m, kind: 'decision' }), false, 'a decision is no member');
+	assert.equal(member({ ...m, habit: undefined }), false, 'an inferred member is counted');
+	assert.equal(member({ ...m, scope: 'host-a' }), false, 'a project entry is filed in a project');
+	assert.ok(member({ ...m, scope: 'host-a', profile: { ...m.profile!, applies: 'global' } }));
+	w.byId.set(id, { ...m, kind: 'decision', revision: m.revision + 1 });
+	w.sources.push(...work('/a', ...span(14, 7)));
+	const [, a] = versions(w.run());
+	assert.deepEqual(a!.header.added, [id], 'it joins again, as a record an older release wrote');
+	assert.equal(w.get(id).kind, 'preference');
+	assert.ok(member(w.get(id)));
+	// A member can only be written as one.
+	const plan = { ...a!, header: { ...a!.header, added: [] }, groups: [{ ...a!.groups[0]!, changes: [{ ...w.get(id), kind: 'decision' as const }] }] };
+	assert.throws(() => checkProfilePlan(plan, () => undefined), /member/u);
+});
+
+test('a lost list of patterns is rebuilt from the members that carry their key, so they keep their ids', () => {
+	const w = new World();
+	w.sources.push(...work('/a', ...span(60, 7)));
+	const records = three(w, 'check');
+	const id = w.pattern('k1', records, 'Run the check');
+	const gone = w.pattern('k2', three(w, 'lint', '/a', [29, 21, 14]), 'Run the linter');
+	w.run();
+	assert.equal(w.get(id).habit!.key, 'k1', 'a member carries its pattern\'s key');
+	w.byId.set(gone, { ...w.get(gone), status: 'forgotten' });
+	const legacy = { ...pref('Old habit', 'y', 15), id: habitId('local', 'k3'), habit: { cites: [], sessions: 3, days: 15, lastAt: ago(15) } };
+	const swapped = { ...pref('Use yarn', 'z', 15), id: habitId('local', 'k4'), habit: { cites: [], sessions: 3, days: 15, lastAt: ago(15), key: 'k4' } };
+	w.add(legacy, swapped);
+	w.habits = emptyHabitState();
+	w.habits.replaced = { [swapped.id]: id };
+	assert.equal(restorePatterns(w.habits, [...w.byId.values()]), 1, 'not a forgotten one, one without a key, or one a newer pattern replaced');
+	assert.deepEqual(w.habits.patterns, [{ key: 'k1', owner: 'local', statement: 'Run the check', cites: records.map((m) => m.id) }]);
+	w.add(pref('check 3', 'check3', 10));
+	w.habits.patterns[0]!.cites.push([...w.byId.values()].find((m) => m.content === 'check 3')!.id);
+	w.sources.push(...work('/a', ...span(13, 7)));
+	const [, a] = versions(w.run());
+	assert.deepEqual([a!.header.added, a!.header.removed.includes(id)], [[], false], 'the same member, counted again');
+	assert.ok(member(w.get(id)));
+	assert.equal(w.get(id).habit!.sessions, 4);
 });
 
 test('a move is one change: anything to or from everywhere is settled by the global clock, between projects by where it goes', () => {
@@ -229,7 +315,7 @@ test('a move is one change: anything to or from everywhere is settled by the glo
 	assert.equal(w.get(id).profile!.version, w.clocks.local!['/a']!.version, 'its run of versions starts afresh where it now applies');
 });
 
-test('records an older release wrote are judged again at their clock\'s first version; one with no pattern leaves as replaced', () => {
+test('records an older release wrote are judged again at their clock\'s first version; one with no pattern simply leaves', () => {
 	const w = new World();
 	w.sources.push(...work('/a', ...span(60, 7)));
 	const records = three(w, 'check');
@@ -238,9 +324,10 @@ test('records an older release wrote are judged again at their clock\'s first ve
 	const orphan = { ...pref('Old habit', 'y', 15), id: habitId('local', 'gone'), sourceEntryId: 'dream:old', habit: { cites: [], sessions: 3, days: 15, lastAt: ago(15) } };
 	w.add(legacy, orphan);
 	const [, a] = versions(w.run());
-	assert.deepEqual([a!.header.added, a!.header.removed, a!.header.replaced], [[id], [orphan.id], [orphan.id]]);
+	assert.deepEqual([a!.header.added, a!.header.removed, a!.header.replaced], [[id], [orphan.id], undefined], 'an orphan is not a replacement');
 	assert.equal(w.get(id).profile!.applies, '/a');
 	assert.equal(w.get(orphan.id).status, 'forgotten');
+	assert.equal(w.get(orphan.id).supersededBy, undefined);
 });
 
 test('with habits off nothing joins, and an owner holding no habit record settles nothing at all', () => {

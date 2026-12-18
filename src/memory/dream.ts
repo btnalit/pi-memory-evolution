@@ -12,7 +12,7 @@ import { contextFor, modelKey, routeCandidates, siblingEligible } from "./schedu
 import { callTimeoutMs } from "./locality.ts";
 import { packGroups, planHygiene, reverted, selectGroups, type HygieneRule } from "./dream-select.ts";
 import { DREAM_PROMPT, dreamPayload, judgeDream } from "./dream-contract.ts";
-import { emptyHabitState, habitInput, habitMaterial, HABIT_PROMPT, joinFound, judgeHabits, listOrder, ownerOf, parseHabitState } from "./patterns.ts";
+import { emptyHabitState, habitInput, habitMaterial, HABIT_PROMPT, joinFound, judgeHabits, listOrder, ownerOf, parseHabitState, restorePatterns } from "./patterns.ts";
 import { planProfile, recoverClock, type ProfilePlan } from "./profile.ts";
 import { seenOf } from "./seen.ts";
 import { dayBook } from "./data-days.ts";
@@ -207,7 +207,11 @@ export async function runDream(store: MemoryStore, ctx: ExtensionContext, signal
  * and the habit records follow the count. With `habits` off nothing is read and no habit is added,
  * but the ones there are still counted, and retired when they no longer pass. */
 async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Model | undefined, signal: AbortSignal, options: DreamOptions, report: DreamReport): Promise<void> {
-	const state = parseHabitState(store.habitState()) ?? emptyHabitState();
+	const saved = store.habitState(), parsed = parseHabitState(saved), state = parsed ?? emptyHabitState();
+	// Patterns whose list was lost come back from the members that carry their key, before any model
+	// call, so the members keep their ids (rather than leaving as orphans and joining again anew).
+	const restored = restorePatterns(state, store.readMemories());
+	if (saved !== undefined && !parsed) report.failures.push(`habits: state unreadable, ${restored} pattern(s) rebuilt from the profile, the rest are found again`);
 	if (!options.policy.habits && !state.patterns.length) return;
 	const notOwn = store.notOwnSessions();
 	// The person marked sessions not theirs, or took a mark back, since the last read: read everything
@@ -257,18 +261,26 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 	}
 	const memories = store.readMemories();
 	const dctx = store.dreamContext();
-	const { state: saved, lost } = store.profileState();
+	const { state: clocks, lost } = store.profileState();
 	const versions = store.profileVersions();
 	// A state that cannot be read: each clock goes on from its newest version event, so no version is numbered twice.
 	if (lost) report.failures.push("profile: state unreadable, clocks recovered from history");
 	const plans = planProfile(state, replaced, { byId: new Map(memories.map((m) => [m.id, m])), notOwn, book: dayBook(store.sourceDays(), notOwn),
 		now: Date.now(), runId: report.runId, blocked: (scope, text) => store.textBlocked(scope, text), reverted: (m) => reverted(m, dctx),
-		join: options.policy.habits, clocks: (owner, applies) => saved.clocks[owner]?.[applies] ?? recoverClock(versions, owner, applies) }, report.setAside);
+		join: options.policy.habits, clocks: (owner, applies) => clocks.clocks[owner]?.[applies] ?? recoverClock(versions, owner, applies) }, report.setAside);
 	for (const plan of plans) {
-		const events = store.applyProfileChange(plan, `Dream ${report.runId} ${profileReason(plan)}`);
+		const what = plan.kind === "profile_version" ? `version ${plan.header.version} of ${plan.header.applies}` : "change";
+		let events: string[] | undefined;
+		// Each plan is written all or nothing, and one that cannot be written never stops the others or
+		// the run: it is reported, and a version is tried again next run.
+		try { events = store.applyProfileChange(plan, `Dream ${report.runId} ${profileReason(plan)}`); }
+		catch (error) {
+			report.failures.push(`profile: ${what} not written (${error instanceof Error ? error.message : String(error)})`);
+			continue;
+		}
 		if (!events) {
-			// Someone changed a record it names since it was made: nothing is written, and a version is tried again next run.
-			report.failures.push(`profile: ${plan.kind === "profile_version" ? `version ${plan.header.version} of ${plan.header.applies}` : "change"} not written, records changed meanwhile`);
+			// Someone changed a record it names since it was made.
+			report.failures.push(`profile: ${what} not written, records changed meanwhile`);
 			continue;
 		}
 		report.events += events.length;

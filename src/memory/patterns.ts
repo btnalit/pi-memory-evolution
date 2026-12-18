@@ -87,6 +87,10 @@ export interface HabitState {
 	/** A fingerprint of the sessions marked not the person's at the last read; when it changes, every
 	 * record is read again. Missing: none were marked. */
 	disowned?: string;
+	/** Habit records a newer pattern replaced that are still members, by id, with the id of the one
+	 * that replaced them: their pattern left the list (`joinFound`), so they are neither rebuilt
+	 * (`restorePatterns`) nor taken for orphans, and leave as replaced (profile.ts). */
+	replaced?: Record<string, string>;
 }
 const str = (v: unknown, max = 4096): v is string => typeof v === "string" && !!v && v.length <= max;
 /** Anything else is read as no state at all: the next run reads every record again. */
@@ -96,11 +100,30 @@ export function parseHabitState(value: unknown): HabitState | undefined {
 	if (s.version !== 1 || !s.read || typeof s.read !== "object" || !Array.isArray(s.patterns)) return undefined;
 	for (const r of Object.values(s.read)) if (!r || !Number.isSafeInteger(r.watermark) || !Array.isArray(r.backlog) || !r.backlog.every((id) => str(id, 512))) return undefined;
 	if (s.disowned !== undefined && !str(s.disowned, 64)) return undefined;
+	if (s.replaced !== undefined && (!s.replaced || typeof s.replaced !== "object" || Array.isArray(s.replaced)
+		|| !Object.entries(s.replaced).every(([older, by]) => str(older, 512) && str(by, 512)))) return undefined;
 	if (!s.patterns.every((p) => p && str(p.key, 64) && str(p.owner, 512) && str(p.statement, MAX_CLAIM_CHARS) && Array.isArray(p.cites)
 		&& p.cites.every((id) => str(id, 512)) && (p.state === undefined || p.state === "expired" || p.state === "dismissed"))) return undefined;
 	return s;
 }
 export const emptyHabitState = (): HabitState => ({ version: 1, read: {}, patterns: [] });
+
+/** The patterns of the live habit records that carry their key but have none in the list (it was lost
+ * or unreadable), put back from the records: key, owner, wording and cites. Done by the host before
+ * any model call, so the members keep their ids and the model matches them as before; no event, as
+ * the list is dreaming's own working state. Records a newer pattern replaced are not brought back. */
+export function restorePatterns(state: HabitState, memories: readonly DurableMemory[]): number {
+	const known = new Set(state.patterns.map((p) => habitId(p.owner, p.key)));
+	let restored = 0;
+	for (const m of memories) {
+		const key = m.habit?.key, owner = ownerOf(m.scope);
+		if (!active(m) || !key || known.has(m.id) || state.replaced?.[m.id] || habitId(owner, key) !== m.id || m.content.length > MAX_CLAIM_CHARS) continue;
+		state.patterns.push({ key, owner, statement: m.content, cites: [...m.habit!.cites] });
+		known.add(m.id);
+		restored++;
+	}
+	return restored;
+}
 
 /** The records habits are found in: the person's own preferences and decisions, live, not habits
  * themselves, not ones the person said are not their words (`/memory notmine`), and not only ever
@@ -282,7 +305,7 @@ export function countPattern(p: Pattern, byId: ReadonlyMap<string, DurableMemory
 	const span = evidence.length ? Math.floor((last - at(evidence[0]!)) / DAY_MS) : 0;
 	const applies = appliesOf(cites.map((m) => m.scope));
 	const place = standing(evidence, clockOf(book, applies, [...book.byScope.keys()].filter((scope) => ownerOf(scope) === p.owner)));
-	const habit: Habit = { cites: cites.slice(-MAX_HABIT_CITES).map((m) => m.id), sessions: firstOf.size, days: span, lastAt: new Date(last).toISOString() };
+	const habit: Habit = { cites: cites.slice(-MAX_HABIT_CITES).map((m) => m.id), sessions: firstOf.size, days: span, lastAt: new Date(last).toISOString(), key: p.key };
 	p.cites = habit.cites;
 	return { habit, pass: firstOf.size >= HABIT_SESSIONS && evidence.length >= HABIT_DATA_DAYS && span >= HABIT_SPAN_DAYS && !place.gone,
 		scope: cites.at(-1)?.scope, applies, evidence, standing: place };

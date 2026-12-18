@@ -550,13 +550,21 @@ between versions. A version is one event per scope its records are filed in, eac
 (`profile_version`), the owner, the place, the version number, the data days it covers and what it
 added, removed and moved; a version where nothing changed moves its clock and writes no event. A
 version is written all or nothing: if the person changed one of its records meanwhile, none of it is
-written and the next run tries again. Where each clock stands is metadata `profile_state`; if it
-cannot be read, each clock goes on from its newest version event and the run says so.
+written and the next run tries again; a change that cannot be written for any other reason is
+reported and never stops the rest of the run. Where each clock stands is metadata `profile_state`; if
+it cannot be read, each clock goes on from its newest version event and the run says so. Each habit
+record carries its pattern's key (`habit.key`), so if the list of patterns (metadata `dream_habits`)
+is lost or unreadable, the run says so and rebuilds the patterns of the habits in the profile from
+their records before any model call: they keep their records and are not taken out and added again.
 
 **Between versions.** A newer pattern that replaces a habit in the profile takes its place at once,
-in one `profile_change` event, as soon as the newer one qualifies; until then the older one stays,
-and leaves at its next version as replaced. Something the person said outright is never replaced by
-an inferred habit. The person turning a habit down takes it out at once, with their own event:
+in one `profile_change` event, as soon as the newer one qualifies (if the newer one is already in
+the profile, only the older one leaves); until then the older one stays, and leaves at its next
+version as replaced. A habit with no pattern left that nothing replaced (one an older release wrote)
+simply leaves, and is not counted as replaced. Something the person said outright is never replaced
+by an inferred habit. A record an older release edited so it can no longer be in the profile (made a
+decision, say) keeps the field and is still read, but is not in the profile until its clock's next
+version judges it again. The person turning a habit down takes it out at once, with their own event:
 forgetting or undoing it, marking it wrong, or correcting it, which makes it their own statement
 (the correction drops `habit` and `profile` in the same event). Dreaming then never writes that
 habit again; its pattern is kept so the records that would state it join it rather than start it

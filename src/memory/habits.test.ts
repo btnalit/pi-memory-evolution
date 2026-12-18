@@ -11,7 +11,7 @@ import { DEFAULT_DREAM_POLICY } from './dream-policy.ts';
 const HABITS = { ...DEFAULT_DREAM_POLICY, habits: true };
 import { runDream } from './dream.ts';
 import { emptyHabitState, HABIT_PROMPT, habitId, parseHabitState } from './patterns.ts';
-import { planProfile } from './profile.ts';
+import { member, planProfile } from './profile.ts';
 import { dayBook } from './data-days.ts';
 import { openDatabase } from './sqlite.ts';
 import { retrieveMemories } from './retriever.ts';
@@ -436,5 +436,90 @@ test('a profile state that cannot be read: clocks go on from history, and the ru
 		const event = s.history().find((e) => e.kind === 'profile_version')!;
 		assert.equal(event.profile!.applies, '/p');
 		assert.equal(event.profile!.version, 2, 'numbered after the newest version event, not from 1 again');
+	} finally { s.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+const YARN: Group = { statement: 'Use yarn for installs', match: /yarn/iu };
+const PNPM: Group = { statement: 'Use pnpm for installs', match: /pnpm/iu };
+
+test('a replacement whose newer habit is already a member takes only the older one out, and the run goes on', using(async (s) => {
+	settled(s);
+	for (const [session, days] of [['s1', 50], ['s2', 42], ['s3', 35]] as const) s.capture(said(session, days, `Install dependencies with yarn (${session}).`));
+	for (const [session, days] of [['s4', 49], ['s5', 41], ['s6', 34]] as const) s.capture(said(session, days, `Add packages with pnpm (${session}).`));
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete: grouping([YARN, PNPM]) });
+	const [yarn, pnpm] = [YARN, PNPM].map((g) => habits(s).find((m) => m.content === g.statement && live(m))!);
+	assert.ok(yarn && pnpm, 'fixture: both members');
+	s.capture(said('s7', 3, 'Add packages with pnpm only, never the old tool again (s7).'));
+	const report = await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true,
+		complete: grouping([{ ...PNPM, same: PNPM.statement, replaces: YARN.statement }]) });
+	assert.deepEqual(report.failures, []);
+	const now = new Map(s.readMemories().map((m) => [m.id, m]));
+	assert.equal(now.get(yarn.id)!.status, 'forgotten'); assert.equal(now.get(yarn.id)!.supersededBy, pnpm.id);
+	assert.equal(now.get(pnpm.id)!.revision, pnpm.revision, 'the newer member is left as it is');
+	const swap = s.history().find((e) => e.kind === 'profile_change')!;
+	assert.deepEqual(swap.profile, { owner: 'local', applies: '/p', version: 1, added: [], removed: [yarn.id], moved: [], replaced: [yarn.id] });
+	assert.deepEqual(swap.after.map((m) => m.id), [yarn.id]);
+}));
+
+test('a change that cannot be written is reported, and the other changes and the habit list are still saved', using(async (s) => {
+	settled(s);
+	for (const [session, days] of [['s1', 30], ['s2', 22], ['s3', 15]] as const) s.capture(said(session, days, `Run the check before a PR (${session}).`));
+	const write = s.applyProfileChange.bind(s);
+	let first = true;
+	s.applyProfileChange = (plan, reason) => {
+		if (first) { first = false; throw new Error('Invalid profile change: test'); }
+		return write(plan, reason);
+	};
+	const report = await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete: grouping([CHECK]) });
+	assert.deepEqual(report.failures, ['profile: version 1 of global not written (Invalid profile change: test)']);
+	assert.equal(habits(s).filter(live).length, 1, '/p\'s version is written all the same');
+	assert.equal(parseHabitState(s.habitState())!.patterns.length, 1, 'and the list is saved');
+	assert.equal(s.profileState().state.clocks.local!.global, undefined, 'the clock that was not written waits');
+}));
+
+test('a habit record an older release made a decision is still read, and is no member until its next version', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'pme-habits-'));
+	const s = new MemoryStore(dir);
+	try {
+		settled(s);
+		for (const [session, days] of [['s1', 30], ['s2', 22], ['s3', 15]] as const) s.capture(said(session, days, `Run the check before a PR (${session}).`));
+		const complete = grouping([{ ...CHECK, same: CHECK.statement }]);
+		await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
+		const id = habits(s)[0]!.id;
+		const db = openDatabase(join(dir, 'memory.sqlite'));
+		try { db.prepare("UPDATE memories SET data=json_set(data,'$.kind','decision','$.revision',json_extract(data,'$.revision')+1) WHERE id=?").run(id); } finally { db.close(); }
+		const edited = s.readMemories().find((m) => m.id === id)!;
+		assert.deepEqual([edited.kind, edited.profile?.basis, member(edited)], ['decision', 'inferred', false], 'read as it is, and not a member');
+		assert.ok(retrieveMemories(s.readMemories(), 'what do I do before opening a pull request', 5).selected.some((m) => m.id === id), 'recall goes on');
+		work(s, days(14, 7));
+		const report = await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
+		assert.deepEqual(report.failures, []);
+		const back = s.readMemories().find((m) => m.id === id)!;
+		assert.deepEqual([back.kind, member(back)], ['preference', true]);
+		assert.deepEqual(s.history().find((e) => e.kind === 'profile_version')!.profile!.added, [id]);
+	} finally { s.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a habit list that cannot be read is rebuilt from the members: the same record stays, and the run says so', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'pme-habits-'));
+	const s = new MemoryStore(dir);
+	try {
+		settled(s);
+		for (const [session, days] of [['s1', 30], ['s2', 22], ['s3', 15]] as const) s.capture(said(session, days, `Install dependencies with yarn (${session}).`));
+		await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete: grouping([YARN]) });
+		const [yarn] = habits(s);
+		assert.ok(yarn && member(yarn));
+		const db = openDatabase(join(dir, 'memory.sqlite'));
+		try { db.prepare("UPDATE metadata SET value='{not json' WHERE key='dream_habits'").run(); } finally { db.close(); }
+		work(s, days(14, 7));
+		s.capture(said('s4', 8, 'Install dependencies with yarn (s4).'));
+		s.capture(said('s5', 4, 'Install dependencies with yarn (s5).'));
+		const report = await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete: grouping([{ ...YARN, same: YARN.statement }]) });
+		assert.deepEqual(report.failures, ['habits: state unreadable, 1 pattern(s) rebuilt from the profile, the rest are found again']);
+		const now = habits(s).filter(live);
+		assert.deepEqual(now.map((m) => m.id), [yarn.id], 'the same record, not a new one');
+		assert.equal(now[0]!.habit!.sessions, 5);
+		const version = s.history().find((e) => e.kind === 'profile_version' && e.profile!.applies === '/p')!;
+		assert.deepEqual([version.profile!.version, version.profile!.added, version.profile!.removed], [2, [], []]);
 	} finally { s.close(); rmSync(dir, { recursive: true, force: true }); }
 });

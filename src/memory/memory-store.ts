@@ -1273,10 +1273,11 @@ export class MemoryStore {
 			for (const m of (JSON.parse(String(row.data)) as Event).after ?? []) if (m?.id) ids.add(m.id);
 		return ids;
 	}
-	/** Dreaming's list of habits found so far, and what it has read (patterns.ts parses it). */
+	/** Dreaming's list of habits found so far, and what it has read (patterns.ts parses it). Undefined
+	 * when there is none; null when it is there but is not JSON. */
 	habitState(): unknown {
 		const row = this.db.prepare("SELECT value FROM metadata WHERE key='dream_habits'").get();
-		try { return row ? JSON.parse(String(row.value)) : undefined; } catch { return undefined; }
+		try { return row ? JSON.parse(String(row.value)) : undefined; } catch { return null; }
 	}
 	setHabitState(value: object): void {
 		this.db.prepare("INSERT INTO metadata VALUES ('dream_habits',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(value));
@@ -1944,8 +1945,7 @@ function isMemory(value: unknown): value is DurableMemory {
 		&& (m.mergedFrom === undefined || (Array.isArray(m.mergedFrom) && m.mergedFrom.length <= 8 && m.mergedFrom.every((id) => typeof id === "string" && !!id && id.length <= 512)))
 		&& (m.conflictsWith === undefined || (Array.isArray(m.conflictsWith) && m.conflictsWith.length <= 8 && m.conflictsWith.every((id) => typeof id === "string" && !!id && id.length <= 512 && id !== m.id)))
 		&& validSeen(m.seen) && validHabit(m.habit)
-		&& validProfile(m.profile) && (m.profile === undefined || (m.kind === "preference" && (m.profile.basis !== "inferred" || !!m.habit)
-			&& (m.profile.applies === "global" || isPathScope(m.scope) || m.scope === "legacy")))
+		&& validProfile(m.profile)
 		&& (m.notMine === undefined || (typeof m.notMine === "string" && Number.isFinite(Date.parse(m.notMine))))
 		&& Number.isInteger(m.revision) && m.revision > 0 && ["durable", "pinned"].includes(m.layer)
 		&& ["provisional", "confirmed", "forgotten", "conflicted"].includes(m.status);

@@ -45,15 +45,18 @@ export function withSeen<T extends DurableMemory>(m: T, pairs: readonly SeenPair
 /** At most this many records a habit names; the newest are kept. */
 export const MAX_HABIT_CITES = 64;
 /** On a habit dreaming found (see patterns.ts): the records it rests on, and what the host counted
- * over them when it last checked: distinct sessions, days from the first to the last, and the last day. */
-export interface Habit { cites: string[]; sessions: number; days: number; lastAt: string }
+ * over them when it last checked: distinct sessions, days from the first to the last, and the last day.
+ * `key` is its pattern's, so a lost list of patterns can be rebuilt from the profile (`restorePatterns`);
+ * records written before it was kept have none. */
+export interface Habit { cites: string[]; sessions: number; days: number; lastAt: string; key?: string }
 export function validHabit(value: unknown): value is Habit | undefined {
 	if (value === undefined) return true;
 	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
 	const h = value as Habit;
 	return Array.isArray(h.cites) && h.cites.length <= MAX_HABIT_CITES && h.cites.every((id) => typeof id === "string" && !!id && id.length <= 512)
 		&& Number.isSafeInteger(h.sessions) && h.sessions >= 0 && Number.isSafeInteger(h.days) && h.days >= 0
-		&& typeof h.lastAt === "string" && Number.isFinite(Date.parse(h.lastAt));
+		&& typeof h.lastAt === "string" && Number.isFinite(Date.parse(h.lastAt))
+		&& (h.key === undefined || (typeof h.key === "string" && !!h.key && h.key.length <= 64));
 }
 
 /** Membership in the person's profile (docs/phase3-profile, profile.ts): on a record the register
@@ -62,7 +65,9 @@ export function validHabit(value: unknown): value is Habit | undefined {
  * (`global`) or one project (a path scope), which is not where the record was filed (`scope`).
  * `version` is the version of its clock it joined or last moved in, `since` when it joined. The
  * register changes only through `MemoryStore.applyProfileChange`. Older releases ignore the field
- * and carry it through their edits. */
+ * and carry it through their edits, which may leave it on a record that can no longer be a member
+ * (one their dreaming made a decision): so reading checks only its shape, and what makes a member is
+ * `member()` (profile.ts). */
 export interface Profile { basis: "inferred" | "explicit"; applies: string; version: number; since: string }
 export function validProfile(value: unknown): value is Profile | undefined {
 	if (value === undefined) return true;
