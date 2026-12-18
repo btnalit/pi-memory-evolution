@@ -267,7 +267,8 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 	if (lost) report.failures.push("profile: state unreadable, clocks recovered from history");
 	const plans = planProfile(state, replaced, { byId: new Map(memories.map((m) => [m.id, m])), notOwn, book: dayBook(store.sourceDays(), notOwn),
 		now: Date.now(), runId: report.runId, blocked: (scope, text) => store.textBlocked(scope, text), reverted: (m) => reverted(m, dctx),
-		join: options.policy.habits, clocks: (owner, applies) => clocks.clocks[owner]?.[applies] ?? recoverClock(versions, owner, applies) }, report.setAside);
+		join: options.policy.habits, clocks: (owner, applies) => clocks.clocks[owner]?.[applies] ?? recoverClock(versions, owner, applies),
+		warn: (line) => report.failures.push(line) }, report.setAside);
 	for (const plan of plans) {
 		const what = plan.kind === "profile_version" ? `version ${plan.header.version} of ${plan.header.applies}` : "change";
 		let events: string[] | undefined;

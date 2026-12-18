@@ -473,6 +473,8 @@ The default is automatic with occasional observation, so everything a person nee
   make the same change again.
   - It reports any group it could not undo because a record changed afterwards. That is the existing
     undo rule; `/memory correct` and `/memory forget` still work there.
+  - Profile events are undone record by record and are not marked this way: see
+    [undoing a version](#phase-3--habits).
 - `/memory history` lists one entry per group, and `/memory explain <id>` shows `mergedFrom` and
   `supersededBy`.
 
@@ -573,6 +575,34 @@ forgetting or undoing it, marking it wrong, or correcting it, which makes it the
 habit again; its pattern is kept so the records that would state it join it rather than start it
 over. Taking the forget or the correction back brings the habit back as it was, with no event from
 dreaming. Habits a release before this one wrote are judged again at their clock's first version.
+
+**Undoing a version.** `/memory profile undo [N] [global]` takes back version N of the profile here
+(the project, or everywhere with `global`); without N, the newest version here that changed
+something and was not undone. `/memory undo <id>` on a `profile_version` or `profile_change` event
+does the same for that event, and `/memory dream undo` undoes a run's profile events the same way.
+Each record is undone on its own (a replacement, the older and the newer habit together, is one),
+newest version first, and only where what the version set still stands: the record's status, its
+`profile` field (but for the anchor below) and what replaced it. Counting and rewording since (by learning or dreaming)
+do not stop it, and are not taken back. A record the person changed since, with any event of theirs
+other than an undo of a version, or one a later version changed, is left as it is, and the command
+lists it with the reason. The undo restores only those fields, in one `profile_undo` event per scope
+naming the event it undoes, the owner, the place, the version, and what it took out, brought back and
+moved back; if every record is left as it is, nothing is written. An undo of an undo puts back what
+the undo changed, the same way, and undoing that is the person's undo once more. A later version is
+undone first to reach an earlier one, and the anchor its undo left does not stand in the way.
+
+The person's undo is a point to count from, not a freeze, so these records are not set aside the way
+an undone dream change is (only dreaming edits a habit, so that would hold it forever). Each keeps
+the time of the undo (`profile.heldAt`), and later versions may change it only on evidence from
+after it: a habit kept by undoing its exit leaves again only after a full exit window with no
+evidence, counted from the undo; one moved back stays until sessions after the undo apply elsewhere;
+one whose joining was undone is taken out and its pattern turned down, as if forgotten. Undoing a
+replacement brings the older habit back with the newer one's id in `habit.kept` (at most 8), so the
+same claim made again is dropped and set aside, and the undo event names the pair (`replacedBy`) so
+taking the undo back clears it. A habit an older release wrote, judged again by the undone version,
+goes back to a plain record and its pattern is turned down. A saved list of replacement claims that
+breaks these rules (a habit replacing itself, a cycle) is set right when it is read, and the run
+says so.
 
 **Sessions, not counts.** A record carries the sessions and days it was said in (`seen`, at most 24
 pairs: the first and the newest). A summary from another session that states a stored record word

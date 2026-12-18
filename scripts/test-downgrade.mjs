@@ -1,6 +1,6 @@
 // A store this release wrote, opened and edited by the last published release, then read back here.
 // Phase 3 adds record fields (`seen`, `habit`, `profile`), metadata (`dream_habits`, `disowned_sessions`,
-// `profile_state`), event fields (`kind`, `profile`) and keeps #120's `notMine`; an older release must
+// `profile_state`), event fields (`kind`, `profile`, `undoes` on a `profile_undo`) and keeps #120's `notMine`; an older release must
 // neither refuse the store nor drop what it does not know.
 // Downloads the old release from the npm registry (`npm pack`), so it needs the network; run it in CI.
 import assert from 'node:assert/strict';
@@ -29,7 +29,7 @@ try {
 
 	// This release: four sessions of one habit (each record with its sessions), the habit record in the
 	// profile (settled in a version event), a record disowned with `/memory notmine`, a session marked
-	// with `--session`, and the habit and profile state.
+	// with `--session`, the habit and profile state, and an undone version taken back.
 	const day = (n) => new Date(Date.now() - n * 86_400_000).toISOString();
 	const said = (session, n, line) => ({ id: `compact:${session}:${n}`, scope: '/p', kind: 'summary', content: `## Constraints & Preferences\n- ${line}`, createdAt: day(n) });
 	let s = new MemoryStore(stateDir, { legacyImport: false });
@@ -60,6 +60,14 @@ try {
 		assert.ok(habit.habit.key, 'fixture: the habit carries its pattern\'s key');
 		assert.ok(s.history().some((e) => e.kind === 'profile_version'), 'fixture: a version event');
 		assert.ok(s.profileState().state.clocks.local, 'fixture: the profile state');
+		// The person undoes that version and then takes the undo back: two `profile_undo` events, and the
+		// habit in the profile again as it was.
+		const latest = s.latestProfileVersion('local', ['/p', 'global']);
+		assert.deepEqual(latest, { applies: '/p', version: 1 }, 'fixture: the version to undo');
+		const undone = s.undoProfileVersion('local', latest.applies, latest.version);
+		assert.deepEqual(undone.undone, [habit.id], 'fixture: the version undone');
+		assert.ok(s.undoChanges(undone.event).event, 'fixture: the undo taken back');
+		assert.equal(s.readMemories().find((m) => m.id === habit.id).profile?.applies, '/p', 'fixture: back in the profile');
 		const repeated = all.find((m) => m.content === 'Run the check before a PR (s1).');
 		assert.equal(repeated.seen?.length, 2, 'fixture: a record said in two sessions');
 		const plain = all.find((m) => m.content === 'Run the check before a PR (s2).');
@@ -93,6 +101,7 @@ try {
 		assert.equal(habit.profile?.applies, '/p', 'and its place in the profile');
 		assert.equal(s.profileState().lost, false, 'the profile state is still readable');
 		assert.ok(s.history().some((e) => e.kind === 'profile_version' && e.profile?.added.includes(ids.habit)), 'the version event still says what it did');
+		assert.equal(s.history().filter((e) => e.kind === 'profile_undo' && e.undoes).length, 2, 'and so do the undo and its taking back');
 		s.act(ids.habit, 'forget');
 		assert.ok(byId.get(ids.brief).notMine, 'the notmine stamp survives');
 		assert.deepEqual([...s.disownedSessions().keys()], ['bot'], 'the marked sessions survive');

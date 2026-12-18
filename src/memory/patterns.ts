@@ -110,7 +110,8 @@ export function parseHabitState(value: unknown): HabitState | undefined {
 export const emptyHabitState = (): HabitState => ({ version: 1, read: {}, patterns: [] });
 
 /** The patterns of the live habit records that carry their key but have none in the list (it was lost
- * or unreadable), put back from the records: key, owner, wording and cites. Done by the host before
+ * or unreadable), put back from the records: key, owner, wording and cites (turned down, for a record
+ * the person took out of the profile by undoing its version). Done by the host before
  * any model call, so the members keep their ids and the model matches them as before; no event, as
  * the list is dreaming's own working state. Records a newer pattern replaced are not brought back. */
 export function restorePatterns(state: HabitState, memories: readonly DurableMemory[]): number {
@@ -119,7 +120,8 @@ export function restorePatterns(state: HabitState, memories: readonly DurableMem
 	for (const m of memories) {
 		const key = m.habit?.key, owner = ownerOf(m.scope);
 		if (!active(m) || !key || known.has(m.id) || state.replaced?.[m.id] || habitId(owner, key) !== m.id || m.content.length > MAX_CLAIM_CHARS) continue;
-		state.patterns.push({ key, owner, statement: m.content, cites: [...m.habit!.cites] });
+		// A habit record out of the profile with its key is one whose joining the person undid: turned down.
+		state.patterns.push({ key, owner, statement: m.content, cites: [...m.habit!.cites], ...(m.profile ? {} : { state: "dismissed" as const }) });
 		known.add(m.id);
 		restored++;
 	}
@@ -281,7 +283,10 @@ export interface Count { habit: Habit; pass: boolean; scope?: string; applies: A
  * record or session disowned after it was cited drops out here, so the habit is recounted. A record
  * the person corrected counts only sessions from the day of the correction on: one an older release
  * corrected still carries the old text's sessions. */
-export function countPattern(p: Pattern, byId: ReadonlyMap<string, DurableMemory>, notOwn: ReadonlySet<string>, book: DayBook): Count {
+/** `held`: the person undid dreaming's change to its record at `at`, leaving it where it applies
+ * (`applies`); only evidence after that day may move it, and its absence counts from then. */
+export function countPattern(p: Pattern, byId: ReadonlyMap<string, DurableMemory>, notOwn: ReadonlySet<string>, book: DayBook,
+	held?: { at: string; applies: Applies }): Count {
 	const cites: DurableMemory[] = [];
 	for (const id of p.cites) {
 		let m = byId.get(id);
@@ -304,8 +309,10 @@ export function countPattern(p: Pattern, byId: ReadonlyMap<string, DurableMemory
 	const at = (day: string) => Date.parse(`${day}T00:00:00.000Z`);
 	const last = evidence.length ? at(evidence.at(-1)!) : 0;
 	const span = evidence.length ? Math.floor((last - at(evidence[0]!)) / DAY_MS) : 0;
-	const applies = appliesOf(cites.map((m) => m.scope));
-	const place = standing(evidence, clockOf(book, applies, [...book.byScope.keys()].filter((scope) => ownerOf(scope) === p.owner)));
+	const anchor = held?.at.slice(0, 10);
+	const since = anchor ? cites.filter((m) => said(m).some(([s, day]) => (book.firstDay.get(s) ?? day) > anchor)) : cites;
+	const applies = held && !since.length ? held.applies : appliesOf(since.map((m) => m.scope));
+	const place = standing(evidence, clockOf(book, applies, [...book.byScope.keys()].filter((scope) => ownerOf(scope) === p.owner)), anchor);
 	const habit: Habit = { cites: cites.slice(-MAX_HABIT_CITES).map((m) => m.id), sessions: firstOf.size, days: span, lastAt: new Date(last).toISOString(), key: p.key };
 	p.cites = habit.cites;
 	return { habit, pass: firstOf.size >= HABIT_SESSIONS && evidence.length >= HABIT_DATA_DAYS && span >= HABIT_SPAN_DAYS && !place.gone,

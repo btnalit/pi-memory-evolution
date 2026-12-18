@@ -2,7 +2,7 @@
 
 2026 年 12 月 18 日定稿
 
-> **实施状态：分批实施，默认关闭。** 本方案按任务板分成 PR-1 到 PR-9 依次合入 main，每一批都默认关闭（`dream.habits` 单机和宿主都为 `false`）；验收线 1–5 挂在最后打开默认值的开启 PR（PR-9）上，过线前不打开。已进 main 的批次：PR-1（#119，地基）、PR-2（数据日、进入门槛与退出线）、PR-3（画像成员与按版结算）；本行随每批更新。Implementation status: landing in batches PR-1…PR-9, all off by default; acceptance lines 1–5 gate the enabling PR (PR-9).
+> **实施状态：分批实施，默认关闭。** 本方案按任务板分成 PR-1 到 PR-9 依次合入 main，每一批都默认关闭（`dream.habits` 单机和宿主都为 `false`）；验收线 1–5 挂在最后打开默认值的开启 PR（PR-9）上，过线前不打开。已进 main 的批次：PR-1（#119，地基）、PR-2（数据日、进入门槛与退出线）、PR-3（画像成员与按版结算）、PR-4（按版撤销）；本行随每批更新。Implementation status: landing in batches PR-1…PR-9, all off by default; acceptance lines 1–5 gate the enabling PR (PR-9).
 
 > English summary: see the spec comment on PR #119 (https://github.com/btnalit/pi-memory-evolution/pull/119#issuecomment-7828416155). The result data behind every simulated and blind-test number here is in `data/` next to this file; it stays in the repository and is not shipped in the npm package. Reproduction scripts are not included.
 >
