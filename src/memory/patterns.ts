@@ -5,6 +5,7 @@ import { clipBytes, fingerprint, redact } from "./privacy.ts";
 import { isPathScope } from "./origin.ts";
 import { jsonValue } from "./output.ts";
 import { MAX_HABIT_CITES, mergeSeen, seenOf, sessionOfSource, type Habit, type SeenPair } from "./seen.ts";
+import { disowned } from "./dream-select.ts";
 
 /**
  * Habits: what a person keeps asking for, found from their own records and counted by the host.
@@ -93,9 +94,10 @@ export function parseHabitState(value: unknown): HabitState | undefined {
 export const emptyHabitState = (): HabitState => ({ version: 1, read: {}, patterns: [] });
 
 /** The records habits are found in: the person's own preferences and decisions, live, not habits
- * themselves, and not only ever said in sessions nobody typed in. */
+ * themselves, not ones the person said are not their words (`/memory notmine`), and not only ever
+ * said in sessions nobody typed in. */
 export function habitMaterial(memories: readonly DurableMemory[], automated: ReadonlySet<string>): DurableMemory[] {
-	return memories.filter((m) => active(m) && !m.habit && HABIT_KINDS.has(m.kind)
+	return memories.filter((m) => active(m) && !m.habit && !disowned(m) && HABIT_KINDS.has(m.kind)
 		&& !(seenOf(m).length && seenOf(m).every(([session]) => automated.has(session))));
 }
 
@@ -239,13 +241,14 @@ export function joinFound(state: HabitState, owner: string, found: readonly Foun
 
 export interface Count { habit: Habit; pass: boolean; scope?: string }
 /** What a pattern rests on, as the host counts it: its records followed through merges to the one
- * that stands now, of its own owner, their sessions less those nobody typed in. */
+ * that stands now, of its own owner and still the person's own words, their sessions less those
+ * nobody typed in. A record disowned after it was cited drops out here, so the habit is recounted. */
 export function countPattern(p: Pattern, byId: ReadonlyMap<string, DurableMemory>, automated: ReadonlySet<string>, now: number): Count {
 	const cites: DurableMemory[] = [];
 	for (const id of p.cites) {
 		let m = byId.get(id);
 		for (let hops = 0; m && !active(m) && m.supersededBy && hops < 16; hops++) m = byId.get(m.supersededBy);
-		if (m && active(m) && !m.habit && HABIT_KINDS.has(m.kind) && ownerOf(m.scope) === p.owner && !cites.includes(m)) cites.push(m);
+		if (m && active(m) && !m.habit && !disowned(m) && HABIT_KINDS.has(m.kind) && ownerOf(m.scope) === p.owner && !cites.includes(m)) cites.push(m);
 	}
 	cites.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
 	const pairs = cites.reduce((all, m) => mergeSeen(all, seenOf(m).filter(([s]) => !automated.has(s)), Infinity), [] as SeenPair[]);

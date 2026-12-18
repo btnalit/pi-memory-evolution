@@ -506,7 +506,8 @@ assistant, not the person, said it, and names any earlier habits the pattern rep
 routine it had kept as two is replaced whole). The host then
 checks everything it was told: every cited id must be one it sent; assistant restatements are
 dropped; records said only in sessions nobody typed in (see [usage](usage.md#what-happens-automatically))
-are dropped. It counts the distinct sessions and the days from the first to the last over what is
+are dropped, and so are records the person said are not their words (`/memory notmine`): those are
+never sent, and one disowned after a habit cited it stops counting at the next run. It counts the distinct sessions and the days from the first to the last over what is
 left. A pattern **said in 3 or more sessions, across 7 or more days, the last time within 60 days**
 is a habit.
 

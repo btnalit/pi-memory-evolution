@@ -12,7 +12,7 @@ export const isProtected = (m: DurableMemory): boolean => m.layer === "pinned" |
 export const active = (m: DurableMemory): boolean => m.status === "provisional" || m.status === "confirmed";
 /** Said by the person not to be their words (`/memory notmine`) and still resting on that summary. An
  * older release can correct such a record and keep the stamp; it is then the person's again. */
-const disowned = (m: DurableMemory): boolean => !!m.notMine && m.evidence?.basis === "summary";
+export const disowned = (m: DurableMemory): boolean => !!m.notMine && m.evidence?.basis === "summary";
 const NEGATION = /\b(?:not|no|never|without|cannot|can't|isn't|wasn't|didn't|doesn't|won't|unresolved|failed|fails)\b|未|没有|不|无|失败/iu;
 export const negates = (text: string): boolean => NEGATION.test(text);
 const RELATIVE_TIME = /\b(?:currently|now|today|yesterday|tomorrow|recently|latest|this week|last week)\b|当前|目前|现在|今天|昨天|明天|最近|本周|上周/iu;

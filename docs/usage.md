@@ -536,7 +536,7 @@ Manual correction clears old search aliases rather than attaching them to new co
 `notmine` is for records filed as your words that you did not write, such as a brief another
 program typed into the session. Nothing is deleted and recall still finds them: each now rests on a
 summary (provenance "inferred", no longer protected as a user statement), and dreaming neither
-retires records into it nor merges it into your own records. The command names what it skipped and
+retires records into it nor merges it into your own records, nor counts it toward a habit. The command names what it skipped and
 why (unknown, not active, or not filed as your words). Your own
 statement or correction of the same record later makes it yours again; `/memory undo` of the
 printed event restores it as it was.

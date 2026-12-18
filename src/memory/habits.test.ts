@@ -194,3 +194,38 @@ test('a host\'s members are read one at a time and never grouped together', usin
 	assert.deepEqual(written.map((m) => m.scope).sort(), ['tenant-a', 'tenant-b']);
 	for (const m of written) assert.ok(m.habit!.cites.every((id) => s.readMemories().find((r) => r.id === id)!.scope === m.scope));
 }));
+
+/** A user turn in `session`, `days` ago, that learning filed as one preference in the person's words. */
+function stated(s: MemoryStore, session: string, days: number, content: string): DurableMemory {
+	const id = `user:${session}:${days}`;
+	s.capture({ id, scope: '/p', kind: 'user', content: `${content} (said in ${session})`, createdAt: ago(days) });
+	s.finishEvolution(s.beginEvolution(id)!, [{ kind: 'preference', content }], 'model');
+	return s.readMemories().find((m) => m.content === content && live(m))!;
+}
+
+test('records the person said are not their words are no habit material: never read, never counted, back after an undo', using(async (s) => {
+	// Four sessions over three weeks, filed as the person's words; two were a program's brief (#120).
+	const own = [stated(s, 's1', 25, 'Run the check before a PR, always.'), stated(s, 's3', 11, 'Run the full check before any PR.')];
+	const brief = [stated(s, 'b2', 18, 'Run the check before a PR, per the brief.'), stated(s, 'b4', 4, 'Brief: run the check before every PR.')];
+	assert.ok([...own, ...brief].every((m) => m.evidence?.basis === 'user_statement'), 'fixture: filed as the person\'s words');
+	const { events } = s.notMine(brief.map((m) => m.id));
+	const complete = grouping([{ ...CHECK, same: CHECK.statement }]);
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete });
+	assert.deepEqual(complete.inputs[0]!.records.map((r) => r.content).sort(), own.map((m) => m.content).sort(), 'disowned records are not read');
+	assert.equal(habits(s).filter(live).length, 0, 'two sessions of the person\'s own are not a habit');
+
+	// Undone: the brief is filed as theirs again, so it is read again and the habit passes on four sessions.
+	s.undo(events[0]!);
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete });
+	const [habit] = habits(s).filter(live);
+	assert.ok(habit, 'four sessions, theirs again');
+	assert.equal(habit.habit!.sessions, 4);
+
+	// Disowned after the habit was written: the next count drops them and the habit expires.
+	s.notMine(brief.map((m) => m.id));
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete });
+	const after = s.readMemories().find((m) => m.id === habit.id)!;
+	assert.equal(after.status, 'forgotten', 'a habit resting on what was not theirs does not stand');
+	assert.ok(after.habit!.cites.every((id) => own.some((m) => m.id === id)), 'it counts only their own records');
+	assert.equal(after.habit!.sessions, 2);
+}));
