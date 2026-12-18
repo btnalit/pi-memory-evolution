@@ -163,6 +163,28 @@ test('global search/list/history and exact-ID actions do not depend on the calle
 		assert.equal(await call('before_agent_start',{prompt:'database',systemPrompt:'Base'}),undefined);
 	} finally {s.close();}
 }));
+// `/memory notmine`: records filed as the person's words that they say are not theirs become inferred,
+// in one undoable event; what cannot change is named with the reason.
+test('/memory notmine demotes the named records in one undoable event and names what it skipped',()=>fixture(async({call,command,notifications,stateDir})=>{
+	await call('session_compact',compact());
+	const s=new MemoryStore(stateDir);
+	try {
+		const said=(id:string,content:string)=>{s.capture({id,scope:'/p',kind:'user',content,createdAt:new Date(Date.now()-86_400_000).toISOString()});s.finishEvolution(s.beginEvolution(id)!,[{kind:'preference',content}],'model');return s.readMemories().find((m)=>m.content===content)!.id;};
+		const a=said('user:sA:1','Answer in Chinese.'),b=said('user:sB:1','Prefer short replies.');
+		const inferred=s.readMemories().find((m)=>m.evidence?.basis==='summary')!.id;
+		await command(`notmine ${a}  ${b} 0123456789abcdef01234567`);
+		const text=notifications.at(-1)!;
+		assert.match(text,/^Not yours: 2 record\(s\)/);assert.match(text,/Skipped: 0123456789abcdef01234567: unknown id/);
+		const event=/\/memory undo (\S+)/u.exec(text)![1]!;
+		assert.deepEqual([a,b].map((id)=>s.readMemories().find((m)=>m.id===id)!.evidence?.basis),['summary','summary']);
+		await command(`undo ${event}`);assert.match(notifications.at(-1),/^Undo recorded/);
+		assert.deepEqual([a,b].map((id)=>s.readMemories().find((m)=>m.id===id)!.evidence?.basis),['user_statement','user_statement']);
+		await command(`notmine ${inferred}`);assert.match(notifications.at(-1),/^Nothing changed\. \S+: not filed as your words \(summary\)/);
+		await command('notmine');assert.match(notifications.at(-1),/^Usage: \/memory notmine/);
+		await command(`notmine ${Array.from({length:65},(_,i)=>String(i)).join(' ')}`);assert.match(notifications.at(-1),/^Usage: \/memory notmine .*at most 64/);
+		await command('bogus');assert.match(notifications.at(-1),/\|notmine\|/);
+	} finally {s.close();}
+}));
 // The command's own refusals were all collapsed into "Memory command failed", and an unknown
 // operation also raised a second, background-style "operation failed (unknown)" warning.
 test('a refused command says what was wrong, exactly once; unexpected failures stay generic, once',()=>fixture(async({call,command,notifications,stateDir})=>{
