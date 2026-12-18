@@ -97,10 +97,10 @@ test('later runs read only what changed, beside the habits found so far, and the
 	s.capture(said('s4', 6, 'Run the test suite before opening the pull request, always.'));
 	s.capture(said('s5', 2, 'Unrelated: the staging bucket is read-only on Fridays.'));
 	work(s, days(14, 5));
-	await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: { ...HABITS, resident: true }, manual: true, complete });
 	const second = complete.inputs[1]!;
 	assert.deepEqual(second.records.map((r) => r.content).sort(), ['Run the test suite before opening the pull request, always.', 'Unrelated: the staging bucket is read-only on Fridays.']);
-	assert.deepEqual(second.habits, [{ id: 'h1', statement: CHECK.statement, resident: true }], 'a habit in the profile now is marked as one the assistant is shown (T5 convention 11)');
+	assert.deepEqual(second.habits, [{ id: 'h1', statement: CHECK.statement, resident: true }], 'a habit in the resident block now is marked as one the assistant is shown (T5 convention 11)');
 	assert.equal(habits(s).length, 1, 'the same habit, not a second one');
 	assert.equal(habits(s)[0]!.habit!.sessions, 4);
 	// The incremental state equals a full rebuild: a store that never had a run reads all of it at once.
@@ -576,3 +576,51 @@ test('said outright in one session, a lasting habit joins at the next dream; a o
 	assert.equal(s.readMemories().find((m) => m.id === habit.id)!.status, 'forgotten', 'taken away after the undo: it leaves');
 	assert.deepEqual(gone.failures, []);
 }));
+
+test('in the block four versions in a row, a habit goes out on probe; said again in a later session of the person\'s own, it is back at once (T8)', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'pme-habits-'));
+	const s = new MemoryStore(dir);
+	try {
+		const PROBE = { ...HABITS, resident: true };
+		const complete = grouping([{ ...CHECK, same: CHECK.statement }]);
+		const probe = () => s.profileState().state.clocks.local?.['/p'];
+		settled(s);
+		for (const [session, d] of [['s1', 88], ['s2', 81], ['s3', 74]] as const) s.capture(said(session, d, `Run the check before a PR (${session}).`));
+		await runDream(s, host, AbortSignal.timeout(5000), { policy: PROBE, manual: true, complete });
+		const id = habits(s)[0]!.id;
+		assert.ok(member(habits(s)[0]!), 'fixture: a member from the first version');
+		assert.deepEqual(probe()?.streak, { [id]: 0 });
+		for (const [v, from] of [[2, 73], [3, 66], [4, 59], [5, 52]] as const) {
+			s.capture(said(`r${v}`, from, `Run the check before a PR (r${v}).`));
+			work(s, days(from - 1, 6));
+			await runDream(s, host, AbortSignal.timeout(5000), { policy: PROBE, manual: true, complete });
+			if (v < 5) assert.deepEqual([probe()?.streak, probe()?.probing], [{ [id]: v - 1 }, undefined], `version ${v}`);
+		}
+		const today = new Date().toISOString().slice(0, 10);
+		assert.deepEqual([probe()?.streak, probe()?.probing], [undefined, { [id]: today }], 'four full versions in the block: out on probe from today');
+		assert.ok(member(habits(s)[0]!), 'still a member');
+		// The dream's model is told it is no longer shown, so a repeat of it is the person's again.
+		s.capture(said('x1', 1, 'Run the full test suite before any PR goes up.'));
+		await runDream(s, host, AbortSignal.timeout(5000), { policy: PROBE, manual: true, complete });
+		assert.deepEqual(complete.inputs.at(-1)!.habits, [{ id: 'h1', statement: CHECK.statement }], 'not marked while out on probe');
+		// Said again today, in a session that started earlier or today: not after the day it went out. In a
+		// session nobody typed in, or one the person says was not theirs: not theirs.
+		s.capture(said('s1', 0, 'Run the check before a PR (s1).', { id: 'compact:s1:today' }));
+		s.capture(said('t0', 0, 'Run the check before a PR (s2).'));
+		s.capture(said('bot', -1, 'Run the check before a PR (s2).', { automated: true }));
+		s.capture(said('lent', -1, 'Run the check before a PR (s2).'));
+		s.disownSessions(['lent']);
+		assert.deepEqual(s.endProbe(), []);
+		assert.equal(probe()?.probing?.[id], today);
+		// Said again in a session of theirs that started after it went out: back at once, nothing else changed.
+		const before = habits(s)[0]!;
+		s.capture(said('s4', -1, 'Run the check before a PR (s3).'));
+		assert.deepEqual(s.endProbe(), [id]);
+		assert.equal(probe()?.probing, undefined);
+		assert.deepEqual(habits(s)[0], before, 'the record is as it was');
+		assert.deepEqual(s.endProbe(), [], 'once');
+		s.capture(said('x2', -1, 'Run the full test suite again before the PR.'));
+		await runDream(s, host, AbortSignal.timeout(5000), { policy: PROBE, manual: true, complete });
+		assert.deepEqual(complete.inputs.at(-1)!.habits, [{ id: 'h1', statement: CHECK.statement, resident: true }], 'marked again');
+	} finally { s.close(); rmSync(dir, { recursive: true, force: true }); }
+});

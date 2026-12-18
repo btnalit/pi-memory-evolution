@@ -22,9 +22,9 @@ import { loadRoutingPolicy, type RoutingPolicy } from './routing-policy.ts';
 import { MAX_ANCESTORS, versionDrafts } from './versions.ts';
 import { CONFLICT_EXPIRY_MS, DREAM_REVERTED, disowned, type DreamContext } from './dream-select.ts';
 import { MAX_KEPT, mergeSeen, seenOf, sessionOfSource, validHabit, validProfile, validSeen, withSeen, type Habit, type Profile, type SeenPair } from './seen.ts';
-import { checkProfilePlan, groupHeader, member, parseProfileState, PROFILE_EVENT_KINDS, restoreStanding, standingOf, undoHeader, undoUnits, validHeader, type ProfileEventKind, type ProfileHeader, type ProfilePlan, type ProfileState } from './profile.ts';
-import { habitId } from './patterns.ts';
-import type { SourceDay } from './data-days.ts';
+import { checkProfilePlan, groupHeader, member, onProbe, parseProfileState, probeAfter, probeOf, PROFILE_EVENT_KINDS, restoreStanding, standingOf, undoHeader, undoUnits, validHeader, type ProfileEventKind, type ProfileHeader, type ProfilePlan, type ProfileState, type Clock } from './profile.ts';
+import { habitId, parseHabitState, sessionDays } from './patterns.ts';
+import { dayBook, type SourceDay } from './data-days.ts';
 
 export type RetryMode = boolean | 'auto' | 'fallback';
 const pausedSQL = (p: RoutingPolicy) => `(${PAUSED_SQL} OR calls>=${p.sourceCalls} OR call_ms>=${p.sourceTimeMs})`;
@@ -1334,10 +1334,45 @@ export class MemoryStore {
 				{ kind: plan.kind, profile: { ...groupHeader(plan, group), ...(change ? { change } : {}) } }));
 			if (plan.clock) {
 				const { state } = this.profileState();
-				const clocks = { ...state.clocks, [plan.header.owner]: { ...state.clocks[plan.header.owner], [plan.header.applies]: plan.clock } };
-				this.db.prepare("INSERT INTO metadata VALUES ('profile_state',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({ version: 1, clocks }));
+				// The probe as stored now, not as the plan read it: a probe may have ended since (T8 convention 1).
+				const clock: Clock = { version: plan.clock.version, through: plan.clock.through, ...probeAfter(plan, state.clocks[plan.header.owner]?.[plan.header.applies]) };
+				this.writeProfileState({ version: 1, clocks: { ...state.clocks, [plan.header.owner]: { ...state.clocks[plan.header.owner], [plan.header.applies]: clock } } });
 			}
 			return events;
+		});
+	}
+	private writeProfileState(state: ProfileState): void {
+		this.db.prepare("INSERT INTO metadata VALUES ('profile_state',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(state));
+	}
+	/** The members out on probe (T8) that have been said again since they went out, in the person's own
+	 * sessions, each counted on its first day as habits are (`countPattern`): over the records the habit
+	 * cites and those its pattern cites now, so what dreaming grouped since counts before the next
+	 * version. They are back in the block from the next session; nothing else changes, no event is
+	 * written (conventions 3, 4). Returns them. */
+	endProbe(): string[] {
+		return this.transaction(() => {
+			const { state, lost } = this.profileState();
+			if (lost || !Object.values(state.clocks).some((clocks) => Object.values(clocks).some((c) => Object.keys(probeOf(c).probing).length))) return [];
+			const byId = new Map(this.readMemories().map((m) => [m.id, m]));
+			const out = onProbe(state, (id) => byId.get(id));
+			if (!out.size) return [];
+			const notOwn = this.notOwnSessions(), book = dayBook(this.sourceDays(), notOwn);
+			const patterns = new Map((parseHabitState(this.habitState())?.patterns ?? []).map((p) => [`${p.owner}\0${p.key}`, p.cites]));
+			const back = [...out].filter(([id, { owner, since }]) => {
+				const habit = byId.get(id)!.habit;
+				const cites = [...habit?.cites ?? [], ...(habit?.key ? patterns.get(`${owner}\0${habit.key}`) ?? [] : [])];
+				return [...sessionDays(cites, owner, byId, notOwn, book).values()].some((day) => day > since);
+			});
+			if (!back.length) return [];
+			const clocks = structuredClone(state.clocks);
+			for (const [id, { owner, applies }] of back) {
+				const clock = clocks[owner]?.[applies];
+				if (!clock?.probing) continue;
+				delete clock.probing[id];
+				if (!Object.keys(clock.probing).length) delete clock.probing;
+			}
+			this.writeProfileState({ version: 1, clocks });
+			return back.map(([id]) => id);
 		});
 	}
 	/** Whether a text is blocked where a record of `scope` would be written. */

@@ -81,12 +81,15 @@ test('an empty host policy locks the host defaults, not the files: no fallback, 
 });
 
 test('an invalid host policy fails at load instead of being reported as a file to fix', async () => {
-	for (const policy of [{ routing: { crossProviderFallback: 'no' } }, { routing: { apiKey: 'x' } }, { routing: { localTimeoutMs: 5 } }, { dream: { minHours: 0 } }, { dream: { extra: 1 } }])
+	for (const policy of [{ routing: { crossProviderFallback: 'no' } }, { routing: { apiKey: 'x' } }, { routing: { localTimeoutMs: 5 } }, { dream: { minHours: 0 } }, { dream: { extra: 1 } }, { dream: { probeEvery: 9 } }])
 		await assert.rejects(load({ policy: policy as any }), /Invalid host (routing|dream) policy/u);
 	assert.throws(() => hostRoutingPolicy({ fallbackModels: ['no-slash'] }), /Invalid host routing policy/u);
 	assert.deepEqual(hostRoutingPolicy({}), { ...DEFAULT_POLICY, crossProviderFallback: false, fallbackModels: [], locality: {} });
 	assert.deepEqual(hostDreamPolicy({}), { ...DEFAULT_DREAM_POLICY, enabled: false, habits: false, resident: false });
 	assert.throws(() => hostDreamPolicy(null as any), /Invalid host dream policy/u);
+	assert.equal(hostDreamPolicy({}).probeEvery, 4, 'a host probes as the default does');
+	assert.equal(hostDreamPolicy({ probeEvery: 0 }).probeEvery, 0);
+	for (const probeEvery of [2, 9, 4.5, '4']) assert.throws(() => hostDreamPolicy({ probeEvery } as any), /Invalid host dream policy/u, String(probeEvery));
 });
 
 test('the store directory: host option, then the environment variable, then Pi\'s agent directory', async () => {

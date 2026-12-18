@@ -149,12 +149,14 @@ turns them on: `crossProviderFallback` is `false`, so learning uses only the act
 gains no resident block. Habits and the block are off in the standalone defaults too for now,
 but the host defaults stay `false` when the standalone defaults are turned on. A host that turns the
 block on gets it in the system prompt, each line asked of its `filter` with `use` `"digest"` on every
-prompt; a host with `onDigest` gets no block yet, and its system prompt is never changed. A host that wants fallback to approved models only sets
+prompt; a host with `onDigest` gets no block yet, and its system prompt is never changed. The
+block's probe (`dream.probeEvery`, [dreaming](dreaming.md#phase-3--habits)) defaults to 4 for a host
+as it does standalone; a value outside 0 or 3 to 8 throws at load, as any other bound does. A host that wants fallback to approved models only sets
 `crossProviderFallback: true` with a `fallbackModels` allowlist
 ([recovery](recovery.md#optional-configuration)).
 
 Two things change for a host even with habits off. Releases before 0.13.0 do not know the
-`dream.habits` and `dream.resident` keys and throw at load when the host passes one, so upgrade the package before the
+`dream.habits`, `dream.resident` and `dream.probeEvery` keys and throw at load when the host passes one, so upgrade the package before the
 host sets it. And whatever `dream.habits` says, a summary of another session that repeats a stored
 preference, decision or fact word for word now adds that session to the record and refreshes it
 as a confirmation does, instead of being dropped as a duplicate

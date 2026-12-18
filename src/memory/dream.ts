@@ -13,7 +13,7 @@ import { callTimeoutMs } from "./locality.ts";
 import { packGroups, planHygiene, reverted, selectGroups, type HygieneRule } from "./dream-select.ts";
 import { DREAM_PROMPT, dreamPayload, judgeDream } from "./dream-contract.ts";
 import { emptyHabitState, habitId, HABIT_INPUT_BYTES, habitInput, habitMaterial, HABIT_PROMPT, joinFound, judgeHabits, listOrder, ownerOf, parseHabitState, restorePatterns } from "./patterns.ts";
-import { member, planProfile, recoverClock, type ProfilePlan } from "./profile.ts";
+import { member, onProbe, planProfile, recoverClock, type ProfilePlan } from "./profile.ts";
 import { seenOf } from "./seen.ts";
 import { dayBook } from "./data-days.ts";
 
@@ -103,6 +103,8 @@ export interface DreamOptions {
 	timeoutMs?: number;
 	/** Called with each model just before it is asked, so the host can say where the work is going. */
 	onRoute?: (model: Model) => void;
+	/** What reading dream.json found and read differently, said in the run's report. */
+	warning?: string;
 }
 /**
  * One run: deterministic hygiene, then model operations over the groups worth a call, each group
@@ -114,6 +116,7 @@ export async function runDream(store: MemoryStore, ctx: ExtensionContext, signal
 	const manual = !!options.manual;
 	const report = emptyReport(runId, manual);
 	if (!store.dreamLease(runId)) return { ...report, skipped: "another Pi process is dreaming" };
+	if (options.warning) report.failures.push(`dream.json: ${options.warning}`);
 	const startedAt = new Date().toISOString();
 	const watermark = store.historyWatermark();
 	store.startDreamRun(runId, { manual });
@@ -224,6 +227,8 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 		if (marks) state.disowned = marks; else delete state.disowned;
 	}
 	const replaced = new Map<string, { owner: string; by: string }>(), lasting = new Set<string>();
+	// The probe counts and takes members out only while the block they are taken out of is on (T8 convention 2).
+	const probeEvery = options.policy.habits && options.policy.resident ? options.policy.probeEvery : 0;
 	if (options.policy.habits && primary) {
 		const watermark = store.historyWatermark();
 		const owners = new Map<string, DurableMemory[]>();
@@ -244,8 +249,11 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 		}
 		if (owner && fresh.length) {
 			store.dreamLease(report.runId);
-			// The habits in the profile now are marked, so the model can tell the assistant following one from the person saying it.
-			const resident = new Set(all.filter((m) => member(m) && m.habit?.key && ownerOf(m.scope) === owner).map((m) => m.habit!.key!));
+			// The habits in the resident block now are marked, so the model can tell the assistant following one from the
+			// person saying it: none while the block is off, and not those out on probe (T5 convention 11, T8 convention 6).
+			const byId = new Map(all.map((m) => [m.id, m]));
+			const out = probeEvery ? onProbe(store.profileState().state, (id) => byId.get(id)) : new Map();
+			const resident = new Set(options.policy.resident ? all.filter((m) => member(m) && m.habit?.key && ownerOf(m.scope) === owner && !out.has(m.id)).map((m) => m.habit!.key!) : []);
 			const call = habitInput(fresh, listOrder(state.patterns.filter((p) => p.owner === owner), new Map(all.map((m) => [m.id, m]))), HABIT_INPUT_BYTES, resident);
 			// One call, never a second model after a failure: the plan's "at most one induction call a run".
 			const reply = await routedCall(store, ctx, primary, HABIT_PROMPT, call.input, signal, options, report, true);
@@ -272,7 +280,7 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 	const plans = planProfile(state, replaced, { byId: new Map(memories.map((m) => [m.id, m])), notOwn, disowned: store.disownedSessions(), book: dayBook(store.sourceDays(), notOwn),
 		now: Date.now(), runId: report.runId, blocked: (scope, text) => store.textBlocked(scope, text), reverted: (m) => reverted(m, dctx),
 		join: options.policy.habits, clocks: (owner, applies) => clocks.clocks[owner]?.[applies] ?? recoverClock(versions, owner, applies),
-		warn: (line) => report.failures.push(line), lasting }, report.setAside);
+		warn: (line) => report.failures.push(line), lasting, probeEvery }, report.setAside);
 	for (const plan of plans) {
 		const what = plan.kind === "profile_version" ? `version ${plan.header.version} of ${plan.header.applies}` : "change";
 		let events: string[] | undefined;
@@ -297,6 +305,8 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 	}
 	report.habits.patterns = state.patterns.length;
 	store.setHabitState(state);
+	// A member out on probe said again since: back in the block from the next session (T8 convention 3).
+	if (probeEvery) try { store.endProbe(); } catch (error) { report.failures.push(`profile: probe not checked (${error instanceof Error ? error.message : String(error)})`); }
 }
 
 /** What a profile event says it did, for the person reading history. */

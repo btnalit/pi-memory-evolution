@@ -53,7 +53,17 @@ export interface ProfileHeader {
 	change?: string;
 }
 /** Where one clock stands: its last version, and the last data day that version covered. */
-export interface Clock { version: number; through: string }
+export interface Clock {
+	version: number;
+	through: string;
+	/** The probe (T8; design doc "T8 实现约定"): an inferred member of this clock in the block at its last
+	 * settlement, and how many versions in a row it has been there since (a member that joined at or since
+	 * that settlement has none yet). */
+	streak?: Record<string, number>;
+	/** Inferred members of this clock taken out of the resident block for a while, and the day of the
+	 * settlement that took each out. Metadata only: the record and the register are as they were. */
+	probing?: Record<string, string>;
+}
 /** Per owner, per place a habit applies: its clock. Metadata `profile_state`; older releases ignore it. */
 export interface ProfileState { version: 1; clocks: Record<string, Record<string, Clock>> }
 export const emptyProfileState = (): ProfileState => ({ version: 1, clocks: {} });
@@ -72,6 +82,51 @@ export function parseProfileState(value: unknown): ProfileState | undefined {
 		for (const [applies, clock] of Object.entries(clocks)) if (!validApplies(applies) || !validClock(clock)) return undefined;
 	}
 	return s;
+}
+/** A clock's probe as stored, read wide: anything out of shape reads as nothing. */
+export function probeOf(clock: Clock | undefined): { streak: Record<string, number>; probing: Record<string, string> } {
+	const streak: Record<string, number> = {}, probing: Record<string, string> = {};
+	const plain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+	if (plain(clock?.streak)) for (const [id, n] of Object.entries(clock.streak)) if (Number.isSafeInteger(n) && n >= 0) streak[id] = n;
+	if (plain(clock?.probing)) for (const [id, day] of Object.entries(clock.probing)) if (typeof day === "string" && DAY.test(day)) probing[id] = day;
+	return { streak, probing };
+}
+/** What a settlement does to its clock's probe (T8 conventions 1, 2), applied in the write to what is
+ * stored then, not to what the plan read, as a probe may end between the two (`MemoryStore.endProbe`).
+ * `members`: the clock's inferred members after the settlement. One out on probe stays out; one that was
+ * in at the last settlement counts one more version, and goes out on probe at `every`, from `on`; one
+ * that joined at or since that settlement starts at none. Anything else stored is dropped. */
+export function settleProbe(current: Clock | undefined, probe: NonNullable<ProfilePlan["probe"]>): Pick<Clock, "streak" | "probing"> {
+	const { streak: was, probing: out } = probeOf(current);
+	const streak: Record<string, number> = {}, probing: Record<string, string> = {};
+	for (const id of probe.members) {
+		if (out[id]) probing[id] = out[id]!;
+		else if (was[id] === undefined) streak[id] = 0;
+		else if (was[id]! + 1 >= probe.every) probing[id] = probe.on;
+		else streak[id] = was[id]! + 1;
+	}
+	return { ...(Object.keys(streak).length ? { streak } : {}), ...(Object.keys(probing).length ? { probing } : {}) };
+}
+/** A clock's probe once `plan` is written over `current`, the probe as stored then (T8 conventions 1, 2,
+ * 10): settled at a version with the probe on; ended at a version with it off, as that version was
+ * not in the block or not counted, and nothing is out on a probe that is off; as stored at a change
+ * between versions, whose keys that are no longer this clock's inferred members are ignored on read
+ * and dropped at the next version. Empty fields are left out. */
+export function probeAfter(plan: Pick<ProfilePlan, "kind" | "probe">, current: Clock | undefined): Pick<Clock, "streak" | "probing"> {
+	const { streak, probing } = plan.probe ? { streak: {}, probing: {}, ...settleProbe(current, plan.probe) } : plan.kind === "profile_version" ? { streak: {}, probing: {} } : probeOf(current);
+	return { ...(Object.keys(streak).length ? { streak } : {}), ...(Object.keys(probing).length ? { probing } : {}) };
+}
+/** The members out on probe: each clock's `probing` entries that are an inferred member of that clock
+ * now (T8 convention 1: any other entry is ignored, and the clock's next settlement drops it). */
+export function onProbe(state: ProfileState, get: (id: string) => DurableMemory | undefined): Map<string, { owner: string; applies: Applies; since: string }> {
+	const found = new Map<string, { owner: string; applies: Applies; since: string }>();
+	for (const [owner, clocks] of Object.entries(state.clocks)) for (const [applies, clock] of Object.entries(clocks)) {
+		for (const [id, since] of Object.entries(probeOf(clock).probing)) {
+			const m = get(id);
+			if (m && member(m) && m.profile!.basis === "inferred" && m.profile!.applies === applies && ownerOf(m.scope) === owner) found.set(id, { owner, applies, since });
+		}
+	}
+	return found;
 }
 /** A clock as its newest version event left it: when the state is lost, versions go on from there. */
 export function recoverClock(headers: readonly ProfileHeader[], owner: string, applies: Applies): Clock | undefined {
@@ -168,6 +223,9 @@ export interface ProfilePlan {
 	/** The habits a replacement here carries out: their patterns leave the list once the plan is
 	 * written, and stay if it is not (convention 17). */
 	retire?: string[];
+	/** On a version, with the probe on: the clock's inferred members after it, the versions in a row that
+	 * take one out on probe, and the day (`settleProbe`). */
+	probe?: { every: number; members: string[]; on: string };
 }
 
 export interface ProfileContext {
@@ -192,6 +250,9 @@ export interface ProfileContext {
 	warn?: (line: string) => void;
 	/** The patterns (keys) this run's reply called lasting: the fast lane reads only these (T5 convention 3). */
 	lasting?: ReadonlySet<string>;
+	/** Versions in a row in the resident block that take an inferred member out on probe (T8); 0 or
+	 * missing: no probe, nothing counted (also when habits or the resident block is off). */
+	probeEvery?: number;
 }
 
 /** The plans one dreaming run makes, in the order they are to be written: the person's own turning
@@ -301,9 +362,12 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 	if (pending.size) state.replaced = Object.fromEntries(pending); else delete state.replaced;
 
 	const touched = new Set<string>();
+	/** Each record as the plans so far leave it. */
+	const planned = new Map<string, DurableMemory>();
 	const versionOf = (owner: string, applies: Applies) => ctx.clocks(owner, applies)?.version ?? 0;
 	const change = (header: Omit<ProfileHeader, "owner" | "version"> & { owner: string }, records: [DurableMemory, DurableMemory | undefined][]): ProfilePlan => {
 		const groups = new Map<string, ProfileGroup>();
+		for (const [next] of records) planned.set(next.id, next);
 		for (const [next, prior] of records) {
 			const g = groups.get(next.scope) ?? groups.set(next.scope, { scope: next.scope, changes: [], expected: new Map() }).get(next.scope)!;
 			g.changes.push(next);
@@ -468,7 +532,12 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 			if (by) replacedHere.push(m.id); else if (p) p.state = "expired";
 		}
 		const plan = change({ owner, applies, dataDays: [first, clock.through], added, removed, moved, ...(replacedHere.length ? { replaced: replacedHere } : {}) }, records);
-		return { ...plan, kind: "profile_version", header: { ...plan.header, version: clock.version }, clock, updated, ...(replacedHere.length ? { retire: replacedHere } : {}) };
+		// The probe (T8 convention 2): this clock's inferred members as this version leaves them.
+		const every = ctx.probeEvery ?? 0;
+		const members = every ? [...new Set([...ctx.byId.keys(), ...planned.keys()])].map((id) => planned.get(id) ?? ctx.byId.get(id)!)
+			.filter((m) => member(m) && m.profile!.basis === "inferred" && m.profile!.applies === applies && ownerOf(m.scope) === owner).map((m) => m.id).sort() : [];
+		return { ...plan, kind: "profile_version", header: { ...plan.header, version: clock.version }, clock, updated, ...(replacedHere.length ? { retire: replacedHere } : {}),
+			...(every ? { probe: { every, members, on: today } } : {}) };
 	}
 
 	// Nothing left to rest on and nothing standing: the pattern goes. A dismissed one stays, so the

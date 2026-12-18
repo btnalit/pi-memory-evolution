@@ -377,6 +377,24 @@ export function joinFound(state: HabitState, owner: string, found: readonly Foun
 /** `basis`: the records it cites that the person said outright and still stand (I5, `stands`), the ids
  * that now carry them; `basisLast`, the latest first day of their own sessions. */
 export interface Count { habit: Habit; pass: boolean; scope?: string; applies: Applies; evidence: string[]; standing: Standing; basis: string[]; basisLast?: string }
+/** The person's own sessions the records `cites` names were said in, each on its first day, as
+ * `countPattern` counts a pattern's evidence: each record followed through merges to the one that
+ * stands now, habit material of `owner`. The probe reads it to see whether a member out on probe was
+ * said again (T8 convention 3). */
+export function sessionDays(cites: Iterable<string>, owner: string, byId: ReadonlyMap<string, DurableMemory>, notOwn: ReadonlySet<string>, book: DayBook): Map<string, string> {
+	const firstOf = new Map<string, string>(), done = new Set<string>();
+	for (const id of cites) {
+		let m = byId.get(id);
+		for (let hops = 0; m && !active(m) && m.supersededBy && hops < 16; hops++) m = byId.get(m.supersededBy);
+		if (!m || done.has(m.id) || !material(m) || ownerOf(m.scope) !== owner) continue;
+		done.add(m.id);
+		for (const [session, day] of saidIn(m, notOwn)) {
+			const first = book.firstDay.get(session) ?? day, known = firstOf.get(session);
+			if (!known || first < known) firstOf.set(session, first);
+		}
+	}
+	return firstOf;
+}
 /** The person's own sessions a record was said in; a correction only from the day it was made. */
 function saidIn(m: DurableMemory, notOwn: ReadonlySet<string>): SeenPair[] {
 	const corrected = m.evidence?.basis === "manual_correction" ? m.evidence.at.slice(0, 10) : undefined;

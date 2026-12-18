@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import type { DurableMemory } from './memory-store.ts';
 import { fingerprint } from './privacy.ts';
 import { appliesOf, dayBook, EXIT_FLOOR_DAYS, type SourceDay } from './data-days.ts';
-import { countPattern, emptyHabitState, habitId, MAX_BASIS_KEPT, restorePatterns, type HabitState } from './patterns.ts';
-import { checkProfilePlan, member, planProfile, recoverClock, SETTLE_DATA_DAYS, undoHeader, type Clock, type ProfileContext, type ProfilePlan } from './profile.ts';
+import { countPattern, emptyHabitState, habitId, MAX_BASIS_KEPT, restorePatterns, sessionDays, type HabitState } from './patterns.ts';
+import { checkProfilePlan, member, onProbe, planProfile, probeAfter, probeOf, recoverClock, SETTLE_DATA_DAYS, settleProbe, undoHeader, type Clock, type ProfileContext, type ProfilePlan } from './profile.ts';
 import { MAX_HABIT_CITES } from './seen.ts';
 import { seenOf } from './seen.ts';
 
@@ -37,6 +37,8 @@ class World {
 	/** Patterns this run's reply called lasting (T5 convention 3), and what the run reported. */
 	lasting = new Set<string>();
 	warnings: string[] = [];
+	/** Versions in a row that take a member out on probe (T8); 0: off. */
+	probeEvery = 0;
 	add(...records: DurableMemory[]) { for (const m of records) this.byId.set(m.id, m); return records; }
 	pattern(key: string, records: DurableMemory[], statement = `Habit ${key}`, owner = 'local') {
 		this.habits.patterns.push({ key, owner, statement, cites: records.map((m) => m.id), category: 'process' }); return habitId(owner, key);
@@ -45,14 +47,17 @@ class World {
 		const said = [...this.byId.values()].filter((m) => !m.habit).flatMap((m) => seenOf(m).map(([session, d]) => ({ session, scope: m.scope, day: d })));
 		return { byId: new Map(this.byId), notOwn: this.notOwn, disowned: this.disowned, book: dayBook([...said, ...this.sources], this.notOwn), now, runId: 'run1',
 			blocked: () => false, reverted: (m) => this.reverted.has(m.id), join, clocks: (owner, applies) => this.clocks[owner]?.[applies],
-			lasting: this.lasting, warn: (line) => this.warnings.push(line) };
+			lasting: this.lasting, warn: (line) => this.warnings.push(line), probeEvery: this.probeEvery };
 	}
 	plan(join = true, replaced = new Map<string, { owner: string; by: string }>()): ProfilePlan[] { return planProfile(this.habits, replaced, this.ctx(join), this.setAside); }
 	apply(plans: ProfilePlan[]) {
 		for (const p of plans) {
 			checkProfilePlan(p, (id) => this.byId.get(id));
 			for (const g of p.groups) for (const m of g.changes) this.byId.set(m.id, m);
-			if (p.clock) (this.clocks[p.header.owner] ??= {})[p.header.applies] = p.clock;
+			if (p.clock) {
+				const clocks = (this.clocks[p.header.owner] ??= {}), current = clocks[p.header.applies];
+				clocks[p.header.applies] = { ...p.clock, ...probeAfter(p, current) };
+			}
 			// As findHabits does once a plan is written.
 			if (p.retire) this.habits.patterns = this.habits.patterns.filter((q) => !p.retire!.includes(habitId(q.owner, q.key)));
 		}
@@ -870,4 +875,94 @@ test('a new pattern joins at a version only with a category the profile holds; a
 	const [, later] = versions(w.run());
 	assert.deepEqual(later!.header.removed, [], 'a member is not taken out for want of a category');
 	assert.ok(member(w.get(id)));
+});
+
+test('the probe as stored: counted at each version with it on, kept for one out on probe, ended by a version with it off (T8 conventions 1, 2, 10)', () => {
+	const probe = { every: 4, members: ['a', 'b', 'c'], on: '2026-12-01' };
+	assert.deepEqual(settleProbe(undefined, probe), { streak: { a: 0, b: 0, c: 0 } }, 'none counted yet: each joined at or since the last settlement');
+	assert.deepEqual(settleProbe({ version: 3, through: '2026-11-20', streak: { a: 2, b: 3, gone: 1 }, probing: { c: '2026-10-01', left: '2026-10-01' } }, probe),
+		{ streak: { a: 3 }, probing: { b: '2026-12-01', c: '2026-10-01' } }, 'one more version; the fourth takes b out from today; c keeps its day; keys of non-members dropped');
+	assert.deepEqual(probeOf({ version: 1, through: '2026-11-20', streak: { a: -1, b: 1.5, c: 'x' as never, d: 2 }, probing: ['a'] as never }), { streak: { d: 2 }, probing: {} }, 'read wide: anything out of shape is nothing');
+	const stored: Clock = { version: 3, through: '2026-11-20', streak: { a: 1 }, probing: { b: '2026-10-01' } };
+	assert.deepEqual(probeAfter({ kind: 'profile_change' }, stored), { streak: { a: 1 }, probing: { b: '2026-10-01' } }, 'a change between versions leaves it');
+	assert.deepEqual(probeAfter({ kind: 'profile_version' }, stored), {}, 'a version with the probe off: no run in the block goes on, nothing is out');
+	assert.deepEqual(probeAfter({ kind: 'profile_version', probe }, stored), { streak: { a: 2, c: 0 }, probing: { b: '2026-10-01' } });
+});
+
+test('an inferred member in the block four versions in a row goes out on probe at the fourth; one that joined since starts at none; one said outright is never counted (T8)', () => {
+	const w = new World();
+	w.probeEvery = 4;
+	const check = w.pattern('check', three(w, 'check', '/a', [100, 93, 86]));
+	const tabs = w.pattern('tabs', three(w, 'tabs', '/a', [100, 93, 86]));
+	w.sources.push(...work('/a', ...span(85, 4)));
+	const probe = () => probeOf(w.clocks.local?.['/a']);
+	let next = 81;
+	/** Seven more data days on /a, the habits named said again on the first. */
+	const version = (...again: string[]) => {
+		for (const key of again) w.habits.patterns.find((p) => p.key === key)!.cites.push(w.add(pref(`${key} again ${next}`, `${key}${next}`, next))[0]!.id);
+		w.sources.push(...work('/a', ...span(next - 1, 6)));
+		next -= 7;
+		const [, a] = versions(w.run());
+		assert.ok(a, 'a version of /a');
+		return a!;
+	};
+	w.run();
+	assert.ok(member(w.get(check)) && member(w.get(tabs)));
+	assert.deepEqual(probe(), { streak: { [check]: 0, [tabs]: 0 }, probing: {} }, 'joined at this version: no version in the block yet');
+	w.byId.set(tabs, { ...w.get(tabs), profile: { ...w.get(tabs).profile!, basis: 'explicit' } });
+	assert.deepEqual(version('check', 'tabs').probe?.members, [check], 'only inferred members are counted');
+	assert.deepEqual(probe(), { streak: { [check]: 1 }, probing: {} });
+	const pnpm = w.pattern('pnpm', three(w, 'pnpm', '/a', [80, 76, 72]));
+	version('check', 'tabs');
+	assert.ok(member(w.get(pnpm)), 'fixture: pnpm joined at version 3');
+	assert.deepEqual(probe(), { streak: { [check]: 2, [pnpm]: 0 }, probing: {} }, 'pnpm joined at this version: not counted');
+	version('check', 'tabs', 'pnpm');
+	assert.deepEqual(probe(), { streak: { [check]: 3, [pnpm]: 1 }, probing: {} });
+	version('check', 'tabs', 'pnpm');
+	assert.deepEqual(probe(), { streak: { [pnpm]: 2 }, probing: { [check]: day(0) } }, 'in the block four full versions: out on probe, from the day of this settlement');
+	assert.ok(member(w.get(check)), 'still a member: the register and the record are as they were');
+	assert.deepEqual([...onProbe({ version: 1, clocks: w.clocks }, (id) => w.byId.get(id)).keys()], [check]);
+	// Not said again: it stays out, version after version, until it leaves the profile as any member does.
+	let left = false;
+	for (let i = 0; i < 4 && !left; i++) {
+		version('tabs', 'pnpm');
+		left = !member(w.get(check));
+		assert.equal(probe().probing[check], left ? undefined : day(0), left ? 'gone: its key is dropped' : 'still out');
+	}
+	assert.ok(left, 'it left by absence');
+	assert.deepEqual(probe(), { streak: {}, probing: { [pnpm]: day(0) } }, 'and pnpm, four versions in, is out too');
+	// The probe turned off: the next version ends every run and every probe.
+	w.probeEvery = 0;
+	assert.equal(version('tabs', 'pnpm').probe, undefined);
+	assert.deepEqual(probe(), { streak: {}, probing: {} });
+});
+
+test('only an inferred member of the same clock is out on probe; any other key is ignored (T8 convention 1)', () => {
+	const w = new World();
+	w.sources.push(...work('/a', ...span(60, 7)));
+	const a = w.pattern('a', three(w, 'check'));
+	const b = w.pattern('b', three(w, 'tabs'));
+	w.run();
+	w.byId.set(b, { ...w.get(b), profile: { ...w.get(b).profile!, basis: 'explicit' } });
+	const state = { version: 1 as const, clocks: { local: { '/a': { version: 1, through: day(54), probing: { [a]: day(0), [b]: day(0), gone: day(0) } }, global: { version: 1, through: day(54), probing: { [a]: day(0) } } } } };
+	assert.deepEqual([...onProbe(state, (id) => w.byId.get(id))], [[a, { owner: 'local', applies: '/a', since: day(0) }]]);
+});
+
+test('the probe reads the sessions a habit was said in as its count does (T8 convention 3)', () => {
+	const w = new World();
+	const records = three(w, 'check', '/a', [30, 22, 15]);
+	const [merged, into] = w.add(pref('check merged', 'm1', 12), pref('check merged into', 'm2', 9));
+	w.byId.set(merged!.id, { ...merged!, status: 'forgotten', supersededBy: into!.id });
+	const [again] = w.add(pref('check twice', 'check1', 8));
+	const [notTheirs] = w.add(pref('check bot', 'bot', 5));
+	w.notOwn.add('bot');
+	const [elsewhere] = w.add(pref('check host', 'h', 4, 'host:x'));
+	w.pattern('k', [...records, merged!, again!, notTheirs!, elsewhere!]);
+	const p = w.habits.patterns[0]!, cites = [...p.cites], book = w.ctx().book;
+	const count = countPattern(p, w.byId, w.notOwn, book);
+	const days = sessionDays(cites, 'local', w.byId, w.notOwn, book);
+	assert.equal(days.size, count.habit.sessions);
+	assert.deepEqual([...new Set(days.values())].sort(), count.evidence);
+	assert.deepEqual([...days.keys()].sort(), ['check0', 'check1', 'check2', 'm2'], 'a merged record counts as the one it went into; not their own, or another owner\'s, does not');
+	assert.equal(days.get('check1'), day(22), 'a session on the first day it was seen');
 });

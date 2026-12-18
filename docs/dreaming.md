@@ -485,7 +485,7 @@ because older releases reject unknown keys in `recovery.json`, and a downgrade m
 memory. An invalid `dream.json` disables only dreaming, and status names the file.
 
 ```json
-{ "enabled": true, "minHours": 24, "minSessions": 5, "minChanges": 40, "groupsPerRun": 24, "callsPerRun": 6, "habits": false, "resident": false }
+{ "enabled": true, "minHours": 24, "minSessions": 5, "minChanges": 40, "groupsPerRun": 24, "callsPerRun": 6, "habits": false, "resident": false, "probeEvery": 4 }
 ```
 
 `habits` turns Phase 3's one call a run, and the weekly run for quiet users, on or off. It is off by
@@ -494,7 +494,10 @@ the habits already in it are still counted, and leave at their next version when
 `dream.json` that sets it turns dreaming off there; leave it out to keep the default. `resident`
 puts the profile's members into the system prompt as a few fixed lines a session
 ([the resident block](#phase-3--habits)); it takes effect only with `habits` on too, and is off by
-default for now. Releases before 0.13.0 reject it the same way. A host sets these under
+default for now. Releases before 0.13.0 reject it the same way. `probeEvery` is how many versions in
+a row an inferred line stays in that block before the probe takes it out (see below): 0 turns the
+probe off, otherwise 3 to 8. A value outside that is read as 4 rather than turning dreaming off, and
+the dream report and status say so; releases before 0.13.0 reject the key. A host sets these under
 `policy.dream`, where dreaming, habits and the resident block default to off
 ([embedding](embedding.md#host-set-policy)).
 
@@ -685,11 +688,25 @@ bytes. The block is put together at a session's first prompt and kept for the wh
 empty prompt included, so the front of the prompt stays the same and can be cached. Within the
 session a line only leaves: at once when the person forgets, corrects or undoes it, or takes back
 all the words one said outright rests on; a member a version took out or added shows from the next
-session. The digest does not repeat a line, nor the person's words a stated line rests on, and those
+session. Turning `habits` or `resident` off empties the block from the next prompt for the rest of
+the session; turning it on waits for the next session. The digest does not repeat a line, nor the person's words a stated line rests on, and those
 count as shown in the session, so a summary of it repeating them adds no session to them. A host
 that takes the digest itself (`onDigest`) gets no block yet, and a host's `filter` is asked about each
 line on every prompt, with `use` `"digest"`. This is the settled design's resident block (spec
 section 6); it is on by default only once that design passes its acceptance lines.
+
+**The probe.** A line shown in the block can come back as an echo: the agent follows it, a summary
+writes that down as the user's own words, and the habit never runs out. So an inferred line that was
+in the block for four full versions in a row (`probeEvery`) is taken out of the block at the version
+that makes it four. It stays a member: the digest still finds it when it is relevant, the dream's
+model is no longer told it is shown, and undo, forget and leaving by absence work on it as on any
+member. It is back from the next session as soon as the person says it again in a session of their
+own that started after the day it went out; this is checked when a session starts, after each
+capture and after each dream. Said nowhere, it stays out until it leaves the profile. A line said
+outright is never taken out. Where it stands is kept beside each clock in the `profile_state`
+metadata (the versions in a row each member has been in, and the day each one out on probe went),
+with no event: the register is unchanged. A version settled with the block or the probe off starts
+every count again and ends every probe, and with either off no line is out on probe.
 
 **Not done, by decision.** No always-injected profile layer by default: every injected byte is spent on every
 turn and a wrong note is carried everywhere, and the digest already finds a habit when it is
