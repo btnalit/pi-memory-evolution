@@ -530,7 +530,9 @@ session by the digest or `memory_recall`: then the summary is the agent's echo. 
 state either: its seven-day cap is what retires stale progress, so a later summary that repeats an
 old `[in_progress]` line does not keep it alive (it is dropped as a duplicate, as before). A person's own
 statement that confirms a record adds its session too. Dreaming's hygiene and merges keep the
-sessions of the records they retire on the one that stands. The 30-day evaluation found this the
+sessions of the records they retire on the one that stands, and a reworded record keeps its own. A
+correction that changes what a record says starts its list afresh (an undo gives the old list back),
+and a later summary repeating the text it replaced, or any text the person forgot, adds nothing. The 30-day evaluation found this the
 signal that separates a habit from noise: the share of sessions a thing comes up in, never how often
 it was written down.
 

@@ -453,14 +453,18 @@ export class MemoryStore {
 	 * shown to the agent in that session (`capture`'s `shown`): a summary repeating what the agent was
 	 * told is the agent's echo, not the person saying it again. Not for a project state either: its
 	 * seven-day cap is what retires stale progress, and nothing but a replacement resets it, the same
-	 * as for a confirmation; habits are counted over preferences and decisions only. */
-	private restate(ids: Iterable<string>, source: Source): void {
+	 * as for a confirmation; habits are counted over preferences and decisions only. Not for text the
+	 * person forgot or corrected away (it is blocked): repeating the old text is no evidence for the
+	 * correction. A record dreaming reworded in place blocks nothing, so its original wording said
+	 * again still counts: the same statement, said again. */
+	private restate(repeats: Iterable<[id: string, content: string]>, source: Source): void {
 		const session = sessionOfSource(source.id), stamp = Date.parse(source.createdAt);
 		if (source.automated || !session || !Number.isFinite(stamp)) return;
 		let touched = false;
-		for (const id of ids) {
+		for (const [id, content] of repeats) {
 			const memory = this.get(id);
 			if (!memory || !active(memory) || memory.habit || memory.kind === "project_state") continue;
+			if (this.isBlocked(memory.scope, fingerprint(content))) continue;
 			const pairs = seenOf(memory);
 			if (pairs.some(([s]) => s === session)) continue;
 			let next = withSeen(memory, mergeSeen(pairs, [[session, source.createdAt.slice(0, 10)]]));
@@ -500,9 +504,12 @@ export class MemoryStore {
 		// Where a record was said is kept the same way: whatever writes it, from whatever snapshot, the
 		// sessions it already had stay, and a source that takes it over (a reaffirmation, a newer
 		// version of a summary's draft) adds its own. A replacement is a new record and starts afresh.
+		// A correction that changes what the record says starts afresh: the sessions that said the old
+		// text did not say this one (an undo of the correction gives them back).
 		after = after.map((memory, i) => {
 			const prior = before[i];
 			if (!prior || memory.habit) return memory;
+			if (memory.evidence?.basis === "manual_correction" && fingerprint(memory.content) !== fingerprint(prior.content)) return { ...memory, seen: [] };
 			let pairs = mergeSeen(seenOf(prior), seenOf(memory));
 			const session = memory.sourceEntryId !== prior.sourceEntryId ? sessionOfSource(memory.sourceEntryId) : undefined;
 			if (session) pairs = mergeSeen(pairs, [[session, memory.updatedAt.slice(0, 10)]]);
@@ -599,11 +606,13 @@ export class MemoryStore {
 			this.db.prepare("INSERT INTO sources(id,data) VALUES (?,?)").run(source.id, JSON.stringify(source));
 			const claims = source.kind === "summary" ? extractStructuredMemories(source.content) : [];
 			const memories = new Map<string, DurableMemory>();
-			const repeated = new Set<string>();
+			// What each record this summary repeats is repeated as: the id is content-addressed from the text
+			// the record was first filed with, which a correction or a rewrite may since have changed.
+			const repeated = new Map<string, string>();
 			for (const claim of claims) {
 				const memory = this.claim(source, claim);
 				if (memory && !memories.has(fingerprint(memory.content))) memories.set(fingerprint(memory.content), memory);
-				else if (!memory) repeated.add(claimId(source.scope, claim.kind, redact(claim.content).trim()));
+				else if (!memory) { const content = redact(claim.content).trim(); repeated.set(claimId(source.scope, claim.kind, content), content); }
 			}
 			for (const id of options.shown ?? []) repeated.delete(id);
 			let versions = "";
@@ -619,7 +628,7 @@ export class MemoryStore {
 			}
 			this.record("local", `Capture ${source.id}${versions}`, [...memories.values()], source.scope);
 			// After `record`: a draft this summary superseded or carried forward is already its own.
-			this.restate([...repeated].filter((id) => !memories.has(`version:${id}`)), source);
+			this.restate([...repeated].filter(([id]) => !memories.has(`version:${id}`)), source);
 			return true;
 		});
 	}

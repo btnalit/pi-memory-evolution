@@ -86,3 +86,50 @@ test("a project state said again keeps its seven-day cap and gains no session, [
 		assert.equal(after.seen, undefined);
 	}
 }));
+
+// A correction says something else: the sessions that said the old text are not evidence for the new one.
+const TABS = "Always indent code with tabs, never with spaces.";
+const SPACES = "Always indent code with spaces, never with tabs.";
+const tabs = (session: string, d: number) => summary(session, day(d), `## Constraints & Preferences\n- ${TABS}`);
+
+test("a correction that changes what a record says starts its sessions afresh", () => using((s) => {
+	for (const [session, d] of [["sA", 1], ["sB", 4], ["sC", 8], ["sD", 12]] as const) s.capture(tabs(session, d));
+	const before = rule(s);
+	assert.equal(seenOf(before).length, 4, "fixture: said in four sessions");
+	s.act(before.id, "correct", SPACES);
+	const after = s.readMemories().find((m) => m.id === before.id)!;
+	assert.equal(after.content, SPACES);
+	assert.deepEqual(seenOf(after), [], "the four sessions said tabs, not spaces");
+	// The undo of the correction gives the old text its sessions back.
+	s.undo(s.history()[0]!.id);
+	const back = s.readMemories().find((m) => m.id === before.id)!;
+	assert.equal(back.content, TABS);
+	assert.equal(seenOf(back).length, 4);
+}));
+
+test("the text a correction replaced, said again word for word, adds no session to the corrected record", () => using((s) => {
+	for (const [session, d] of [["sA", 1], ["sB", 4]] as const) s.capture(tabs(session, d));
+	const id = rule(s).id;
+	s.act(id, "correct", SPACES);
+	const corrected = s.readMemories().find((m) => m.id === id)!;
+	s.capture(tabs("sE", 20));
+	const after = s.readMemories().find((m) => m.id === id)!;
+	assert.deepEqual(seenOf(after), [], "sE said what the person corrected away");
+	assert.equal(after.reinforcedAt, corrected.reinforcedAt, "and it is not refreshed either");
+	assert.equal(s.readMemories().filter((m) => m.content === TABS && m.status !== "forgotten").length, 0, "nor filed again");
+}));
+
+test("a record dreaming reworded keeps the sessions that said it, and its original wording said again adds one", () => using((s) => {
+	for (const [session, d] of [["sA", 1], ["sB", 4], ["sC", 8]] as const) s.capture(tabs(session, d));
+	const before = rule(s);
+	const reworded = "Indent code with tabs rather than spaces.";
+	assert.ok(s.applyDream([{ ...before, content: reworded, revision: before.revision + 1 }], new Map([[before.id, before.revision]]), "model", "Dream test rewrite"));
+	const after = s.readMemories().find((m) => m.id === before.id)!;
+	assert.equal(after.content, reworded);
+	assert.deepEqual(seenOf(after), seenOf(before), "the same statement, reworded: its sessions stand");
+	// Its original wording said again in another session is the same statement said again.
+	s.capture(tabs("sE", 20));
+	const later = s.readMemories().find((m) => m.id === before.id)!;
+	assert.deepEqual(seenOf(later).map(([session]) => session), ["sA", "sB", "sC", "sE"]);
+	assert.equal(later.content, reworded, "the rewording stands");
+}));
