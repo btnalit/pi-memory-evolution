@@ -688,7 +688,8 @@ bytes. The block is put together at a session's first prompt and kept for the wh
 empty prompt included, so the front of the prompt stays the same and can be cached. Within the
 session a line only leaves: at once when the person forgets, corrects or undoes it, or takes back
 all the words one said outright rests on; a member a version took out or added shows from the next
-session. The digest does not repeat a line, nor the person's words a stated line rests on, and those
+session. Turning `habits` or `resident` off empties the block from the next prompt for the rest of
+the session; turning it on waits for the next session. The digest does not repeat a line, nor the person's words a stated line rests on, and those
 count as shown in the session, so a summary of it repeating them adds no session to them. A host
 that takes the digest itself (`onDigest`) gets no block yet, and a host's `filter` is asked about each
 line on every prompt, with `use` `"digest"`. This is the settled design's resident block (spec

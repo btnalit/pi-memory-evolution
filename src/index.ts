@@ -371,6 +371,8 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		const session = sessionOf(ctx) ?? "";
 		const store = getStore();
 		let entry = residentIn.get(session);
+		// Most recently used last, as `shownIn`: a session in use is never the one dropped to make room (F12).
+		if (entry) { residentIn.delete(session); residentIn.set(session, entry); }
 		if (!entry) {
 			const { policy } = dreamPolicy();
 			const on = policy.habits && policy.resident && !dependencies.onDigest, probe = on && policy.probeEvery > 0;
@@ -383,9 +385,15 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			residentIn.set(session, entry);
 			for (const key of residentIn.keys()) { if (residentIn.size <= SHOWN_SESSIONS) break; residentIn.delete(key); }
 		} else if (entry.rows.length) {
-			const touched = store.changedByPersonSince(entry.since, entry.rows.map((r) => r.id));
-			const dropped = residentDropped(entry.rows, (id) => store.memory(id), touched, scopeOf(ctx), store.notOwnSessions(), store.disownedSessions());
-			if (dropped.size) entry.rows = entry.rows.filter((r) => !dropped.has(r.id));
+			// Turned off mid-session: the block is empty from this prompt on, and stays so for the session;
+			// turned on again, it waits for the next session (F11, T7 convention 3).
+			const { policy } = dreamPolicy();
+			if (!policy.habits || !policy.resident) entry.rows = [];
+			else {
+				const touched = store.changedByPersonSince(entry.since, entry.rows.map((r) => r.id));
+				const dropped = residentDropped(entry.rows, (id) => store.memory(id), touched, scopeOf(ctx), store.notOwnSessions(), store.disownedSessions());
+				if (dropped.size) entry.rows = entry.rows.filter((r) => !dropped.has(r.id));
+			}
 		}
 		const keep = dependencies.filter;
 		if (!keep || !entry.rows.length) return entry.rows;

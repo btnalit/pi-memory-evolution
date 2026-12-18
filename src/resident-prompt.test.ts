@@ -115,6 +115,41 @@ test('fixed for the session: a version settled since shows from the next session
 	} finally { await f.close(); }
 });
 
+test('a session in use keeps its block however many sessions start beside it in the same process (F12)', async () => {
+	const f = await load({ habits: true, resident: true });
+	try {
+		const first = await f.prompt('hello');
+		await f.store(async (s) => {
+			for (const [session, d] of [['p1', 30], ['p2', 26], ['p3', 22]] as const) s.capture(said(f.project, session, d, `Install with pnpm (${session}).`));
+			work(s, f.project, 19, 7);
+			await dreamWith(s, [CHECK, PNPM]);
+		});
+		for (let i = 0; i < 20; i++) {
+			f.newSession(`s-x${i}`);
+			assert.match((await f.prompt('hello'))!, /Use pnpm for installs/u, 'fixture: a new session has the new version');
+			f.newSession('s-main');
+			assert.equal(await f.prompt('still here'), first, `after ${i + 1} other session(s): the version settled since waits for the next session`);
+		}
+	} finally { await f.close(); }
+});
+
+test('turned off mid-session, the block is gone from the next prompt; turned on again, it waits for the next session (F11)', async () => {
+	for (const off of [{ habits: true, resident: false }, { habits: false, resident: true }]) {
+		const f = await load({ habits: true, resident: true });
+		const file = join(f.project, 'state', 'dream.json');
+		try {
+			const first = await f.prompt('hello');
+			assert.match(first!, /Run the full check/u);
+			writeFileSync(file, JSON.stringify(off));
+			assert.equal(await f.prompt('hello again'), undefined, JSON.stringify(off));
+			writeFileSync(file, JSON.stringify({ habits: true, resident: true }));
+			assert.equal(await f.prompt('and again'), undefined, 'not back in this session');
+			f.newSession('s-next');
+			assert.equal(await f.prompt('hello'), first, 'back from the next session');
+		} finally { await f.close(); }
+	}
+});
+
 test('within the session a line leaves at once when the person forgets it; nothing else changes it', async () => {
 	const f = await load({ habits: true, resident: true });
 	try {
