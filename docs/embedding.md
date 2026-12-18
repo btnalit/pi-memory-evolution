@@ -150,6 +150,16 @@ but the host default stays `false` when the standalone default is turned on. A h
 `crossProviderFallback: true` with a `fallbackModels` allowlist
 ([recovery](recovery.md#optional-configuration)).
 
+Two things change for a host even with habits off. Releases before 0.13.0 do not know the
+`dream.habits` key and throw at load when the host passes it, so upgrade the package before the
+host sets it. And whatever `dream.habits` says, a summary of another session that repeats a stored
+preference, decision or fact word for word now adds that session to the record and refreshes it
+as a confirmation does, instead of being dropped as a duplicate
+([dreaming](dreaming.md#phase-3--habits)): the record stays fresher in recall, and `memory_recall`
+and the digest may rank it higher than before. Sessions nobody typed in, sessions marked with
+`/memory notmine --session` (or the admin's `disownSessions`) and records shown to the agent in
+that session do not count.
+
 An invalid `policy`, `scope` or `normalizePrompt` throws when the extension loads. Pi reports
 that on stderr and runs the session without memory, so a host should check its startup output
 rather than expect a crash; it never runs with a policy it did not intend. Options that are not an

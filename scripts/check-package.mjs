@@ -34,6 +34,8 @@ for (const required of ['package.json', 'README.md', 'README.cn.md', 'assets/ove
 for (const path of files) {
 	assert.ok(!path.endsWith('.test.ts') && !path.startsWith('node_modules/') && !path.startsWith('scripts/'), `development-only file shipped: ${path}`);
 	assert.ok(!/\.(sqlite(?:-wal|-shm)?|jsonl)$/.test(path) && !path.startsWith('.pi/'), `state file shipped: ${path}`);
+	// Research data behind docs/phase3-profile (about 1.4 MB of JSON), kept in the repo only by its .npmignore.
+	assert.ok(!path.startsWith('docs/phase3-profile/data/'), `research data shipped: ${path}`);
 	if (!path.endsWith('.md')) continue;
 	const markdown = readFileSync(`${root}/${path}`, 'utf8');
 	for (const match of markdown.matchAll(/\[[^\]\n]*\]\(([^\s)]+)\)/g)) {
