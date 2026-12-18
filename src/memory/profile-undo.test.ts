@@ -13,7 +13,8 @@ import { openDatabase } from './sqlite.ts';
 import type { CompleteMemory } from '../adapter/pi-api.ts';
 
 // Undoing a version of the profile (Phase 3 T6): by the standing of its records only, record by
-// record, with the person's undo an anchor rather than a freeze (design conventions 15, T6 1-8).
+// record, with the person's undo an anchor rather than a freeze (design conventions 15, T6 1-14); and
+// replacement claims, judged before they are used and moving no pattern until carried out (T4 17).
 const HABITS = { ...DEFAULT_DREAM_POLICY, habits: true };
 const host = { model: { provider: 'fake', id: 'model' } } as unknown as ExtensionContext;
 const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
@@ -141,12 +142,15 @@ test('an undone replacement keeps the older habit: the same claim again is set a
 	const undo = events(dir).find((e) => e.id === result.event)!;
 	assert.deepEqual(undo.profile, { owner: 'local', applies: '/p', version: 1, added: [yarn.id], removed: [pnpm.id], moved: [], replacedBy: { [yarn.id]: pnpm.id } });
 	assert.equal(parseHabitState(s.habitState())!.replaced, undefined);
-	// The model says it again on the next pnpm record: set aside, and yarn stays, counted as before.
+	// The model says it again on the next pnpm record, in the same reply that finds yarn said again:
+	// the claim is set aside, and yarn stays, counted with what that reply found (convention 17).
 	s.capture(said('s7', 8, 'Install packages with pnpm now (s7).'));
+	s.capture(said('s8', 8, 'Install packages with yarn (s8).'));
 	work(s, days(14, 7));
-	const report = await dream(s, [{ ...PNPM, replaces: YARN.statement }]);
+	const report = await dream(s, [YARN, { ...PNPM, replaces: YARN.statement }]);
 	assert.equal(report.setAside['profile: replacement the person undid'], 1);
 	assert.ok(member(get(s, yarn.id)));
+	assert.equal(get(s, yarn.id).habit!.sessions, 4, 'the yarn session that reply found is counted');
 	assert.ok(parseHabitState(s.habitState())!.patterns.some((p) => p.statement === YARN.statement), 'its pattern is listed and counted');
 	assert.equal(parseHabitState(s.habitState())!.replaced, undefined);
 	// Undoing the undo carries the replacement out again, and the record no longer keeps it.
@@ -181,6 +185,89 @@ test('undoing the later version first reaches the earlier one, and an undo taken
 	assert.ok(member(get(s, habit.id)));
 	assert.deepEqual(s.latestProfileVersion('local', places), { applies: '/p', version: 1 });
 	assert.equal(events(dir).filter((e) => e.kind === 'profile_undo').length, 3);
+}));
+
+test('a member a version only counted again is not undone with it: no anchor, no new revision, and the version is not undone twice', () => using(async (s, dir) => {
+	const habit = await joined(s, [CHECK, YARN]);
+	for (const [session, d] of [['y1', 30], ['y2', 22], ['y3', 15]] as const) s.capture(said(session, d, `Install packages with yarn (${session}).`));
+	s.capture(said('s4', 15, 'Run the check before a PR (s4).'));
+	work(s, days(34, 7));
+	await dream(s, [CHECK, YARN]);
+	const yarn = s.readMemories().find((m) => m.content === YARN.statement)!;
+	const counted = get(s, habit.id);
+	assert.equal(counted.habit!.sessions, 4, 'fixture: version 2 counted the check again');
+	assert.ok(member(yarn), 'fixture: and added yarn');
+	const result = s.undoProfileVersion('local', '/p', 2);
+	assert.deepEqual([result.undone, result.skipped], [[yarn.id], []], 'the member it only counted is neither undone nor reported');
+	const same = get(s, habit.id);
+	assert.deepEqual([same.revision, same.profile!.heldAt], [counted.revision, undefined]);
+	assert.throws(() => s.undoProfileVersion('local', '/p', 2), /Nothing undone: 1 record\(s\) already undone/u);
+	assert.equal(events(dir).filter((e) => e.kind === 'profile_undo').length, 1);
+}));
+
+test('a replacement filed in two scopes is one change: undoing either of its events undoes it whole', () => using(async (s, dir) => {
+	work(s, days(96, 7));
+	for (const [session, d] of [['s1', 50], ['s2', 42], ['s3', 35]] as const) s.capture(said(session, d, `Install packages with yarn (${session}).`));
+	await dream(s, [YARN]);
+	const yarn = s.readMemories().find((m) => m.content === YARN.statement)!;
+	for (const [session, d] of [['q1', 30], ['q2', 22], ['q3', 15]] as const) s.capture(said(session, d, `Install packages with pnpm now (${session}).`, '/q'));
+	await dream(s, [YARN, { ...PNPM, replaces: YARN.statement }]);
+	const pnpm = s.readMemories().find((m) => m.content === PNPM.statement)!;
+	const halves = events(dir).filter((e) => e.kind === 'profile_change');
+	assert.equal(halves.length, 2, 'fixture: one event per scope');
+	const key = (halves[0]!.profile as { change?: string }).change;
+	assert.ok(key && halves.every((e) => (e.profile as { change?: string }).change === key), 'sharing one key');
+	assert.equal(get(s, yarn.id).supersededBy, pnpm.id);
+	for (const half of halves) {
+		const result = s.undoChanges(half.id);
+		assert.deepEqual(result.undone.sort(), [yarn.id, pnpm.id].sort(), 'both records, whichever half');
+		const back = get(s, yarn.id);
+		assert.ok(member(back)); assert.deepEqual(back.habit!.kept, [pnpm.id]); assert.ok(back.profile!.heldAt);
+		assert.equal(get(s, pnpm.id).status, 'forgotten');
+		const undos = events(dir).filter((e) => result.events.includes(e.id));
+		assert.equal(undos.length, 2, 'one undo event per scope');
+		assert.deepEqual(undos.map((e) => e.profile!.replacedBy).filter(Boolean), [{ [yarn.id]: pnpm.id }], 'the pair named where the older one came back');
+		// Taking it back, from either undo event, carries the replacement out again whole.
+		const redo = s.undoChanges(undos[1]!.id);
+		assert.deepEqual(redo.undone.sort(), [yarn.id, pnpm.id].sort());
+		assert.equal(get(s, yarn.id).supersededBy, pnpm.id);
+		assert.ok(member(get(s, pnpm.id)));
+	}
+}));
+
+test('a version undone, taken back, then changed by a later one is reported as changed since, not as undone', () => using(async (s) => {
+	const habit = await joined(s);
+	const first = s.undoProfileVersion('local', '/p', 1);
+	s.undoChanges(first.event!);
+	assert.ok(member(get(s, habit.id)), 'fixture: back');
+	work(s, days(34, 21));
+	await dream(s, [CHECK]);
+	assert.equal(get(s, habit.id).status, 'forgotten', 'fixture: a later version took it out');
+	assert.throws(() => s.undoProfileVersion('local', '/p', 1), /1 record\(s\) changed since by a later change/u);
+}));
+
+test('a replacement waiting to be carried out moves no pattern: what the older habit gathers meanwhile counts when the claim falls', () => using(async (s) => {
+	work(s, days(96, 7));
+	for (const [session, d] of [['s1', 50], ['s2', 42], ['s3', 35]] as const) s.capture(said(session, d, `Install packages with yarn (${session}).`));
+	await dream(s, [YARN]);
+	const yarn = s.readMemories().find((m) => m.content === YARN.statement)!;
+	const claims = [YARN, { ...PNPM, replaces: YARN.statement }];
+	s.capture(said('s4', 30, 'Install packages with pnpm now (s4).'));
+	await dream(s, claims);
+	assert.deepEqual(Object.keys(parseHabitState(s.habitState())!.replaced ?? {}), [yarn.id], 'fixture: pnpm, said once, claims yarn');
+	assert.ok(parseHabitState(s.habitState())!.patterns.some((p) => p.statement === YARN.statement), 'yarn stays listed while the claim waits');
+	for (const [session, d] of [['s5', 25], ['s6', 20]] as const) s.capture(said(session, d, `Install packages with yarn (${session}).`));
+	await dream(s, claims);
+	// pnpm is taken back: the person forgets the only record it rests on, and the claim falls.
+	s.act(s.readMemories().find((m) => m.content.includes('pnpm now (s4)'))!.id, 'forget');
+	await dream(s, [YARN]);
+	work(s, days(19, 7));
+	await dream(s, [YARN]);
+	assert.equal(parseHabitState(s.habitState())!.replaced, undefined);
+	const now = get(s, yarn.id);
+	assert.ok(member(now), 'never carried out');
+	assert.equal(now.habit!.sessions, 5, 'the yarn sessions said while the claim waited are counted');
+	assert.equal(parseHabitState(s.habitState())!.patterns.filter((p) => p.statement === YARN.statement).length, 1, 'one pattern, not a second one started over');
 }));
 
 test('an undone exit is held from the undo: the next version keeps it, and it is counted again, not frozen', () => using(async (s, dir) => {

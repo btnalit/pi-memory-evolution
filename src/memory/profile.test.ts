@@ -250,16 +250,16 @@ test('the newest replacement claim wins: a flip back drops the older claim, and 
 	w.run();
 	w.pattern('pnpm', w.add(pref('pnpm 0', 'pnpm0', 10)), 'Use pnpm');
 	const pnpm = habitId('local', 'pnpm');
-	// pnpm replaces yarn: yarn's pattern leaves the list (joinFound), and yarn waits for pnpm to qualify.
-	w.habits.patterns = w.habits.patterns.filter((p) => p.key !== 'yarn');
+	// pnpm replaces yarn: yarn waits for pnpm to qualify, its pattern still listed and counted.
 	assert.deepEqual(w.run(true, new Map([['yarn', { owner: 'local', by: 'pnpm' }]])), []);
 	assert.deepEqual(w.habits.replaced, { [yarn]: pnpm });
-	// Then the other way round: yarn replaces pnpm. The table keeps no cycle, so yarn's claim against
-	// it goes; pnpm has no record to replace, so that claim goes too, and yarn is counted again.
-	w.habits.patterns = w.habits.patterns.filter((p) => p.key !== 'pnpm');
+	assert.ok(w.habits.patterns.some((p) => p.key === 'yarn'), 'a claim moves no pattern until it is carried out');
+	// Then the other way round: yarn replaces pnpm. pnpm has no record to replace, so it is replaced at
+	// once and leaves the list, and yarn's claim against it goes with it: yarn is counted as before.
 	assert.deepEqual(w.run(true, new Map([['pnpm', { owner: 'local', by: 'yarn' }]])), []);
 	assert.equal(w.habits.replaced, undefined);
-	assert.ok(w.habits.patterns.some((p) => p.key === 'yarn'), 'its pattern is back');
+	assert.ok(w.habits.patterns.some((p) => p.key === 'yarn'), 'its pattern stays');
+	assert.ok(!w.habits.patterns.some((p) => p.key === 'pnpm'), 'the candidate replaced at once');
 	w.sources.push(...work('/a', ...span(9, 7)));
 	const [, a] = versions(w.run());
 	assert.deepEqual([a!.header.removed, member(w.get(yarn))], [[], true], 'not taken out as replaced');
@@ -298,7 +298,6 @@ test('a replacement claim whose newer habit the person turned down, or that left
 	w.sources.push(...work('/a', ...span(60, 7)));
 	const yarn = w.pattern('yarn', three(w, 'yarn'), 'Use yarn');
 	w.run();
-	w.habits.patterns = w.habits.patterns.filter((p) => p.key !== 'yarn');
 	w.habits.patterns.push({ key: 'pnpm', owner: 'local', statement: 'Use pnpm', cites: [], state: 'dismissed' });
 	assert.deepEqual(w.run(true, new Map([['yarn', { owner: 'local', by: 'pnpm' }], ['gone', { owner: 'local', by: 'nowhere' }]])), []);
 	assert.equal(w.habits.replaced, undefined);
@@ -360,7 +359,6 @@ test('a claim the person undid is not carried out again, and the older habit is 
 	const pnpm = w.pattern('pnpm', three(w, 'pnpm', '/a', [29, 21, 14]), 'Use pnpm');
 	w.run();
 	w.byId.set(yarn, { ...w.get(yarn), habit: { ...w.get(yarn).habit!, kept: [pnpm] } });
-	w.habits.patterns = w.habits.patterns.filter((p) => p.key !== 'yarn');
 	assert.deepEqual(w.run(true, new Map([['yarn', { owner: 'local', by: 'pnpm' }]])), []);
 	assert.deepEqual(w.setAside, { 'profile: replacement the person undid': 1 });
 	assert.equal(w.habits.replaced, undefined);
@@ -403,17 +401,22 @@ test('a lost list of patterns is rebuilt from the members that carry their key, 
 	assert.equal(w.get(id).habit!.key, 'k1', 'a member carries its pattern\'s key');
 	w.byId.set(gone, { ...w.get(gone), status: 'forgotten' });
 	const legacy = { ...pref('Old habit', 'y', 15), id: habitId('local', 'k3'), habit: { cites: [], sessions: 3, days: 15, lastAt: ago(15) } };
-	const swapped = { ...pref('Use yarn', 'z', 15), id: habitId('local', 'k4'), habit: { cites: [], sessions: 3, days: 15, lastAt: ago(15), key: 'k4' } };
+	const swapped = { ...pref('Use yarn', 'z', 15), id: habitId('local', 'k4'), habit: { cites: [], sessions: 3, days: 15, lastAt: ago(15), key: 'k4' },
+		profile: { basis: 'inferred' as const, applies: '/a', version: 1, since: ago(15) } };
 	w.add(legacy, swapped);
 	w.habits = emptyHabitState();
 	w.habits.replaced = { [swapped.id]: id };
-	assert.equal(restorePatterns(w.habits, [...w.byId.values()]), 1, 'not a forgotten one, one without a key, or one a newer pattern replaced');
-	assert.deepEqual(w.habits.patterns, [{ key: 'k1', owner: 'local', statement: 'Run the check', cites: records.map((m) => m.id) }]);
+	// One a claim stands against is rebuilt too: a claim moves no pattern until it is carried out.
+	assert.equal(restorePatterns(w.habits, [...w.byId.values()]), 2, 'not a forgotten one, or one without a key');
+	assert.deepEqual(w.habits.patterns, [{ key: 'k1', owner: 'local', statement: 'Run the check', cites: records.map((m) => m.id) },
+		{ key: 'k4', owner: 'local', statement: 'Use yarn', cites: [] }]);
 	w.add(pref('check 3', 'check3', 10));
 	w.habits.patterns[0]!.cites.push([...w.byId.values()].find((m) => m.content === 'check 3')!.id);
 	w.sources.push(...work('/a', ...span(13, 7)));
 	const [, a] = versions(w.run());
 	assert.deepEqual([a!.header.added, a!.header.removed.includes(id)], [[], false], 'the same member, counted again');
+	assert.equal(w.get(swapped.id).supersededBy, id, 'the claim against the other is carried out, its pattern with it');
+	assert.ok(!w.habits.patterns.some((p) => p.key === 'k4'));
 	assert.ok(member(w.get(id)));
 	assert.equal(w.get(id).habit!.sessions, 4);
 });

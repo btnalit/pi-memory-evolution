@@ -105,7 +105,7 @@ test('a reply is checked: unknown ids, assistant restatements and redacted state
 	assert.throws(() => judgeHabits('[]', input), /habits/u);
 });
 
-test('join: the same pattern found again keeps its key and gathers the new records; a replaced one leaves the list', () => {
+test('join: the same pattern found again keeps its key and gathers the new records; a replacement is only claimed', () => {
 	const [a, b, c, d, e] = ['r a', 'r b', 'r c', 'r d', 'r e'].map((t, i) => pref(t, `s${i}`, 10 - i));
 	const state = pattern(emptyHabitState(), [a!, b!]);
 	// By id, and without it when most of its records are cited again (a full read).
@@ -119,7 +119,8 @@ test('join: the same pattern found again keeps its key and gathers the new recor
 	// A newer routine replaces the older, by habit id or by its statement in the same reply.
 	const replaced = joinFound(state, 'local', [{ statement: 'New routine', cites: [e!.id], replaces: [{ key: 'k1' }] }]);
 	assert.deepEqual([...replaced.keys()], ['k1']);
-	assert.deepEqual(state.patterns.map((p) => p.statement), ['New routine']);
+	// Only claimed: the list is not touched until profile.ts judges and carries it out (convention 17).
+	assert.deepEqual(state.patterns.map((p) => p.statement), ['Again', 'New routine']);
 	const other = pattern(emptyHabitState(), [a!]);
 	const byText = joinFound(other, 'local', [{ statement: 'Old way', cites: [b!.id] }, { statement: 'New way', cites: [c!.id], replaces: [{ statement: 'old way.' }] }]);
 	assert.equal(byText.size, 1);
@@ -128,8 +129,8 @@ test('join: the same pattern found again keeps its key and gathers the new recor
 	joinFound(halves, 'local', [{ statement: 'Stage on main first', cites: [a!.id] }, { statement: 'Stage with a rollback check', cites: [b!.id] }]);
 	const both = joinFound(halves, 'local', [{ statement: 'Deploy from release branches', cites: [c!.id], replaces: halves.patterns.map((p) => ({ key: p.key })) }]);
 	assert.equal(both.size, 2);
-	assert.deepEqual(halves.patterns.map((p) => p.statement), ['Deploy from release branches']);
-	assert.deepEqual(other.patterns.map((p) => p.statement).sort(), ['New way', 'Run the full check before opening a PR']);
+	assert.deepEqual(halves.patterns.map((p) => p.statement), ['Stage on main first', 'Stage with a rollback check', 'Deploy from release branches']);
+	assert.deepEqual(other.patterns.map((p) => p.statement).sort(), ['New way', 'Old way', 'Run the full check before opening a PR']);
 	// Two patterns of one reply that share records stay two, and an earlier pattern joins only one of them.
 	const shared = joinFound(emptyHabitState(), 'local', [{ statement: 'Pair review on Tuesdays', cites: [a!.id, b!.id, c!.id, d!.id] }, { statement: 'Separate commits', cites: [b!.id, c!.id, e!.id] }]);
 	assert.equal(shared.size, 0);

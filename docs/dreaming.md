@@ -563,9 +563,11 @@ their records before any model call: they keep their records and are not taken o
 in one `profile_change` event, as soon as the newer one qualifies (if the newer one is already in
 the profile, only the older one leaves); until then the older one stays, and leaves at its next
 version as replaced. Until it is carried out a replacement is only the model's claim, kept in
-dreaming's working state: the newest claim wins (two habits flipping back and forth never both
-leave), and a claim whose newer habit the person turned down, or that has left the list, is dropped
-and the older habit is counted as before. A habit with no pattern left that nothing replaced (one an older release wrote)
+dreaming's working state, and it is judged before it is used: the newest claim wins (two habits
+flipping back and forth never both leave), and a claim whose newer habit the person turned down, or
+that has left the list, is dropped. A claim moves no pattern until it is carried out: meanwhile the
+older habit stays on the list, is counted and shown to the model as before, so what it gathers while
+it waits still counts if the claim falls. A pattern nothing is written for yet is replaced at once. A habit with no pattern left that nothing replaced (one an older release wrote)
 simply leaves, and is not counted as replaced. Something the person said outright is never replaced
 by an inferred habit. A record an older release edited so it can no longer be in the profile (made a
 decision, say) keeps the field and is still read, but is not in the profile until its clock's next
@@ -580,9 +582,11 @@ dreaming. Habits a release before this one wrote are judged again at their clock
 (the project, or everywhere with `global`); without N, the newest version here that changed
 something and was not undone. `/memory undo <id>` on a `profile_version` or `profile_change` event
 does the same for that event, and `/memory dream undo` undoes a run's profile events the same way.
-Each record is undone on its own (a replacement, the older and the newer habit together, is one),
-newest version first, and only where what the version set still stands: the record's status, its
-`profile` field (but for the anchor below) and what replaced it. Counting and rewording since (by learning or dreaming)
+Each record the event moved is undone on its own (a replacement, the older and the newer habit
+together, is one, even when the two were filed in different scopes and so written as two events of
+one change, which share a key), newest version first, and only where what the version set still
+stands: the record's status, its `profile` field (but for the anchor below) and what replaced it. A
+member the version only counted again is not touched, so a version is never undone twice. Counting and rewording since (by learning or dreaming)
 do not stop it, and are not taken back. A record the person changed since, with any event of theirs
 other than an undo of a version, or one a later version changed, is left as it is, and the command
 lists it with the reason. The undo restores only those fields, in one `profile_undo` event per scope

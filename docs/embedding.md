@@ -166,7 +166,7 @@ profile carries a `profile` field, and the events that change the profile carry 
 (`profile_version`, `profile_change`, or `profile_undo` for the person's undo of either) and
 `profile` (what they did); readers of records and history that list their fields should pass
 unknown ones through. A record the person kept by an undo also carries `profile.heldAt` or
-`habit.kept`. Releases before 0.13.0 ignore them.
+`habit.kept`, and the events of one change filed in several scopes share `profile.change`. Releases before 0.13.0 ignore them.
 
 An invalid `policy`, `scope` or `normalizePrompt` throws when the extension loads. Pi reports
 that on stderr and runs the session without memory, so a host should check its startup output

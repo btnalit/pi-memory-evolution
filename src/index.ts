@@ -896,7 +896,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 					if (!id) throw new CommandError("Usage: /memory undo <event-id>");
 					const result = current.undoChanges(id);
 					if (!result.event) throw new CommandError(nothingUndone(result.skipped));
-					text = `Undo recorded: ${result.event}${leftAlone(current, result)}`;
+					text = `Undo recorded: ${result.events.join(", ")}${leftAlone(current, result)}`;
 				} else if (operation === "profile") {
 					// Undo one version of the person's profile: by default the newest that changed something
 					// here (everywhere, and this project), or number N of this project's clock (of everywhere's
