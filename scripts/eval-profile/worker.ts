@@ -6,10 +6,13 @@ import { observe } from "./model.ts";
 import { person } from "./population.ts";
 import { groupSetup } from "./run-setup.ts";
 
-export interface Task { group: string; band: string; index: number; gates: Gates; root: string }
+/** `probe` (acceptance line 2): the block on, with this probe setting (0: off) and the block's echo. */
+export interface Task { group: string; band: string; index: number; gates: Gates; root: string; probe?: { every: number; e: number; g: number } }
 export interface Done {
 	task: Task;
-	snapshots: { version: number; day: number; members: string[]; placed: string[] }[];
+	snapshots: { version: number; day: number; members: string[]; placed: string[]; resident?: string[] }[];
+	blocks?: { session: string; day: number; scope: string; keys: string[]; probing: string[] }[];
+	probes?: [string, number][];
 	undo: [number, number];
 	dreamRuns: number;
 	habitCalls: number;
@@ -24,10 +27,12 @@ for await (const line of lines) {
 	const { group, fidelity, seed } = groupSetup(task.group);
 	const o = observe(person(group, task.band as never, seed, task.index), fidelity, seed);
 	const started = performance.now();
-	const driven = await drive(o, { gates: task.gates, root: task.root });
+	const dynamic = task.probe ? { probeEvery: task.probe.every, echo: { e: task.probe.e, g: task.probe.g }, fidelity, seed } : undefined;
+	const driven = await drive(o, { gates: task.gates, root: task.root, ...(dynamic ? { dynamic } : {}) });
 	const done: Done = {
 		task,
-		snapshots: driven.snapshots.map((s) => ({ version: s.version, day: s.day, members: [...s.members].sort(), placed: [...(s.placed ?? [])].sort() })),
+		snapshots: driven.snapshots.map((s) => ({ version: s.version, day: s.day, members: [...s.members].sort(), placed: [...(s.placed ?? [])].sort(), ...(s.resident ? { resident: [...s.resident].sort() } : {}) })),
+		...(driven.blocks ? { blocks: driven.blocks.map((b) => ({ session: b.session, day: b.day, scope: b.scope, keys: [...b.keys].sort(), probing: [...b.probing].sort() })), probes: [...driven.probes ?? []] } : {}),
 		undo: driven.undo, dreamRuns: driven.dreamRuns, habitCalls: driven.habitCalls,
 		failures: [...new Set(driven.failures)].slice(0, 20), ms: Math.round(performance.now() - started),
 	};

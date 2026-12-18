@@ -6,15 +6,21 @@
 // share of versions where the two held the same patterns, each where it applies, is reported as
 // `agreement` (`agreementMembers`: the same patterns, wherever they apply).
 // --override / --bandOverride (reference rules only): JSON merged into the group's settings, for calibration.
+// Acceptance line 2: --probe N (0: the probe off, the control) turns the resident block on, with its echo
+// --echo e (default .15) and the dream's speaker discrimination --speaker g (default .9); the report then
+// holds line 2's measures (metrics-probe.ts), and for the real code also reference C run the same way and
+// how often the two showed the same block (`blockAgreement` per session, `residentAgreement` per version).
+//   node scripts/eval-profile/run.ts --rules C --probe 4 --groups train,heldoutPersonas --users 1000
 import { spawn } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { emptyTally, score, summary, type Tally } from "./metrics.ts";
+import { scoreProbe, summaryProbe, type ProbePerson } from "./metrics-probe.ts";
 import { observe } from "./model.ts";
 import { BANDS, person } from "./population.ts";
-import { evaluate, type Rules, type Snapshot } from "./reference.ts";
+import { evaluate, type Block, type Dynamic, type Rules, type Snapshot } from "./reference.ts";
 import { groupSetup } from "./run-setup.ts";
 import type { Done, Task } from "./worker.ts";
 
@@ -28,6 +34,9 @@ const bands = (args.get("bands") ?? BANDS.join(",")).split(",");
 const workers = Number(args.get("workers") ?? 4);
 const root = args.get("root") ?? (process.platform === "linux" ? "/dev/shm" : tmpdir());
 const out = args.get("out");
+const probe = args.has("probe") ? { every: Number(args.get("probe")), e: Number(args.get("echo") ?? 0.15), g: Number(args.get("speaker") ?? 0.9) } : undefined;
+const dynamicFor = (fidelity: Dynamic["fidelity"], seed: number): Dynamic | undefined =>
+	probe ? { probeEvery: probe.every, echo: { e: probe.e, g: probe.g }, fidelity, seed } : undefined;
 
 type Row = Record<string, unknown>;
 const results: Record<string, Record<string, Row>> = {};
@@ -39,13 +48,15 @@ if (rules === "A" || rules === "C" || rules === "Cmax") {
 		const group = { ...setup.group, ...(args.has("override") ? JSON.parse(args.get("override")!) : {}) };
 		if (args.has("bandOverride")) group.bands = { ...group.bands, ...JSON.parse(args.get("bandOverride")!) };
 		results[name] = {};
+		const dynamic = dynamicFor(setup.fidelity, setup.seed);
 		for (const band of bands) {
-			const tally = emptyTally();
+			const tally = emptyTally(), people: ProbePerson[] = [];
 			for (let i = 0; i < users; i++) {
 				const o = observe(person(group, band as never, setup.seed, i), setup.fidelity, setup.seed);
-				score(o, evaluate(o, rules), tally);
+				const timeline = evaluate(o, rules, dynamic);
+				if (dynamic) people.push(scoreProbe(o, timeline)); else score(o, timeline, tally);
 			}
-			results[name]![band] = summary(tally);
+			results[name]![band] = dynamic ? summaryProbe(people) : summary(tally);
 		}
 	}
 } else {
@@ -53,7 +64,7 @@ if (rules === "A" || rules === "C" || rules === "Cmax") {
 	mkdirSync(dir, { recursive: true });
 	const queue: Task[] = [];
 	// Heaviest first, so the pool ends together.
-	for (const band of [...bands].reverse()) for (const name of groups) for (let i = 0; i < users; i++) queue.push({ group: name, band, index: i, gates, root: dir });
+	for (const band of [...bands].reverse()) for (const name of groups) for (let i = 0; i < users; i++) queue.push({ group: name, band, index: i, gates, root: dir, ...(probe ? { probe } : {}) });
 	const total = queue.length;
 	const done: Done[] = [];
 	try {
@@ -75,7 +86,33 @@ if (rules === "A" || rules === "C" || rules === "Cmax") {
 	for (const name of groups) {
 		const { group, fidelity, seed } = groupSetup(name);
 		results[name] = {};
-		for (const band of bands) {
+		const dynamic = dynamicFor(fidelity, seed);
+		if (dynamic) for (const band of bands) {
+			// Line 2: the real code's blocks against reference C's, run with the same block, echo and probe.
+			const real: ProbePerson[] = [], reference: ProbePerson[] = [];
+			let sameBlock = 0, sessions = 0, sameResident = 0, versions = 0, runs = 0;
+			const failures = new Map<string, number>();
+			for (const d of done.filter((d) => d.task.group === name && d.task.band === band).sort((a, b) => a.task.index - b.task.index)) {
+				const o = observe(person(group, band as never, seed, d.task.index), fidelity, seed);
+				const snapshots: Snapshot[] = d.snapshots.map((s) => ({ scope: "global", version: s.version, day: s.day, members: new Set(s.members), placed: new Set(s.placed), resident: new Set(s.resident) }));
+				const blocks: Block[] = (d.blocks ?? []).map((b) => ({ ...b, keys: new Set(b.keys), probing: new Set(b.probing) }));
+				real.push(scoreProbe(o, { snapshots, versionEvents: [], blocks, probes: new Map(d.probes ?? []) }));
+				const ref = evaluate(o, "C", dynamic);
+				reference.push(scoreProbe(o, ref));
+				const key = (s: Set<string> | undefined) => [...(s ?? [])].sort().join("\n");
+				for (const [i, b] of blocks.entries()) { sessions++; if (ref.blocks?.[i]?.session === b.session && key(ref.blocks[i]!.keys) === key(b.keys)) sameBlock++; }
+				const theirs = ref.snapshots.filter((s) => s.scope === "global");
+				for (let v = 0; v < Math.min(theirs.length, snapshots.length); v++) { versions++; if (key(theirs[v]!.resident) === key(snapshots[v]!.resident)) sameResident++; }
+				runs += d.dreamRuns;
+				for (const f of d.failures) { const kind = f.replace(/\d+/gu, "N"); failures.set(kind, (failures.get(kind) ?? 0) + 1); }
+			}
+			results[name]![band] = {
+				...summaryProbe(real), blockAgreement: sessions ? Math.round((sameBlock / sessions) * 1000) / 1000 : null,
+				residentAgreement: versions ? Math.round((sameResident / versions) * 1000) / 1000 : null,
+				dreamRunsPerUser: Math.round((runs / Math.max(1, real.length)) * 10) / 10, failures: Object.fromEntries(failures), referenceC: summaryProbe(reference),
+			};
+		}
+		if (!dynamic) for (const band of bands) {
 			const tally: Tally = emptyTally(), reference: Tally = emptyTally();
 			let same = 0, sameMembers = 0, compared = 0, runs = 0;
 			const failures = new Map<string, number>();
@@ -105,6 +142,6 @@ if (rules === "A" || rules === "C" || rules === "Cmax") {
 	}
 }
 
-const report = { rules, ...(rules === "real" ? { gates } : {}), users, seconds: Math.round((performance.now() - started) / 1000), results };
+const report = { rules, ...(rules === "real" ? { gates } : {}), ...(probe ? { probe } : {}), users, seconds: Math.round((performance.now() - started) / 1000), results };
 if (out) writeFileSync(out, `${JSON.stringify(report, null, 1)}\n`);
 else console.log(JSON.stringify(report, null, 1));

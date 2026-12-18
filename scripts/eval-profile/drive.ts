@@ -10,8 +10,10 @@ import { DEFAULT_DREAM_POLICY } from "../../src/memory/dream-policy.ts";
 import { dreamDue, runDream } from "../../src/memory/dream.ts";
 import { MemoryStore } from "../../src/memory/memory-store.ts";
 import { HABIT_PROMPT } from "../../src/memory/patterns.ts";
-import type { Bullet, Observed } from "./model.ts";
-import type { Snapshot, Timeline } from "./reference.ts";
+import { onProbe } from "../../src/memory/profile.ts";
+import { residentRows } from "../../src/memory/resident.ts";
+import { blockEchoes, type Bullet, type Observed } from "./model.ts";
+import type { Block, Dynamic, Snapshot, Timeline } from "./reference.ts";
 
 /** "daily": a run at the end of every working day. "real": only when dreamDue says one is due. */
 export type Gates = "daily" | "real";
@@ -67,9 +69,13 @@ export interface Driven extends Timeline {
 	failures: string[];
 }
 
-export async function drive(o: Observed, options: { gates: Gates; root: string; policy?: Partial<DreamPolicy>; inspect?: (store: MemoryStore, day: number, report?: unknown) => void }): Promise<Driven> {
+/** `dynamic` (acceptance line 2): the resident block on, put together at each session's start as the
+ * extension does (`residentFor`: the probe checked first, then the rows), its lines echoed by the
+ * pre-drawn `blockEchoes`, and the probe checked again after each capture (`probeAfterCapture`). */
+export async function drive(o: Observed, options: { gates: Gates; root: string; policy?: Partial<DreamPolicy>; dynamic?: Dynamic; inspect?: (store: MemoryStore, day: number, report?: unknown) => void }): Promise<Driven> {
 	setClock(true);
-	const policy: DreamPolicy = { ...DEFAULT_DREAM_POLICY, habits: true, ...options.policy };
+	const dynamic = options.dynamic;
+	const policy: DreamPolicy = { ...DEFAULT_DREAM_POLICY, habits: true, ...(dynamic ? { resident: true, probeEvery: dynamic.probeEvery } : {}), ...options.policy };
 	const byText = new Map<string, Bullet>();
 	for (const s of o.sessions) for (const b of s.bullets) byText.set(b.text, b);
 	const keyOf = new Map([...o.statements].map(([key, statement]) => [statement, key]));
@@ -83,6 +89,7 @@ export async function drive(o: Observed, options: { gates: Gates; root: string; 
 	const store = new MemoryStore(dir, { legacyImport: false });
 	const db = (store as unknown as { db: Db }).db;
 	const snapshots: Snapshot[] = [];
+	const blocks: Block[] = [], probes = new Map<string, number>();
 	const undo: [number, number] = [0, 0];
 	const failures: string[] = [];
 	const waiting: { applies: string; version: number }[] = [];
@@ -95,18 +102,36 @@ export async function drive(o: Observed, options: { gates: Gates; root: string; 
 			today.forEach((s, k) => {
 				const minutes = 8 * 60 + k * 50;
 				simNow = at(day, minutes);
+				let bullets = s.bullets;
+				if (dynamic) {
+					// The session's block, as the extension fixes it at the session's first prompt.
+					if (dynamic.probeEvery) store.endProbe();
+					const records = store.readMemories(), byId = new Map(records.map((m) => [m.id, m]));
+					const out = dynamic.probeEvery ? new Set(onProbe(store.profileState().state, (id) => byId.get(id)).keys()) : new Set<string>();
+					const rows = residentRows({ records, scope: s.scope, notOwn: store.notOwnSessions(), disowned: store.disownedSessions(), probing: out });
+					const keys = new Set(rows.map((r) => keyOf.get(byId.get(r.id)!.content)).filter((key): key is string => !!key));
+					const probing = new Set([...out].map((id) => byId.get(id)).filter((m) => m?.profile && (m.profile.applies === "global" || m.profile.applies === s.scope))
+						.map((m) => keyOf.get(m!.content)).filter((key): key is string => !!key));
+					blocks.push({ session: s.id, day, scope: s.scope, keys, probing });
+					const echoes = blockEchoes(o, dynamic.seed, s, keys, dynamic.fidelity, dynamic.echo);
+					for (const b of echoes) byText.set(b.text, b);
+					bullets = [...s.bullets, ...echoes];
+				}
 				store.capture({ id: `user:${s.id}:1`, scope: s.scope, kind: "user", content: "Carry on with the task from where we left it.", createdAt: new Date(at(day, minutes)).toISOString() });
 				// Background facts go where a summary keeps context: they are filed as facts, never read for habits.
 				const fact = (b: Bullet) => b.item.startsWith("fact");
-				const prefs = s.bullets.filter((b) => !fact(b)).map((b) => `- ${b.text}`), facts = s.bullets.filter(fact).map((b) => `- ${b.text}`);
+				const prefs = bullets.filter((b) => !fact(b)).map((b) => `- ${b.text}`), facts = bullets.filter(fact).map((b) => `- ${b.text}`);
 				const summary = [prefs.length ? `## Constraints & Preferences\n${prefs.join("\n")}` : "", facts.length ? `## Critical Context\n${facts.join("\n")}` : ""].filter(Boolean).join("\n\n");
 				if (summary) store.capture({ id: `compact:${s.id}:1`, scope: s.scope, kind: "summary", content: summary, createdAt: new Date(at(day, minutes + 30)).toISOString() });
+				if (dynamic?.probeEvery) { simNow = at(day, minutes + 30); store.endProbe(); }
 			});
 			// Learning is not simulated: what it would add, the summaries' own bullets already are.
 			db.exec("UPDATE sources SET state='done', lease=0 WHERE state IN ('pending','running','failed')");
 			simNow = at(day, 22 * 60);
 			if (options.gates === "daily" || dreamDue(store, policy).due) {
+				const before = dynamic?.probeEvery ? probingNow(store) : new Set<string>();
 				const report = await runDream(store, HOST, AbortSignal.timeout(60_000), { policy, complete: complete as never });
+				if (dynamic?.probeEvery) for (const id of probingNow(store)) if (!before.has(id)) { const key = keyOf.get(store.memory(id)?.content ?? ""); if (key) probes.set(key, (probes.get(key) ?? 0) + 1); }
 				runs++;
 				options.inspect?.(store, day, report);
 				failures.push(...report.failures);
@@ -115,7 +140,11 @@ export async function drive(o: Observed, options: { gates: Gates; root: string; 
 				// daily, later under the real gates. The global clock counts every data day, so it is the
 				// furthest along; two versions settled in one run both show what the run left.
 				const settled = Math.max(0, ...Object.values(store.profileState().state.clocks.local ?? {}).map((c) => c.version));
-				while (taken < settled) snapshots.push({ scope: "global", version: ++taken, day, ...members(store, keyOf) });
+				while (taken < settled) {
+					const now = members(store, keyOf);
+					snapshots.push({ scope: "global", version: ++taken, day, ...now,
+						...(dynamic ? { resident: new Set([...now.members].filter((key) => !probingKeys(store, keyOf).has(key))) } : {}) });
+				}
 			}
 		}
 	} finally {
@@ -123,7 +152,16 @@ export async function drive(o: Observed, options: { gates: Gates; root: string; 
 		rmSync(dir, { recursive: true, force: true });
 		setClock(false);
 	}
-	return { snapshots, versionEvents: [], undo, dreamRuns: runs, habitCalls, failures };
+	return { snapshots, versionEvents: [], undo, dreamRuns: runs, habitCalls, failures, ...(dynamic ? { blocks, probes } : {}) };
+}
+
+/** The members out on probe now, by record id and by pattern key. */
+function probingNow(store: MemoryStore): Set<string> {
+	const byId = new Map(store.readMemories().map((m) => [m.id, m]));
+	return new Set(onProbe(store.profileState().state, (id) => byId.get(id)).keys());
+}
+function probingKeys(store: MemoryStore, keyOf: Map<string, string>): Set<string> {
+	return new Set([...probingNow(store)].map((id) => keyOf.get(store.memory(id)?.content ?? "")).filter((key): key is string => !!key));
 }
 
 /** The keys of the patterns in the profile now (live records the profile holds, by their wording), and each as `key@applies`. */
