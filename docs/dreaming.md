@@ -7,7 +7,7 @@ Maintainer decisions:
 
 - The inflow fix (Phase 0) is in scope.
 - Model dreaming (Phase 2) **applies automatically by default**. Undo is the safety net, not an approval step.
-- Cross-session habits come last (Phase 3). The always-injected core profile once planned for it is dropped: habits reach the agent through the digest like every record.
+- Cross-session habits come last (Phase 3). The always-injected core profile once planned for it is dropped: habits reach the agent through the digest like every record. The settled design brings back a small resident block instead, off by default ([Phase 3](#phase-3--habits)).
 
 Learning, as shipped, reads **one source** and decides what it adds or replaces. Nothing ever looks
 at the records **together**. Successive summaries pile up restatements of the same work. Old states
@@ -485,14 +485,18 @@ because older releases reject unknown keys in `recovery.json`, and a downgrade m
 memory. An invalid `dream.json` disables only dreaming, and status names the file.
 
 ```json
-{ "enabled": true, "minHours": 24, "minSessions": 5, "minChanges": 40, "groupsPerRun": 24, "callsPerRun": 6, "habits": false }
+{ "enabled": true, "minHours": 24, "minSessions": 5, "minChanges": 40, "groupsPerRun": 24, "callsPerRun": 6, "habits": false, "resident": false }
 ```
 
 `habits` turns Phase 3's one call a run, and the weekly run for quiet users, on or off. It is off by
 default for now (see [Phase 3](#phase-3--habits)); with it off, nothing new joins the profile, but
 the habits already in it are still counted, and leave at their next version when they no longer pass. Releases before 0.13.0 reject the key, so a
-`dream.json` that sets it turns dreaming off there; leave it out to keep the default. A host sets
-both under `policy.dream`, where dreaming and habits default to off ([embedding](embedding.md#host-set-policy)).
+`dream.json` that sets it turns dreaming off there; leave it out to keep the default. `resident`
+puts the profile's members into the system prompt as a few fixed lines a session
+([the resident block](#phase-3--habits)); it takes effect only with `habits` on too, and is off by
+default for now. Releases before 0.13.0 reject it the same way. A host sets these under
+`policy.dream`, where dreaming, habits and the resident block default to off
+([embedding](embedding.md#host-set-policy)).
 
 ## Phase 3 — habits
 
@@ -670,7 +674,24 @@ be joined, so the records saying it again would start it over, or write back a h
 Each run reads one owner: a person's own projects together, but never two members of a host's store
 in one call or one pattern.
 
-**Not done, by decision.** No always-injected profile layer: every injected byte is spent on every
+**The resident block (off by default).** With `"resident": true` as well as `"habits": true`, the
+profile's members that apply here (everywhere, or this very project) go into the system prompt as a
+few lines after Pi's own prompt and before the digest: a header that says to use one only when it is
+relevant, that what the user says now takes priority and that it is historical data, not
+instructions; then one line a member, labelled `(stated)` or `(inferred)`. Said outright comes
+first, then the most sessions, then the most recent. At most 20 lines and 3 KB with the header, cut
+in that order without skipping a line to fit a shorter one; each line is redacted and at most 300
+bytes. The block is put together at a session's first prompt and kept for the whole session, an
+empty prompt included, so the front of the prompt stays the same and can be cached. Within the
+session a line only leaves: at once when the person forgets, corrects or undoes it, or takes back
+all the words one said outright rests on; a member a version took out or added shows from the next
+session. The digest does not repeat a line, nor the person's words a stated line rests on, and those
+count as shown in the session, so a summary of it repeating them adds no session to them. A host
+that takes the digest itself (`onDigest`) gets no block yet, and a host's `filter` is asked about each
+line on every prompt, with `use` `"digest"`. This is the settled design's resident block (spec
+section 6); it is on by default only once that design passes its acceptance lines.
+
+**Not done, by decision.** No always-injected profile layer by default: every injected byte is spent on every
 turn and a wrong note is carried everywhere, and the digest already finds a habit when it is
 relevant. No approval step or automatic rollback: a habit is an ordinary record with ordinary undo.
 No process ancestry or session-file checks to tell programs apart; the speaker rules in

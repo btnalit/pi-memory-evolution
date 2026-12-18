@@ -32,6 +32,7 @@ import { hostRoutingPolicy, type HostRoutingPolicy } from './memory/routing-poli
 import { checkHostScope, promptNormalizer, type NormalizePrompt } from './host-prompt.ts';
 import { changedSomething, dreamDue, runDream, summarize, type DreamReport } from './memory/dream.ts';
 import { planHygiene, selectGroups } from './memory/dream-select.ts';
+import { residentDropped, residentRows, residentText, type ResidentRow } from './memory/resident.ts';
 
 export { openMemoryAdmin, provenanceOf, confidenceOf, MemoryAdminError, type MemoryAdmin, type MemoryAdminOptions, type AdminMemory, type AdminMemoryDetail, type AdminEvent, type AdminChange, type AdminQuality, type Provenance } from "./admin.ts";
 
@@ -327,6 +328,21 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	let digestSeq = 0;
 	/** Aborts the digest a host may still be placing; replaced on each prompt, aborted at shutdown. */
 	let currentDigest: AbortController | undefined;
+	/** Whether the host's filter lets the agent see a record (a frozen copy) for one use. */
+	const hostKeeps = (keep: NonNullable<MemoryEvolutionDependencies["filter"]>, m: Readonly<DurableMemory>, use: "digest" | "recall", ctx: ExtensionContext): boolean => {
+		try {
+			const kept: unknown = keep(m, use);
+			// An async filter is a host mistake; its promise must not reject unhandled and end the process.
+			if (typeof (kept as { then?: unknown } | null)?.then === "function") {
+				(kept as Promise<unknown>).then(undefined, () => {});
+				if (!asyncFilter) {
+					asyncFilter = true;
+					notify(ctx, "The host's memory filter returned a promise; each record it did so for is hidden. A filter must return true or false synchronously.", "warning");
+				}
+			}
+			return kept === true;
+		} catch { return false; }
+	};
 	/** Every record, and the ones the agent may see for one use: all of them, unless the host filters. */
 	const visible = (use: "digest" | "recall", ctx: ExtensionContext): { all: DurableMemory[]; shown: DurableMemory[] } => {
 		const keep = dependencies.filter;
@@ -334,24 +350,38 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		// Frozen copies of the very records the agent would be shown (one database version): the filter
 		// decides, and cannot change what the agent is then shown. They are reused until the next write.
 		const { memories: all, frozen } = getStore().snapshot();
-		const shown = all.filter((m) => {
-			// Forgotten and conflicted records are never shown; the filter does not see them (a forgotten
-			// text stays out of the host's hands), and they stay in for recall's own barriers.
-			if (m.status === "forgotten" || m.status === "conflicted") return true;
-			try {
-				const kept: unknown = keep(frozen.get(m.id)!, use);
-				// An async filter is a host mistake; its promise must not reject unhandled and end the process.
-				if (typeof (kept as { then?: unknown } | null)?.then === "function") {
-					(kept as Promise<unknown>).then(undefined, () => {});
-					if (!asyncFilter) {
-						asyncFilter = true;
-						notify(ctx, "The host's memory filter returned a promise; each record it did so for is hidden. A filter must return true or false synchronously.", "warning");
-					}
-				}
-				return kept === true;
-			} catch { return false; }
-		});
+		// Forgotten and conflicted records are never shown; the filter does not see them (a forgotten
+		// text stays out of the host's hands), and they stay in for recall's own barriers.
+		const shown = all.filter((m) => m.status === "forgotten" || m.status === "conflicted" || hostKeeps(keep, frozen.get(m.id)!, use, ctx));
 		return { all, shown };
+	};
+	/** Each session's resident block (resident.ts; design doc, "T7 实现约定"): put together at the
+	 * session's first prompt, with the history watermark it was read at, and fixed for the session. Lines
+	 * only leave it, when the person turns one down since. No lines when it is off: both `habits` and
+	 * `resident` must be on, and a host that takes the digest itself (`onDigest`) gets none until it can
+	 * place the block too. Kept in memory only, so a reload puts it together again. */
+	const residentIn = new Map<string, { rows: ResidentRow[]; since: number }>();
+	const residentFor = (ctx: ExtensionContext): ResidentRow[] => {
+		const session = sessionOf(ctx) ?? "";
+		const store = getStore();
+		let entry = residentIn.get(session);
+		if (!entry) {
+			const { policy } = dreamPolicy();
+			const since = store.historyWatermark();
+			entry = { since, rows: policy.habits && policy.resident && !dependencies.onDigest
+				? residentRows({ records: store.readMemories(), scope: scopeOf(ctx), notOwn: store.notOwnSessions(), disowned: store.disownedSessions() }) : [] };
+			residentIn.set(session, entry);
+			for (const key of residentIn.keys()) { if (residentIn.size <= SHOWN_SESSIONS) break; residentIn.delete(key); }
+		} else if (entry.rows.length) {
+			const touched = store.changedByPersonSince(entry.since, entry.rows.map((r) => r.id));
+			const dropped = residentDropped(entry.rows, (id) => store.memory(id), touched, scopeOf(ctx), store.notOwnSessions(), store.disownedSessions());
+			if (dropped.size) entry.rows = entry.rows.filter((r) => !dropped.has(r.id));
+		}
+		const keep = dependencies.filter;
+		if (!keep || !entry.rows.length) return entry.rows;
+		// The host's filter is asked again each prompt: what it hides is its own boundary, not a change to the block.
+		const { frozen } = store.snapshot();
+		return entry.rows.filter((r) => { const m = frozen.get(r.id); return !!m && hostKeeps(keep, m, "digest", ctx); });
 	};
 	/** The host's tags for one background call, when it asked for any. */
 	const tagged = (complete: CompleteMemory, purpose: "learning" | "dreaming", sourceId?: string): CompleteMemory => {
@@ -717,7 +747,14 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		pendingTurn = { messages: [], ...(empty ? {} : { prompt: { text: promptText, at: Date.now() } }) };
 		// The digest a host may still be placing answers the previous prompt, empty or not.
 		currentDigest?.abort();
-		if (empty && !dependencies.onDigest) return;
+		// The resident block goes on every prompt, an empty one too, so the front of the prompt stays the same.
+		let rows: ResidentRow[] = [];
+		if (!dependencies.onDigest) try { rows = residentFor(ctx); } catch (error) { report(ctx, error); }
+		const block = residentText(rows);
+		// What the block says, the digest does not say again: its lines and, for one said outright, the person's words it rests on.
+		const inBlock = new Set(rows.flatMap((r) => [r.id, ...r.basis]));
+		if (inBlock.size) noteShown(ctx, inBlock);
+		if (empty && !dependencies.onDigest) return block ? { systemPrompt: `${event.systemPrompt}\n\n${block}` } : undefined;
 		let digest: string | undefined;
 		const ids: string[] = [];
 		let failed = false;
@@ -727,12 +764,12 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			lastRecall = 'Last automatic recall failed before completing; see /memory status.';
 			const query = resolveRecallQuery(promptText, recentUserMessages(ctx, normalize));
 			const { all, shown } = query.query ? visible("digest", ctx) : { all: [], shown: [] };
-			const { selected, diagnostics } = retrieveMemories(shown, query);
+			const { selected, diagnostics } = retrieveMemories(inBlock.size ? shown.filter((m) => !inBlock.has(m.id)) : shown, query);
 			digest = buildRuntimeDigest(selected, query, Date.now(), inactiveBranch(ctx, selected), undefined, ids, evidenceWords);
 			// The host's fields first: the text is clipped at 8000 bytes, and a long candidate list must not cut them.
 			// The filter is asked only when the prompt gave something to search for; without a query there is no count to give.
 			lastRecall = diagnosticText({ ...(dependencies.filter && query.query ? { hostHiddenRecords: all.length - shown.length } : {}), ...(dependencies.onDigest ? { delivery: 'host' } : {}),
-				...diagnostics, injected: ids.length, digestBytes: digest ? Buffer.byteLength(digest) : 0 });
+				...diagnostics, injected: ids.length, digestBytes: digest ? Buffer.byteLength(digest) : 0, ...(block ? { residentLines: rows.length, residentBytes: Buffer.byteLength(block) } : {}) });
 		} catch (error) {
 			// Standalone, the guard reports it and the system prompt stays as it is. A host still hears
 			// about this prompt, so it does not keep showing the digest of an earlier one.
@@ -772,7 +809,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			}
 			return;
 		}
-		if (digest) return { systemPrompt: `${event.systemPrompt}\n\n${digest}` };
+		if (block || digest) return { systemPrompt: `${event.systemPrompt}${block ? `\n\n${block}` : ""}${digest ? `\n\n${digest}` : ""}` };
 	}));
 	pi.on("session_shutdown", async (event, ctx) => {
 		// Capture an unsettled turn so the next session's recovery learns from it; nothing calls a model now.

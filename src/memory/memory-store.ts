@@ -1347,6 +1347,16 @@ export class MemoryStore {
 	}
 	/** The newest event at selection time: the next run's "new material" counts from here. */
 	historyWatermark(): number { return Number(this.db.prepare("SELECT COALESCE(MAX(rowid),0) AS n FROM events").get()!.n); }
+	/** Of `ids`, those the person changed after `watermark` (a `historyWatermark()`): forgot, corrected,
+	 * undid a version or change of, by their own command. The resident block (resident.ts) takes a line
+	 * out for these only; dreaming's and learning's changes wait for the next session. */
+	changedByPersonSince(watermark: number, ids: Iterable<string>): Set<string> {
+		const wanted = new Set(ids), found = new Set<string>();
+		if (!wanted.size) return found;
+		for (const row of this.db.prepare("SELECT data FROM events WHERE rowid>? AND json_extract(data,'$.actor')='manual'").all(watermark))
+			for (const m of (JSON.parse(String(row.data)) as Event).after ?? []) if (m?.id && wanted.has(m.id)) found.add(m.id);
+		return found;
+	}
 	finishDreamRun(id: string, data: object, startedAt: string, watermark: number, waiting: number, now = Date.now()): void {
 		this.transaction(() => {
 			this.db.prepare("UPDATE dream_runs SET finished_at=?,data=? WHERE id=?").run(now, JSON.stringify(data), id);

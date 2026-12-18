@@ -45,7 +45,10 @@ test('dream.json: missing means defaults; anything malformed turns dreaming off 
 		assert.deepEqual(loadDreamPolicy(dir), { policy: DEFAULT_DREAM_POLICY });
 		writeFileSync(join(dir, 'dream.json'), '{"callsPerRun":2,"enabled":true}');
 		assert.equal(loadDreamPolicy(dir).policy.callsPerRun, 2);
-		for (const bad of ['{"callsPerRun":0}', '{"surprise":1}', '{"enabled":"yes"}', 'not json', '[]']) {
+		assert.equal(DEFAULT_DREAM_POLICY.resident, false, 'the resident block is off by default');
+		writeFileSync(join(dir, 'dream.json'), '{"habits":true,"resident":true}');
+		assert.deepEqual([loadDreamPolicy(dir).policy.habits, loadDreamPolicy(dir).policy.resident], [true, true]);
+		for (const bad of ['{"callsPerRun":0}', '{"surprise":1}', '{"enabled":"yes"}', '{"resident":1}', 'not json', '[]']) {
 			writeFileSync(join(dir, 'dream.json'), bad);
 			const loaded = loadDreamPolicy(dir);
 			assert.equal(loaded.policy.enabled, false, bad); assert.equal(loaded.error, 'Invalid dream.json', bad);

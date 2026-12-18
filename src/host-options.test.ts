@@ -85,7 +85,7 @@ test('an invalid host policy fails at load instead of being reported as a file t
 		await assert.rejects(load({ policy: policy as any }), /Invalid host (routing|dream) policy/u);
 	assert.throws(() => hostRoutingPolicy({ fallbackModels: ['no-slash'] }), /Invalid host routing policy/u);
 	assert.deepEqual(hostRoutingPolicy({}), { ...DEFAULT_POLICY, crossProviderFallback: false, fallbackModels: [], locality: {} });
-	assert.deepEqual(hostDreamPolicy({}), { ...DEFAULT_DREAM_POLICY, enabled: false, habits: false });
+	assert.deepEqual(hostDreamPolicy({}), { ...DEFAULT_DREAM_POLICY, enabled: false, habits: false, resident: false });
 	assert.throws(() => hostDreamPolicy(null as any), /Invalid host dream policy/u);
 });
 

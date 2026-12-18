@@ -2,7 +2,7 @@
  "rules": "real",
  "gates": "daily",
  "users": 40,
- "seconds": 2419,
+ "seconds": 2226,
  "results": {
   "train": {
    "sparse": {
@@ -19,6 +19,7 @@
     "pausefadeN": 0,
     "pausefadeMeasurable": null,
     "undo1BatchOk": 0.97,
+    "undo1BatchOkPlaced": null,
     "undoEvents": 199,
     "medVersion": 2,
     "medCalToPublished": 45,
@@ -36,6 +37,7 @@
      "fact": "0 0 0"
     },
     "agreement": 0.991,
+    "agreementMembers": 0.991,
     "dreamRunsPerUser": 61.1,
     "failures": {
      "undo /p vN: Nothing undone: N record(s) changed since by a later change": 4
@@ -54,6 +56,7 @@
      "pausefadeN": 0,
      "pausefadeMeasurable": null,
      "undo1BatchOk": 0.97,
+     "undo1BatchOkPlaced": 0.97,
      "undoEvents": 199,
      "medVersion": 2,
      "medCalToPublished": 45,
@@ -86,6 +89,7 @@
     "pausefadeN": 0,
     "pausefadeMeasurable": null,
     "undo1BatchOk": 0.912,
+    "undo1BatchOkPlaced": null,
     "undoEvents": 297,
     "medVersion": 2,
     "medCalToPublished": 18,
@@ -103,6 +107,7 @@
      "fact": "0 0 0"
     },
     "agreement": 0.997,
+    "agreementMembers": 0.997,
     "dreamRunsPerUser": 140.3,
     "failures": {
      "undo /p vN: Nothing undone: N record(s) changed since by a later change": 19
@@ -121,6 +126,7 @@
      "pausefadeN": 0,
      "pausefadeMeasurable": null,
      "undo1BatchOk": 0.913,
+     "undo1BatchOkPlaced": 0.913,
      "undoEvents": 298,
      "medVersion": 2,
      "medCalToPublished": 18,
@@ -153,6 +159,7 @@
     "pausefadeN": 0,
     "pausefadeMeasurable": null,
     "undo1BatchOk": 0.876,
+    "undo1BatchOkPlaced": null,
     "undoEvents": 338,
     "medVersion": 2,
     "medCalToPublished": 13,
@@ -170,6 +177,7 @@
      "fact": "0 0 0"
     },
     "agreement": 0.995,
+    "agreementMembers": 0.995,
     "dreamRunsPerUser": 215.8,
     "failures": {
      "undo /p vN: Nothing undone: N record(s) changed since by a later change": 34
@@ -188,6 +196,7 @@
      "pausefadeN": 0,
      "pausefadeMeasurable": null,
      "undo1BatchOk": 0.878,
+     "undo1BatchOkPlaced": 0.878,
      "undoEvents": 343,
      "medVersion": 2,
      "medCalToPublished": 13,

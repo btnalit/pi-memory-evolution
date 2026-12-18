@@ -141,17 +141,20 @@ takes the keys of `dream.json` ([dreaming](dreaming.md)). The bounds are the sam
 files. An unknown key or a value out of bounds throws when the extension loads, as does a
 `policy` that is not an object or has a key other than `routing` and `dream`.
 
-The host defaults are the standalone defaults with three exceptions, all off until the host
+The host defaults are the standalone defaults with four exceptions, all off until the host
 turns them on: `crossProviderFallback` is `false`, so learning uses only the active model and
 `fallbackModels` is ignored; `dream.enabled` is `false`, so dreaming runs only on a manual
-`/memory dream`; and `dream.habits` is `false`, so no run looks for habits
-([dreaming](dreaming.md#phase-3--habits)). Habits are off in the standalone defaults too for now,
-but the host default stays `false` when the standalone default is turned on. A host that wants fallback to approved models only sets
+`/memory dream`; `dream.habits` is `false`, so no run looks for habits
+([dreaming](dreaming.md#phase-3--habits)); and `dream.resident` is `false`, so the system prompt
+gains no resident block. Habits and the block are off in the standalone defaults too for now,
+but the host defaults stay `false` when the standalone defaults are turned on. A host that turns the
+block on gets it in the system prompt, each line asked of its `filter` with `use` `"digest"` on every
+prompt; a host with `onDigest` gets no block yet, and its system prompt is never changed. A host that wants fallback to approved models only sets
 `crossProviderFallback: true` with a `fallbackModels` allowlist
 ([recovery](recovery.md#optional-configuration)).
 
 Two things change for a host even with habits off. Releases before 0.13.0 do not know the
-`dream.habits` key and throw at load when the host passes it, so upgrade the package before the
+`dream.habits` and `dream.resident` keys and throw at load when the host passes one, so upgrade the package before the
 host sets it. And whatever `dream.habits` says, a summary of another session that repeats a stored
 preference, decision or fact word for word now adds that session to the record and refreshes it
 as a confirmation does, instead of being dropped as a duplicate
