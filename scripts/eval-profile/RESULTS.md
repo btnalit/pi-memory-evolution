@@ -8,7 +8,7 @@
 | 项 | 值 |
 |---|---|
 | 日期 | 2026-12-18 |
-| 被测代码 | train、留出人设的真实代码在 main `5d5b37b` 上跑（本工具不改 `src/`）；stress 组在 main `c2b7a6f`（PR-5 之后）加上本 PR 的引用截断修复（T4 约定 20，跟进 F8）重跑。Node v22.23.5 |
+| 被测代码 | 留出人设的真实代码在 main `5d5b37b` 上跑（本工具不改 `src/`）；stress 组在 main `c2b7a6f`（PR-5 之后）加上引用截断修复（T4 约定 20，跟进 F8，#127）重跑；train 每天跑那一列在 #127 合入后的 main `5915b9d` 上重跑，`5d5b37b` 那一跑已有的字段逐字节相同（只差用时），多了按适用范围比的两个字段。Node v22.23.5 |
 | 参考规则 | A、C 各跑 4 组（train、heldoutPersonas、stress、stressHeldout）× 3 档 × 每档 1000 人；Cmax 只跑 train，每档 1000 人 |
 | 真实代码 | train 每档 40 人（每天跑一次梦和真实门槛各一跑），stress 每档 30 人，heldoutPersonas 每档 30 人；每人模拟 240 天 |
 | 种子 | 组种子 train 1、stress 1、heldoutPersonas 9001、stressHeldout 9001（`population.ts` 的 `GROUP_SEEDS`）；第 i 个人的种子由组种子、i 和档算出，所以同一个人在参考规则和真实代码里是同一份数据 |
@@ -98,7 +98,7 @@ node scripts/eval-profile/compare.ts --refA ref-A.json --refC ref-C.json --real 
 | 1 版后撤销整组成功 | normal | .979 | – | .915 | .924 | +.009 | – | – |  | .912 | .913 | .892 | .913 | ≥ .900 | ✓ |
 | 1 版后撤销整组成功 | heavy | .991 | – | .899 | .891 | −.008 | – | – |  | .876 | .878 | .862 | .878 | ≥ .890 | ✓ |
 
-真实代码与参考 C 每版成员和各自适用范围都相同的比例：每天跑：sparse .991，normal .997，heavy .995；真实门槛：sparse .582，normal .610，heavy .746。
+真实代码与参考 C 每版成员和各自适用范围都相同的比例：每天跑：sparse .991（只比成员 .991），normal .997（只比成员 .997），heavy .995（只比成员 .995）；真实门槛：sparse .582，normal .610，heavy .746。
 
 ### heldoutPersonas
 
