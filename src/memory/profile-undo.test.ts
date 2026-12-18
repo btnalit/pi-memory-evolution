@@ -386,3 +386,21 @@ test('a member the person then says outright becomes theirs in one change; undoi
 	await dream(s, [{ ...CHECK, lasting: true }]);
 	assert.equal(get(s, habit.id).profile!.basis, 'explicit', 'on what they said after it');
 }));
+
+test('a member that became theirs names what it now rests on, and leaves at the next dream once the person takes that away (#126 review B3, R14)', () => using(async (s) => {
+	const habit = await joined(s);
+	const id = 'user:u9:12';
+	s.capture({ id, scope: '/p', kind: 'user', content: 'From now on always run the check before a PR.', createdAt: ago(12) });
+	s.finishEvolution(s.beginEvolution(id)!, [{ kind: 'preference', content: 'Always run the check before a PR.' }], 'model');
+	const rule = s.readMemories().find((m) => m.content === 'Always run the check before a PR.' && !m.habit)!;
+	await dream(s, [{ ...CHECK, lasting: true }]);
+	const theirs = get(s, habit.id);
+	assert.equal(theirs.profile!.basis, 'explicit');
+	assert.ok(theirs.habit!.cites.includes(rule.id), 'its habit names what it rests on');
+	s.act(rule.id, 'forget');
+	const report = await dream(s, [CHECK]);
+	assert.equal(get(s, habit.id).status, 'forgotten', 'taken out at the next dream');
+	const pattern = parseHabitState(s.habitState())!.patterns.find((p) => p.statement === CHECK.statement)!;
+	assert.equal(pattern.state, 'dismissed');
+	assert.deepEqual(report.failures, []);
+}));

@@ -230,6 +230,9 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 		// The replacements the person undid stay with the record whatever is counted.
 		return existing?.habit?.kept ? { ...count, habit: { ...count.habit, kept: existing.habit.kept } } : count;
 	};
+	// What each pattern cited before this count (counting keeps only what still stands): what a habit said
+	// outright rested on since its last version is found there once the person takes it away (convention 4).
+	const citedBefore = new Map(state.patterns.map((p) => [habitId(p.owner, p.key), [...p.cites]]));
 	for (const p of state.patterns) { const id = habitId(p.owner, p.key); patternOf.set(id, p); counts.set(id, countOf(p)); }
 	const lasting = ctx.lasting ?? new Set<string>();
 	/** About one of the four things a profile holds (T5 convention 6): every way in asks for it. */
@@ -309,8 +312,9 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 		}
 		return { kind: "profile_change", header: { ...header, version: versionOf(header.owner, header.applies) }, groups: [...groups.values()], updated: 0 };
 	};
-	/** A member that becomes what the person said outright: only its basis changes (T5 convention 8). */
-	const rebased = (m: DurableMemory): DurableMemory => ({ ...m, profile: { ...m.profile!, basis: "explicit" }, revision: m.revision + 1 });
+	/** A member that becomes what the person said outright: its basis changes, and its habit is counted now,
+	 * so it names what it rests on (basis records first; T5 convention 8). */
+	const rebased = (m: DurableMemory, count: Count): DurableMemory => ({ ...m, habit: count.habit, profile: { ...m.profile!, basis: "explicit" }, revision: m.revision + 1 });
 
 	// Carried out at once when the newer one qualifies (or was said outright), or is already a member
 	// (then only the older one leaves, and the newer one becomes what was said outright if it was;
@@ -325,7 +329,7 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 			const rebase = said && current.profile!.basis !== "explicit" && !ctx.reverted(current);
 			// Carrying a replacement out takes the older pattern out of the list with it, once it is written.
 			plans.push({ ...change({ owner, applies: member(old) ? old.profile!.applies : current.profile!.applies, added: [], removed: [oldId], moved: [], replaced: [oldId],
-				...(rebase ? { rebased: [newId] } : {}) }, rebase ? [[gone, old], [rebased(current), current]] : [[gone, old]]), retire: [oldId] });
+				...(rebase ? { rebased: [newId] } : {}) }, rebase ? [[gone, old], [rebased(current, count), current]] : [[gone, old]]), retire: [oldId] });
 			continue;
 		}
 		if (!ctx.join || !(said || (count.pass && holdable(p)))) continue;
@@ -343,7 +347,7 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 	for (const p of state.patterns) {
 		const id = habitId(p.owner, p.key), m = ctx.byId.get(id), count = counts.get(id)!;
 		if (!m || !member(m) || m.profile!.basis !== "explicit" || !m.habit || touched.has(id) || count.basis.length || ctx.reverted(m)) continue;
-		const former = m.habit.cites.map((cid) => ctx.byId.get(cid)).filter((r): r is DurableMemory => !!r && turnedDown(r, ctx.notOwn));
+		const former = [...new Set([...m.habit.cites, ...citedBefore.get(id) ?? []])].map((cid) => ctx.byId.get(cid)).filter((r): r is DurableMemory => !!r && turnedDown(r, ctx.notOwn));
 		const act = former.map((r) => turnedDownAt(r, ctx.disowned ?? new Map())).sort().at(-1);
 		if (m.profile!.heldAt && (!act || act <= m.profile!.heldAt)) continue;
 		if (!act) { ctx.warn?.(`profile: ${id} was said outright and rests on nothing the person said, kept as it is`); continue; }
@@ -361,7 +365,7 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 		let existing = ctx.byId.get(id);
 		if (existing && ctx.reverted(existing)) continue;
 		if (existing && member(existing)) {
-			if (existing.profile!.basis !== "explicit") plans.push(change({ owner: p.owner, applies: existing.profile!.applies, added: [], removed: [], moved: [], rebased: [id] }, [[rebased(existing), existing]]));
+			if (existing.profile!.basis !== "explicit") plans.push(change({ owner: p.owner, applies: existing.profile!.applies, added: [], removed: [], moved: [], rebased: [id] }, [[rebased(existing, counts.get(id)!), existing]]));
 			continue;
 		}
 		// Its record is the person's own now (a correction made it theirs, T4 convention 7): the host never

@@ -600,7 +600,8 @@ turns the pattern down; only what they say outright in a session that starts aft
 run brings it back. If they undo that leaving, it stays: only what they take away after the undo
 takes it out again. An inferred habit never replaces it, nor one they say outright in the same run
 (a replacement waiting on it is dropped); a newer one said outright does. A habit in the profile that
-the person then says outright becomes theirs in one `profile_change` event listing it as `rebased`;
+the person then says outright becomes theirs in one `profile_change` event listing it as `rebased`,
+its habit counted again so it names what it now rests on;
 nothing turns one back into an inferred habit but undoing that event, and after that undo only what
 they say outright in a later session makes it theirs again. Every way in (a version, a replacement, said outright) needs the pattern to be
 about how the person works with the assistant, tools, format or process; a habit already in the

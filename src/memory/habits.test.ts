@@ -567,4 +567,12 @@ test('said outright in one session, a lasting habit joins at the next dream; a o
 		assert.deepEqual(again.failures, [], `run ${i + 1}: nothing to report`);
 		assert.ok(member(s.readMemories().find((m) => m.id === habit.id)!), `run ${i + 1}: still in the profile`);
 	}
+	// Said again after the undo, and that taken away too: it leaves (#126 review B3, R15).
+	const more = stated(s, 'u2', 0, 'Use pnpm for every install.');
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
+	assert.ok(member(s.readMemories().find((m) => m.id === habit.id)!), 'fixture: still in the profile, now resting on what was said again');
+	s.act(more.id, 'forget');
+	const gone = await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
+	assert.equal(s.readMemories().find((m) => m.id === habit.id)!.status, 'forgotten', 'taken away after the undo: it leaves');
+	assert.deepEqual(gone.failures, []);
 }));
