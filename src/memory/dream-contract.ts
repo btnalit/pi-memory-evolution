@@ -8,6 +8,7 @@ import { jsonValue, salvageable } from "./output.ts";
 import { criticalTokens, identifiers, heuristicDraft, statesId, statesToken, statusTag } from "./versions.ts";
 import { active, earlierVersion, isProtected, negates, priority, survivorOrder, type DreamContext, type DreamGroup } from "./dream-select.ts";
 import { mergeSeen, seenOf, withSeen, type SeenPair } from "./seen.ts";
+import { mergeQuotes } from "./quality.ts";
 
 export const MAX_DREAM_OPERATIONS = 24;
 export const MAX_MERGE_RECORDS = 8;
@@ -172,7 +173,10 @@ function judgeGroup(label: string, group: DreamGroup, ops: DreamOperation[], byI
 			stage(survivor!, withSeen({ ...survivor!, kind, content, status: "provisional", revision: survivor!.revision + 1, sourceEntryId: newest.sourceEntryId, updatedAt,
 				evidence: { basis, method: "model", sourceId: newest.evidence?.sourceId ?? newest.sourceEntryId, at: newest.evidence?.at ?? newest.updatedAt },
 				...(validSearchTerms(op.searchTerms) && op.searchTerms?.length ? { searchTerms: [...new Set(op.searchTerms)] } : {}),
-				mergedFrom: [...(survivor!.mergedFrom ?? []), ...rest.map((m) => m.id)].slice(-MAX_MERGE_RECORDS) }, records.reduce((pairs, m) => mergeSeen(pairs, seenOf(m)), [] as SeenPair[])));
+				mergedFrom: [...(survivor!.mergedFrom ?? []), ...rest.map((m) => m.id)].slice(-MAX_MERGE_RECORDS),
+				// And with the person's own words found in each of those sessions (F17): one record's quote would
+				// otherwise stop counting the session it was found in.
+				...quotesOf(records) }, records.reduce((pairs, m) => mergeSeen(pairs, seenOf(m)), [] as SeenPair[])));
 			for (const m of rest) { stage(m, { ...m, status: "forgotten", revision: m.revision + 1, supersededBy: survivor!.id }); removed.add(m.id); }
 			plan.merged++; plan.mergedAway += rest.length;
 		} else if (op.op === "rewrite") {
@@ -247,4 +251,12 @@ function supported(text: unknown, inputs: DurableMemory[], members: DurableMemor
 		if (tags.size > 1 && statusTag(newest!.content) !== tag) return no("status older than its newest record's");
 	}
 	return content;
+}
+
+/** The quotes of records merged into one, oldest first so the newest is kept for a session; none unless
+ * they rest on a summary (only such a record carries them). */
+function quotesOf(records: readonly DurableMemory[]): { quotes?: NonNullable<DurableMemory["quotes"]> } {
+	if (records[0]?.evidence?.basis !== "summary") return {};
+	const quotes = mergeQuotes(...[...records].sort((a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt)).map((m) => m.quotes));
+	return quotes ? { quotes } : {};
 }

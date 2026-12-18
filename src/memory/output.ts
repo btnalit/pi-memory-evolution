@@ -4,6 +4,7 @@ import { MEMORY_KINDS } from './memory-store.ts';
 import { EvolutionError } from './recovery.ts';
 import { OUTPUT_PROTOCOL_VERSION, type Diagnostic, type DiagnosticReason } from './diagnostics.ts';
 import { validSearchTerms } from './search.ts';
+import { MAX_QUOTE_CHARS } from './quality.ts';
 
 /** One bounded, unambiguous JSON value; no JSON repair or extraction from nested broken output. */
 export function jsonValue(text: string, fail: (reason: DiagnosticReason) => never): unknown {
@@ -50,7 +51,10 @@ export function jsonValue(text: string, fail: (reason: DiagnosticReason) => neve
 export interface DroppedClaim { index: number; reason: DiagnosticReason; field: string; actual?: number }
 /** Recall hints for a shown record the reply neither replaced nor repeated: never a claim, never evidence. */
 export interface RecordAliases { id: string; searchTerms: string[] }
-export interface ParsedOutput { claims: Claim[]; diagnostic: Diagnostic; indices: number[]; dropped: DroppedClaim[]; total: number; aliases: RecordAliases[] }
+/** The person's own words the reply found in the session for a record it did not write (F17 convention 3):
+ * checked by the store against the session's turns, never taken as they are. */
+export interface RecordQuote { id: string; text: string }
+export interface ParsedOutput { claims: Claim[]; diagnostic: Diagnostic; indices: number[]; dropped: DroppedClaim[]; total: number; aliases: RecordAliases[]; quotes: RecordQuote[] }
 
 export function parseMemoryOutput(text: string): ParsedOutput {
  const diagnostic: Diagnostic = { protocol: OUTPUT_PROTOCOL_VERSION, outputBytes: Buffer.byteLength(text) };
@@ -61,7 +65,7 @@ export function parseMemoryOutput(text: string): ParsedOutput {
  const value = jsonValue(text, fail);
  if (!value || typeof value !== 'object' || Array.isArray(value)) fail('result_shape');
  const root = value as Record<string, unknown>;
- if (Object.keys(root).some(k => k !== 'memories' && k !== 'aliases')) fail('unknown_field');
+ if (Object.keys(root).some(k => k !== 'memories' && k !== 'aliases' && k !== 'quotes')) fail('unknown_field');
  if (!Array.isArray(root.memories)) fail('result_shape', 'memories');
  const memories = root.memories as unknown[];
  if (memories.length > MAX_CLAIMS) fail('too_many_claims', 'memories', memories.length);
@@ -84,16 +88,19 @@ export function parseMemoryOutput(text: string): ParsedOutput {
   const drop = (reason: DiagnosticReason, at = field, actual?: number) => { dropped.push({ index, reason, field: at, ...(actual === undefined ? {} : { actual }) }); };
   if (!claim || typeof claim !== 'object' || Array.isArray(claim)) { drop('claim_shape'); continue; }
   const c = claim as Record<string, unknown>;
-  if (Object.keys(c).some(k => !['kind', 'content', 'replaces', 'searchTerms'].includes(k))) { drop('unknown_field'); continue; }
+  if (Object.keys(c).some(k => !['kind', 'content', 'replaces', 'searchTerms', 'quote'].includes(k))) { drop('unknown_field'); continue; }
   if (!MEMORY_KINDS.has(c.kind as Claim['kind'])) { drop('invalid_kind', `${field}.kind`); continue; }
   if (typeof c.content !== 'string') { drop('content_type', `${field}.content`); continue; }
   const content = (c.content as string).trim();
   if (content.length < MIN_CLAIM_CHARS || content.length > MAX_CLAIM_CHARS) { drop('content_length', `${field}.content`, content.length); continue; }
   if (c.replaces !== undefined && (typeof c.replaces !== 'string' || !c.replaces.trim())) { drop('invalid_replaces', `${field}.replaces`); continue; }
   const searchTerms = c.searchTerms === undefined ? [] : terms(c.searchTerms);
+  // The person's own words behind it (F17): a hint the store checks against the session, never a fact,
+  // so one that is no usable text is left out, not held against the claim.
+  const quote = quoteText(c.quote);
   claims.push({ kind: c.kind as Claim['kind'], content,
    ...(c.replaces === undefined ? {} : { replaces: c.replaces as string }),
-   ...(searchTerms.length ? { searchTerms } : {}) });
+   ...(searchTerms.length ? { searchTerms } : {}), ...(quote ? { quote } : {}) });
   indices.push(index);
  }
  // Aliases for records already shown have their own room beside the claims, never a claim's slot:
@@ -110,7 +117,20 @@ export function parseMemoryOutput(text: string): ParsedOutput {
   }
  }
  if (ignoredAliases) diagnostic.ignoredAliases = ignoredAliases;
- return { claims, diagnostic, indices, dropped, total: memories.length, aliases };
+ // Quotes for records the reply left standing (this summary's own drafts, mostly): hints like aliases,
+ // so a malformed map or entry is left out, never fatal. The store checks each against the session.
+ const quotes: RecordQuote[] = [];
+ if (root.quotes && typeof root.quotes === 'object' && !Array.isArray(root.quotes))
+  for (const [id, value] of Object.entries(root.quotes as Record<string, unknown>)) {
+   const text = quoteText(value);
+   if (quotes.length < MAX_ALIAS_RECORDS && id.trim() && id.length <= MAX_ALIAS_ID_CHARS && text) quotes.push({ id, text });
+  }
+ return { claims, diagnostic, indices, dropped, total: memories.length, aliases, quotes };
+}
+/** A quote as a reply gives it: a string of at most MAX_QUOTE_CHARS once trimmed, else nothing. */
+function quoteText(value: unknown): string | undefined {
+ const text = typeof value === 'string' ? value.trim() : '';
+ return text && text.length <= MAX_QUOTE_CHARS ? text : undefined;
 }
 
 /** Kept when the mistakes stay a small part of a real reply: at most a quarter of its claims, and

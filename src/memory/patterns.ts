@@ -240,7 +240,9 @@ export interface Judged { found: Found[]; setAside: Record<string, number>; notC
  * Only the fields named here are read: numbers the reply gives (sessions, days) are ignored, as the
  * host counts (I1). Throws on a reply that is no JSON object at all: the records wait for a later
  * run, as a failed call's would. */
-export function judgeHabits(text: string, input: Pick<HabitInput, "labels" | "habits"> & Partial<Pick<HabitInput, "texts">>): Judged {
+/** `quoted`: records the host found the person's own words for in a session (`quotes`, F17 convention 3):
+ * the reply marking one as said by the assistant does not take it out, as the person's words were found. */
+export function judgeHabits(text: string, input: Pick<HabitInput, "labels" | "habits"> & Partial<Pick<HabitInput, "texts">> & { quoted?: ReadonlySet<string> }): Judged {
 	const value = jsonValue(text, (reason) => { throw new Error(`habits: ${reason}`); });
 	if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("habits: not an object");
 	const v = value as { patterns?: unknown; single?: unknown };
@@ -261,7 +263,7 @@ export function judgeHabits(text: string, input: Pick<HabitInput, "labels" | "ha
 		for (const label of Array.isArray(e.cites) ? e.cites : []) {
 			const id = typeof label === "string" ? input.labels.get(label) : undefined;
 			if (!id) aside("unknown record");
-			else if (assistant.has(label)) aside("said by the assistant");
+			else if (assistant.has(label) && !input.quoted?.has(id)) aside("said by the assistant");
 			else if (!cites.includes(id)) cites.push(id);
 		}
 		const same = typeof e.same === "string" ? input.habits.get(e.same) : undefined;
@@ -376,12 +378,15 @@ export function joinFound(state: HabitState, owner: string, found: readonly Foun
  * newest record is in, where it applies, its evidence days and its place on that clock. */
 /** `basis`: the records it cites that the person said outright and still stand (I5, `stands`), the ids
  * that now carry them; `basisLast`, the latest first day of their own sessions. */
-export interface Count { habit: Habit; pass: boolean; scope?: string; applies: Applies; evidence: string[]; standing: Standing; basis: string[]; basisLast?: string }
+/** `heldBack`: sessions its records were said in that did not count because the resident block may have
+ * echoed them there and the person's own words were not found (F17, `countsIn`). */
+export interface Count { habit: Habit; pass: boolean; scope?: string; applies: Applies; evidence: string[]; standing: Standing; basis: string[]; basisLast?: string; heldBack?: number }
 /** The person's own sessions the records `cites` names were said in, each on its first day, as
  * `countPattern` counts a pattern's evidence: each record followed through merges to the one that
  * stands now, habit material of `owner`. The probe reads it to see whether a member out on probe was
  * said again (T8 convention 3). */
-export function sessionDays(cites: Iterable<string>, owner: string, byId: ReadonlyMap<string, DurableMemory>, notOwn: ReadonlySet<string>, book: DayBook): Map<string, string> {
+export function sessionDays(cites: Iterable<string>, owner: string, byId: ReadonlyMap<string, DurableMemory>, notOwn: ReadonlySet<string>, book: DayBook,
+	shown?: ShownFor): Map<string, string> {
 	const firstOf = new Map<string, string>(), done = new Set<string>();
 	for (const id of cites) {
 		let m = byId.get(id);
@@ -389,11 +394,31 @@ export function sessionDays(cites: Iterable<string>, owner: string, byId: Readon
 		if (!m || done.has(m.id) || !material(m) || ownerOf(m.scope) !== owner) continue;
 		done.add(m.id);
 		for (const [session, day] of saidIn(m, notOwn)) {
+			if (shown && !countsIn(m, session, shown)) continue;
 			const first = book.firstDay.get(session) ?? day, known = firstOf.get(session);
 			if (!known || first < known) firstOf.set(session, first);
 		}
 	}
 	return firstOf;
+}
+/** F17: which lines each session's resident block showed, by session (`MemoryStore.residentShown`): the
+ * pattern keys and habit record ids of its rows. A session not in it showed no block, or one from before
+ * blocks were traced: its evidence counts as it always did (convention 6). */
+export type Shown = ReadonlyMap<string, ReadonlySet<string>>;
+/** What a pattern is counted with: the trace, and whether the pattern is a member now (its line could
+ * have been shown) or would be joining. */
+export interface ShownFor { shown: Shown; key: string; owner: string; member: boolean }
+/** Whether a record says something for a pattern in one session it was said in (F17 conventions 3–6). In a
+ * session that showed the resident block, a summary may have written down the assistant following a line
+ * as what the person wants (the echo line 3 measured). There, a record resting on a summary counts only
+ * with the person's own words from that session, found by the host (`quotes`): for a member whose line
+ * that session showed, and for any pattern not in the profile yet, toward joining. The person's own
+ * statements and corrections count as ever; so do sessions with no block, and a member's evidence from a
+ * session whose block did not show it. */
+export function countsIn(m: DurableMemory, session: string, f: ShownFor): boolean {
+	const block = f.shown.get(session);
+	if (!block?.size || stated(m) || m.quotes?.some((q) => q.session === session)) return true;
+	return f.member && !block.has(f.key) && !block.has(habitId(f.owner, f.key));
 }
 /** The person's own sessions a record was said in; a correction only from the day it was made. */
 function saidIn(m: DurableMemory, notOwn: ReadonlySet<string>): SeenPair[] {
@@ -426,7 +451,9 @@ export const turnedDownAt = (m: DurableMemory, disowned: ReadonlyMap<string, str
 /** `held`: the person undid dreaming's change to its record at `at`, leaving it where it applies
  * (`applies`); only evidence after that day may move it, and its absence counts from then. */
 export function countPattern(p: Pattern, byId: ReadonlyMap<string, DurableMemory>, notOwn: ReadonlySet<string>, book: DayBook,
-	held?: { at: string; applies: Applies }): Count {
+	held?: { at: string; applies: Applies }, shown?: { shown: Shown; member: boolean }): Count {
+	const sf: ShownFor | undefined = shown ? { ...shown, key: p.key, owner: p.owner } : undefined;
+	let heldBack = 0;
 	const cites: DurableMemory[] = [], basis = new Set<DurableMemory>();
 	for (const id of p.cites) {
 		const cited = byId.get(id);
@@ -439,8 +466,12 @@ export function countPattern(p: Pattern, byId: ReadonlyMap<string, DurableMemory
 		if (stands(m, notOwn) && (m === cited || (m.mergedFrom ?? []).includes(id))) basis.add(m);
 	}
 	cites.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
-	const said = (m: DurableMemory): SeenPair[] => saidIn(m, notOwn);
+	const said = (m: DurableMemory): SeenPair[] => sf ? saidIn(m, notOwn).filter(([s]) => countsIn(m, s, sf)) : saidIn(m, notOwn);
 	const pairs = cites.reduce((all, m) => mergeSeen(all, said(m), Infinity), [] as SeenPair[]);
+	if (sf) {
+		const all = new Set(cites.flatMap((m) => saidIn(m, notOwn).map(([s]) => s))), kept = new Set(pairs.map(([s]) => s));
+		heldBack = [...all].filter((s) => !kept.has(s)).length;
+	}
 	// Each session once, on the day it started (a long session summarized on two days is one).
 	const firstOf = new Map<string, string>();
 	for (const [session, day] of pairs) {
@@ -474,5 +505,6 @@ export function countPattern(p: Pattern, byId: ReadonlyMap<string, DurableMemory
 	p.cites = habit.cites;
 	const basisLast = [...basis].flatMap((m) => said(m).map(([s, day]) => book.firstDay.get(s) ?? day)).sort().at(-1);
 	return { habit, pass: firstOf.size >= HABIT_SESSIONS && evidence.length >= HABIT_DATA_DAYS && span >= HABIT_SPAN_DAYS && !place.gone,
-		scope: cites.at(-1)?.scope, applies, evidence, standing: place, basis: keptBasis.map((m) => m.id), ...(basisLast ? { basisLast } : {}) };
+		scope: cites.at(-1)?.scope, applies, evidence, standing: place, basis: keptBasis.map((m) => m.id), ...(basisLast ? { basisLast } : {}),
+		...(heldBack ? { heldBack } : {}) };
 }

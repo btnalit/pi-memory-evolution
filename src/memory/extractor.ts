@@ -11,6 +11,9 @@ export interface Claim {
 	replaces?: string;
 	/** Optional bilingual search aliases; not additional factual claims. */
 	searchTerms?: string[];
+	/** The person's own words in the session it was learned from, as the reply gives them (F17): kept on
+	 * the record only once the store finds them in that session's turns. */
+	quote?: string;
 }
 
 const RULES: [MemoryKind, RegExp][] = [

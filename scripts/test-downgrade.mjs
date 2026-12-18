@@ -1,6 +1,7 @@
 // A store this release wrote, opened and edited by the last published release, then read back here.
 // Phase 3 adds record fields (`seen`, `habit`, `profile`), metadata (`dream_habits`, `disowned_sessions`,
-// `profile_state`), event fields (`kind`, `profile`, `undoes` on a `profile_undo`) and keeps #120's `notMine`; an older release must
+// `profile_state`), event fields (`kind`, `profile`, `undoes` on a `profile_undo`), F17's `quotes` on a record, `turns` on a
+// source and the `resident_shown` table, and keeps #120's `notMine`; an older release must
 // neither refuse the store nor drop what it does not know.
 // Downloads the old release from the npm registry (`npm pack`), so it needs the network; run it in CI.
 import assert from 'node:assert/strict';
@@ -45,6 +46,14 @@ try {
 		s.notMine([brief.id]);
 		s.capture({ id: 'user:bot:1', scope: '/p', kind: 'user', content: 'A brief another program typed.', createdAt: day(1) });
 		assert.deepEqual(s.disownSessions(['bot']).changed, ['bot']);
+		// F17: a session that showed the resident block, its summary learned with the person's own words, and
+		// one not learned yet, still holding the person's turns.
+		s.traceResident('s7', [{ habit: 'h', pattern: 'k' }]);
+		s.capture(said('s7', 2, 'Keep each commit to one change (s7).'), { turns: ['please keep each commit to one change'] });
+		const run = s.beginEvolution('compact:s7:2');
+		s.finishEvolution(run, [], 'model', {}, undefined, [], run.candidates.filter((m) => m.sourceEntryId === 'compact:s7:2').map((m) => ({ id: m.id, text: 'keep each commit to one change' })));
+		s.traceResident('s8', [{ habit: 'h', pattern: 'k' }]);
+		s.capture(said('s8', 1, 'Keep each commit to one change (s8).'), { turns: ['keep each commit to one change, again'] });
 		const complete = async (_ctx, system, input) => {
 			if (system !== HABIT_PROMPT) return { model: 'fake/model', text: JSON.stringify({ operations: [] }) };
 			const sent = JSON.parse(input);
@@ -71,7 +80,9 @@ try {
 		const repeated = all.find((m) => m.content === 'Run the check before a PR (s1).');
 		assert.equal(repeated.seen?.length, 2, 'fixture: a record said in two sessions');
 		const plain = all.find((m) => m.content === 'Run the check before a PR (s2).');
-		ids = { habit: habit.id, repeated: repeated.id, plain: plain.id, brief: brief.id, count: all.length };
+		const quoted = all.find((m) => m.quotes?.length);
+		assert.deepEqual(quoted?.quotes, [{ session: 's7', text: 'keep each commit to one change' }], 'fixture: a record with the person\'s words');
+		ids = { habit: habit.id, repeated: repeated.id, plain: plain.id, brief: brief.id, quoted: quoted.id, count: all.length };
 	} finally { s.close(); }
 
 	// The old release opens it, reads it and its history, and edits it: a pin on a record with sessions,
@@ -83,6 +94,11 @@ try {
 		assert.ok(old.history().length, `${OLD} reads the history, version events included`);
 		old.act(ids.repeated, 'pin');
 		old.act(ids.habit, 'pin');
+		old.act(ids.quoted, 'pin');
+		// It reads a source that keeps the person's turns (and would learn from it), here put back unlearned.
+		const oldRun = old.beginEvolution('compact:s8:1');
+		assert.deepEqual(oldRun.source.turns, ['keep each commit to one change, again'], `${OLD} reads a source that keeps the person's turns`);
+		old.failEvolution(oldRun, 'cancelled');
 		old.act(ids.plain, 'correct', 'Run the full test suite before a PR.');
 		old.capture(said('s6', 0, 'Keep pull requests small.'));
 	} finally { old.close(); }
@@ -102,6 +118,9 @@ try {
 		assert.equal(s.profileState().lost, false, 'the profile state is still readable');
 		assert.ok(s.history().some((e) => e.kind === 'profile_version' && e.profile?.added.includes(ids.habit)), 'the version event still says what it did');
 		assert.equal(s.history().filter((e) => e.kind === 'profile_undo' && e.undoes).length, 2, 'and so do the undo and its taking back');
+		assert.deepEqual(byId.get(ids.quoted).quotes, [{ session: 's7', text: 'keep each commit to one change' }], 'the person\'s words survive the old release\'s edit');
+		assert.equal(s.traced('s7'), true, 'and so does the trace');
+		assert.deepEqual(s.beginEvolution('compact:s8:1').source.turns, ['keep each commit to one change, again'], 'and the turns of a source not learned yet');
 		s.act(ids.habit, 'forget');
 		assert.ok(byId.get(ids.brief).notMine, 'the notmine stamp survives');
 		assert.deepEqual([...s.disownedSessions().keys()], ['bot'], 'the marked sessions survive');
@@ -114,7 +133,7 @@ try {
 			complete: async () => ({ model: 'fake/model', text: JSON.stringify({ operations: [], patterns: [], single: [] }) }) });
 		assert.equal(s.readMemories().find((m) => m.id === ids.habit).status, 'forgotten', 'the habit forgotten there is not written again');
 	} finally { s.close(); }
-	console.log(`PASS: a store with seen, habit, profile, notMine, dream_habits, disowned_sessions, profile_state and profile events survives ${OLD} reading and editing it.`);
+	console.log(`PASS: a store with seen, habit, profile, notMine, quotes, turns, resident_shown, dream_habits, disowned_sessions, profile_state and profile events survives ${OLD} reading and editing it.`);
 } finally {
 	rmSync(dir, { recursive: true, force: true });
 }

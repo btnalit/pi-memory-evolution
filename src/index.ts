@@ -287,6 +287,28 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	};
 	/** Whether a user message is one another extension sent: each text it sent matches one message, so
 	 * the same words typed by the user later are still theirs. */
+	/** Whether the host can give a session's own turns (its branch): the resident block needs them (F17 convention 5). */
+	const hasTurns = (ctx: ExtensionContext): boolean => {
+		try { return typeof (ctx.sessionManager as { getBranch?: unknown }).getBranch === "function"; } catch { return false; }
+	};
+	/** What the person typed in this session, oldest first, for checking learning's quotes (F17 conventions 3, 7):
+	 * the branch's user messages, not a program's prompts, not what another extension sent, not typed commands.
+	 * The store keeps them only for a session that showed the block, redacted and bounded. */
+	const personTurns = (ctx: ExtensionContext): string[] => {
+		if (programProcess(ctx)) return [];
+		try {
+			const manager = ctx.sessionManager as { getBranch?: () => { type: string; message?: { role?: string; content?: unknown; timestamp?: number } }[] };
+			if (typeof manager.getBranch !== "function") return [];
+			const turns: string[] = [];
+			for (const { type, message } of manager.getBranch()) {
+				if (type !== "message" || message?.role !== "user") continue;
+				const text = normalize(userText(message.content)).trim();
+				if (!text || /^\/[^\s/]+(?:\s|$)/u.test(text) || sentByExtension(ctx, text, Number(message.timestamp))) continue;
+				turns.push(text);
+			}
+			return turns;
+		} catch { return []; }
+	};
 	const sentByExtension = (ctx: ExtensionContext, text: string, at: number): boolean => {
 		const voice = voices.get(sessionOf(ctx) ?? "");
 		if (!voice) return false;
@@ -374,8 +396,10 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	 * gain lines (T7 convention 3, F14). */
 	const freezeResident = (ctx: ExtensionContext): { rows: ResidentRow[]; since: number; probe: boolean } => {
 		const { policy } = dreamPolicy();
-		const on = blockOn(policy, takesDigest), probe = on && policy.probeEvery > 0;
-		if (!on) return { rows: [], since: 0, probe };
+		const on = blockOn(policy, takesDigest, hasTurns(ctx)), probe = on && policy.probeEvery > 0;
+		const session = sessionOf(ctx);
+		// A block that cannot be traced to its session is not shown (F17 convention 1).
+		if (!on || !session) return { rows: [], since: 0, probe };
 		try {
 			const store = getStore();
 			// A member out on probe said again since is back from this session on (T8 conventions 3, 4). When
@@ -384,7 +408,12 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			const since = store.historyWatermark(), records = store.readMemories();
 			const byId = new Map(records.map((m) => [m.id, m]));
 			const probing = probe ? new Set(onProbe(store.profileState().state, (id) => byId.get(id)).keys()) : undefined;
-			return { since, probe, rows: residentRows({ records, scope: scopeOf(ctx), notOwn: store.notOwnSessions(), disowned: store.disownedSessions(), ...(probing ? { probing } : {}) }) };
+			const rows = residentRows({ records, scope: scopeOf(ctx), notOwn: store.notOwnSessions(), disowned: store.disownedSessions(), ...(probing ? { probing } : {}) });
+			// What the block shows is written down before it is shown (F17 convention 1): in this session a
+			// summary's word for one of its lines counts only with the person's own. If that cannot be written,
+			// the session gets no block (the catch below), never an untraced one.
+			store.traceResident(session, rows.map((r) => ({ habit: r.id, pattern: byId.get(r.id)?.habit?.key ?? "" })));
+			return { since, probe, rows };
 		} catch (error) {
 			report(ctx, error);
 			return { rows: [], since: 0, probe };
@@ -420,7 +449,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			// Turned off mid-session: the block is empty from this prompt on, and stays so for the session;
 			// turned on again, it waits for the next session (F11, T7 convention 3).
 			const { policy } = dreamPolicy();
-			if (!blockOn(policy, takesDigest)) entry.rows = [];
+			if (!blockOn(policy, takesDigest, hasTurns(ctx))) entry.rows = [];
 			else {
 				const store = getStore();
 				const touched = store.changedByPersonSince(entry.since, entry.rows.map((r) => r.id));
@@ -557,9 +586,9 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			const { policy } = loaded, scope = scopeOf(ctx), clocks = current.profileSummary(ownerOf(scope), placesOf(scope));
 			const kept = clocks.reduce((n, c) => n + c.stated + c.inferred, 0);
 			if (!policy.habits) return `\nProfile: habits off; ${kept} member(s) kept here`;
-			const on = blockOn(policy, takesDigest);
+			const on = blockOn(policy, takesDigest, hasTurns(ctx));
 			const block = on ? `resident block on, probe ${policy.probeEvery ? `every ${policy.probeEvery} versions` : "off"}`
-				: `resident block off (${takesDigest ? "the host takes the digest itself" : hostDream ? "set by the host" : "dream.json"})`;
+				: `resident block off (${takesDigest ? "the host takes the digest itself" : policy.resident && !hasTurns(ctx) ? "the host does not give the session's own turns, needed to tell your words from the block's echo" : hostDream ? "set by the host" : "dream.json"})`;
 			const lines = [`Profile: habits on; ${block}`];
 			for (const c of clocks) lines.push(`Profile ${c.applies === "global" ? "everywhere" : "in this project"}: ${c.version ? `version ${c.version}` : "no version yet"}, ${c.stated + c.inferred} member(s) (${c.stated} stated, ${c.inferred} inferred), ${c.probing} out on probe; turned down in the last 8 versions: ${c.turnedDown}`);
 			if (on) {
@@ -727,7 +756,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				const signal = AbortSignal.any([lifetime.signal, ...(manual && ctx.signal ? [ctx.signal] : [])]);
 				const result = await runDream(getStore(), ctx, signal, { policy, manual, complete: dependencies.requestHeaders ? tagged(dependencies.complete ?? completeMemory, "dreaming") : dependencies.complete,
 					onUsage: sessionUsage(ctx, "dream", "background dreaming"), timeoutMs: dependencies.timeoutMs,
-					onRoute: announceRoute(ctx, "dreaming"), takesDigest, ...(warning ? { warning } : {}) });
+					onRoute: announceRoute(ctx, "dreaming"), takesDigest, hasTurns: hasTurns(ctx), ...(warning ? { warning } : {}) });
 				if (!manual && changedSomething(result) && ctx.hasUI && getStore().takeNotice(`dream:${result.runId}`))
 					notify(ctx, `Memory dreaming (run ${result.runId}) tidied ${result.groups} group(s): merged ${result.merged + result.mergedAway}→${result.merged}, retired ${result.retired}, rewritten ${result.rewritten}, retired ${result.hygiene.duplicates + result.hygiene.contained + result.hygiene.fragments} duplicate/contained/fragment record(s), and closed ${result.hygiene.conflicts} conflict(s) unresolved for 30 days. /memory dream undo reverts the whole run; /memory history lists each change.`, "info");
 				return result;
@@ -790,7 +819,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			if (typeof manager.getBranch === "function")
 				ancestors = manager.getBranch().filter((e) => e.type === "compaction" && e.id !== entry.id).map((e) => `compact:${session}:${e.id}`);
 		} catch { ancestors = undefined; }
-		if (getStore().capture({ id, scope: scopeOf(ctx), kind: "summary", content: entry.summary, createdAt: entry.timestamp, ...(automated(ctx) ? { automated: true as const } : {}) }, { ancestors, shown: shownTo(ctx) })) {
+		if (getStore().capture({ id, scope: scopeOf(ctx), kind: "summary", content: entry.summary, createdAt: entry.timestamp, ...(automated(ctx) ? { automated: true as const } : {}) }, { ancestors, shown: shownTo(ctx), turns: personTurns(ctx) })) {
 			probeAfterCapture(ctx);
 			void enqueue(id, ctx);
 		}
@@ -910,7 +939,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		// the session going, so its stretch is filed when the session really ends.
 		if (ctx && !lifetime.signal.aborted && (event as { reason?: string } | undefined)?.reason !== "reload") try {
 			const tail = sessionTail(ctx, () => getStore().tailAnchors(), normalize);
-			if (tail) getStore().capture({ ...tail, scope: scopeOf(ctx), kind: "summary", ...(automated(ctx) ? { automated: true as const } : {}) }, { shown: shownTo(ctx) });
+			if (tail) getStore().capture({ ...tail, scope: scopeOf(ctx), kind: "summary", ...(automated(ctx) ? { automated: true as const } : {}) }, { shown: shownTo(ctx), turns: personTurns(ctx) });
 		} catch { /* shutdown proceeds */ }
 		currentDigest?.abort();
 		lifetime.abort();

@@ -108,6 +108,8 @@ export interface DreamOptions {
 	warning?: string;
 	/** The host takes the digest itself (`HostOptions.onDigest`), so no resident block is placed (`blockOn`). */
 	takesDigest?: boolean;
+	/** The host can give a session's own turns (`blockOn`, F17 convention 5); missing: it can. */
+	hasTurns?: boolean;
 }
 /**
  * One run: deterministic hygiene, then model operations over the groups worth a call, each group
@@ -232,7 +234,7 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 	const replaced = new Map<string, { owner: string; by: string }>(), lasting = new Set<string>();
 	// The probe counts and takes members out only while the block they are taken out of is on (T8 convention 2),
 	// and the habits are marked as in it only then (F13): one test, `blockOn`.
-	const on = blockOn(options.policy, !!options.takesDigest);
+	const on = blockOn(options.policy, !!options.takesDigest, options.hasTurns ?? true);
 	const probeEvery = on ? options.policy.probeEvery : 0;
 	if (options.policy.habits && primary) {
 		const watermark = store.historyWatermark();
@@ -264,7 +266,7 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 			const reply = await routedCall(store, ctx, primary, HABIT_PROMPT, call.input, signal, options, report, true);
 			if (reply && reply !== "stop") {
 				try {
-					const judged = judgeHabits(reply.text, call);
+					const judged = judgeHabits(reply.text, { ...call, quoted: new Set(fresh.filter((m) => m.quotes?.length).map((m) => m.id)) });
 					for (const [why, n] of Object.entries(judged.setAside)) report.setAside[`habits: ${why}`] = (report.setAside[`habits: ${why}`] ?? 0) + n;
 					if (judged.notCompared) report.habits.notCompared = (report.habits.notCompared ?? 0) + judged.notCompared;
 					for (const [older, by] of joinFound(state, owner, judged.found, lasting)) replaced.set(older, { owner, by });
@@ -285,7 +287,7 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 	const plans = planProfile(state, replaced, { byId: new Map(memories.map((m) => [m.id, m])), notOwn, disowned: store.disownedSessions(), book: dayBook(store.sourceDays(), notOwn),
 		now: Date.now(), runId: report.runId, blocked: (scope, text) => store.textBlocked(scope, text), reverted: (m) => reverted(m, dctx),
 		join: options.policy.habits, clocks: (owner, applies) => clocks.clocks[owner]?.[applies] ?? recoverClock(versions, owner, applies),
-		warn: (line) => report.failures.push(line), lasting, probeEvery }, report.setAside);
+		warn: (line) => report.failures.push(line), lasting, probeEvery, shown: store.residentShown() }, report.setAside);
 	for (const plan of plans) {
 		const what = plan.kind === "profile_version" ? `version ${plan.header.version} of ${plan.header.applies}` : "change";
 		let events: string[] | undefined;
