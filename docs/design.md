@@ -623,5 +623,8 @@ and model dreaming ship in 0.8.0 (tables `dream_runs` and `dream_seen`); habits 
 (record fields `seen` and `habit`, metadata `dream_habits`). A record keeps the sessions and days
 it was said in, and a summary of another session that restates it word for word adds its session
 instead of being dropped (not a project state, whose seven-day cap nothing but a replacement
-resets). There is no always-injected profile, by decision. See the
+resets). The resident block, a few fixed lines from the person's profile placed at the start of
+every session, exists but is off by default: dream.json `resident`, with `habits` on too, turns it
+on, and a host that takes the digest itself gets none. See the
+[Phase 3 profile spec](phase3-profile/phase3-profile-spec.md) and the
 [dreaming design and delivery plan](dreaming.md).
