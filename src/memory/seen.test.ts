@@ -119,6 +119,20 @@ test("the text a correction replaced, said again word for word, adds no session 
 	assert.equal(s.readMemories().filter((m) => m.content === TABS && m.status !== "forgotten").length, 0, "nor filed again");
 }));
 
+test("the corrected text, said word for word in later sessions, adds them to the corrected record", () => using((s) => {
+	for (const [session, d] of [["sA", 1], ["sB", 4]] as const) s.capture(tabs(session, d));
+	const id = rule(s).id;
+	s.act(id, "correct", SPACES);
+	s.capture(summary("sE", day(20), `## Constraints & Preferences\n- ${SPACES}`));
+	s.capture(summary("sF", day(24), `## Constraints & Preferences\n- ${SPACES}`));
+	const after = s.readMemories().find((m) => m.id === id)!;
+	assert.deepEqual(seenOf(after), [["sE", "2026-11-20"], ["sF", "2026-11-24"]], "the record now says spaces; sE and sF said spaces");
+	assert.equal(s.readMemories().filter((m) => m.content === SPACES).length, 1, "and it is not filed twice");
+	// The agent was shown the corrected record: its echo in a summary is not the person saying it.
+	s.capture(summary("sG", day(26), `## Constraints & Preferences\n- ${SPACES}`), { shown: [id] });
+	assert.deepEqual(seenOf(s.readMemories().find((m) => m.id === id)!).map(([session]) => session), ["sE", "sF"]);
+}));
+
 test("a record dreaming reworded keeps the sessions that said it, and its original wording said again adds one", () => using((s) => {
 	for (const [session, d] of [["sA", 1], ["sB", 4], ["sC", 8]] as const) s.capture(tabs(session, d));
 	const before = rule(s);

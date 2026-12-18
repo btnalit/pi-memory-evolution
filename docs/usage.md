@@ -182,9 +182,12 @@ rename the tool to hide the conflict; an old installation would still run its ho
     groups your `preference` and `decision` records into habits
     ([details](dreaming.md#phase-3--habits)). The model only groups them; the host checks every
     record it cites and counts the sessions, leaving out what the assistant said and sessions a
-    program ran. Something you said in 3 or more sessions, across 7 or more days and within the
-    last 60, becomes one `preference` record the digest and `memory_recall` find like any other.
-    It is retired when a newer habit replaces it or when you stop saying it, and one you forget
+    program ran. Something you said in 3 or more of your own sessions, started on 3 or more
+    different days at least 7 days apart from first to last, becomes one `preference` record the
+    digest and `memory_recall` find like any other. It is retired when a newer habit replaces it
+    or when you stop saying it: when it has been absent for more of your working days (days you
+    used Pi in that project, or anywhere for a habit of several projects) than max(14, twice its
+    longest recent gap). Days off do not count. One you forget
     or undo is not written again. The first run reads everything; later runs read only what
     changed. A summary of another session that repeats a stored preference, decision or fact
     word for word adds its session to that record and refreshes it, unless the record was shown

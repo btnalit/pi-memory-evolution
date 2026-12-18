@@ -4,7 +4,8 @@ import { MAX_CLAIM_CHARS, MIN_CLAIM_CHARS } from "./limits.ts";
 import { clipBytes, fingerprint, redact } from "./privacy.ts";
 import { isPathScope } from "./origin.ts";
 import { jsonValue } from "./output.ts";
-import { MAX_HABIT_CITES, mergeSeen, ownSession, seenOf, sessionOfSource, type Habit, type SeenPair } from "./seen.ts";
+import { MAX_HABIT_CITES, mergeSeen, seenOf, sessionOfSource, type Habit, type SeenPair } from "./seen.ts";
+import { appliesOf, clockOf, ownSession, standing, type Applies, type DayBook, type Standing } from "./data-days.ts";
 import { disowned } from "./dream-select.ts";
 
 /**
@@ -13,11 +14,13 @@ import { disowned } from "./dream-select.ts";
  * A model reads the person's preference and decision records - at most one call a dreaming run - and
  * groups the ones that say the same thing, however each was worded, into patterns. It says which
  * records each pattern rests on; the host checks every one of those ids, drops what the model marked
- * as said by the assistant, and counts the sessions and days the rest were said in. A pattern said in
- * HABIT_SESSIONS sessions or more, across HABIT_SPAN_DAYS days or more, the last time within
- * HABIT_RECENT_DAYS, is written as one ordinary preference record (`habit` set) and reaches the agent
- * the way every record does, through the digest and recall, under the host's filter. It is retired
- * when it no longer passes, and at once when a newer pattern replaces it.
+ * as said by the assistant, and counts the sessions and days the rest were said in (data-days.ts). A
+ * pattern said in HABIT_SESSIONS of the person's own sessions or more, which started on HABIT_DATA_DAYS
+ * different days or more, HABIT_SPAN_DAYS calendar days or more from first to last, is written as one
+ * ordinary preference record (`habit` set) and reaches the agent the way every record does, through
+ * the digest and recall, under the host's filter. It leaves when it has been absent longer than its
+ * exit line, max(14, 2 × the longest of its last 5 gaps), counted in data days of where it applies,
+ * and at once when a newer pattern replaces it.
  *
  * The model groups; it never counts. One record restated in five sessions, or one session that said
  * a thing five times, is told apart by the host from the record's `seen` sessions (seen.ts).
@@ -25,8 +28,10 @@ import { disowned } from "./dream-select.ts";
  * beside the list of patterns found so far, which the new records join.
  */
 export const HABIT_SESSIONS = 3;
+/** Distinct data days the sessions started on: a session counts once, on its first day. */
+export const HABIT_DATA_DAYS = 3;
+/** Calendar days from the first evidence day to the last, so a burst in one week is not a habit. */
 export const HABIT_SPAN_DAYS = 7;
-export const HABIT_RECENT_DAYS = 60;
 /** The records one call reads, as sent. The real store this was sized on held 306 records, ~62 KB. */
 export const HABIT_INPUT_BYTES = 64_000;
 /** The patterns found so far, as sent beside the records. */
@@ -243,12 +248,16 @@ export function joinFound(state: HabitState, owner: string, found: readonly Foun
 	return replaced;
 }
 
-export interface Count { habit: Habit; pass: boolean; scope?: string }
+/** A pattern as the host counted it: what the habit record carries, whether it passes, the scope its
+ * newest record is in, where it applies, its evidence days and its place on that clock. */
+export interface Count { habit: Habit; pass: boolean; scope?: string; applies: Applies; evidence: string[]; standing: Standing }
 /** What a pattern rests on, as the host counts it: its records followed through merges to the one
  * that stands now, of its own owner and still the person's own words, their sessions less those that
- * are not the person's own (`ownSession`). A record or session disowned after it was cited drops out
- * here, so the habit is recounted. */
-export function countPattern(p: Pattern, byId: ReadonlyMap<string, DurableMemory>, notOwn: ReadonlySet<string>, now: number): Count {
+ * are not the person's own (`ownSession`). Each session counts once, on its first day (`book`). A
+ * record or session disowned after it was cited drops out here, so the habit is recounted. A record
+ * the person corrected counts only sessions from the day of the correction on: one an older release
+ * corrected still carries the old text's sessions. */
+export function countPattern(p: Pattern, byId: ReadonlyMap<string, DurableMemory>, notOwn: ReadonlySet<string>, book: DayBook): Count {
 	const cites: DurableMemory[] = [];
 	for (const id of p.cites) {
 		let m = byId.get(id);
@@ -256,16 +265,27 @@ export function countPattern(p: Pattern, byId: ReadonlyMap<string, DurableMemory
 		if (m && active(m) && !m.habit && !disowned(m) && HABIT_KINDS.has(m.kind) && ownerOf(m.scope) === p.owner && !cites.includes(m)) cites.push(m);
 	}
 	cites.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
-	const pairs = cites.reduce((all, m) => mergeSeen(all, seenOf(m).filter(([s]) => ownSession(s, notOwn)), Infinity), [] as SeenPair[]);
-	const sessions = new Set(pairs.map(([s]) => s)).size;
-	const days = pairs.map(([, d]) => Date.parse(`${d}T00:00:00.000Z`));
-	const first = days.length ? Math.min(...days) : now, last = days.length ? Math.max(...days) : 0;
-	const span = Math.floor((last - first) / DAY_MS);
-	const habit: Habit = { cites: cites.slice(-MAX_HABIT_CITES).map((m) => m.id), sessions, days: Math.max(0, span),
-		lastAt: new Date(last).toISOString() };
+	const said = (m: DurableMemory): SeenPair[] => {
+		const corrected = m.evidence?.basis === "manual_correction" ? m.evidence.at.slice(0, 10) : undefined;
+		return seenOf(m).filter(([s, day]) => ownSession(s, notOwn) && (!corrected || day >= corrected));
+	};
+	const pairs = cites.reduce((all, m) => mergeSeen(all, said(m), Infinity), [] as SeenPair[]);
+	// Each session once, on the day it started (a long session summarized on two days is one).
+	const firstOf = new Map<string, string>();
+	for (const [session, day] of pairs) {
+		const first = book.firstDay.get(session) ?? day, known = firstOf.get(session);
+		if (!known || first < known) firstOf.set(session, first);
+	}
+	const evidence = [...new Set(firstOf.values())].sort();
+	const at = (day: string) => Date.parse(`${day}T00:00:00.000Z`);
+	const last = evidence.length ? at(evidence.at(-1)!) : 0;
+	const span = evidence.length ? Math.floor((last - at(evidence[0]!)) / DAY_MS) : 0;
+	const applies = appliesOf(cites.map((m) => m.scope));
+	const place = standing(evidence, clockOf(book, applies, [...book.byScope.keys()].filter((scope) => ownerOf(scope) === p.owner)));
+	const habit: Habit = { cites: cites.slice(-MAX_HABIT_CITES).map((m) => m.id), sessions: firstOf.size, days: span, lastAt: new Date(last).toISOString() };
 	p.cites = habit.cites;
-	return { habit, pass: sessions >= HABIT_SESSIONS && span >= HABIT_SPAN_DAYS && now - last <= (HABIT_RECENT_DAYS + 1) * DAY_MS,
-		scope: cites.at(-1)?.scope };
+	return { habit, pass: firstOf.size >= HABIT_SESSIONS && evidence.length >= HABIT_DATA_DAYS && span >= HABIT_SPAN_DAYS && !place.gone,
+		scope: cites.at(-1)?.scope, applies, evidence, standing: place };
 }
 
 export interface HabitPlan { changes: DurableMemory[]; expected: Map<string, number>; added: number; updated: number; retired: number }
@@ -273,6 +293,8 @@ export interface HabitContext {
 	byId: ReadonlyMap<string, DurableMemory>;
 	/** Sessions that are not the person's own (`MemoryStore.notOwnSessions`). */
 	notOwn: ReadonlySet<string>;
+	/** The clocks habits are counted by (data-days.ts). */
+	book: DayBook;
 	now: number;
 	runId: string;
 	blocked: (scope: string, text: string) => boolean;
@@ -291,7 +313,7 @@ export function planHabits(state: HabitState, replaced: ReadonlyMap<string, { ow
 	for (const p of state.patterns) {
 		const id = habitId(p.owner, p.key);
 		const existing = ctx.byId.get(id);
-		const count = countPattern(p, ctx.byId, ctx.notOwn, ctx.now);
+		const count = countPattern(p, ctx.byId, ctx.notOwn, ctx.book);
 		counts.set(p.key, count);
 		// Gone, and not by dreaming's own retirement: the person (or learning) took it away.
 		if (existing && !active(existing) && p.state !== "expired") p.state = "dismissed";

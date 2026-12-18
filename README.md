@@ -25,8 +25,9 @@ assistant to remember them.
   - then a few model calls that merge related records into what still holds, retire the
     superseded ones and date relative wording;
   - last, when you turn habits on (`"habits": true` in `dream.json`; off by default for now), one
-    call that finds your habits: something you said in 3 or more sessions over a week or more
-    becomes one preference, counted by the host from the sessions, never by the model.
+    call that finds your habits: something you said in 3 or more sessions, on 3 or more days over
+    a week or more, becomes one preference, counted by the host from the sessions and the days you
+    worked, never by the model.
 
   Every change is validated against the records it came from, and one command undoes a whole
   run.
