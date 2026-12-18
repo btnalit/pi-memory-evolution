@@ -16,6 +16,7 @@ import { emptyHabitState, habitId, HABIT_INPUT_BYTES, habitInput, habitMaterial,
 import { member, onProbe, planProfile, recoverClock, type ProfilePlan } from "./profile.ts";
 import { seenOf } from "./seen.ts";
 import { dayBook } from "./data-days.ts";
+import { blockOn } from "./resident.ts";
 
 /** A run never retires more than this, merges' absorbed records included; the rest waits. */
 export const MAX_RUN_RETIREMENTS = 60;
@@ -105,6 +106,8 @@ export interface DreamOptions {
 	onRoute?: (model: Model) => void;
 	/** What reading dream.json found and read differently, said in the run's report. */
 	warning?: string;
+	/** The host takes the digest itself (`HostOptions.onDigest`), so no resident block is placed (`blockOn`). */
+	takesDigest?: boolean;
 }
 /**
  * One run: deterministic hygiene, then model operations over the groups worth a call, each group
@@ -227,8 +230,10 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 		if (marks) state.disowned = marks; else delete state.disowned;
 	}
 	const replaced = new Map<string, { owner: string; by: string }>(), lasting = new Set<string>();
-	// The probe counts and takes members out only while the block they are taken out of is on (T8 convention 2).
-	const probeEvery = options.policy.habits && options.policy.resident ? options.policy.probeEvery : 0;
+	// The probe counts and takes members out only while the block they are taken out of is on (T8 convention 2),
+	// and the habits are marked as in it only then (F13): one test, `blockOn`.
+	const on = blockOn(options.policy, !!options.takesDigest);
+	const probeEvery = on ? options.policy.probeEvery : 0;
 	if (options.policy.habits && primary) {
 		const watermark = store.historyWatermark();
 		const owners = new Map<string, DurableMemory[]>();
@@ -253,7 +258,7 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 			// person saying it: none while the block is off, and not those out on probe (T5 convention 11, T8 convention 6).
 			const byId = new Map(all.map((m) => [m.id, m]));
 			const out = probeEvery ? onProbe(store.profileState().state, (id) => byId.get(id)) : new Map();
-			const resident = new Set(options.policy.resident ? all.filter((m) => member(m) && m.habit?.key && ownerOf(m.scope) === owner && !out.has(m.id)).map((m) => m.habit!.key!) : []);
+			const resident = new Set(on ? all.filter((m) => member(m) && m.habit?.key && ownerOf(m.scope) === owner && !out.has(m.id)).map((m) => m.habit!.key!) : []);
 			const call = habitInput(fresh, listOrder(state.patterns.filter((p) => p.owner === owner), new Map(all.map((m) => [m.id, m]))), HABIT_INPUT_BYTES, resident);
 			// One call, never a second model after a failure: the plan's "at most one induction call a run".
 			const reply = await routedCall(store, ctx, primary, HABIT_PROMPT, call.input, signal, options, report, true);

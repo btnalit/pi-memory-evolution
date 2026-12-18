@@ -32,7 +32,7 @@ import { hostRoutingPolicy, type HostRoutingPolicy } from './memory/routing-poli
 import { checkHostScope, promptNormalizer, type NormalizePrompt } from './host-prompt.ts';
 import { changedSomething, dreamDue, runDream, summarize, type DreamReport } from './memory/dream.ts';
 import { planHygiene, selectGroups } from './memory/dream-select.ts';
-import { residentDropped, residentRows, residentText, type ResidentRow } from './memory/resident.ts';
+import { blockOn, residentDropped, residentRows, residentText, type ResidentRow } from './memory/resident.ts';
 import { onProbe } from './memory/profile.ts';
 
 export { openMemoryAdmin, provenanceOf, confidenceOf, MemoryAdminError, type MemoryAdmin, type MemoryAdminOptions, type AdminMemory, type AdminMemoryDetail, type AdminEvent, type AdminChange, type AdminQuality, type Provenance } from "./admin.ts";
@@ -358,38 +358,53 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	};
 	/** Each session's resident block (resident.ts; design doc, "T7 实现约定"): put together at the
 	 * session's first prompt, with the history watermark it was read at, and fixed for the session. Lines
-	 * only leave it, when the person turns one down since. No lines when it is off: both `habits` and
-	 * `resident` must be on, and a host that takes the digest itself (`onDigest`) gets none until it can
-	 * place the block too. Kept in memory only, so a reload puts it together again. */
+	 * only leave it, when the person turns one down since. No lines while `blockOn` says it is off (both
+	 * `habits` and `resident` on, and not a host that takes the digest itself). Kept in memory only, so a
+	 * reload puts it together again. */
 	const residentIn = new Map<string, { rows: ResidentRow[]; since: number; probe: boolean }>();
+	const takesDigest = !!dependencies.onDigest;
 	/** After a capture: a member out on probe said again in it is back from the next session (T8 convention 3). */
 	const probeAfterCapture = (ctx: ExtensionContext): void => {
 		if (!residentIn.get(sessionOf(ctx) ?? "")?.probe) return;
 		try { getStore().endProbe(); } catch (error) { report(ctx, error); }
 	};
+	/** The block as it is fixed for a new session. Whatever fails here is reported and the session keeps the
+	 * block it got, an empty one at worst: it is never put together again on a later prompt, where it could
+	 * gain lines (T7 convention 3, F14). */
+	const freezeResident = (ctx: ExtensionContext): { rows: ResidentRow[]; since: number; probe: boolean } => {
+		const { policy } = dreamPolicy();
+		const on = blockOn(policy, takesDigest), probe = on && policy.probeEvery > 0;
+		if (!on) return { rows: [], since: 0, probe };
+		try {
+			const store = getStore();
+			// A member out on probe said again since is back from this session on (T8 conventions 3, 4). When
+			// that check fails, the block goes by the probe as it is stored.
+			if (probe) try { store.endProbe(); } catch (error) { report(ctx, error); }
+			const since = store.historyWatermark(), records = store.readMemories();
+			const byId = new Map(records.map((m) => [m.id, m]));
+			const probing = probe ? new Set(onProbe(store.profileState().state, (id) => byId.get(id)).keys()) : undefined;
+			return { since, probe, rows: residentRows({ records, scope: scopeOf(ctx), notOwn: store.notOwnSessions(), disowned: store.disownedSessions(), ...(probing ? { probing } : {}) }) };
+		} catch (error) {
+			report(ctx, error);
+			return { rows: [], since: 0, probe };
+		}
+	};
 	const residentFor = (ctx: ExtensionContext): ResidentRow[] => {
 		const session = sessionOf(ctx) ?? "";
-		const store = getStore();
 		let entry = residentIn.get(session);
 		// Most recently used last, as `shownIn`: a session in use is never the one dropped to make room (F12).
 		if (entry) { residentIn.delete(session); residentIn.set(session, entry); }
 		if (!entry) {
-			const { policy } = dreamPolicy();
-			const on = policy.habits && policy.resident && !dependencies.onDigest, probe = on && policy.probeEvery > 0;
-			// A member out on probe said again since is back from this session on (T8 conventions 3, 4).
-			if (probe) store.endProbe();
-			const since = store.historyWatermark(), records = on ? store.readMemories() : [];
-			const byId = new Map(records.map((m) => [m.id, m]));
-			const probing = probe ? new Set(onProbe(store.profileState().state, (id) => byId.get(id)).keys()) : undefined;
-			entry = { since, probe, rows: on ? residentRows({ records, scope: scopeOf(ctx), notOwn: store.notOwnSessions(), disowned: store.disownedSessions(), ...(probing ? { probing } : {}) }) : [] };
+			entry = freezeResident(ctx);
 			residentIn.set(session, entry);
 			for (const key of residentIn.keys()) { if (residentIn.size <= SHOWN_SESSIONS) break; residentIn.delete(key); }
 		} else if (entry.rows.length) {
 			// Turned off mid-session: the block is empty from this prompt on, and stays so for the session;
 			// turned on again, it waits for the next session (F11, T7 convention 3).
 			const { policy } = dreamPolicy();
-			if (!policy.habits || !policy.resident) entry.rows = [];
+			if (!blockOn(policy, takesDigest)) entry.rows = [];
 			else {
+				const store = getStore();
 				const touched = store.changedByPersonSince(entry.since, entry.rows.map((r) => r.id));
 				const dropped = residentDropped(entry.rows, (id) => store.memory(id), touched, scopeOf(ctx), store.notOwnSessions(), store.disownedSessions());
 				if (dropped.size) entry.rows = entry.rows.filter((r) => !dropped.has(r.id));
@@ -398,7 +413,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		const keep = dependencies.filter;
 		if (!keep || !entry.rows.length) return entry.rows;
 		// The host's filter is asked again each prompt: what it hides is its own boundary, not a change to the block.
-		const { frozen } = store.snapshot();
+		const { frozen } = getStore().snapshot();
 		return entry.rows.filter((r) => { const m = frozen.get(r.id); return !!m && hostKeeps(keep, m, "digest", ctx); });
 	};
 	/** The host's tags for one background call, when it asked for any. */
@@ -659,7 +674,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				const signal = AbortSignal.any([lifetime.signal, ...(manual && ctx.signal ? [ctx.signal] : [])]);
 				const result = await runDream(getStore(), ctx, signal, { policy, manual, complete: dependencies.requestHeaders ? tagged(dependencies.complete ?? completeMemory, "dreaming") : dependencies.complete,
 					onUsage: sessionUsage(ctx, "dream", "background dreaming"), timeoutMs: dependencies.timeoutMs,
-					onRoute: announceRoute(ctx, "dreaming"), ...(warning ? { warning } : {}) });
+					onRoute: announceRoute(ctx, "dreaming"), takesDigest, ...(warning ? { warning } : {}) });
 				if (!manual && changedSomething(result) && ctx.hasUI && getStore().takeNotice(`dream:${result.runId}`))
 					notify(ctx, `Memory dreaming (run ${result.runId}) tidied ${result.groups} group(s): merged ${result.merged + result.mergedAway}→${result.merged}, retired ${result.retired}, rewritten ${result.rewritten}, retired ${result.hygiene.duplicates + result.hygiene.contained + result.hygiene.fragments} duplicate/contained/fragment record(s), and closed ${result.hygiene.conflicts} conflict(s) unresolved for 30 days. /memory dream undo reverts the whole run; /memory history lists each change.`, "info");
 				return result;
@@ -771,7 +786,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		currentDigest?.abort();
 		// The resident block goes on every prompt, an empty one too, so the front of the prompt stays the same.
 		let rows: ResidentRow[] = [];
-		if (!dependencies.onDigest) try { rows = residentFor(ctx); } catch (error) { report(ctx, error); }
+		try { rows = residentFor(ctx); } catch (error) { report(ctx, error); }
 		const block = residentText(rows);
 		// What the block says, the digest does not say again: its lines and, for one said outright, the person's words it rests on.
 		const inBlock = new Set(rows.flatMap((r) => [r.id, ...r.basis]));

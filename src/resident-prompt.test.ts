@@ -234,3 +234,45 @@ test('a probe setting out of range in dream.json is read as 4 and said in the ru
 		assert.match(f.notes.at(-1)!, /failed: dream\.json: probeEvery must be 0 or 3 to 8; 4 is used/u);
 	} finally { await f.close(); }
 });
+
+test('a host that takes the digest itself gets no block, so the dream marks no habit as in it and the probe counts nothing (F13)', async () => {
+	for (const takesDigest of [true, false]) {
+		const inputs: { habits?: { id: string; resident?: boolean }[] }[] = [];
+		const model = grouping([CHECK]);
+		const complete: CompleteMemory = async (c, system, input, ...rest) => {
+			if (system === HABIT_PROMPT) inputs.push(JSON.parse(input));
+			return model(c, system, input, ...rest);
+		};
+		const f = await load(undefined, { policy: { dream: { habits: true, resident: true } }, complete, ...(takesDigest ? { onDigest: () => {} } : {}) });
+		try {
+			// Something new to read, and seven more data days: the dream asks the model and settles a version.
+			await f.store((s) => { s.capture(said(f.project, 's4', 10, 'Run the check before a PR (s4).')); work(s, f.project, 30, 7); });
+			(f.ctx as { model?: unknown }).model = { provider: 'fake', id: 'model' };
+			await f.run('dream');
+			assert.deepEqual(inputs.at(-1)?.habits?.map((h) => !!h.resident), [!takesDigest], takesDigest ? 'no block: not marked as in it' : 'control: in the block, marked');
+			const clock = await f.store((s) => s.profileState().state.clocks.local?.[f.project]);
+			assert.equal(clock?.version, 2, 'fixture: a version settled');
+			// The control starts counting here: the version before was settled with the block off (T8 convention 2).
+			assert.deepEqual(clock?.streak, takesDigest ? undefined : { [f.habit]: 0 }, takesDigest ? 'no block: the probe counts nothing' : 'control: counted');
+		} finally { await f.close(); }
+	}
+});
+
+test('when the probe check fails at a session\'s first prompt, the block is fixed all the same, from the probe as stored (F14)', async () => {
+	const f = await load({ habits: true, resident: true }, {}, true);
+	const endProbe = MemoryStore.prototype.endProbe;
+	try {
+		outOnProbe(f, ago(1).slice(0, 10));
+		// Said again today, after it went out: the check at the next session's start puts it back.
+		await f.store((s) => s.capture(said(f.project, 's9', 0, 'Run the check before a PR (s1).')));
+		MemoryStore.prototype.endProbe = function () { MemoryStore.prototype.endProbe = endProbe; throw new Error('probe check failed'); };
+		f.newSession('s-fail');
+		const first = (await f.prompt('hello'))!;
+		assert.equal(MemoryStore.prototype.endProbe, endProbe, 'fixture: the check was tried and failed');
+		assert.match(f.notes.at(-1)!, /Memory operation failed/u, 'the failure is reported');
+		assert.ok(first.includes('Use pnpm for installs (stated)') && !first.includes('Run the full check'), 'the block as the probe is stored: the stated line, not the one out on probe');
+		assert.equal(await f.prompt('hello again'), first, 'not put together again on the next prompt: no line is added within the session');
+		f.newSession('s-next');
+		assert.match((await f.prompt('hello'))!, /Run the full check/u, 'the next session checks again and has it back');
+	} finally { MemoryStore.prototype.endProbe = endProbe; await f.close(); }
+});

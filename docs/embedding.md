@@ -149,7 +149,8 @@ turns them on: `crossProviderFallback` is `false`, so learning uses only the act
 gains no resident block. Habits and the block are off in the standalone defaults too for now,
 but the host defaults stay `false` when the standalone defaults are turned on. A host that turns the
 block on gets it in the system prompt, each line asked of its `filter` with `use` `"digest"` on every
-prompt; a host with `onDigest` gets no block yet, and its system prompt is never changed. The
+prompt; a host with `onDigest` gets no block yet, and its system prompt is never changed: for such
+a host the block is off everywhere, so the dream marks no habit as shown and the probe stays idle. The
 block's probe (`dream.probeEvery`, [dreaming](dreaming.md#phase-3--habits)) defaults to 4 for a host
 as it does standalone; a value outside 0 or 3 to 8 throws at load, as any other bound does. A host that wants fallback to approved models only sets
 `crossProviderFallback: true` with a `fallbackModels` allowlist

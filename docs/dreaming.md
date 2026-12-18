@@ -691,8 +691,9 @@ all the words one said outright rests on; a member a version took out or added s
 session. Turning `habits` or `resident` off empties the block from the next prompt for the rest of
 the session; turning it on waits for the next session. The digest does not repeat a line, nor the person's words a stated line rests on, and those
 count as shown in the session, so a summary of it repeating them adds no session to them. A host
-that takes the digest itself (`onDigest`) gets no block yet, and a host's `filter` is asked about each
-line on every prompt, with `use` `"digest"`. This is the settled design's resident block (spec
+that takes the digest itself (`onDigest`) gets no block yet; for it the block counts as off
+everywhere, so the dream marks no habit as shown and the probe below neither counts nor takes out. A
+host's `filter` is asked about each line on every prompt, with `use` `"digest"`. This is the settled design's resident block (spec
 section 6); it is on by default only once that design passes its acceptance lines.
 
 **The probe.** A line shown in the block can come back as an echo: the agent follows it, a summary
@@ -702,7 +703,9 @@ that makes it four. It stays a member: the digest still finds it when it is rele
 model is no longer told it is shown, and undo, forget and leaving by absence work on it as on any
 member. It is back from the next session as soon as the person says it again in a session of their
 own that started after the day it went out; this is checked when a session starts, after each
-capture and after each dream. Said nowhere, it stays out until it leaves the profile. A line said
+capture and after each dream. When the check at a session's start fails, it is reported and that
+session's block goes by the probe as stored; the block is never put together again later in the
+session. Said nowhere, it stays out until it leaves the profile. A line said
 outright is never taken out. Where it stands is kept beside each clock in the `profile_state`
 metadata (the versions in a row each member has been in, and the day each one out on probe went),
 with no event: the register is unchanged. A version settled with the block or the probe off starts

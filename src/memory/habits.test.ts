@@ -624,3 +624,26 @@ test('in the block four versions in a row, a habit goes out on probe; said again
 		assert.deepEqual(complete.inputs.at(-1)!.habits, [{ id: 'h1', statement: CHECK.statement, resident: true }], 'marked again');
 	} finally { s.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('with a host that takes the digest itself there is no block: the dream marks nothing as in it, and no version counts or takes out (F13)', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'pme-habits-'));
+	const s = new MemoryStore(dir);
+	try {
+		const PROBE = { ...HABITS, resident: true };
+		const complete = grouping([{ ...CHECK, same: CHECK.statement }]);
+		const probe = () => s.profileState().state.clocks.local?.['/p'];
+		settled(s);
+		for (const [session, d] of [['s1', 88], ['s2', 81], ['s3', 74]] as const) s.capture(said(session, d, `Run the check before a PR (${session}).`));
+		await runDream(s, host, AbortSignal.timeout(5000), { policy: PROBE, manual: true, complete, takesDigest: true });
+		assert.ok(member(habits(s)[0]!), 'fixture: a member from the first version');
+		for (const [v, from] of [[2, 73], [3, 66], [4, 59], [5, 52], [6, 45]] as const) {
+			s.capture(said(`r${v}`, from, `Run the check before a PR (r${v}).`));
+			work(s, days(from - 1, 6));
+			await runDream(s, host, AbortSignal.timeout(5000), { policy: PROBE, manual: true, complete, takesDigest: true });
+			assert.equal(probe()?.version, v, `fixture: version ${v}`);
+			assert.deepEqual([probe()?.streak, probe()?.probing], [undefined, undefined], `version ${v}: nothing counted, nothing out`);
+			assert.deepEqual(complete.inputs.at(-1)!.habits, [{ id: 'h1', statement: CHECK.statement }], `version ${v}: not marked`);
+		}
+		assert.ok(member(habits(s)[0]!), 'still a member, never taken out');
+	} finally { s.close(); rmSync(dir, { recursive: true, force: true }); }
+});
