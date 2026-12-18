@@ -22,6 +22,7 @@ import { loadRoutingPolicy, type RoutingPolicy } from './routing-policy.ts';
 import { MAX_ANCESTORS, versionDrafts } from './versions.ts';
 import { CONFLICT_EXPIRY_MS, DREAM_REVERTED, disowned, type DreamContext } from './dream-select.ts';
 import { mergeSeen, seenOf, sessionOfSource, validHabit, validSeen, withSeen, type Habit, type SeenPair } from './seen.ts';
+import type { SourceDay } from './data-days.ts';
 
 export type RetryMode = boolean | 'auto' | 'fallback';
 const pausedSQL = (p: RoutingPolicy) => `(${PAUSED_SQL} OR calls>=${p.sourceCalls} OR call_ms>=${p.sourceTimeMs})`;
@@ -460,7 +461,8 @@ export class MemoryStore {
 	 * seven-day cap is what retires stale progress, and nothing but a replacement resets it, the same
 	 * as for a confirmation; habits are counted over preferences and decisions only. Not for text the
 	 * person forgot or corrected away (it is blocked): repeating the old text is no evidence for the
-	 * correction. A record dreaming reworded in place blocks nothing, so its original wording said
+	 * correction. The corrected text said again is found by that text (`repeatOf`) and counts. A record
+	 * dreaming reworded in place blocks nothing, so its original wording said
 	 * again still counts: the same statement, said again. Not for a record the person said is not their
 	 * words (`/memory notmine`): whoever repeats it, it is not theirs. */
 	private restate(repeats: Iterable<[id: string, content: string]>, source: Source): void {
@@ -618,7 +620,7 @@ export class MemoryStore {
 			for (const claim of claims) {
 				const memory = this.claim(source, claim);
 				if (memory && !memories.has(fingerprint(memory.content))) memories.set(fingerprint(memory.content), memory);
-				else if (!memory) { const content = redact(claim.content).trim(); repeated.set(claimId(source.scope, claim.kind, content), content); }
+				else if (!memory) { const content = redact(claim.content).trim(); repeated.set(this.repeatOf(source.scope, claim.kind, content), content); }
 			}
 			for (const id of options.shown ?? []) repeated.delete(id);
 			let versions = "";
@@ -637,6 +639,18 @@ export class MemoryStore {
 			this.restate([...repeated].filter(([id]) => !memories.has(`version:${id}`)), source);
 			return true;
 		});
+	}
+	/** The record a claim `claim()` turned away repeats: the one filed with this text, or else the live
+	 * one of this kind that says it now (a correction gave it this text, and its id still names the old
+	 * one). The filed id when neither stands; `restate` then skips it. */
+	private repeatOf(scope: string, kind: MemoryKind, content: string): string {
+		const id = claimId(scope, kind, content);
+		if (this.get(id)) return id;
+		for (const row of this.db.prepare("SELECT id FROM memories WHERE scope=? AND hash=? ORDER BY id").all(scope, fingerprint(content))) {
+			const memory = this.get(String(row.id));
+			if (memory && active(memory) && memory.kind === kind) return memory.id;
+		}
+		return id;
 	}
 	pending(scope?: string, retry: RetryMode = false, now = Date.now()): string | undefined {
 		const row = this.db.prepare(`SELECT id FROM sources WHERE ${scope === undefined ? "" : "json_extract(data,'$.scope')=? AND"}
@@ -1220,7 +1234,7 @@ export class MemoryStore {
 			.run(JSON.stringify(Object.fromEntries([...marked].sort(([a], [b]) => a.localeCompare(b)))));
 	}
 	/** The sessions that are not the person's own: nobody typed in them (#118), or the person said so
-	 * (`disownedSessions`). Habits count only the rest (see `ownSession` in seen.ts). */
+	 * (`disownedSessions`). Habits count only the rest (see `ownSession` in data-days.ts). */
 	notOwnSessions(): Set<string> {
 		return new Set([...this.automatedSessions(), ...this.disownedSessions().keys()]);
 	}
@@ -1233,6 +1247,17 @@ export class MemoryStore {
 		}
 		for (const session of typed) automated.delete(session);
 		return automated;
+	}
+	/** Every captured source as the habit clocks read it (data-days.ts): its session, scope and UTC day.
+	 * Sources are never deleted, so the clocks reach back to the first capture. One without a session
+	 * id or a readable time is left out. */
+	sourceDays(): SourceDay[] {
+		const days: SourceDay[] = [];
+		for (const row of this.db.prepare("SELECT id, json_extract(data,'$.scope') AS scope, json_extract(data,'$.createdAt') AS at FROM sources").all()) {
+			const session = sessionOfSource(String(row.id)), at = typeof row.at === "string" ? Date.parse(row.at) : NaN;
+			if (session && typeof row.scope === "string" && Number.isFinite(at)) days.push({ session, scope: row.scope, day: new Date(at).toISOString().slice(0, 10) });
+		}
+		return days;
 	}
 	/** The records events wrote after `watermark`, a `historyWatermark()`: what changed since then. */
 	changedSince(watermark: number): Set<string> {

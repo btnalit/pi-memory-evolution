@@ -14,6 +14,7 @@ import { packGroups, planHygiene, reverted, selectGroups, type HygieneRule } fro
 import { DREAM_PROMPT, dreamPayload, judgeDream } from "./dream-contract.ts";
 import { emptyHabitState, habitInput, habitMaterial, HABIT_PROMPT, joinFound, judgeHabits, listOrder, ownerOf, parseHabitState, planHabits } from "./patterns.ts";
 import { seenOf } from "./seen.ts";
+import { dayBook } from "./data-days.ts";
 
 /** A run never retires more than this, merges' absorbed records included; the rest waits. */
 export const MAX_RUN_RETIREMENTS = 60;
@@ -254,7 +255,7 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 	}
 	const memories = store.readMemories();
 	const dctx = store.dreamContext();
-	const plans = planHabits(state, replaced, { byId: new Map(memories.map((m) => [m.id, m])), notOwn, now: Date.now(), runId: report.runId,
+	const plans = planHabits(state, replaced, { byId: new Map(memories.map((m) => [m.id, m])), notOwn, book: dayBook(store.sourceDays(), notOwn), now: Date.now(), runId: report.runId,
 		blocked: (scope, text) => store.textBlocked(scope, text), reverted: (m) => reverted(m, dctx) });
 	for (const plan of plans.values()) {
 		const changes = options.policy.habits ? plan.changes : plan.changes.filter((c) => c.status === "forgotten");

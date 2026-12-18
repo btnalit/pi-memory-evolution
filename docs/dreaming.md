@@ -517,16 +517,27 @@ dropped; records said only in sessions that are not the person's own are dropped
 typed in (see [usage](usage.md#what-happens-automatically)) and sessions the person marked with
 `/memory notmine --session`. So are records the person said are not their words (`/memory notmine`):
 those are never sent, and a record or session disowned after a habit cited it stops counting at the
-next run. Only the person's own sessions are counted. It counts the distinct sessions and the days from the first to the last over what is
-left. A pattern **said in 3 or more sessions, across 7 or more days, the last time within 60 days**
-is a habit.
+next run. Only the person's own sessions are counted, each once, on the day it started. A pattern
+**said in 3 or more of the person's own sessions that started on 3 or more different days, 7 or
+more calendar days from the first to the last**, is a habit.
+
+**Data days.** A habit is timed by the days the person worked, not by the calendar. A data day is a
+UTC day on which at least one of the person's own sessions captured something. A habit resting on
+records of one project is timed by that project's data days; one resting on several projects (or on
+a host member's records, which have no projects) is timed by every data day of its owner. Two weeks
+of holiday, or a month in another project, age nothing. A habit leaves when it has been absent for
+more data days than its **exit line**, max(14, 2 × the longest of its last 5 gaps between days it
+was said), so a habit said every other week is given longer than one said daily, and one unusually
+long break stops widening the line once five newer gaps follow it. Days are UTC, so work either
+side of midnight UTC falls on two days (a known limit). Everything here is counted by the host from
+captured sources and `seen`; nothing is the model's number and nothing new is stored.
 
 **What a habit is.** One ordinary `preference` record, `summary` evidence with `model` method, with
 an optional `habit` field naming the records it rests on and the counts the host last made. It needs
 no new kind, evidence method or schema, and it reaches the agent the way every record does, through
 the digest and `memory_recall`, under a host's filter. A habit is retired as soon as a newer pattern
 replaces it (whether or not the newer one passes yet), and when it no longer passes, which a habit
-not said for 60 days soon does. It is written again if its sessions return. One the person forgets,
+absent past its exit line does. It is written again if its sessions return. One the person forgets,
 corrects or undoes is never written again; its pattern is kept so the records that would state it
 join it rather than start it over.
 
@@ -542,7 +553,10 @@ old `[in_progress]` line does not keep it alive (it is dropped as a duplicate, a
 statement that confirms a record adds its session too. Dreaming's hygiene and merges keep the
 sessions of the records they retire on the one that stands, and a reworded record keeps its own. A
 correction that changes what a record says starts its list afresh (an undo gives the old list back),
-and a later summary repeating the text it replaced, or any text the person forgot, adds nothing. The 30-day evaluation found this the
+and a later summary repeating the text it replaced, or any text the person forgot, adds nothing;
+one repeating the corrected text word for word adds its session to the corrected record. A record
+an older release corrected may still carry the old text's sessions: those before the day of the
+correction are not counted. The 30-day evaluation found this the
 signal that separates a habit from noise: the share of sessions a thing comes up in, never how often
 it was written down.
 

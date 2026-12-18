@@ -276,3 +276,23 @@ test('sessions the person said are not theirs do not count: not read, not counte
 	assert.equal(after.habit!.sessions, 2);
 	assert.equal(s.notOwnSessions().size, 2);
 }));
+
+test('a habit leaves once its project has worked longer than its exit line without it; other projects do not age it', using(async (s) => {
+	for (const [session, days] of [['s1', 40], ['s2', 33], ['s3', 26]] as const) s.capture(said(session, days, `Run the check before a PR (${session}).`));
+	const complete = grouping([{ ...CHECK, same: CHECK.statement }]);
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
+	assert.equal(habits(s).filter(live).length, 1);
+	// A day of work is a session with a source that day. Nothing said there is a rule.
+	const work = (scope: string, days: number[]) => { for (const d of days) s.capture({ id: `user:${scope.slice(1)}${d}:x`, scope, kind: 'user', content: 'go on', createdAt: ago(d) }); };
+	work('/q', Array.from({ length: 20 }, (_, i) => 25 - i));
+	let report = await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
+	assert.equal(report.habits.retired, 0, 'twenty days in another project are not days of this one');
+	assert.equal(habits(s).filter(live).length, 1);
+	work('/p', Array.from({ length: 14 }, (_, i) => 25 - i));
+	report = await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
+	assert.equal(report.habits.retired, 0, 'absent 14 data days: at its line, it stays');
+	work('/p', [11]);
+	report = await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
+	assert.equal(report.habits.retired, 1, 'the fifteenth day of work without it: it leaves');
+	assert.equal(habits(s).filter(live).length, 0);
+}));

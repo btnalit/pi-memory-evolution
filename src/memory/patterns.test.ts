@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import type { DurableMemory } from './memory-store.ts';
 import { fingerprint } from './privacy.ts';
 import { emptyHabitState, habitId, habitInput, habitMaterial, judgeHabits, joinFound, countPattern, planHabits, parseHabitState, ownerOf, listOrder,
-	HABIT_SESSIONS, HABIT_SPAN_DAYS, HABIT_RECENT_DAYS, type HabitContext, type HabitState } from './patterns.ts';
+	HABIT_DATA_DAYS, HABIT_SESSIONS, HABIT_SPAN_DAYS, type HabitContext, type HabitState } from './patterns.ts';
 import { mergeSeen, seenOf, withSeen, MAX_SEEN } from './seen.ts';
+import { dayBook, EXIT_FLOOR_DAYS, type SourceDay } from './data-days.ts';
 
 const DAY = 86_400_000;
 const now = Date.parse('2026-12-01T12:00:00.000Z');
@@ -15,8 +16,14 @@ function pref(content: string, session: string, daysAgo: number, extra: Partial<
 	return { id: fingerprint(`${content}:${n++}`), kind: 'preference', content, scope: '/p', sourceEntryId: source, createdAt: at, updatedAt: at,
 		revision: 1, layer: 'durable', status: 'provisional', evidence: { basis: 'summary', method: 'local', sourceId: source, at }, ...extra };
 }
+/** The clocks as the store would build them: a source for each session a record was said in, and any
+ * other days worked (`also`). */
+const bookOf = (records: DurableMemory[], also: SourceDay[] = [], notOwn: ReadonlySet<string> = new Set()) =>
+	dayBook([...records.flatMap((m) => seenOf(m).map(([session, day]) => ({ session, scope: m.scope, day }))), ...also], notOwn);
+/** Other sessions worked in `scope`, one a day, on these days ago. */
+const worked = (scope: string, ...daysAgo: number[]): SourceDay[] => daysAgo.map((d) => ({ session: `w${scope}${d}`, scope, day: ago(d).slice(0, 10) }));
 const ctx = (records: DurableMemory[], extra: Partial<HabitContext> = {}): HabitContext => ({ byId: new Map(records.map((m) => [m.id, m])),
-	notOwn: new Set(), now, runId: 'run1', blocked: () => false, reverted: () => false, ...extra });
+	notOwn: new Set(), book: bookOf(records), now, runId: 'run1', blocked: () => false, reverted: () => false, ...extra });
 const pattern = (state: HabitState, cites: DurableMemory[], statement = 'Run the full check before opening a PR', key = 'k1') => {
 	state.patterns.push({ key, owner: 'local', statement, cites: cites.map((m) => m.id) }); return state;
 };
@@ -147,20 +154,38 @@ test('count: distinct sessions and days the host can see, through merges, minus 
 	merged.supersededBy = survivor.id;
 	const state = pattern(emptyHabitState(), [a, b, c, d, merged]);
 	const byId = new Map([a, b, c, d, merged, survivor].map((m) => [m.id, m]));
-	const count = countPattern(state.patterns[0]!, byId, new Set(), now);
+	const book = bookOf([...byId.values()]);
+	const count = countPattern(state.patterns[0]!, byId, new Set(), book);
 	assert.equal(count.habit.sessions, 4, 's1 twice counts once; the forgotten record counts nothing; the merge counts its survivor\'s sessions');
 	assert.equal(count.habit.days, 17);
 	assert.ok(count.pass);
 	assert.deepEqual(state.patterns[0]!.cites, [a.id, b.id, c.id, survivor.id], 'cites follow the merge');
-	assert.equal(countPattern(state.patterns[0]!, byId, new Set(['s4', 's5']), now).habit.sessions, 2, 'a session nobody typed in is not the person');
-	// The three bars, each on its own.
-	const bar = (records: DurableMemory[]) => countPattern(pattern(emptyHabitState(), records).patterns[0]!, new Map(records.map((m) => [m.id, m])), new Set(), now).pass;
-	assert.ok(bar([pref('x', 's1', 20), pref('x', 's2', 15), pref('x', 's3', 20 - HABIT_SPAN_DAYS)]));
-	assert.ok(!bar([pref('x', 's1', 20), pref('x', 's2', 15)]), `fewer than ${HABIT_SESSIONS} sessions`);
-	assert.ok(!bar([pref('x', 's1', 10), pref('x', 's2', 8), pref('x', 's3', 10 - HABIT_SPAN_DAYS + 1)]), `under ${HABIT_SPAN_DAYS} days`);
-	assert.ok(!bar([pref('x', 's1', HABIT_RECENT_DAYS + 30), pref('x', 's2', HABIT_RECENT_DAYS + 20), pref('x', 's3', HABIT_RECENT_DAYS + 2)]), 'not said lately');
+	assert.equal(countPattern(state.patterns[0]!, byId, new Set(['s4', 's5']), book).habit.sessions, 2, 'a session nobody typed in is not the person');
+	// The bars, each on its own.
+	const bar = (records: DurableMemory[], also: SourceDay[] = []) =>
+		countPattern(pattern(emptyHabitState(), records).patterns[0]!, new Map(records.map((m) => [m.id, m])), new Set(), bookOf(records, also));
+	assert.ok(bar([pref('x', 's1', 20), pref('x', 's2', 15), pref('x', 's3', 20 - HABIT_SPAN_DAYS)]).pass, `exactly ${HABIT_SPAN_DAYS} days from first to last`);
+	assert.ok(!bar([pref('x', 's1', 20), pref('x', 's2', 15)]).pass, `fewer than ${HABIT_SESSIONS} sessions`);
+	assert.ok(!bar([pref('x', 's1', 10), pref('x', 's2', 8), pref('x', 's3', 10 - HABIT_SPAN_DAYS + 1)]).pass, `under ${HABIT_SPAN_DAYS} days`);
+	const twoDays = bar([pref('x', 's1', 20), pref('x', 's2', 20), pref('x', 's3', 10), pref('x', 's4', 10)]);
+	assert.equal(twoDays.habit.sessions, 4);
+	assert.deepEqual(twoDays.evidence, [ago(20).slice(0, 10), ago(10).slice(0, 10)], 'two sessions on one day are one day');
+	assert.ok(!twoDays.pass, `four sessions on fewer than ${HABIT_DATA_DAYS} days`);
+	// Absence is counted in days the person worked, not calendar days.
+	const said = [pref('x', 's1', 60), pref('x', 's2', 50), pref('x', 's3', 40)];
+	assert.ok(bar(said).pass, 'forty calendar days nobody worked do not age it');
+	const workedSince = (n: number) => worked('/p', ...Array.from({ length: n }, (_, i) => 39 - i));
+	assert.deepEqual(bar(said, workedSince(EXIT_FLOOR_DAYS)).standing, { absent: EXIT_FLOOR_DAYS, exitLine: EXIT_FLOOR_DAYS, gone: false },
+		'ten calendar days apart but nothing worked between: each gap is one data day, so the line is the floor');
+	assert.ok(bar(said, workedSince(EXIT_FLOOR_DAYS)).pass, 'absent for exactly its line: it stays');
+	assert.deepEqual(bar(said, workedSince(EXIT_FLOOR_DAYS + 1)).standing, { absent: EXIT_FLOOR_DAYS + 1, exitLine: EXIT_FLOOR_DAYS, gone: true });
+	assert.ok(!bar(said, workedSince(EXIT_FLOOR_DAYS + 1)).pass, 'absent past its line: it leaves');
+	// Days worked between its sessions widen its gaps, and its line with them.
+	const between = worked('/p', ...Array.from({ length: 9 }, (_, i) => 59 - i), ...Array.from({ length: 9 }, (_, i) => 49 - i));
+	assert.deepEqual(bar(said, [...between, ...workedSince(20)]).standing, { absent: 20, exitLine: 20, gone: false }, 'two gaps of 10 data days: the line is 20');
+	assert.ok(!bar(said, [...between, ...workedSince(21)]).pass);
 	const tenantRecord = pref('x', 's9', 3, { scope: 'tenant-a' });
-	assert.equal(countPattern({ key: 'k', owner: 'local', statement: 'x', cites: [tenantRecord.id] }, new Map([[tenantRecord.id, tenantRecord]]), new Set(), now).habit.sessions, 0,
+	assert.equal(countPattern({ key: 'k', owner: 'local', statement: 'x', cites: [tenantRecord.id] }, new Map([[tenantRecord.id, tenantRecord]]), new Set(), bookOf([tenantRecord])).habit.sessions, 0,
 		'another owner\'s record never counts');
 });
 
