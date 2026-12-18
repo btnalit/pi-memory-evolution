@@ -7,8 +7,8 @@ import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { MAX_TURN_BYTES, MemoryStore, type DurableMemory, type Source } from './memory-store.ts';
 import { DEFAULT_DREAM_POLICY } from './dream-policy.ts';
 import { runDream } from './dream.ts';
-import { countsIn, HABIT_PROMPT, habitId, judgeHabits, parseHabitState } from './patterns.ts';
-import { HELD_BACK } from './profile.ts';
+import { countsIn, HABIT_PROMPT, habitId, judgeHabits, parseHabitState, vouched } from './patterns.ts';
+import { HELD_BACK, UNVOUCHED } from './profile.ts';
 import { mergeQuotes, MAX_QUOTES, validQuotes, verifyQuote } from './quality.ts';
 import { parseMemoryOutput } from './output.ts';
 import { judgeDream } from './dream-contract.ts';
@@ -18,8 +18,9 @@ import type { CompleteMemory } from '../adapter/pi-api.ts';
 
 // F17 (design doc "F17 实现约定" 1–11): what the resident block showed is written down when it is fixed
 // (I-E1); in a session that showed a line, a summary's word for it counts only with the person's own words,
-// found by the host in that session's turns (I-E2, I-E3); a pattern joining needs them from every such
-// session (I-E4); the turns are kept only for those sessions and only until learning is done (convention 7).
+// found by the host in that session's turns (I-E2, I-E3), and so for a pattern claimed to replace that line;
+// a pattern coming in on sessions that showed the block needs the person's words at least once (I-E4, rev
+// 163); the turns are kept only for those sessions and only until learning is done (convention 7).
 const host = { model: { provider: 'fake', id: 'model' } } as unknown as ExtensionContext;
 const HABITS = { ...DEFAULT_DREAM_POLICY, habits: true };
 const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
@@ -159,20 +160,34 @@ test('a learning reply\'s quotes are hints: a bad one is left out, never held ag
 	}
 });
 
-test('counting in a session with the block: who said it, and whether that session showed the line', () => {
+test('counting in a session with the block: who said it, and whether that session showed the line or the one it would replace', () => {
 	const shown = new Map([['b1', new Set(['k1', habitId('local', 'k1')])], ['b2', new Set(['k2', habitId('local', 'k2')])]]);
 	const summary = { evidence: { basis: 'summary', method: 'local', sourceId: 'x', at: ago(1) } } as DurableMemory;
 	const stated = { evidence: { basis: 'user_statement', method: 'model', sourceId: 'x', at: ago(1) } } as DurableMemory;
 	const quoted = { ...summary, quotes: [{ session: 'b1', text: 'run the check first please' }] } as DurableMemory;
-	const rule = (member: boolean) => ({ shown, key: 'k1', owner: 'local', member });
-	assert.equal(countsIn(summary, 'none', rule(true)), true, 'no block in that session: counted as ever');
-	assert.equal(countsIn(summary, 'none', rule(false)), true);
-	assert.equal(countsIn(stated, 'b1', rule(true)), true, 'the person\'s own statement counts');
-	assert.equal(countsIn(quoted, 'b1', rule(true)), true, 'their words found in that session count');
-	assert.equal(countsIn(quoted, 'b2', rule(false)), false, 'a quote counts only in its own session');
-	assert.equal(countsIn(summary, 'b1', rule(true)), false, 'the line was shown there: the summary may be its echo');
-	assert.equal(countsIn(summary, 'b2', rule(true)), true, 'a member whose line that block did not show');
-	assert.equal(countsIn(summary, 'b2', rule(false)), false, 'joining: any session with the block needs the person\'s words');
+	const k1 = { shown, key: 'k1', owner: 'local' };
+	assert.equal(countsIn(summary, 'none', k1), true, 'no block in that session: counted as ever');
+	assert.equal(countsIn(stated, 'b1', k1), true, 'the person\'s own statement counts');
+	assert.equal(countsIn(quoted, 'b1', k1), true, 'their words found in that session count');
+	assert.equal(countsIn(summary, 'b1', k1), false, 'the line was shown there (a member, or one coming back after it left): the summary may be its echo');
+	assert.equal(countsIn(summary, 'b2', k1), true, 'that block showed another line: counted, member or not');
+	const k9 = { shown, key: 'k9', owner: 'local', replaces: [habitId('local', 'k2')] };
+	assert.equal(countsIn(summary, 'b2', k9), false, 'claimed to replace the line b2 showed: held to that line\'s rule');
+	assert.equal(countsIn(quoted, 'b2', k9), false, 'a quote counts only in its own session');
+	assert.equal(countsIn(summary, 'b1', k9), true);
+});
+
+test('coming in on sessions that showed the block takes the person\'s words at least once, whichever session', () => {
+	const shown = new Map([['b1', new Set(['k1'])], ['b2', new Set(['k1'])]]);
+	const summary = { evidence: { basis: 'summary', method: 'local', sourceId: 'x', at: ago(1) } } as DurableMemory;
+	const stated = { evidence: { basis: 'user_statement', method: 'model', sourceId: 'x', at: ago(1) } } as DurableMemory;
+	const quoted = (session: string) => ({ ...summary, quotes: [{ session, text: 'run the check first please' }] }) as DurableMemory;
+	assert.equal(vouched([[summary, [['n1', '2026-01-01'], ['n2', '2026-01-02']]]], shown), true, 'no session with the block: as before');
+	assert.equal(vouched([[summary, [['b1', '2026-01-01'], ['n2', '2026-01-02']]]], shown), false, 'a summary alone, one session with the block');
+	assert.equal(vouched([[summary, [['b1', '2026-01-01']]], [stated, [['n2', '2026-01-02']]]], shown), true, 'one record of the person\'s own words');
+	assert.equal(vouched([[summary, [['b1', '2026-01-01']]], [quoted('b2'), [['b2', '2026-01-02']]]], shown), true, 'one quote of theirs, in a session it counts');
+	assert.equal(vouched([[summary, [['b1', '2026-01-01']]], [quoted('b9'), [['b2', '2026-01-02']]]], shown), false, 'a quote from a session it does not count is no word of theirs here');
+	assert.equal(vouched([[summary, [['b1', '2026-01-01']]], [stated, []]], shown), false, 'a statement that counts nowhere');
 });
 
 test('a verified quote outweighs the habit call\'s "the assistant said it"', () => {
@@ -182,9 +197,9 @@ test('a verified quote outweighs the habit call\'s "the assistant said it"', () 
 	assert.deepEqual(judgeHabits(reply, { ...input, quoted: new Set(['id1']) }).found[0]!.cites, ['id1']);
 });
 
-test('joining: sessions with the block count only with the person\'s own words; the rest are reported as held back', using(async (s) => {
-	work(s, 96, 7);
-	const sessions = [['s1', 25], ['s2', 18], ['s3', 11], ['s4', 4]] as const;
+test('coming in after the block: what it rests on counts, but it waits for the person\'s words, and the wait is reported', using(async (s) => {
+	work(s, 140, 7);
+	const sessions = [['s1', 60], ['s2', 53], ['s3', 46], ['s4', 39]] as const;
 	// Each session showed a block (another habit's line), so a summary there may be the block's echo.
 	for (const [session] of sessions) s.traceResident(session, [{ habit: 'other', pattern: 'other' }]);
 	for (const [session, d] of sessions) {
@@ -192,24 +207,35 @@ test('joining: sessions with the block count only with the person\'s own words; 
 		learn(s, `compact:${session}:${d}`);
 	}
 	const report = await dream(s);
-	assert.equal(checkHabit(s), undefined, 'no quotes: it does not join');
-	assert.equal(report.setAside[HELD_BACK], 4);
+	assert.equal(checkHabit(s), undefined, 'no quote of theirs anywhere: it does not come in');
+	assert.equal(report.setAside[HELD_BACK], undefined, 'the block showed another line: every session counts');
+	assert.equal(report.setAside[UNVOUCHED], 1);
 	assert.equal(parseHabitState(s.habitState())!.patterns.length, 1, 'still a pattern, its records kept');
+	// Said once in the person's own words, in a new session: it comes in, on all of them.
+	s.traceResident('s5', [{ habit: 'other', pattern: 'other' }]);
+	s.capture(said('s5', 12, 'Run npm run check before a pull request (s5).'), { turns: ['run npm run check before a pull request please'] });
+	learn(s, 'compact:s5:12', 'run npm run check before a pull request');
+	work(s, 20, 7); // the clock settles its next version
+	const again = await dream(s);
+	assert.equal(checkHabit(s)?.habit?.sessions, 5);
+	assert.ok(checkHabit(s)?.profile);
+	assert.equal(again.setAside[UNVOUCHED], undefined);
 }));
 
-test('joining with the person\'s own words found in each session, and a member that the block showed renewed only with them', using(async (s) => {
+test('coming in on the person\'s words found once, and a member that the block showed renewed only with them', using(async (s) => {
 	work(s, 140, 7);
 	const sessions = [['s1', 60], ['s2', 53], ['s3', 46], ['s4', 39]] as const;
 	for (const [session] of sessions) s.traceResident(session, [{ habit: 'other', pattern: 'other' }]);
 	for (const [session, d] of sessions) {
 		s.capture(said(session, d, `Run npm run check before a pull request (${session}).`), { turns: [`always run npm run check before a pull request (${session})`] });
-		learn(s, `compact:${session}:${d}`, 'run npm run check before a pull request');
+		learn(s, `compact:${session}:${d}`, session === 's2' ? 'run npm run check before a pull request' : undefined);
 	}
 	const report = await dream(s);
 	const habit = checkHabit(s)!;
 	assert.ok(habit?.profile, 'joins');
 	assert.equal(habit.habit!.sessions, 4);
 	assert.equal(report.setAside[HELD_BACK], undefined);
+	assert.equal(report.setAside[UNVOUCHED], undefined);
 	// Now a member: two later sessions show its line. A summary there says it again without the person's words,
 	// one more says it with them, and one session whose block did not show it says it too.
 	const key = parseHabitState(s.habitState())!.patterns[0]!.key;
@@ -225,6 +251,60 @@ test('joining with the person\'s own words found in each session, and a member t
 	const again = await dream(s);
 	assert.equal(checkHabit(s)!.habit!.sessions, 6, 'e2 (quoted) and e3 (line not shown) count; e1 does not');
 	assert.equal(again.setAside[HELD_BACK], 1);
+}));
+
+/** A member (the check) with no block anywhere, then four sessions whose block showed `shows` saying the lint
+ * is what is wanted now, `quoted` of them with the person's words; the habit call claims the lint replaces it. */
+async function replacing(s: MemoryStore, shows: 'check' | 'other', quoted: readonly string[]) {
+	work(s, 140, 7);
+	for (const [session, d] of [['s1', 60], ['s2', 53], ['s3', 46], ['s4', 39]] as const) {
+		s.capture(said(session, d, `Run npm run check before a pull request (${session}).`));
+		learn(s, `compact:${session}:${d}`);
+	}
+	await dream(s);
+	const check = checkHabit(s)!;
+	assert.ok(check.profile, 'joined with no block anywhere');
+	const key = parseHabitState(s.habitState())!.patterns[0]!.key;
+	for (const [session, d] of [['e1', 18], ['e2', 15], ['e3', 12], ['e4', 9]] as const) {
+		s.traceResident(session, shows === 'check' ? [{ habit: check.id, pattern: key }] : [{ habit: 'other', pattern: 'other' }]);
+		s.capture(said(session, d, `Run the lint before a pull request now (${session}).`), { turns: ['from now on run the lint before a pull request'] });
+		learn(s, `compact:${session}:${d}`, quoted.includes(session) ? 'run the lint before a pull request' : undefined);
+	}
+	work(s, 20, 7);
+	const model: CompleteMemory = async (_ctx, system, input) => {
+		if (system !== HABIT_PROMPT) return { model: 'fake/model', text: JSON.stringify({ operations: [] }) };
+		const sent = JSON.parse(input) as { habits?: { id: string; statement: string }[]; records: { id: string; content: string }[] };
+		const cites = sent.records.filter((r) => /lint/iu.test(r.content)).map((r) => r.id);
+		const old = sent.habits?.find((h) => h.statement === CHECK.statement)?.id ?? null;
+		return { model: 'fake/model', text: JSON.stringify({ single: [], patterns: cites.length
+			? [{ statement: 'Run the lint before opening a pull request', same: null, cites, assistantSaid: [], replaces: old, category: 'process' }] : [] }) };
+	};
+	return runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete: model });
+}
+const lintHabit = (s: MemoryStore) => s.readMemories().find((m) => m.habit && /lint/u.test(m.content) && m.status !== 'forgotten');
+
+test('a pattern claimed to replace a line counts the sessions that showed that line only with the person\'s words', using(async (s) => {
+	const report = await replacing(s, 'check', ['e3', 'e4']);
+	assert.equal(report.setAside[HELD_BACK], 2, 'e1 and e2 showed the line it would replace, with no words of the person\'s');
+	assert.ok(checkHabit(s)?.profile, 'two sessions are not enough: the older one stays');
+	assert.equal(lintHabit(s), undefined);
+}));
+
+test('a replacement on sessions that showed other lines comes in on the person\'s words once, and waits without them', using(async (s) => {
+	const waits = await replacing(s, 'other', []);
+	assert.equal(waits.setAside[HELD_BACK], undefined, 'the block did not show the line it replaces: every session counts');
+	assert.equal(waits.setAside[UNVOUCHED], 1);
+	assert.ok(checkHabit(s)?.profile, 'the older one stays');
+	assert.equal(lintHabit(s), undefined);
+}));
+
+test('a replacement with the person\'s words once takes the older line\'s place', using(async (s) => {
+	const done = await replacing(s, 'other', ['e2']);
+	assert.equal(done.setAside[UNVOUCHED], undefined);
+	assert.ok(lintHabit(s)?.profile, 'joined');
+	assert.equal(lintHabit(s)!.habit!.sessions, 4);
+	assert.equal(checkHabit(s)?.status, 'forgotten', 'replaced');
+	assert.equal(checkHabit(s)?.supersededBy, lintHabit(s)!.id);
 }));
 
 test('without a trace nothing changes: sessions from before blocks were traced, or with the block off, count as before', using(async (s) => {

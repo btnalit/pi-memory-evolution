@@ -1532,12 +1532,12 @@ export class MemoryStore {
 			if (!out.size) return [];
 			const notOwn = this.notOwnSessions(), book = dayBook(this.sourceDays(), notOwn);
 			const patterns = new Map((parseHabitState(this.habitState())?.patterns ?? []).map((p) => [`${p.owner}\0${p.key}`, p.cites]));
-			// Counted as dreaming counts a member (F17): a session whose block showed it needs the person's own words.
+			// Counted as dreaming counts it (F17): a session whose block showed it needs the person's own words.
 			const shown = this.residentShown();
 			const back = [...out].filter(([id, { owner, since }]) => {
 				const habit = byId.get(id)!.habit;
 				const cites = [...habit?.cites ?? [], ...(habit?.key ? patterns.get(`${owner}\0${habit.key}`) ?? [] : [])];
-				const rule = shown.size ? { shown, key: habit?.key ?? "", owner, member: true } : undefined;
+				const rule = shown.size ? { shown, key: habit?.key ?? "", owner } : undefined;
 				return [...sessionDays(cites, owner, byId, notOwn, book, rule).values()].some((day) => day > since);
 			});
 			if (!back.length) return [];
