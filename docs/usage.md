@@ -167,10 +167,10 @@ rename the tool to hide the conflict; an old installation would still run its ho
   Internal `memory_recall` results and observations referencing this extension's own
   state directory are excluded from this evidence path.
 - **Dreaming** tidies the records about once a day ([design](dreaming.md)). It needs all of:
-  24 hours since the last run (6 hours while more groups wait than one run handles); new material (5 sessions or 40 changes, or groups left
-  waiting); an empty learning queue; Pi idle for 5 minutes; and no other Pi process dreaming.
+  24 hours since the last run (6 hours while more groups wait than one run handles); new material (5 sessions or 40 changes, a week and one new session, or
+  groups left waiting); an empty learning queue; Pi idle for 5 minutes; and no other Pi process dreaming.
 
-  A run does two things:
+  A run does three things:
   - It first retires exact duplicates, records another record already says word for word
     (numbers, versions, negations and status included) and label fragments, and closes
     conflicts learning set aside that nobody resolved for 30 days. This costs nothing.
@@ -178,12 +178,24 @@ rename the tool to hide the conflict; an old installation would still run its ho
     model, which proposes merges, retirements and rewrites. The host checks every operation
     against the records shown: no new numbers, paths or negations; status from the newest
     evidence; no protected record touched; evidence never raised.
+  - Last, with habits on (`"habits": true` in `dream.json`; off by default for now), one call
+    groups your `preference` and `decision` records into habits
+    ([details](dreaming.md#phase-3--habits)). The model only groups them; the host checks every
+    record it cites and counts the sessions, leaving out what the assistant said and sessions a
+    program ran. Something you said in 3 or more sessions, across 7 or more days and within the
+    last 60, becomes one `preference` record the digest and `memory_recall` find like any other.
+    It is retired when a newer habit replaces it or when you stop saying it, and one you forget
+    or undo is not written again. The first run reads everything; later runs read only what
+    changed. A summary of another session that repeats a stored preference, decision or fact
+    word for word adds its session to that record and refreshes it, unless the record was shown
+    to the agent in that session, whether or not habits are on, so the sessions are there when
+    you turn them on. A project state repeated this way keeps its seven-day cap.
 
   Each group is one history entry, and `/memory dream undo` reverts a run. Records an undo
   restored are left alone until they change, so an undone change is not redone. Calls share the
   hourly and daily ceilings and leave learning at least half the hourly reservations.
   `/memory status` shows the last run and what is set aside. Configure or disable it in
-  `dream.json`.
+  `dream.json`; habits are off unless it sets `"habits": true`.
 - Update nomination is separate from answering a query: explicit operation resources and
   project names nominate up to 8 active, unpinned states in the same capture origin,
   prioritizing pending states without a per-path top-2 or answer-deduplication gate.
@@ -475,6 +487,7 @@ These are optional direct controls, **not approval gates**:
 /memory correct <id> <replacement>    # literal replacement, 4–800 characters
 /memory forget <id>
 /memory notmine <id> [<id> ...]       # not your words: kept, but as inferred; up to 64 IDs, one undo per scope
+/memory notmine --session [--undo] [<session> ...]  # whole sessions not yours: no habit counts them; no IDs lists them
 /memory pin <id>
 /memory unpin <id>
 /memory conflict <id> <other-id>       # suppress both
@@ -524,10 +537,18 @@ Manual correction clears old search aliases rather than attaching them to new co
 `notmine` is for records filed as your words that you did not write, such as a brief another
 program typed into the session. Nothing is deleted and recall still finds them: each now rests on a
 summary (provenance "inferred", no longer protected as a user statement), and dreaming neither
-retires records into it nor merges it into your own records. The command names what it skipped and
+retires records into it nor merges it into your own records, nor counts it toward a habit. The command names what it skipped and
 why (unknown, not active, or not filed as your words). Your own
 statement or correction of the same record later makes it yours again; `/memory undo` of the
 printed event restores it as it was.
+
+`notmine --session` is for whole sessions another program typed into, such as an orchestrator's
+briefs to a subagent before such sessions were told apart. The session id is the middle part of a
+record's source (`compact:<session>:...`, shown by `/memory show`). A marked session stops counting
+toward a habit: its records are not read for habits, its sessions are left out of every count, and a
+summary of it repeating a record adds nothing. Nothing is deleted and no record changes (demote one
+with `/memory notmine <id>`). `--undo` takes the mark back, and the next dreaming run reads every
+record again so nothing said there is missed. `/memory status` shows how many sessions are marked.
 
 Undo reverses claim changes only when the affected records have not changed since;
 it is not a database rollback, and jobs are not reopened. Text the undone event brought in,

@@ -13,9 +13,15 @@ export interface DreamPolicy {
 	minChanges: number;
 	groupsPerRun: number;
 	callsPerRun: number;
+	/** Whether a run also looks for habits: one more call at most, which groups the person's
+	 * preferences and decisions by what they say; a habit is kept once it was said in enough sessions
+	 * (patterns.ts). Off by default until the settled Phase 3 design (docs/phase3-profile) lands and
+	 * passes its acceptance lines. Older releases reject this key, and an invalid dream.json turns
+	 * dreaming off. */
+	habits: boolean;
 }
-export const DEFAULT_DREAM_POLICY: DreamPolicy = { enabled: true, minHours: 24, minSessions: 5, minChanges: 40, groupsPerRun: 24, callsPerRun: 6 };
-const BOUNDS: Record<Exclude<keyof DreamPolicy, "enabled">, [number, number]> = {
+export const DEFAULT_DREAM_POLICY: DreamPolicy = { enabled: true, minHours: 24, minSessions: 5, minChanges: 40, groupsPerRun: 24, callsPerRun: 6, habits: false };
+const BOUNDS: Record<Exclude<keyof DreamPolicy, "enabled" | "habits">, [number, number]> = {
 	minHours: [1, 720], minSessions: [1, 100], minChanges: [1, 10_000], groupsPerRun: [1, 100], callsPerRun: [1, 20],
 };
 /** Fixed and safe to show: it names the file, never its contents. */
@@ -26,7 +32,7 @@ function checkDreamPolicy(value: unknown): DreamPolicy | undefined {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
 	if (Object.keys(value).some((k) => !Object.hasOwn(DEFAULT_DREAM_POLICY, k))) return undefined;
 	const p = { ...DEFAULT_DREAM_POLICY, ...value } as DreamPolicy;
-	if (typeof p.enabled !== "boolean") return undefined;
+	if (typeof p.enabled !== "boolean" || typeof p.habits !== "boolean") return undefined;
 	for (const [key, [min, max]] of Object.entries(BOUNDS)) {
 		const n = p[key as keyof typeof BOUNDS];
 		if (!Number.isSafeInteger(n) || n < min || n > max) return undefined;
@@ -49,8 +55,10 @@ export function loadDreamPolicy(dir: string): { policy: DreamPolicy; error?: str
 	return policy ? { policy } : { policy: { ...DEFAULT_DREAM_POLICY, enabled: false }, error: INVALID_DREAM_POLICY };
 }
 
-/** Where the host defaults differ: automatic dreaming is off until the host turns it on. */
-export const HOST_DREAM_DEFAULTS = { enabled: false } as const;
+/** Where the host defaults differ: automatic dreaming is off until the host turns it on. Habits are
+ * off until the host turns them on too, whatever the standalone default: a habit is a new record its
+ * policy has not judged yet. */
+export const HOST_DREAM_DEFAULTS = { enabled: false, habits: false } as const;
 /** Dreaming settings set by the host that embeds this extension, over the host defaults. dream.json is
  * then never read. Invalid: thrown at load, as the host's own configuration error. */
 export function hostDreamPolicy(value: Partial<DreamPolicy> = {}): DreamPolicy {

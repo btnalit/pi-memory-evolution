@@ -342,6 +342,27 @@ test('one dreamer at a time; an automatic run yields to learning; the trigger wa
 	assert.match(dreamDue(s, { ...DEFAULT_DREAM_POLICY, groupsPerRun: waiting - 1 }, Date.now() + 5 * 3_600_000).why, /^next after /u);
 }));
 
+// With habits on, a quiet user still gets a run each week they work: without it a habit said in three
+// of their sessions waited weeks for the 5-session gate (measured: 30-day habit recall 0.775 -> 0.794 on
+// the sweep). With habits off (the default) nothing waits on it, so the thresholds stand.
+test('the trigger waits for 5 sessions, or with habits on a week and one new session', using(async (s) => {
+	const HABITS = { ...DEFAULT_DREAM_POLICY, habits: true };
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete: replying(() => []) });
+	const ran = Date.parse(s.dreamState().lastRunAt!), day = 86_400_000;
+	assert.match(dreamDue(s, HABITS, ran + 8 * day).why, /^waiting for 5 sessions/u, 'a week, but nothing new');
+	const work = (n: number, at: number) => {
+		const id = `user:quiet${n}:1`;
+		s.capture({ id, scope: '/p', kind: 'user', content: `Remember that the quiet project uses tool number ${n}.`, createdAt: new Date(at).toISOString() });
+		s.finishEvolution(s.beginEvolution(id)!, [], 'fake/model');
+	};
+	work(1, ran + 2 * day);
+	assert.match(dreamDue(s, HABITS, ran + 3 * day).why, /^waiting for 5 sessions or 40 changes \(now 1 /u, 'one session in three days');
+	assert.equal(dreamDue(s, HABITS, ran + 7 * day).due, true, 'one session in a week');
+	assert.match(dreamDue(s, { ...HABITS, minHours: 24 * 8 }, ran + 7 * day).why, /^next after /u, 'never sooner than minHours');
+	assert.equal(DEFAULT_DREAM_POLICY.habits, false, 'habits are off by default');
+	assert.match(dreamDue(s, DEFAULT_DREAM_POLICY, ran + 7 * day).why, /^waiting for 5 sessions or 40 changes \(now 1 /u, 'habits off: no weekly run');
+}));
+
 // An undo is the user saying no. Without this the next idle run would redo the same changes.
 test('after an undo, dreaming leaves the restored records alone until they change', using(async (s, dir) => {
 	const [a, b, dup] = atlas();

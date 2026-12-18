@@ -4,14 +4,16 @@ import { completeMemory, type CompleteMemory, type UsageSink } from "../adapter/
 import type { DurableMemory, MemoryStore } from "./memory-store.ts";
 import type { DreamPolicy } from "./dream-policy.ts";
 import { answerCeiling, estimateTokens, MAX_OUTPUT_TOKENS } from "./limits.ts";
-import { clipBytes, redactEvidence } from "./privacy.ts";
+import { clipBytes, fingerprint, redactEvidence } from "./privacy.ts";
 import { containment, features } from "./search.ts";
 import { failureCode, EvolutionError, type FailureCode } from "./recovery.ts";
 import type { Diagnostic } from "./diagnostics.ts";
 import { contextFor, modelKey, routeCandidates, siblingEligible } from "./scheduler.ts";
 import { callTimeoutMs } from "./locality.ts";
-import { packGroups, planHygiene, selectGroups, type HygieneRule } from "./dream-select.ts";
+import { packGroups, planHygiene, reverted, selectGroups, type HygieneRule } from "./dream-select.ts";
 import { DREAM_PROMPT, dreamPayload, judgeDream } from "./dream-contract.ts";
+import { emptyHabitState, habitInput, habitMaterial, HABIT_PROMPT, joinFound, judgeHabits, listOrder, ownerOf, parseHabitState, planHabits } from "./patterns.ts";
+import { seenOf } from "./seen.ts";
 
 /** A run never retires more than this, merges' absorbed records included; the rest waits. */
 export const MAX_RUN_RETIREMENTS = 60;
@@ -37,19 +39,25 @@ export interface DreamReport {
 	events: number;
 	/** Operations the host set aside, and why, by rule. */
 	setAside: Record<string, number>;
+	/** Habits (patterns.ts): records read, patterns known after the run, habit records written. */
+	habits: { read: number; patterns: number; added: number; updated: number; retired: number };
 }
 const emptyReport = (runId: string, manual: boolean): DreamReport => ({ runId, manual, hygiene: { duplicates: 0, contained: 0, fragments: 0, conflicts: 0 },
-	groups: 0, merged: 0, mergedAway: 0, retired: 0, rewritten: 0, calls: 0, usd: 0, waiting: 0, models: [], failures: [], events: 0, setAside: {} });
+	groups: 0, merged: 0, mergedAway: 0, retired: 0, rewritten: 0, calls: 0, usd: 0, waiting: 0, models: [], failures: [], events: 0, setAside: {},
+	habits: { read: 0, patterns: 0, added: 0, updated: 0, retired: 0 } });
 export const changedSomething = (r: DreamReport): boolean => r.events > 0;
 export function summarize(r: DreamReport): string {
 	if (!r?.hygiene) return "incomplete";
 	const hygiene = r.hygiene.duplicates + r.hygiene.contained + r.hygiene.fragments + (r.hygiene.conflicts ?? 0);
 	return `${r.groups} group(s): merged ${r.merged + r.mergedAway}→${r.merged}, retired ${r.retired}, rewritten ${r.rewritten}; `
 		+ `hygiene retired ${hygiene} (duplicates ${r.hygiene.duplicates}, contained ${r.hygiene.contained}, fragments ${r.hygiene.fragments}, stale conflicts ${r.hygiene.conflicts ?? 0}); `
+		+ (r.habits && (r.habits.read || r.habits.added || r.habits.updated || r.habits.retired)
+			? `habits: read ${r.habits.read}, ${r.habits.patterns} pattern(s), added ${r.habits.added}, updated ${r.habits.updated}, retired ${r.habits.retired}; ` : "")
 		+ `${r.calls} call(s)${r.usd ? `, $${r.usd.toFixed(2)} reported` : ""}${r.failures.length ? `; failed: ${r.failures.join(", ")}` : ""}`
 		+ (Object.keys(r.setAside ?? {}).length ? `; set aside: ${Object.entries(r.setAside).map(([k, n]) => `${n}× ${k}`).join(", ")}` : "");
 }
 
+const QUIET_WEEK_MS = 7 * 86_400_000;
 /** Whether an automatic run is due. Cheapest checks first; idle and scan throttling are the caller's. */
 export function dreamDue(store: MemoryStore, policy: DreamPolicy, now = Date.now()): { due: boolean; why: string } {
 	if (!policy.enabled) return { due: false, why: "disabled" };
@@ -61,7 +69,11 @@ export function dreamDue(store: MemoryStore, policy: DreamPolicy, now = Date.now
 		return { due: false, why: `next after ${new Date(Date.parse(state.lastRunAt) + hours * 3_600_000).toISOString()}` };
 	if (state.lastRunAt && !state.waiting) {
 		const material = store.dreamMaterial(state);
-		if (material.sessions < policy.minSessions && material.changes < policy.minChanges)
+		// With habits on, a quiet user who works a session or two a week still gets a run each week they
+		// work: without it a habit said in three of their sessions waited weeks for the next run to be
+		// counted. With habits off nothing waits on it, so the thresholds stand as they were.
+		const quietWeek = policy.habits && material.sessions > 0 && now - Date.parse(state.lastRunAt) >= QUIET_WEEK_MS;
+		if (material.sessions < policy.minSessions && material.changes < policy.minChanges && !quietWeek)
 			return { due: false, why: `waiting for ${policy.minSessions} sessions or ${policy.minChanges} changes (now ${material.sessions} and ${material.changes})` };
 	}
 	if (store.learningBusy(now)) return { due: false, why: "learning has work" };
@@ -114,6 +126,9 @@ export async function runDream(store: MemoryStore, ctx: ExtensionContext, signal
 			}
 			if (store.applyDream(changes, expected, "local", `Dream ${runId} hygiene: ${plan.rule}=${changes.length}`, plan.rule === "conflicts")) {
 				report.hygiene[plan.rule] += changes.length; report.events++;
+				// A duplicate, or a record another says all of, was said where the one that stands now was too.
+				if (plan.rule === "duplicates" || plan.rule === "contained")
+					for (const { id, by } of plan.retire) if (by) store.addSeen(by, seenOf(byIdBefore.get(id)!));
 			}
 		}
 		// Phase 2: the groups worth a model call, packed several to a call.
@@ -123,7 +138,12 @@ export async function runDream(store: MemoryStore, ctx: ExtensionContext, signal
 		const selection = selectGroups(memories, dctx, options.policy.groupsPerRun);
 		report.waiting = selection.waiting;
 		const primary = ctx.model;
-		if (!primary) { report.skipped = "no model selected"; return report; }
+		if (!primary) {
+			report.skipped = "no model selected";
+			// Counting habits again is free: one that no longer passes is still retired.
+			if (!signal.aborted) await findHabits(store, ctx, undefined, signal, options, report);
+			return report;
+		}
 		let removed = 0, processed = 0;
 		for (const call of packGroups(selection.groups, byId).slice(0, options.policy.callsPerRun)) {
 			if (signal.aborted || (!manual && store.learningBusy())) break;
@@ -134,7 +154,7 @@ export async function runDream(store: MemoryStore, ctx: ExtensionContext, signal
 				if (text) budget -= Buffer.byteLength(text);
 				return text;
 			})(CALL_EXCERPT_BYTES));
-			const reply = await routedCall(store, ctx, primary, input, signal, options, report);
+			const reply = await routedCall(store, ctx, primary, DREAM_PROMPT, input, signal, options, report);
 			if (reply === "stop") break;
 			if (!reply) { store.markDreamSeen(call.flatMap((g) => g.ids), true); continue; }
 			let outcome;
@@ -170,6 +190,8 @@ export async function runDream(store: MemoryStore, ctx: ExtensionContext, signal
 			}
 		}
 		report.waiting = Math.max(0, selection.waiting - processed);
+		// Phase 3: habits, after the merges so it reads the records as they now stand.
+		if (!signal.aborted && (manual || !store.learningBusy())) await findHabits(store, ctx, primary, signal, options, report);
 		return report;
 	} finally {
 		store.finishDreamRun(runId, report, startedAt, watermark, report.waiting);
@@ -177,10 +199,79 @@ export async function runDream(store: MemoryStore, ctx: ExtensionContext, signal
 	}
 }
 
+/** At most one call: the records of one owner that changed since it was last read (all of them the
+ * first time), beside the patterns found so far. Then every pattern is counted again, free and local,
+ * and the habit records follow the count. With `habits` off nothing is read and no habit is added,
+ * but the ones there are still counted, and retired when they no longer pass. */
+async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Model | undefined, signal: AbortSignal, options: DreamOptions, report: DreamReport): Promise<void> {
+	const state = parseHabitState(store.habitState()) ?? emptyHabitState();
+	if (!options.policy.habits && !state.patterns.length) return;
+	const notOwn = store.notOwnSessions();
+	// The person marked sessions not theirs, or took a mark back, since the last read: read everything
+	// again. A record said only in a session taken back was never read, and nothing else would bring it.
+	const disowned = [...store.disownedSessions().keys()].sort();
+	const marks = disowned.length ? fingerprint(JSON.stringify(disowned)) : undefined;
+	if (state.disowned !== marks) {
+		state.read = {};
+		if (marks) state.disowned = marks; else delete state.disowned;
+	}
+	const replaced = new Map<string, { owner: string; by: string }>();
+	if (options.policy.habits && primary) {
+		const watermark = store.historyWatermark();
+		const owners = new Map<string, DurableMemory[]>();
+		const all = store.readMemories();
+		for (const m of habitMaterial(all, notOwn)) {
+			const owner = ownerOf(m.scope);
+			(owners.get(owner) ?? owners.set(owner, []).get(owner)!).push(m);
+		}
+		// One owner a run: a host's members are never read together. The one with the most to read goes first.
+		const changed = new Map<number, Set<string>>();
+		let owner: string | undefined, fresh: DurableMemory[] = [];
+		for (const [o, records] of [...owners].sort(([a], [b]) => a.localeCompare(b))) {
+			const read = state.read[o];
+			const since = read && (changed.get(read.watermark) ?? changed.set(read.watermark, store.changedSince(read.watermark)).get(read.watermark)!);
+			const backlog = new Set(read?.backlog ?? []);
+			const unread = read ? records.filter((m) => since!.has(m.id) || backlog.has(m.id)) : records;
+			if (unread.length > fresh.length) { owner = o; fresh = unread; }
+		}
+		if (owner && fresh.length) {
+			store.dreamLease(report.runId);
+			const call = habitInput(fresh, listOrder(state.patterns.filter((p) => p.owner === owner), new Map(all.map((m) => [m.id, m]))));
+			// One call, never a second model after a failure: the plan's "at most one induction call a run".
+			const reply = await routedCall(store, ctx, primary, HABIT_PROMPT, call.input, signal, options, report, true);
+			if (reply && reply !== "stop") {
+				try {
+					const judged = judgeHabits(reply.text, call);
+					for (const [why, n] of Object.entries(judged.setAside)) report.setAside[`habits: ${why}`] = (report.setAside[`habits: ${why}`] ?? 0) + n;
+					for (const [older, by] of joinFound(state, owner, judged.found)) replaced.set(older, { owner, by });
+					state.read[owner] = { watermark, backlog: call.left };
+					report.habits.read += call.sent.length;
+				} catch (error) {
+					report.failures.push(`${reply.model}: habits ${failureCode(error)}`);
+				}
+			}
+		}
+	}
+	const memories = store.readMemories();
+	const dctx = store.dreamContext();
+	const plans = planHabits(state, replaced, { byId: new Map(memories.map((m) => [m.id, m])), notOwn, now: Date.now(), runId: report.runId,
+		blocked: (scope, text) => store.textBlocked(scope, text), reverted: (m) => reverted(m, dctx) });
+	for (const plan of plans.values()) {
+		const changes = options.policy.habits ? plan.changes : plan.changes.filter((c) => c.status === "forgotten");
+		if (!changes.length) continue;
+		const added = options.policy.habits ? plan.added : 0, updated = options.policy.habits ? plan.updated : 0;
+		if (!store.applyDream(changes, plan.expected, "model", `Dream ${report.runId} habits: added=${added} updated=${updated} retired=${plan.retired}`)) continue;
+		report.events++;
+		report.habits.added += added; report.habits.updated += updated; report.habits.retired += plan.retired;
+	}
+	report.habits.patterns = state.patterns.length;
+	store.setHabitState(state);
+}
+
 /** The session model first; one stand-in chosen by the failure, as learning chooses one. "stop" ends
  * the run (budget or no route left); undefined is a failed call whose groups wait for a later run. */
-async function routedCall(store: MemoryStore, ctx: ExtensionContext, primary: Model, input: string, signal: AbortSignal,
-	options: DreamOptions, report: DreamReport): Promise<{ text: string; model: string } | "stop" | undefined> {
+async function routedCall(store: MemoryStore, ctx: ExtensionContext, primary: Model, prompt: string, input: string, signal: AbortSignal,
+	options: DreamOptions, report: DreamReport, once = false): Promise<{ text: string; model: string } | "stop" | undefined> {
 	const complete = options.complete ?? completeMemory;
 	let failed: Model | undefined, code: FailureCode | undefined;
 	for (let attempt = 0; attempt < 2; attempt++) {
@@ -190,15 +281,15 @@ async function routedCall(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 		if (!model) return attempt ? undefined : "stop";
 		const reserve = answerCeiling(model.maxTokens, model.contextWindow) ?? MAX_OUTPUT_TOKENS;
 		if (Number.isSafeInteger(model.contextWindow) && model.contextWindow! > 0
-			&& estimateTokens(DREAM_PROMPT) + estimateTokens(input) + reserve + 400 > model.contextWindow!) { failed = model; code = "context_limit"; continue; }
+			&& estimateTokens(prompt) + estimateTokens(input) + reserve + 400 > model.contextWindow!) { failed = model; code = "context_limit"; continue; }
 		const callId = `dream:${report.runId}:${report.calls + 1}`;
-		if (!store.reserveDreamCall(callId, modelKey(model), { provider: model.provider, pricing: model.cost, outputTokens: reserve, promptBytes: Buffer.byteLength(DREAM_PROMPT) }, Buffer.byteLength(input)))
+		if (!store.reserveDreamCall(callId, modelKey(model), { provider: model.provider, pricing: model.cost, outputTokens: reserve, promptBytes: Buffer.byteLength(prompt) }, Buffer.byteLength(input)))
 			return "stop";
 		report.calls++;
 		const timeout = AbortSignal.timeout(options.timeoutMs ?? callTimeoutMs(model, store.policy));
 		options.onRoute?.(model);
 		try {
-			const result = await complete(contextFor(ctx, model), DREAM_PROMPT, input, AbortSignal.any([signal, timeout]), options.onUsage);
+			const result = await complete(contextFor(ctx, model), prompt, input, AbortSignal.any([signal, timeout]), options.onUsage);
 			store.finishDreamCall(callId, "done", "", result.diagnostic ?? {});
 			report.usd += result.diagnostic?.reportedUsd ?? 0;
 			if (!report.models.includes(result.model)) report.models.push(result.model);
@@ -210,6 +301,7 @@ async function routedCall(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 			report.usd += diagnostic.reportedUsd ?? 0;
 			report.failures.push(`${modelKey(model)}: ${code}`);
 			if (signal.aborted) return "stop";
+			if (once) return undefined;
 			failed = model;
 		}
 	}

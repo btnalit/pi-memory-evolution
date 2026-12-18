@@ -40,6 +40,7 @@ assert.match(String(minHost.env?.MIN_PI_HOST), /^\d+\.\d+\.\d+$/u, 'Minimum Pi h
 const minHostRuns = minHost.steps.map(step => step.run ?? '').join('\n');
 for (const fragment of ['@earendil-works/pi-coding-agent@$MIN_PI_HOST', '--version)" = "$MIN_PI_HOST"', 'export PI_TEST_BINARY=', 'npm run test:install', 'npm run test:pi'])
 	assert.ok(minHostRuns.includes(fragment), `Minimum-host lane must run ${fragment}`);
+assert.ok(ci.jobs.integration.steps.some(step => step.run === 'npm run test:downgrade'), 'The integration lane must check that the last release can read and edit a store this one wrote');
 assert.deepEqual(ci.jobs.checks_npm_latest.strategy.matrix.npm, ['10', '12']);
 for (const command of ['npm run check', 'npm run test:install', 'npm run build']) {
 	assert.ok(ci.jobs.checks_npm_latest.steps.some(step => step.run === command), `Explicit npm lanes must run ${command}`);

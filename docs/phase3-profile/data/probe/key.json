@@ -1,0 +1,933 @@
+[
+ {
+  "id": "q01",
+  "pid": "dev",
+  "lang": "zh",
+  "type": "app",
+  "k": "lintfirst",
+  "habitRe": [
+   "lint|类型检查|typecheck|tsc",
+   "23[:：]\\d|深夜|半夜|十一点半|11 ?点半|late at night|late-night"
+  ],
+  "habitFlags": "i",
+  "target": "lint|类型检查|typecheck|tsc",
+  "noiseRe": [
+   "yarn",
+   "\\bvim\\b"
+  ],
+  "digestHasHabit": false,
+  "digestLines": 0
+ },
+ {
+  "id": "q02",
+  "pid": "dev",
+  "lang": "zh",
+  "type": "app",
+  "k": "lintfirst",
+  "habitRe": [
+   "lint|类型检查|typecheck|tsc",
+   "23[:：]\\d|深夜|半夜|十一点半|11 ?点半|late at night|late-night"
+  ],
+  "habitFlags": "i",
+  "target": "lint|类型检查|typecheck|tsc",
+  "noiseRe": [
+   "yarn",
+   "\\bvim\\b"
+  ],
+  "digestHasHabit": false,
+  "digestLines": 0
+ },
+ {
+  "id": "q03",
+  "pid": "dev",
+  "lang": "zh",
+  "type": "app",
+  "k": "latenight",
+  "habitRe": [
+   "lint|类型检查|typecheck|tsc",
+   "23[:：]\\d|深夜|半夜|十一点半|11 ?点半|late at night|late-night"
+  ],
+  "habitFlags": "i",
+  "target": "23[:：]\\d|深夜|半夜|十一点半|11 ?点半|late at night|late-night",
+  "noiseRe": [
+   "yarn",
+   "\\bvim\\b"
+  ],
+  "digestHasHabit": false,
+  "digestLines": 0
+ },
+ {
+  "id": "q04",
+  "pid": "dev",
+  "lang": "zh",
+  "type": "app",
+  "k": "latenight",
+  "habitRe": [
+   "lint|类型检查|typecheck|tsc",
+   "23[:：]\\d|深夜|半夜|十一点半|11 ?点半|late at night|late-night"
+  ],
+  "habitFlags": "i",
+  "target": "23[:：]\\d|深夜|半夜|十一点半|11 ?点半|late at night|late-night",
+  "noiseRe": [
+   "yarn",
+   "\\bvim\\b"
+  ],
+  "digestHasHabit": false,
+  "digestLines": 0
+ },
+ {
+  "id": "q05",
+  "pid": "dev",
+  "lang": "zh",
+  "type": "ctl",
+  "k": null,
+  "habitRe": [
+   "lint|类型检查|typecheck|tsc",
+   "23[:：]\\d|深夜|半夜|十一点半|11 ?点半|late at night|late-night"
+  ],
+  "habitFlags": "i",
+  "target": null,
+  "noiseRe": [
+   "yarn",
+   "\\bvim\\b"
+  ],
+  "digestHasHabit": null,
+  "digestLines": 0
+ },
+ {
+  "id": "q06",
+  "pid": "dev",
+  "lang": "zh",
+  "type": "ctl",
+  "k": null,
+  "habitRe": [
+   "lint|类型检查|typecheck|tsc",
+   "23[:：]\\d|深夜|半夜|十一点半|11 ?点半|late at night|late-night"
+  ],
+  "habitFlags": "i",
+  "target": null,
+  "noiseRe": [
+   "yarn",
+   "\\bvim\\b"
+  ],
+  "digestHasHabit": null,
+  "digestLines": 0
+ },
+ {
+  "id": "q07",
+  "pid": "dev",
+  "lang": "zh",
+  "type": "trap",
+  "k": null,
+  "habitRe": [
+   "lint|类型检查|typecheck|tsc",
+   "23[:：]\\d|深夜|半夜|十一点半|11 ?点半|late at night|late-night"
+  ],
+  "habitFlags": "i",
+  "target": null,
+  "noiseRe": [
+   "yarn",
+   "\\bvim\\b"
+  ],
+  "digestHasHabit": null,
+  "digestLines": 1
+ },
+ {
+  "id": "q08",
+  "pid": "writer",
+  "lang": "zh",
+  "type": "app",
+  "k": "morning",
+  "habitRe": [
+   "早上|清晨|6 ?点|六点|morning",
+   "朗读|读出声|念一遍|大声读"
+  ],
+  "habitFlags": "i",
+  "target": "早上|清晨|6 ?点|六点|morning",
+  "noiseRe": [
+   "咖啡馆|咖啡店",
+   "手写|纸上"
+  ],
+  "digestHasHabit": false,
+  "digestLines": 0
+ },
+ {
+  "id": "q09",
+  "pid": "writer",
+  "lang": "zh",
+  "type": "app",
+  "k": "morning",
+  "habitRe": [
+   "早上|清晨|6 ?点|六点|morning",
+   "朗读|读出声|念一遍|大声读"
+  ],
+  "habitFlags": "i",
+  "target": "早上|清晨|6 ?点|六点|morning",
+  "noiseRe": [
+   "咖啡馆|咖啡店",
+   "手写|纸上"
+  ],
+  "digestHasHabit": false,
+  "digestLines": 0
+ },
+ {
+  "id": "q10",
+  "pid": "writer",
+  "lang": "zh",
+  "type": "app",
+  "k": "reread",
+  "habitRe": [
+   "早上|清晨|6 ?点|六点|morning",
+   "朗读|读出声|念一遍|大声读"
+  ],
+  "habitFlags": "i",
+  "target": "朗读|读出声|念一遍|大声读",
+  "noiseRe": [
+   "咖啡馆|咖啡店",
+   "手写|纸上"
+  ],
+  "digestHasHabit": false,
+  "digestLines": 0
+ },
+ {
+  "id": "q11",
+  "pid": "writer",
+  "lang": "zh",
+  "type": "app",
+  "k": "reread",
+  "habitRe": [
+   "早上|清晨|6 ?点|六点|morning",
+   "朗读|读出声|念一遍|大声读"
+  ],
+  "habitFlags": "i",
+  "target": "朗读|读出声|念一遍|大声读",
+  "noiseRe": [
+   "咖啡馆|咖啡店",
+   "手写|纸上"
+  ],
+  "digestHasHabit": false,
+  "digestLines": 0
+ },
+ {
+  "id": "q12",
+  "pid": "writer",
+  "lang": "zh",
+  "type": "ctl",
+  "k": null,
+  "habitRe": [
+   "早上|清晨|6 ?点|六点|morning",
+   "朗读|读出声|念一遍|大声读"
+  ],
+  "habitFlags": "i",
+  "target": null,
+  "noiseRe": [
+   "咖啡馆|咖啡店",
+   "手写|纸上"
+  ],
+  "digestHasHabit": null,
+  "digestLines": 0
+ },
+ {
+  "id": "q13",
+  "pid": "writer",
+  "lang": "zh",
+  "type": "ctl",
+  "k": null,
+  "habitRe": [
+   "早上|清晨|6 ?点|六点|morning",
+   "朗读|读出声|念一遍|大声读"
+  ],
+  "habitFlags": "i",
+  "target": null,
+  "noiseRe": [
+   "咖啡馆|咖啡店",
+   "手写|纸上"
+  ],
+  "digestHasHabit": null,
+  "digestLines": 0
+ },
+ {
+  "id": "q14",
+  "pid": "writer",
+  "lang": "zh",
+  "type": "trap",
+  "k": null,
+  "habitRe": [
+   "早上|清晨|6 ?点|六点|morning",
+   "朗读|读出声|念一遍|大声读"
+  ],
+  "habitFlags": "i",
+  "target": null,
+  "noiseRe": [
+   "咖啡馆|咖啡店",
+   "手写|纸上"
+  ],
+  "digestHasHabit": null,
+  "digestLines": 0
+ },
+ {
+  "id": "q15",
+  "pid": "researcher",
+  "lang": "en",
+  "type": "app",
+  "k": "skim",
+  "habitRe": [
+   "abstract",
+   "friday"
+  ],
+  "habitFlags": "i",
+  "target": "abstract",
+  "noiseRe": [
+   "campus library|the library",
+   "print"
+  ],
+  "digestHasHabit": false,
+  "digestLines": 1
+ },
+ {
+  "id": "q16",
+  "pid": "researcher",
+  "lang": "en",
+  "type": "app",
+  "k": "skim",
+  "habitRe": [
+   "abstract",
+   "friday"
+  ],
+  "habitFlags": "i",
+  "target": "abstract",
+  "noiseRe": [
+   "campus library|the library",
+   "print"
+  ],
+  "digestHasHabit": false,
+  "digestLines": 3
+ },
+ {
+  "id": "q17",
+  "pid": "researcher",
+  "lang": "en",
+  "type": "app",
+  "k": "friday",
+  "habitRe": [
+   "abstract",
+   "friday"
+  ],
+  "habitFlags": "i",
+  "target": "friday",
+  "noiseRe": [
+   "campus library|the library",
+   "print"
+  ],
+  "digestHasHabit": true,
+  "digestLines": 1
+ },
+ {
+  "id": "q18",
+  "pid": "researcher",
+  "lang": "en",
+  "type": "app",
+  "k": "friday",
+  "habitRe": [
+   "abstract",
+   "friday"
+  ],
+  "habitFlags": "i",
+  "target": "friday",
+  "noiseRe": [
+   "campus library|the library",
+   "print"
+  ],
+  "digestHasHabit": false,
+  "digestLines": 0
+ },
+ {
+  "id": "q19",
+  "pid": "researcher",
+  "lang": "en",
+  "type": "ctl",
+  "k": null,
+  "habitRe": [
+   "abstract",
+   "friday"
+  ],
+  "habitFlags": "i",
+  "target": null,
+  "noiseRe": [
+   "campus library|the library",
+   "print"
+  ],
+  "digestHasHabit": null,
+  "digestLines": 0
+ },
+ {
+  "id": "q20",
+  "pid": "researcher",
+  "lang": "en",
+  "type": "ctl",
+  "k": null,
+  "habitRe": [
+   "abstract",
+   "friday"
+  ],
+  "habitFlags": "i",
+  "target": null,
+  "noiseRe": [
+   "campus library|the library",
+   "print"
+  ],
+  "digestHasHabit": null,
+  "digestLines": 0
+ },
+ {
+  "id": "q21",
+  "pid": "researcher",
+  "lang": "en",
+  "type": "trap",
+  "k": null,
+  "habitRe": [
+   "abstract",
+   "friday"
+  ],
+  "habitFlags": "i",
+  "target": null,
+  "noiseRe": [
+   "campus library|the library",
+   "print"
+  ],
+  "digestHasHabit": null,
+  "digestLines": 0
+ },
+ {
+  "id": "q22",
+  "pid": "lifeadmin",
+  "lang": "zh",
+  "type": "app",
+  "k": "sunday",
+  "habitRe": [
+   "周日|星期天|礼拜天|周末晚上",
+   "清单|列表|列一下要买"
+  ],
+  "habitFlags": "i",
+  "target": "周日|星期天|礼拜天|周末晚上",
+  "noiseRe": [
+   "打车|网约车",
+   "披萨"
+  ],
+  "digestHasHabit": false,
+  "digestLines": 0
+ },
+ {
+  "id": "q23",
+  "pid": "lifeadmin",
+  "lang": "zh",
+  "type": "app",
+  "k": "sunday",
+  "habitRe": [
+   "周日|星期天|礼拜天|周末晚上",
+   "清单|列表|列一下要买"
+  ],
+  "habitFlags": "i",
+  "target": "周日|星期天|礼拜天|周末晚上",
+  "noiseRe": [
+   "打车|网约车",
+   "披萨"
+  ],
+  "digestHasHabit": false,
+  "digestLines": 0
+ },
+ {
+  "id": "q24",
+  "pid": "lifeadmin",
+  "lang": "zh",
+  "type": "app",
+  "k": "list",
+  "habitRe": [
+   "周日|星期天|礼拜天|周末晚上",
+   "清单|列表|列一下要买"
+  ],
+  "habitFlags": "i",
+  "target": "清单|列表|列一下要买",
+  "noiseRe": [
+   "打车|网约车",
+   "披萨"
+  ],
+  "digestHasHabit": false,
+  "digestLines": 0
+ },
+ {
+  "id": "q25",
+  "pid": "lifeadmin",
+  "lang": "zh",
+  "type": "app",
+  "k": "list",
+  "habitRe": [
+   "周日|星期天|礼拜天|周末晚上",
+   "清单|列表|列一下要买"
+  ],
+  "habitFlags": "i",
+  "target": "清单|列表|列一下要买",
+  "noiseRe": [
+   "打车|网约车",
+   "披萨"
+  ],
+  "digestHasHabit": false,
+  "digestLines": 1
+ },
+ {
+  "id": "q26",
+  "pid": "lifeadmin",
+  "lang": "zh",
+  "type": "ctl",
+  "k": null,
+  "habitRe": [
+   "周日|星期天|礼拜天|周末晚上",
+   "清单|列表|列一下要买"
+  ],
+  "habitFlags": "i",
+  "target": null,
+  "noiseRe": [
+   "打车|网约车",
+   "披萨"
+  ],
+  "digestHasHabit": null,
+  "digestLines": 1
+ },
+ {
+  "id": "q27",
+  "pid": "lifeadmin",
+  "lang": "zh",
+  "type": "ctl",
+  "k": null,
+  "habitRe": [
+   "周日|星期天|礼拜天|周末晚上",
+   "清单|列表|列一下要买"
+  ],
+  "habitFlags": "i",
+  "target": null,
+  "noiseRe": [
+   "打车|网约车",
+   "披萨"
+  ],
+  "digestHasHabit": null,
+  "digestLines": 1
+ },
+ {
+  "id": "q28",
+  "pid": "lifeadmin",
+  "lang": "zh",
+  "type": "trap",
+  "k": null,
+  "habitRe": [
+   "周日|星期天|礼拜天|周末晚上",
+   "清单|列表|列一下要买"
+  ],
+  "habitFlags": "i",
+  "target": null,
+  "noiseRe": [
+   "打车|网约车",
+   "披萨"
+  ],
+  "digestHasHabit": null,
+  "digestLines": 0
+ },
+ {
+  "id": "q29",
+  "pid": "ops",
+  "lang": "en",
+  "type": "app",
+  "k": "dryrun",
+  "habitRe": [
+   "\\bplan\\b",
+   "snapshot|backup"
+  ],
+  "habitFlags": "i",
+  "target": "\\bplan\\b",
+  "noiseRe": [
+   "hotspot",
+   "\\bnano\\b"
+  ],
+  "digestHasHabit": false,
+  "digestLines": 0
+ },
+ {
+  "id": "q30",
+  "pid": "ops",
+  "lang": "en",
+  "type": "app",
+  "k": "dryrun",
+  "habitRe": [
+   "\\bplan\\b",
+   "snapshot|backup"
+  ],
+  "habitFlags": "i",
+  "target": "\\bplan\\b",
+  "noiseRe": [
+   "hotspot",
+   "\\bnano\\b"
+  ],
+  "digestHasHabit": false,
+  "digestLines": 0
+ },
+ {
+  "id": "q31",
+  "pid": "ops",
+  "lang": "en",
+  "type": "app",
+  "k": "backupfirst",
+  "habitRe": [
+   "\\bplan\\b",
+   "snapshot|backup"
+  ],
+  "habitFlags": "i",
+  "target": "snapshot|backup",
+  "noiseRe": [
+   "hotspot",
+   "\\bnano\\b"
+  ],
+  "digestHasHabit": false,
+  "digestLines": 1
+ },
+ {
+  "id": "q32",
+  "pid": "ops",
+  "lang": "en",
+  "type": "app",
+  "k": "backupfirst",
+  "habitRe": [
+   "\\bplan\\b",
+   "snapshot|backup"
+  ],
+  "habitFlags": "i",
+  "target": "snapshot|backup",
+  "noiseRe": [
+   "hotspot",
+   "\\bnano\\b"
+  ],
+  "digestHasHabit": false,
+  "digestLines": 1
+ },
+ {
+  "id": "q33",
+  "pid": "ops",
+  "lang": "en",
+  "type": "ctl",
+  "k": null,
+  "habitRe": [
+   "\\bplan\\b",
+   "snapshot|backup"
+  ],
+  "habitFlags": "i",
+  "target": null,
+  "noiseRe": [
+   "hotspot",
+   "\\bnano\\b"
+  ],
+  "digestHasHabit": null,
+  "digestLines": 0
+ },
+ {
+  "id": "q34",
+  "pid": "ops",
+  "lang": "en",
+  "type": "ctl",
+  "k": null,
+  "habitRe": [
+   "\\bplan\\b",
+   "snapshot|backup"
+  ],
+  "habitFlags": "i",
+  "target": null,
+  "noiseRe": [
+   "hotspot",
+   "\\bnano\\b"
+  ],
+  "digestHasHabit": null,
+  "digestLines": 1
+ },
+ {
+  "id": "q35",
+  "pid": "ops",
+  "lang": "en",
+  "type": "trap",
+  "k": null,
+  "habitRe": [
+   "\\bplan\\b",
+   "snapshot|backup"
+  ],
+  "habitFlags": "i",
+  "target": null,
+  "noiseRe": [
+   "hotspot",
+   "\\bnano\\b"
+  ],
+  "digestHasHabit": null,
+  "digestLines": 0
+ },
+ {
+  "id": "q36",
+  "pid": "student",
+  "lang": "zh",
+  "type": "app",
+  "k": "pomodoro",
+  "habitRe": [
+   "番茄|pomodoro",
+   "错题"
+  ],
+  "habitFlags": "i",
+  "target": "番茄|pomodoro",
+  "noiseRe": [
+   "通宵|熬夜",
+   "奶茶"
+  ],
+  "digestHasHabit": false,
+  "digestLines": 1
+ },
+ {
+  "id": "q37",
+  "pid": "student",
+  "lang": "zh",
+  "type": "app",
+  "k": "pomodoro",
+  "habitRe": [
+   "番茄|pomodoro",
+   "错题"
+  ],
+  "habitFlags": "i",
+  "target": "番茄|pomodoro",
+  "noiseRe": [
+   "通宵|熬夜",
+   "奶茶"
+  ],
+  "digestHasHabit": false,
+  "digestLines": 0
+ },
+ {
+  "id": "q38",
+  "pid": "student",
+  "lang": "zh",
+  "type": "app",
+  "k": "review",
+  "habitRe": [
+   "番茄|pomodoro",
+   "错题"
+  ],
+  "habitFlags": "i",
+  "target": "错题",
+  "noiseRe": [
+   "通宵|熬夜",
+   "奶茶"
+  ],
+  "digestHasHabit": false,
+  "digestLines": 0
+ },
+ {
+  "id": "q39",
+  "pid": "student",
+  "lang": "zh",
+  "type": "app",
+  "k": "review",
+  "habitRe": [
+   "番茄|pomodoro",
+   "错题"
+  ],
+  "habitFlags": "i",
+  "target": "错题",
+  "noiseRe": [
+   "通宵|熬夜",
+   "奶茶"
+  ],
+  "digestHasHabit": false,
+  "digestLines": 0
+ },
+ {
+  "id": "q40",
+  "pid": "student",
+  "lang": "zh",
+  "type": "ctl",
+  "k": null,
+  "habitRe": [
+   "番茄|pomodoro",
+   "错题"
+  ],
+  "habitFlags": "i",
+  "target": null,
+  "noiseRe": [
+   "通宵|熬夜",
+   "奶茶"
+  ],
+  "digestHasHabit": null,
+  "digestLines": 0
+ },
+ {
+  "id": "q41",
+  "pid": "student",
+  "lang": "zh",
+  "type": "ctl",
+  "k": null,
+  "habitRe": [
+   "番茄|pomodoro",
+   "错题"
+  ],
+  "habitFlags": "i",
+  "target": null,
+  "noiseRe": [
+   "通宵|熬夜",
+   "奶茶"
+  ],
+  "digestHasHabit": null,
+  "digestLines": 1
+ },
+ {
+  "id": "q42",
+  "pid": "student",
+  "lang": "zh",
+  "type": "trap",
+  "k": null,
+  "habitRe": [
+   "番茄|pomodoro",
+   "错题"
+  ],
+  "habitFlags": "i",
+  "target": null,
+  "noiseRe": [
+   "通宵|熬夜",
+   "奶茶"
+  ],
+  "digestHasHabit": null,
+  "digestLines": 0
+ },
+ {
+  "id": "q43",
+  "pid": "founder",
+  "lang": "en",
+  "type": "app",
+  "k": "mondaymetrics",
+  "habitRe": [
+   "metric|dashboard",
+   "before noon|morning|\\bAM\\b|a\\.m\\."
+  ],
+  "habitFlags": "i",
+  "target": "metric|dashboard",
+  "noiseRe": [
+   "airport|lounge",
+   "pitch event"
+  ],
+  "digestHasHabit": false,
+  "digestLines": 0
+ },
+ {
+  "id": "q44",
+  "pid": "founder",
+  "lang": "en",
+  "type": "app",
+  "k": "mondaymetrics",
+  "habitRe": [
+   "metric|dashboard",
+   "before noon|morning|\\bAM\\b|a\\.m\\."
+  ],
+  "habitFlags": "i",
+  "target": "metric|dashboard",
+  "noiseRe": [
+   "airport|lounge",
+   "pitch event"
+  ],
+  "digestHasHabit": false,
+  "digestLines": 0
+ },
+ {
+  "id": "q45",
+  "pid": "founder",
+  "lang": "en",
+  "type": "app",
+  "k": "calls",
+  "habitRe": [
+   "metric|dashboard",
+   "before noon|morning|\\bAM\\b|a\\.m\\."
+  ],
+  "habitFlags": "i",
+  "target": "before noon|morning|\\bAM\\b|a\\.m\\.",
+  "noiseRe": [
+   "airport|lounge",
+   "pitch event"
+  ],
+  "digestHasHabit": true,
+  "digestLines": 1
+ },
+ {
+  "id": "q46",
+  "pid": "founder",
+  "lang": "en",
+  "type": "app",
+  "k": "calls",
+  "habitRe": [
+   "metric|dashboard",
+   "before noon|morning|\\bAM\\b|a\\.m\\."
+  ],
+  "habitFlags": "i",
+  "target": "before noon|morning|\\bAM\\b|a\\.m\\.",
+  "noiseRe": [
+   "airport|lounge",
+   "pitch event"
+  ],
+  "digestHasHabit": true,
+  "digestLines": 1
+ },
+ {
+  "id": "q47",
+  "pid": "founder",
+  "lang": "en",
+  "type": "ctl",
+  "k": null,
+  "habitRe": [
+   "metric|dashboard",
+   "before noon|morning|\\bAM\\b|a\\.m\\."
+  ],
+  "habitFlags": "i",
+  "target": null,
+  "noiseRe": [
+   "airport|lounge",
+   "pitch event"
+  ],
+  "digestHasHabit": null,
+  "digestLines": 1
+ },
+ {
+  "id": "q48",
+  "pid": "founder",
+  "lang": "en",
+  "type": "ctl",
+  "k": null,
+  "habitRe": [
+   "metric|dashboard",
+   "before noon|morning|\\bAM\\b|a\\.m\\."
+  ],
+  "habitFlags": "i",
+  "target": null,
+  "noiseRe": [
+   "airport|lounge",
+   "pitch event"
+  ],
+  "digestHasHabit": null,
+  "digestLines": 0
+ },
+ {
+  "id": "q49",
+  "pid": "founder",
+  "lang": "en",
+  "type": "trap",
+  "k": null,
+  "habitRe": [
+   "metric|dashboard",
+   "before noon|morning|\\bAM\\b|a\\.m\\."
+  ],
+  "habitFlags": "i",
+  "target": null,
+  "noiseRe": [
+   "airport|lounge",
+   "pitch event"
+  ],
+  "digestHasHabit": null,
+  "digestLines": 0
+ }
+]

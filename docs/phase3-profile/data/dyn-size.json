@@ -1,0 +1,423 @@
+{
+ "fidelity": {
+  "capture": 0.93,
+  "cite": 0.97,
+  "echo": 0.1,
+  "echoLeak": 0.4,
+  "split": 0.05,
+  "wordsNoise": 0.56,
+  "wordsHabit": 0.06,
+  "wordsLowFreq": 0.5
+ },
+ "horizon": 240,
+ "version": 7,
+ "usersPerBand": 300,
+ "mode": "size",
+ "runs": {
+  "train": {
+   "sparse": {
+    "C final": {
+     "recall4v": 0.862,
+     "recallEver": 0.983,
+     "lowFreqRecall6v": 0.875,
+     "medActiveDays": 8,
+     "medVersion": 2,
+     "medCalDays": 35,
+     "wrongPerUserVersion": 0.332,
+     "wrongEverPerUser": 0.493,
+     "contextPerUserVersion": 0.629,
+     "stalePerUserVersion": 0.011,
+     "flipsPerHabit": 0.069,
+     "driftLagMed": 5,
+     "driftMissed": 0.007,
+     "breakLost": 0.005,
+     "profileSize": 6.82,
+     "occupancy": 0.861,
+     "occupancyFrequentOnly": 0.993,
+     "versionFlipsPerHabit": 0.037,
+     "medCalToPublished": 50,
+     "y": {
+      "p50": 7,
+      "p90": 9,
+      "p95": 9,
+      "p99": 10,
+      "max": 13,
+      "over12": 0,
+      "over20": 0,
+      "contextShare": 0.092
+     }
+    }
+   },
+   "normal": {
+    "C final": {
+     "recall4v": 0.889,
+     "recallEver": 1,
+     "lowFreqRecall6v": 0.918,
+     "medActiveDays": 9,
+     "medVersion": 2,
+     "medCalDays": 14,
+     "wrongPerUserVersion": 0.469,
+     "wrongEverPerUser": 0.58,
+     "contextPerUserVersion": 0.623,
+     "stalePerUserVersion": 0.008,
+     "flipsPerHabit": 0.117,
+     "driftLagMed": 6,
+     "driftMissed": 0,
+     "breakLost": 0,
+     "profileSize": 7.52,
+     "occupancy": 0.952,
+     "occupancyFrequentOnly": 0.999,
+     "versionFlipsPerHabit": 0.077,
+     "medCalToPublished": 20,
+     "y": {
+      "p50": 7,
+      "p90": 9,
+      "p95": 10,
+      "p99": 11,
+      "max": 13,
+      "over12": 0.001,
+      "over20": 0,
+      "contextShare": 0.083
+     }
+    }
+   },
+   "heavy": {
+    "C final": {
+     "recall4v": 0.944,
+     "recallEver": 1,
+     "lowFreqRecall6v": 0.962,
+     "medActiveDays": 9,
+     "medVersion": 2,
+     "medCalDays": 8,
+     "wrongPerUserVersion": 0.47,
+     "wrongEverPerUser": 0.59,
+     "contextPerUserVersion": 0.621,
+     "stalePerUserVersion": 0.01,
+     "flipsPerHabit": 0.118,
+     "driftLagMed": 7,
+     "driftMissed": 0,
+     "breakLost": 0,
+     "profileSize": 7.57,
+     "occupancy": 0.981,
+     "occupancyFrequentOnly": 1,
+     "versionFlipsPerHabit": 0.073,
+     "medCalToPublished": 13,
+     "y": {
+      "p50": 8,
+      "p90": 9,
+      "p95": 10,
+      "p99": 11,
+      "max": 12,
+      "over12": 0,
+      "over20": 0,
+      "contextShare": 0.082
+     }
+    }
+   }
+  },
+  "heldout": {
+   "sparse": {
+    "C final": {
+     "recall4v": 0.793,
+     "recallEver": 0.818,
+     "lowFreqRecall6v": 0.629,
+     "medActiveDays": 8,
+     "medVersion": 2,
+     "medCalDays": 69,
+     "wrongPerUserVersion": 0.463,
+     "wrongEverPerUser": 0.663,
+     "contextPerUserVersion": 1.13,
+     "stalePerUserVersion": 0,
+     "flipsPerHabit": 0.01,
+     "driftLagMed": 4,
+     "driftMissed": 0.119,
+     "breakLost": 0.008,
+     "profileSize": 7.62,
+     "occupancy": 0.728,
+     "occupancyFrequentOnly": 0.914,
+     "versionFlipsPerHabit": 0.005,
+     "medCalToPublished": 95,
+     "y": {
+      "p50": 8,
+      "p90": 11,
+      "p95": 12,
+      "p99": 13,
+      "max": 15,
+      "over12": 0.027,
+      "over20": 0,
+      "contextShare": 0.148
+     }
+    }
+   },
+   "normal": {
+    "C final": {
+     "recall4v": 0.876,
+     "recallEver": 0.997,
+     "lowFreqRecall6v": 0.888,
+     "medActiveDays": 9,
+     "medVersion": 2,
+     "medCalDays": 21,
+     "wrongPerUserVersion": 0.785,
+     "wrongEverPerUser": 0.94,
+     "contextPerUserVersion": 1.3,
+     "stalePerUserVersion": 0.012,
+     "flipsPerHabit": 0.107,
+     "driftLagMed": 5,
+     "driftMissed": 0,
+     "breakLost": 0.01,
+     "profileSize": 10.12,
+     "occupancy": 0.916,
+     "occupancyFrequentOnly": 0.991,
+     "versionFlipsPerHabit": 0.065,
+     "medCalToPublished": 29,
+     "y": {
+      "p50": 10,
+      "p90": 13,
+      "p95": 13,
+      "p99": 14,
+      "max": 17,
+      "over12": 0.117,
+      "over20": 0,
+      "contextShare": 0.128
+     }
+    }
+   },
+   "heavy": {
+    "C final": {
+     "recall4v": 0.932,
+     "recallEver": 1,
+     "lowFreqRecall6v": 0.936,
+     "medActiveDays": 8,
+     "medVersion": 2,
+     "medCalDays": 10,
+     "wrongPerUserVersion": 0.906,
+     "wrongEverPerUser": 1.153,
+     "contextPerUserVersion": 1.338,
+     "stalePerUserVersion": 0.009,
+     "flipsPerHabit": 0.119,
+     "driftLagMed": 6,
+     "driftMissed": 0,
+     "breakLost": 0.005,
+     "profileSize": 10.74,
+     "occupancy": 0.967,
+     "occupancyFrequentOnly": 1,
+     "versionFlipsPerHabit": 0.07,
+     "medCalToPublished": 16,
+     "y": {
+      "p50": 11,
+      "p90": 13,
+      "p95": 14,
+      "p99": 15,
+      "max": 16,
+      "over12": 0.152,
+      "over20": 0,
+      "contextShare": 0.125
+     }
+    }
+   }
+  },
+  "crowded train": {
+   "sparse": {
+    "C final": {
+     "recall4v": 0.867,
+     "recallEver": 0.979,
+     "lowFreqRecall6v": 0.884,
+     "medActiveDays": 9,
+     "medVersion": 2,
+     "medCalDays": 37,
+     "wrongPerUserVersion": 0.664,
+     "wrongEverPerUser": 0.91,
+     "contextPerUserVersion": 1.837,
+     "stalePerUserVersion": 0.093,
+     "flipsPerHabit": 0.063,
+     "driftLagMed": 5,
+     "driftMissed": 0.007,
+     "breakLost": 0.01,
+     "profileSize": 19.56,
+     "occupancy": 0.86,
+     "occupancyFrequentOnly": 0.992,
+     "versionFlipsPerHabit": 0.036,
+     "medCalToPublished": 51,
+     "y": {
+      "p50": 21,
+      "p90": 24,
+      "p95": 25,
+      "p99": 27,
+      "max": 28,
+      "over12": 0.908,
+      "over20": 0.507,
+      "contextShare": 0.094
+     }
+    }
+   },
+   "normal": {
+    "C final": {
+     "recall4v": 0.885,
+     "recallEver": 1,
+     "lowFreqRecall6v": 0.916,
+     "medActiveDays": 9,
+     "medVersion": 2,
+     "medCalDays": 15,
+     "wrongPerUserVersion": 0.752,
+     "wrongEverPerUser": 0.867,
+     "contextPerUserVersion": 2.033,
+     "stalePerUserVersion": 0.239,
+     "flipsPerHabit": 0.122,
+     "driftLagMed": 6,
+     "driftMissed": 0,
+     "breakLost": 0.008,
+     "profileSize": 21.38,
+     "occupancy": 0.948,
+     "occupancyFrequentOnly": 0.999,
+     "versionFlipsPerHabit": 0.081,
+     "medCalToPublished": 21,
+     "y": {
+      "p50": 22,
+      "p90": 25,
+      "p95": 25,
+      "p99": 27,
+      "max": 31,
+      "over12": 0.961,
+      "over20": 0.732,
+      "contextShare": 0.095
+     }
+    }
+   },
+   "heavy": {
+    "C final": {
+     "recall4v": 0.94,
+     "recallEver": 1,
+     "lowFreqRecall6v": 0.952,
+     "medActiveDays": 9,
+     "medVersion": 2,
+     "medCalDays": 8,
+     "wrongPerUserVersion": 0.792,
+     "wrongEverPerUser": 0.89,
+     "contextPerUserVersion": 1.943,
+     "stalePerUserVersion": 0.278,
+     "flipsPerHabit": 0.114,
+     "driftLagMed": 7,
+     "driftMissed": 0,
+     "breakLost": 0.005,
+     "profileSize": 21.8,
+     "occupancy": 0.978,
+     "occupancyFrequentOnly": 1,
+     "versionFlipsPerHabit": 0.073,
+     "medCalToPublished": 14,
+     "y": {
+      "p50": 22,
+      "p90": 25,
+      "p95": 26,
+      "p99": 27,
+      "max": 30,
+      "over12": 0.97,
+      "over20": 0.796,
+      "contextShare": 0.089
+     }
+    }
+   }
+  },
+  "crowded heldout": {
+   "sparse": {
+    "C final": {
+     "recall4v": 0.8,
+     "recallEver": 0.828,
+     "lowFreqRecall6v": 0.652,
+     "medActiveDays": 8,
+     "medVersion": 2,
+     "medCalDays": 73,
+     "wrongPerUserVersion": 0.56,
+     "wrongEverPerUser": 0.757,
+     "contextPerUserVersion": 1.614,
+     "stalePerUserVersion": 0.007,
+     "flipsPerHabit": 0.009,
+     "driftLagMed": 4,
+     "driftMissed": 0.132,
+     "breakLost": 0.006,
+     "profileSize": 15.85,
+     "occupancy": 0.732,
+     "occupancyFrequentOnly": 0.918,
+     "versionFlipsPerHabit": 0.003,
+     "medCalToPublished": 95,
+     "y": {
+      "p50": 17,
+      "p90": 21,
+      "p95": 22,
+      "p99": 24,
+      "max": 27,
+      "over12": 0.747,
+      "over20": 0.158,
+      "contextShare": 0.102
+     }
+    }
+   },
+   "normal": {
+    "C final": {
+     "recall4v": 0.878,
+     "recallEver": 0.997,
+     "lowFreqRecall6v": 0.907,
+     "medActiveDays": 9,
+     "medVersion": 2,
+     "medCalDays": 21,
+     "wrongPerUserVersion": 0.865,
+     "wrongEverPerUser": 1.023,
+     "contextPerUserVersion": 1.93,
+     "stalePerUserVersion": 0.18,
+     "flipsPerHabit": 0.096,
+     "driftLagMed": 5,
+     "driftMissed": 0,
+     "breakLost": 0.01,
+     "profileSize": 21.01,
+     "occupancy": 0.918,
+     "occupancyFrequentOnly": 0.992,
+     "versionFlipsPerHabit": 0.055,
+     "medCalToPublished": 29,
+     "y": {
+      "p50": 22,
+      "p90": 24,
+      "p95": 25,
+      "p99": 27,
+      "max": 28,
+      "over12": 0.959,
+      "over20": 0.676,
+      "contextShare": 0.092
+     }
+    }
+   },
+   "heavy": {
+    "C final": {
+     "recall4v": 0.933,
+     "recallEver": 1,
+     "lowFreqRecall6v": 0.954,
+     "medActiveDays": 8,
+     "medVersion": 2,
+     "medCalDays": 11,
+     "wrongPerUserVersion": 0.973,
+     "wrongEverPerUser": 1.17,
+     "contextPerUserVersion": 1.978,
+     "stalePerUserVersion": 0.244,
+     "flipsPerHabit": 0.125,
+     "driftLagMed": 6,
+     "driftMissed": 0,
+     "breakLost": 0.007,
+     "profileSize": 22.08,
+     "occupancy": 0.968,
+     "occupancyFrequentOnly": 0.999,
+     "versionFlipsPerHabit": 0.081,
+     "medCalToPublished": 17,
+     "y": {
+      "p50": 22,
+      "p90": 25,
+      "p95": 26,
+      "p99": 27,
+      "max": 30,
+      "over12": 0.98,
+      "over20": 0.799,
+      "contextShare": 0.09
+     }
+    }
+   }
+  }
+ },
+ "seconds": 65.719
+}

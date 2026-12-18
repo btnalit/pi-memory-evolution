@@ -7,6 +7,7 @@ import { OUTPUT_PROTOCOL_VERSION, type Diagnostic, type DiagnosticReason } from 
 import { jsonValue, salvageable } from "./output.ts";
 import { criticalTokens, identifiers, heuristicDraft, statesId, statesToken, statusTag } from "./versions.ts";
 import { active, earlierVersion, isProtected, negates, priority, survivorOrder, type DreamContext, type DreamGroup } from "./dream-select.ts";
+import { mergeSeen, seenOf, withSeen, type SeenPair } from "./seen.ts";
 
 export const MAX_DREAM_OPERATIONS = 24;
 export const MAX_MERGE_RECORDS = 8;
@@ -167,10 +168,11 @@ function judgeGroup(label: string, group: DreamGroup, ops: DreamOperation[], byI
 			const [survivor, ...rest] = [...records].sort(survivorOrder);
 			const newest = [...records].sort((a, b) => Date.parse(b.evidence?.at ?? b.updatedAt) - Date.parse(a.evidence?.at ?? a.updatedAt))[0]!;
 			const updatedAt = new Date(Math.max(...records.map((m) => Date.parse(m.updatedAt)))).toISOString();
-			stage(survivor!, { ...survivor!, kind, content, status: "provisional", revision: survivor!.revision + 1, sourceEntryId: newest.sourceEntryId, updatedAt,
+			// The merged record was said wherever any of its records was: habits are counted over that.
+			stage(survivor!, withSeen({ ...survivor!, kind, content, status: "provisional", revision: survivor!.revision + 1, sourceEntryId: newest.sourceEntryId, updatedAt,
 				evidence: { basis, method: "model", sourceId: newest.evidence?.sourceId ?? newest.sourceEntryId, at: newest.evidence?.at ?? newest.updatedAt },
 				...(validSearchTerms(op.searchTerms) && op.searchTerms?.length ? { searchTerms: [...new Set(op.searchTerms)] } : {}),
-				mergedFrom: [...(survivor!.mergedFrom ?? []), ...rest.map((m) => m.id)].slice(-MAX_MERGE_RECORDS) });
+				mergedFrom: [...(survivor!.mergedFrom ?? []), ...rest.map((m) => m.id)].slice(-MAX_MERGE_RECORDS) }, records.reduce((pairs, m) => mergeSeen(pairs, seenOf(m)), [] as SeenPair[])));
 			for (const m of rest) { stage(m, { ...m, status: "forgotten", revision: m.revision + 1, supersededBy: survivor!.id }); removed.add(m.id); }
 			plan.merged++; plan.mergedAway += rest.length;
 		} else if (op.op === "rewrite") {

@@ -141,12 +141,24 @@ takes the keys of `dream.json` ([dreaming](dreaming.md)). The bounds are the sam
 files. An unknown key or a value out of bounds throws when the extension loads, as does a
 `policy` that is not an object or has a key other than `routing` and `dream`.
 
-The host defaults are the standalone defaults with two exceptions, both off until the host
+The host defaults are the standalone defaults with three exceptions, all off until the host
 turns them on: `crossProviderFallback` is `false`, so learning uses only the active model and
-`fallbackModels` is ignored, and `dream.enabled` is `false`, so dreaming runs only on a manual
-`/memory dream`. A host that wants fallback to approved models only sets
+`fallbackModels` is ignored; `dream.enabled` is `false`, so dreaming runs only on a manual
+`/memory dream`; and `dream.habits` is `false`, so no run looks for habits
+([dreaming](dreaming.md#phase-3--habits)). Habits are off in the standalone defaults too for now,
+but the host default stays `false` when the standalone default is turned on. A host that wants fallback to approved models only sets
 `crossProviderFallback: true` with a `fallbackModels` allowlist
 ([recovery](recovery.md#optional-configuration)).
+
+Two things change for a host even with habits off. Releases before 0.13.0 do not know the
+`dream.habits` key and throw at load when the host passes it, so upgrade the package before the
+host sets it. And whatever `dream.habits` says, a summary of another session that repeats a stored
+preference, decision or fact word for word now adds that session to the record and refreshes it
+as a confirmation does, instead of being dropped as a duplicate
+([dreaming](dreaming.md#phase-3--habits)): the record stays fresher in recall, and `memory_recall`
+and the digest may rank it higher than before. Sessions nobody typed in, sessions marked with
+`/memory notmine --session` (or the admin's `disownSessions`) and records shown to the agent in
+that session do not count.
 
 An invalid `policy`, `scope` or `normalizePrompt` throws when the extension loads. Pi reports
 that on stderr and runs the session without memory, so a host should check its startup output
@@ -248,8 +260,10 @@ those commands for that user.
 The filter governs what the agent sees, not what the background learning and dreaming models
 read. Those still work over the whole store, and dreaming may merge a hidden record with a
 visible one from the same origin into a new record with a new id, which the filter then judges
-on its own. A host that must keep a record away from every model should keep it in another
-store.
+on its own. A habit dreaming writes from several records is a record of its own the same way, and
+the filter judges it without its records. One habit call reads one owner's records: the members
+of a store are never sent together or counted together. A host that must keep a record away from
+every model should keep it in another store.
 
 ## Telling background calls apart
 
@@ -353,6 +367,7 @@ it through a TypeScript loader ([below](#loading-the-package-outside-pi)).
 | `undo(eventId)` | reverts one event, including one the automatic loop recorded |
 | `export(target?)` | a private JSON file, as `/memory export` |
 | `dreamRuns(limit?)`, `undoDream(runId?)` | dreaming's run log and its undo |
+| `disownedSessions()`, `disownSessions(sessions)`, `reownSessions(sessions)` | sessions marked not the person's, as `/memory notmine --session`: no habit counts them; `{ changed, skipped }` |
 
 Each record carries `provenance`, read from its evidence: `stated` (the user said it),
 `inferred` (taken from a summary of the work), `observed` (a tool result showed it),
@@ -440,7 +455,7 @@ keep their working-directory or `legacy` origin and are still recalled, so only 
 scope lists them and clears them. A `forget` or `clear` there holds for that user in every session,
 since with a `scope` a blocked text is blocked in the whole store. A host that keeps several
 projects in one store and acts for one of them opens the admin with that scope,
-`openMemoryAdmin({ stateDir, scope })`. Then `list`, `search` and `clear` see only that scope,
+`openMemoryAdmin({ stateDir, scope })`. Then `list`, `search`, `clear` and the session marks see only that scope,
 ids and event ids from another scope read as unknown, and the store-wide `export` and `undoDream`
 throw. `dreamRuns` stays store-wide; it returns run times, counts, cost, models and failure
 codes, not record text. Without `scope` nothing changes.

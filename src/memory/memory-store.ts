@@ -20,7 +20,8 @@ import { budgetUntil, reserveCall, finishCall, takeNotice, routeUntil, routeCode
 import { emptyUntil, reliability, routeRecords, routeYields, seedFromHistory, unreliable, EMPTY_MIN_CHARS, ROUTE_STATS_HALF_LIFE_MS, type RouteRecord, type RouteYield } from './route-stats.ts';
 import { loadRoutingPolicy, type RoutingPolicy } from './routing-policy.ts';
 import { MAX_ANCESTORS, versionDrafts } from './versions.ts';
-import { CONFLICT_EXPIRY_MS, DREAM_REVERTED, type DreamContext } from './dream-select.ts';
+import { CONFLICT_EXPIRY_MS, DREAM_REVERTED, disowned, type DreamContext } from './dream-select.ts';
+import { mergeSeen, seenOf, sessionOfSource, validHabit, validSeen, withSeen, type Habit, type SeenPair } from './seen.ts';
 
 export type RetryMode = boolean | 'auto' | 'fallback';
 const pausedSQL = (p: RoutingPolicy) => `(${PAUSED_SQL} OR calls>=${p.sourceCalls} OR call_ms>=${p.sourceTimeMs})`;
@@ -66,6 +67,13 @@ export interface DurableMemory {
 	 * record marked wrong by feedback has none. Older releases ignore the field and carry it through
 	 * their edits, so it is only meaningful while the record is conflicted. */
 	conflictsWith?: string[];
+	/** The sessions and days this record was said in, when more than its own source: a restatement in
+	 * another session, a duplicate dreaming retired into it, or a source that later reaffirmed it.
+	 * Habits are counted over these (see patterns.ts). Missing means only its own source said it.
+	 * Older releases ignore the field and carry it through their edits. */
+	seen?: SeenPair[];
+	/** On a habit dreaming found from other records: what it rests on (see patterns.ts). */
+	habit?: Habit;
 	/** When the person said this record is not their own words (`/memory notmine`), as on a brief
 	 * another program typed into their session. It then rests on a summary and dreaming leaves it
 	 * alone. Their own statement or correction of it later makes it theirs again. Older releases ignore
@@ -119,6 +127,10 @@ interface Event {
 export type MemoryAction = "correct" | "forget" | "pin" | "unpin" | "conflict" | "resolve" | "adopt";
 export const MEMORY_KINDS = new Set<MemoryKind>(["fact", "preference", "decision", "project_state"]);
 const active = (m: DurableMemory) => m.status !== "forgotten" && m.status !== "conflicted";
+/** A Pi session id as `sessionOfSource` reads it out of a source id. */
+const validSession = (session: unknown): session is string => typeof session === "string" && !!session && session.length <= 512 && !/[\u0000-\u001f:]/u.test(session);
+/** How many sessions `/memory notmine --session` can mark in all. */
+const MAX_DISOWNED_SESSIONS = 4096;
 /** Freezes a value and everything inside it, in place. */
 export function deepFreeze<T>(value: T): T {
 	if (value && typeof value === "object" && !Object.isFrozen(value)) {
@@ -434,6 +446,55 @@ export class MemoryStore {
 		}
 		if (touched) this.cache.clear();
 	}
+	/** A record said again, word for word, in a summary of a later session: before, the claim was
+	 * dropped as a duplicate and the session it came from was lost, so a habit stated once in each of
+	 * five sessions looked like one statement. Now the session joins the record's `seen` list, which
+	 * habits are counted over (patterns.ts), and the record's freshness is refreshed as a confirmation
+	 * is (`reinforce`): no event, no undo point, nothing a running result can go stale on. A session's
+	 * own repeats change nothing: a session's later summaries carry its earlier bullets forward (on a
+	 * real store 105 of 107 word-for-word repeats were that), which is no new evidence and would keep a
+	 * value the person has since changed looking fresh. Not for a session nobody typed in or one the person
+	 * said is not theirs (`disownSessions`), and not for a record
+	 * shown to the agent in that session (`capture`'s `shown`): a summary repeating what the agent was
+	 * told is the agent's echo, not the person saying it again. Not for a project state either: its
+	 * seven-day cap is what retires stale progress, and nothing but a replacement resets it, the same
+	 * as for a confirmation; habits are counted over preferences and decisions only. Not for text the
+	 * person forgot or corrected away (it is blocked): repeating the old text is no evidence for the
+	 * correction. A record dreaming reworded in place blocks nothing, so its original wording said
+	 * again still counts: the same statement, said again. Not for a record the person said is not their
+	 * words (`/memory notmine`): whoever repeats it, it is not theirs. */
+	private restate(repeats: Iterable<[id: string, content: string]>, source: Source): void {
+		const session = sessionOfSource(source.id), stamp = Date.parse(source.createdAt);
+		if (source.automated || !session || !Number.isFinite(stamp) || this.disownedSessions().has(session)) return;
+		let touched = false;
+		for (const [id, content] of repeats) {
+			const memory = this.get(id);
+			if (!memory || !active(memory) || memory.habit || memory.kind === "project_state" || disowned(memory)) continue;
+			if (this.isBlocked(memory.scope, fingerprint(content))) continue;
+			const pairs = seenOf(memory);
+			if (pairs.some(([s]) => s === session)) continue;
+			let next = withSeen(memory, mergeSeen(pairs, [[session, source.createdAt.slice(0, 10)]]));
+			if (memory.layer !== "pinned" && stamp > Math.max(Date.parse(memory.updatedAt), Date.parse(memory.reinforcedAt ?? "") || 0))
+				next = { ...next, reinforcedAt: new Date(stamp).toISOString() };
+			if (next === memory) continue;
+			if (!isMemory(next)) throw new Error("Invalid memory update");
+			this.db.prepare("UPDATE memories SET data=? WHERE id=?").run(JSON.stringify(next), id);
+			touched = true;
+		}
+		if (touched) this.cache.clear();
+	}
+	/** Dreaming's hygiene retired a duplicate into `id`: the sessions it was said in now count for the
+	 * record that stands. No event, like `restate`; an undo of the retirement brings the duplicate back
+	 * with its own sessions, and counting distinct sessions over both is unchanged by the overlap. */
+	addSeen(id: string, pairs: readonly SeenPair[]): void {
+		const memory = this.get(id);
+		if (!memory || !active(memory) || memory.habit || !pairs.length) return;
+		const next = withSeen(memory, mergeSeen(seenOf(memory), pairs));
+		if (JSON.stringify(next) === JSON.stringify(memory)) return;
+		if (!isMemory(next)) throw new Error("Invalid memory update");
+		this.db.prepare("UPDATE memories SET data=? WHERE id=?").run(JSON.stringify(next), id);
+		this.cache.clear();
+	}
 	private record(actor: string, reason: string, after: DurableMemory[], scope: string): string {
 		after = this.followReplacements(after);
 		const before = after.map((m) => this.get(m.id) ?? null);
@@ -451,6 +512,20 @@ export class MemoryStore {
 			if (!memory.notMine || memory.evidence?.basis === "summary") return memory;
 			const { notMine: _theirs, ...rest } = memory;
 			return rest;
+		});
+		// Where a record was said is kept like the confirmation stamp: whatever writes it, from whatever snapshot, the
+		// sessions it already had stay, and a source that takes it over (a reaffirmation, a newer
+		// version of a summary's draft) adds its own. A replacement is a new record and starts afresh.
+		// A correction that changes what the record says starts afresh: the sessions that said the old
+		// text did not say this one (an undo of the correction gives them back).
+		after = after.map((memory, i) => {
+			const prior = before[i];
+			if (!prior || memory.habit) return memory;
+			if (memory.evidence?.basis === "manual_correction" && fingerprint(memory.content) !== fingerprint(prior.content)) return { ...memory, seen: [] };
+			let pairs = mergeSeen(seenOf(prior), seenOf(memory));
+			const session = memory.sourceEntryId !== prior.sourceEntryId ? sessionOfSource(memory.sourceEntryId) : undefined;
+			if (session) pairs = mergeSeen(pairs, [[session, memory.updatedAt.slice(0, 10)]]);
+			return withSeen(memory, pairs);
 		});
 		const at = new Date().toISOString();
 		const event: Event = { id: randomUUID(), at, actor, reason, scope, before, after };
@@ -526,7 +601,7 @@ export class MemoryStore {
 	 * `ancestors` names the earlier compaction summaries of this session on the active branch: their
 	 * heading-heuristic state drafts are earlier versions of this summary's (see versions.ts). Without
 	 * it - a host with no branch to read - nothing is versioned, because branches cannot be told apart. */
-	capture(input: Source, options: { ancestors?: readonly string[] } = {}): boolean {
+	capture(input: Source, options: { ancestors?: readonly string[]; shown?: Iterable<string> } = {}): boolean {
 		this.assertLearningReady();
 		if (!isSource(input)) throw new Error("Invalid memory source");
 		const ancestors = input.kind === "summary" && Array.isArray(options.ancestors)
@@ -537,10 +612,15 @@ export class MemoryStore {
 			this.db.prepare("INSERT INTO sources(id,data) VALUES (?,?)").run(source.id, JSON.stringify(source));
 			const claims = source.kind === "summary" ? extractStructuredMemories(source.content) : [];
 			const memories = new Map<string, DurableMemory>();
+			// What each record this summary repeats is repeated as: the id is content-addressed from the text
+			// the record was first filed with, which a correction or a rewrite may since have changed.
+			const repeated = new Map<string, string>();
 			for (const claim of claims) {
 				const memory = this.claim(source, claim);
 				if (memory && !memories.has(fingerprint(memory.content))) memories.set(fingerprint(memory.content), memory);
+				else if (!memory) { const content = redact(claim.content).trim(); repeated.set(claimId(source.scope, claim.kind, content), content); }
 			}
+			for (const id of options.shown ?? []) repeated.delete(id);
 			let versions = "";
 			if (ancestors?.size) {
 				// The whole summary, not the 16 drafts the cap kept: an item past the cap is still listed.
@@ -553,6 +633,8 @@ export class MemoryStore {
 				versions = `${versioned.superseded ? `; earlier versions superseded=${versioned.superseded}` : ""}${versioned.carried ? `; carried forward=${versioned.carried}` : ""}`;
 			}
 			this.record("local", `Capture ${source.id}${versions}`, [...memories.values()], source.scope);
+			// After `record`: a draft this summary superseded or carried forward is already its own.
+			this.restate([...repeated].filter(([id]) => !memories.has(`version:${id}`)), source);
 			return true;
 		});
 	}
@@ -590,7 +672,9 @@ export class MemoryStore {
 	 * restatement of their content is still deduplicated rather than added beside them. */
 	private selectCandidates(source: Source): { memories: DurableMemory[]; candidates: DurableMemory[] } {
 		const targets = source.kind === "progress" ? this.resolveTargets(source) : undefined;
-		const scoped = this.readMemories(source.scope).filter((m) => m.scope === source.scope && active(m)
+		// A habit dreaming found is not learning's to edit: it is counted from other records, and stands or
+		// goes by their count (patterns.ts). A source that changes the habit changes those records.
+		const scoped = this.readMemories(source.scope).filter((m) => m.scope === source.scope && active(m) && !m.habit
 			&& (!targets || (m.kind === "project_state" && targets.has(m.id))))
 			.sort((a,b) => Date.parse(b.updatedAt)-Date.parse(a.updatedAt));
 		// Order is left alone deliberately. Containment filters; it must never rank. See limits.ts.
@@ -1075,6 +1159,98 @@ export class MemoryStore {
 		const source = parseSource(row.data);
 		return { kind: source.kind, content: source.content };
 	}
+	/** Sessions the person said are not theirs (`/memory notmine --session`), with when they said so:
+	 * a session another program typed into before #118 could tell, its briefs filed as the person's
+	 * words. Their sessions do not count toward a habit (see `notOwnSessions`); nothing is deleted or
+	 * demoted, and `reownSessions` takes it back. Metadata `disowned_sessions`; older releases ignore it.
+	 * An unreadable value reads as none. With `scope`, only sessions with a source in that scope. */
+	disownedSessions(scope?: string): Map<string, string> {
+		const row = this.db.prepare("SELECT value FROM metadata WHERE key='disowned_sessions'").get();
+		let value: unknown;
+		try { value = row ? JSON.parse(String(row.value)) : undefined; } catch { value = undefined; }
+		const all = new Map<string, string>();
+		if (value && typeof value === "object" && !Array.isArray(value))
+			for (const [session, at] of Object.entries(value)) if (validSession(session) && typeof at === "string" && Number.isFinite(Date.parse(at))) all.set(session, at);
+		if (scope === undefined) return all;
+		const here = this.sessionsIn(scope);
+		return new Map([...all].filter(([session]) => here.has(session)));
+	}
+	/** The sessions a captured source came from, in `scope` or in any scope. */
+	private sessionsIn(scope?: string): Set<string> {
+		const sessions = new Set<string>();
+		for (const row of this.db.prepare(scope === undefined ? "SELECT id FROM sources" : "SELECT id FROM sources WHERE json_extract(data,'$.scope')=?").all(...(scope === undefined ? [] : [scope]))) {
+			const session = sessionOfSource(String(row.id));
+			if (session) sessions.add(session);
+		}
+		return sessions;
+	}
+	/** Marks sessions as not the person's (`disownedSessions`). Unknown sessions (none of this store's
+	 * sources, or none in `scope`) and ones already marked are skipped, with the reason. No event: the
+	 * mark changes no record, and `reownSessions` is its undo. */
+	disownSessions(sessions: readonly string[], scope?: string): { changed: string[]; skipped: [string, string][] } {
+		return this.transaction(() => {
+			const marked = this.disownedSessions(), known = this.sessionsIn(scope), at = new Date().toISOString();
+			const changed: string[] = [], skipped: [string, string][] = [];
+			for (const session of new Set(sessions)) {
+				const why = !validSession(session) || !known.has(session) ? "unknown session" : marked.has(session) ? "already not yours" : undefined;
+				if (why) { skipped.push([session, why]); continue; }
+				marked.set(session, at); changed.push(session);
+			}
+			if (marked.size > MAX_DISOWNED_SESSIONS) throw new CommandError(`At most ${MAX_DISOWNED_SESSIONS} sessions can be marked not yours`);
+			if (changed.length) this.writeDisowned(marked);
+			return { changed, skipped };
+		});
+	}
+	/** Takes back `disownSessions`: the sessions count as the person's again. */
+	reownSessions(sessions: readonly string[], scope?: string): { changed: string[]; skipped: [string, string][] } {
+		return this.transaction(() => {
+			const marked = this.disownedSessions(), here = scope === undefined ? undefined : this.sessionsIn(scope);
+			const changed: string[] = [], skipped: [string, string][] = [];
+			for (const session of new Set(sessions)) {
+				if (!marked.has(session) || (here && !here.has(session))) { skipped.push([session, "not marked not yours"]); continue; }
+				marked.delete(session); changed.push(session);
+			}
+			if (changed.length) this.writeDisowned(marked);
+			return { changed, skipped };
+		});
+	}
+	private writeDisowned(marked: ReadonlyMap<string, string>): void {
+		if (!marked.size) this.db.prepare("DELETE FROM metadata WHERE key='disowned_sessions'").run();
+		else this.db.prepare("INSERT INTO metadata VALUES ('disowned_sessions',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+			.run(JSON.stringify(Object.fromEntries([...marked].sort(([a], [b]) => a.localeCompare(b)))));
+	}
+	/** The sessions that are not the person's own: nobody typed in them (#118), or the person said so
+	 * (`disownedSessions`). Habits count only the rest (see `ownSession` in seen.ts). */
+	notOwnSessions(): Set<string> {
+		return new Set([...this.automatedSessions(), ...this.disownedSessions().keys()]);
+	}
+	/** Sessions nobody typed in: every source captured from them was marked `automated`. */
+	automatedSessions(): Set<string> {
+		const automated = new Set<string>(), typed = new Set<string>();
+		for (const row of this.db.prepare("SELECT id, json_extract(data,'$.automated') AS automated FROM sources").all()) {
+			const session = sessionOfSource(String(row.id));
+			if (session) (row.automated ? automated : typed).add(session);
+		}
+		for (const session of typed) automated.delete(session);
+		return automated;
+	}
+	/** The records events wrote after `watermark`, a `historyWatermark()`: what changed since then. */
+	changedSince(watermark: number): Set<string> {
+		const ids = new Set<string>();
+		for (const row of this.db.prepare("SELECT data FROM events WHERE rowid>?").all(watermark))
+			for (const m of (JSON.parse(String(row.data)) as Event).after ?? []) if (m?.id) ids.add(m.id);
+		return ids;
+	}
+	/** Dreaming's list of habits found so far, and what it has read (patterns.ts parses it). */
+	habitState(): unknown {
+		const row = this.db.prepare("SELECT value FROM metadata WHERE key='dream_habits'").get();
+		try { return row ? JSON.parse(String(row.value)) : undefined; } catch { return undefined; }
+	}
+	setHabitState(value: object): void {
+		this.db.prepare("INSERT INTO metadata VALUES ('dream_habits',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(value));
+	}
+	/** Whether a text is blocked where a record of `scope` would be written. */
+	textBlocked(scope: string, content: string): boolean { return this.isBlocked(scope, fingerprint(content)); }
 	startDreamRun(id: string, data: object, now = Date.now()): void {
 		this.db.prepare("INSERT INTO dream_runs(id,started_at,data) VALUES (?,?,?)").run(id, now, JSON.stringify(data));
 	}
@@ -1415,7 +1591,8 @@ export class MemoryStore {
 			// confirmed record permanently un-undoable. It is also not part of what an undo restores -
 			// there is nothing to undo about having been mentioned - so the current stamp is carried
 			// forward onto the restored record rather than reverted with it.
-			const settled = (memory: DurableMemory | undefined) => memory && JSON.stringify({ ...memory, reinforcedAt: undefined });
+			// `seen` likewise: a restatement in another session writes no event either (see `restate`).
+			const settled = (memory: DurableMemory | undefined) => memory && JSON.stringify({ ...memory, reinforcedAt: undefined, seen: undefined });
 			for (const after of event.after)
 				if (settled(this.get(after.id)) !== settled(after)) throw new CommandError("Memory changed since this event; undo refused");
 			const blockedNow = () => new Set(this.db.prepare("SELECT scope,hash FROM blocked").all().map((r) => `${String(r.scope)}\u0000${String(r.hash)}`));
@@ -1688,6 +1865,7 @@ function isMemory(value: unknown): value is DurableMemory {
 		&& (m.supersededBy === undefined || (typeof m.supersededBy === "string" && !!m.supersededBy && m.supersededBy.length <= 512 && m.supersededBy !== m.id))
 		&& (m.mergedFrom === undefined || (Array.isArray(m.mergedFrom) && m.mergedFrom.length <= 8 && m.mergedFrom.every((id) => typeof id === "string" && !!id && id.length <= 512)))
 		&& (m.conflictsWith === undefined || (Array.isArray(m.conflictsWith) && m.conflictsWith.length <= 8 && m.conflictsWith.every((id) => typeof id === "string" && !!id && id.length <= 512 && id !== m.id)))
+		&& validSeen(m.seen) && validHabit(m.habit)
 		&& (m.notMine === undefined || (typeof m.notMine === "string" && Number.isFinite(Date.parse(m.notMine))))
 		&& Number.isInteger(m.revision) && m.revision > 0 && ["durable", "pinned"].includes(m.layer)
 		&& ["provisional", "confirmed", "forgotten", "conflicted"].includes(m.status);

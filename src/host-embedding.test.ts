@@ -532,3 +532,19 @@ test('with a host scope, a forget cancels a queued input of any origin that repe
 		} finally { t.close(); }
 	} finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// With habits off (the host default), a summary of another session repeating a stored preference word
+// for word still adds that session and refreshes the record (docs/embedding.md): a host-visible change.
+test('with the host defaults, another session restating a preference adds its session and refreshes it', () => hostFixture({ host: true, scope: 'member-42' }, async ({ stateDir, ctx, call }) => {
+	const rule = '## Constraints & Preferences\n- Always answer in English, even when asked in another language.';
+	await call('session_compact', compact('c1', rule));
+	ctx.sessionManager = { getSessionId: () => 'session-two' };
+	await call('session_compact', compact('c2', rule));
+	const s = new MemoryStore(stateDir);
+	try {
+		const record = s.readMemories().find((m) => m.kind === 'preference')!;
+		assert.ok(record, 'fixture: the preference was filed');
+		assert.deepEqual(record.seen?.map(([session]) => session).sort(), ['session-two', 'session-uuid']);
+		assert.ok(record.reinforcedAt, 'refreshed as a confirmation is');
+	} finally { s.close(); }
+}));
