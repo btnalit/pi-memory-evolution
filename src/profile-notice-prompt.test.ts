@@ -90,6 +90,38 @@ test('a version dreaming settled is said once, at the next session\'s first prom
 	} finally { await e.shutdown(); f.close(); }
 });
 
+test('said at a session\'s first prompt only: what dreaming settles mid-session waits for the next session, another project\'s for that project', async () => {
+	const f = await load();
+	const other = realpathSync(mkdtempSync(join(tmpdir(), 'pme-notice-q-')));
+	const LINT: Group = { statement: 'Run lint before committing', match: /lint/iu };
+	const DOCS: Group = { statement: 'Update the changelog with each change', match: /changelog/iu };
+	const e = await f.extension();
+	try {
+		await f.store(async (s) => {
+			work(s, other, 33, 7);
+			for (const [session, d] of [['q1', 25], ['q2', 20], ['q3', 15]] as const) s.capture(said(other, session, d, `Run lint before a commit (${session}).`));
+			await dream(s, [CHECK, LINT]);
+		});
+		await e.prompt('hello');
+		assert.deepEqual(said_(e.notes, /^Profile/u), [VERSION_LINE], 'this project\'s only');
+		await f.store(async (s) => {
+			work(s, f.project, 24, 7);
+			for (const [session, d] of [['p4', 16], ['p5', 11], ['p6', 6]] as const) s.capture(said(f.project, session, d, `Update the changelog (${session}).`));
+			await dream(s, [CHECK, LINT, DOCS]);
+			assert.ok(s.readMemories().some((m) => m.profile?.applies === f.project && m.profile.version === 2 && m.content === DOCS.statement), 'fixture: version 2 here added it');
+		});
+		await e.prompt('and again');
+		assert.equal(said_(e.notes, /^Profile/u).length, 1, 'not mid-session');
+		e.newSession('s-next');
+		await e.prompt('hello');
+		assert.match(said_(e.notes, /^Profile/u)[1] ?? '', /^Profile version 2 \(this project\): added "Update the changelog with each change"[^\n]*Undo: \/memory profile undo 2$/u);
+		(e.ctx as { cwd: string }).cwd = other;
+		e.newSession('s-q');
+		await e.prompt('hello');
+		assert.deepEqual(said_(e.notes, /^Profile/u).slice(2), ['Profile version 1 (this project): added "Run lint before committing". Undo: /memory profile undo 1']);
+	} finally { await e.shutdown(); f.close(); rmSync(other, { recursive: true, force: true }); }
+});
+
 test('a habit said outright joins between versions: said at the next session as stated, and its event id undoes it', async () => {
 	const f = await load(true);
 	const e = await f.extension();

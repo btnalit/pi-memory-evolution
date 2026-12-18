@@ -98,3 +98,22 @@ test('D: inferred members the person took out within the clock\'s last 8 version
 		assert.equal(s.turnedDown('other', '/p'), 0, 'another owner\'s clock');
 	});
 });
+
+test('taking what to say: per clock that applies, newest 3 with the rest counted, only dreaming\'s events that change something, and each said once', () => {
+	withVersions((s, put) => {
+		// Whole records, as the store writes them: an event is read through the history's own check here.
+		const whole = (m: DurableMemory) => ({ ...m, sourceEntryId: m.id, layer: 'durable' }) as DurableMemory;
+		const a = whole(record('a', 'A habit')), b = whole(record('b', 'B habit', 'inferred', '/q'));
+		const says = (v: number, applies = '/p', habit = a) => put({ actor: 'model', before: [null], after: [habit], kind: 'profile_version', profile: header(applies, v, { added: [habit.id] }) });
+		for (let v = 1; v <= 5; v++) says(v);
+		put({ actor: 'manual', before: [null], after: [a], kind: 'profile_change', profile: { ...header('/p', 5, { added: ['a'] }), dataDays: undefined } }); // the person's own
+		put({ actor: 'model', before: [null], after: [a], kind: 'profile_version', profile: header('/p', 6) }); // changes nothing
+		says(1, '/q', b);
+		const first = s.takeProfileNotices('local', ['global', '/p']);
+		assert.equal(first.reset, false);
+		assert.deepEqual(first.clocks.map((c) => [c.applies, c.events.map((e) => e.header.version), c.more]), [['global', [], 0], ['/p', [3, 4, 5], 2]]);
+		assert.deepEqual(s.takeProfileNotices('local', ['global', '/p']).clocks.map((c) => c.events.length), [0, 0], 'said once');
+		const there = s.takeProfileNotices('local', ['global', '/q']).clocks[1]!;
+		assert.deepEqual([there.applies, there.events.map((e) => e.header.applies)], ['/q', ['/q']], 'another project\'s waits for that project');
+	});
+});
