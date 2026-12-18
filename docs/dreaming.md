@@ -542,6 +542,9 @@ it was written down.
 the rest waits for the next run): that is the backfill. Later runs read only the records changed since,
 beside the list of patterns found so far, which new records join by the pattern's id. The list
 (`dream_habits` metadata) keeps one-session patterns too, so a habit that builds up slowly is found.
+When an owner has more patterns than the call's list holds (24 KB), the ones a person dismissed are
+listed first, then the rest by their newest evidence, newest first: a pattern left off the list can't
+be joined, so the records saying it again would start it over, or write back a habit that was dismissed.
 Each run reads one owner: a person's own projects together, but never two members of a host's store
 in one call or one pattern.
 

@@ -7,7 +7,7 @@ import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { MemoryStore, type DurableMemory, type Source } from './memory-store.ts';
 import { DEFAULT_DREAM_POLICY } from './dream-policy.ts';
 import { runDream } from './dream.ts';
-import { HABIT_PROMPT, habitId, parseHabitState } from './patterns.ts';
+import { emptyHabitState, HABIT_PROMPT, habitId, parseHabitState } from './patterns.ts';
 import { retrieveMemories } from './retriever.ts';
 import type { CompleteMemory } from '../adapter/pi-api.ts';
 
@@ -157,6 +157,25 @@ test('with habits off nothing is read or added, but a habit that no longer passe
 	await runDream(s, host, AbortSignal.timeout(5000), { policy: { ...DEFAULT_DREAM_POLICY, habits: false }, manual: true, complete: off });
 	assert.equal(off.inputs.length, 0);
 	assert.equal(s.readMemories().find((m) => m.id === habit.id)!.status, 'forgotten');
+}));
+
+test('an owner with hundreds of patterns: the call lists the newest and every dismissed one, so none starts over', using(async (s) => {
+	for (let i = 0; i < 300; i++) s.capture(said(`s${i}`, 300 - i, `Rule number ${i}: keep the change small.`));
+	const byContent = new Map(s.readMemories().map((m) => [m.content, m.id]));
+	const state = emptyHabitState();
+	for (let i = 0; i < 300; i++) {
+		const id = [...byContent].find(([content]) => content.startsWith(`Rule number ${i}:`))?.[1];
+		assert.ok(id, `record ${i} is filed`);
+		state.patterns.push({ key: `k${i}`, owner: 'local', cites: [id], statement: `Pattern ${String(i).padStart(3, '0')} ${'x'.repeat(116)}`,
+			...(i % 10 === 0 ? { state: 'dismissed' as const } : {}) });
+	}
+	s.setHabitState(state);
+	const complete = grouping([]);
+	await runDream(s, host, AbortSignal.timeout(20_000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete });
+	const listed = new Set((complete.inputs[0]?.habits ?? []).map((h) => Number(h.statement.slice(8, 11))));
+	assert.ok(listed.size > 100 && listed.size < 300, `the list's budget still holds (${listed.size} listed)`);
+	for (let i = 200; i < 300; i++) assert.ok(listed.has(i), `newest pattern ${i} is listed`);
+	for (let i = 0; i < 300; i += 10) assert.ok(listed.has(i), `dismissed pattern ${i} is listed`);
 }));
 
 test('a host\'s members are read one at a time and never grouped together', using(async (s) => {

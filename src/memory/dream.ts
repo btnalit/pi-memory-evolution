@@ -12,7 +12,7 @@ import { contextFor, modelKey, routeCandidates, siblingEligible } from "./schedu
 import { callTimeoutMs } from "./locality.ts";
 import { packGroups, planHygiene, reverted, selectGroups, type HygieneRule } from "./dream-select.ts";
 import { DREAM_PROMPT, dreamPayload, judgeDream } from "./dream-contract.ts";
-import { emptyHabitState, habitInput, habitMaterial, HABIT_PROMPT, joinFound, judgeHabits, ownerOf, parseHabitState, planHabits } from "./patterns.ts";
+import { emptyHabitState, habitInput, habitMaterial, HABIT_PROMPT, joinFound, judgeHabits, listOrder, ownerOf, parseHabitState, planHabits } from "./patterns.ts";
 import { seenOf } from "./seen.ts";
 
 /** A run never retires more than this, merges' absorbed records included; the rest waits. */
@@ -210,7 +210,8 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 	if (options.policy.habits && primary) {
 		const watermark = store.historyWatermark();
 		const owners = new Map<string, DurableMemory[]>();
-		for (const m of habitMaterial(store.readMemories(), automated)) {
+		const all = store.readMemories();
+		for (const m of habitMaterial(all, automated)) {
 			const owner = ownerOf(m.scope);
 			(owners.get(owner) ?? owners.set(owner, []).get(owner)!).push(m);
 		}
@@ -226,7 +227,7 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 		}
 		if (owner && fresh.length) {
 			store.dreamLease(report.runId);
-			const call = habitInput(fresh, state.patterns.filter((p) => p.owner === owner));
+			const call = habitInput(fresh, listOrder(state.patterns.filter((p) => p.owner === owner), new Map(all.map((m) => [m.id, m]))));
 			// One call, never a second model after a failure: the plan's "at most one induction call a run".
 			const reply = await routedCall(store, ctx, primary, HABIT_PROMPT, call.input, signal, options, report, true);
 			if (reply && reply !== "stop") {

@@ -99,9 +99,24 @@ export function habitMaterial(memories: readonly DurableMemory[], automated: Rea
 		&& !(seenOf(m).length && seenOf(m).every(([session]) => automated.has(session))));
 }
 
+/** The order an owner's patterns are listed in, as far as the list's budget goes. The ones the person
+ * dismissed come first: there are seldom many, and one left off would be found anew and written back.
+ * The rest go by their newest evidence, newest first, the order pruning keeps them in: a pattern left
+ * off cannot be joined, so the records saying it again would start it over. */
+export function listOrder(patterns: readonly Pattern[], byId: ReadonlyMap<string, DurableMemory>): Pattern[] {
+	const day = (d: string) => Date.parse(`${d}T00:00:00.000Z`);
+	const latest = (p: Pattern) => Math.max(0, ...p.cites.map((id) => {
+		const m = byId.get(id);
+		return m ? Math.max(Date.parse(m.createdAt) || 0, ...seenOf(m).map(([, d]) => day(d))) : 0;
+	}));
+	return patterns.map((p, i) => ({ p, i, dismissed: p.state === "dismissed", at: latest(p) }))
+		.sort((a, b) => Number(b.dismissed) - Number(a.dismissed) || b.at - a.at || b.i - a.i).map(({ p }) => p);
+}
+
 export interface HabitInput { input: string; labels: Map<string, string>; habits: Map<string, string>; sent: string[]; left: string[] }
 /** One call's input: the records to read, newest first until the budget is spent, then shown oldest
- * first; and the owner's patterns found so far. `left` is what did not fit, for the next run. */
+ * first; and the owner's patterns found so far, in the order given (`listOrder`) until the list's
+ * budget is spent. `left` is what did not fit, for the next run. */
 export function habitInput(records: readonly DurableMemory[], patterns: readonly Pattern[], budget = HABIT_INPUT_BYTES): HabitInput {
 	const newest = [...records].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || a.id.localeCompare(b.id));
 	const sent: DurableMemory[] = [], left: string[] = [];

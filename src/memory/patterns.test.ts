@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DurableMemory } from './memory-store.ts';
 import { fingerprint } from './privacy.ts';
-import { emptyHabitState, habitId, habitInput, habitMaterial, judgeHabits, joinFound, countPattern, planHabits, parseHabitState, ownerOf,
+import { emptyHabitState, habitId, habitInput, habitMaterial, judgeHabits, joinFound, countPattern, planHabits, parseHabitState, ownerOf, listOrder,
 	HABIT_SESSIONS, HABIT_SPAN_DAYS, HABIT_RECENT_DAYS, type HabitContext, type HabitState } from './patterns.ts';
 import { mergeSeen, seenOf, withSeen, MAX_SEEN } from './seen.ts';
 
@@ -56,6 +56,27 @@ test('input: newest first until the budget, shown oldest first, sessions renamed
 	const state = pattern(emptyHabitState(), records);
 	const withList = JSON.parse(habitInput(records, state.patterns).input) as { habits: { id: string; statement: string }[] };
 	assert.deepEqual(withList.habits, [{ id: 'h1', statement: 'Run the full check before opening a PR' }]);
+});
+
+test('list: past its budget the newest patterns are listed, and every dismissed one, so none is found anew', () => {
+	const records = Array.from({ length: 300 }, (_, i) => pref(`rule ${i}`, `s${i}`, 300 - i));
+	const state = emptyHabitState();
+	records.forEach((m, i) => state.patterns.push({ key: `k${i}`, owner: 'local', cites: [m.id],
+		statement: `Pattern ${String(i).padStart(3, '0')}: ${'keep the change small and run the whole check before asking for review '.repeat(2).slice(0, 110)}`,
+		...(i % 10 === 0 ? { state: 'dismissed' as const } : {}) }));
+	const byId = new Map(records.map((m) => [m.id, m]));
+	const listedKeys = (patterns: typeof state.patterns) => [...habitInput([], patterns).habits.values()];
+	const before = listedKeys(state.patterns);
+	assert.ok(before.length < 300 && !before.includes('k299'), 'in the order kept, the newest fall off the end');
+	const listed = new Set(listedKeys(listOrder(state.patterns, byId)));
+	assert.equal(listed.size, before.length, 'the same budget');
+	for (let i = 200; i < 300; i++) assert.ok(listed.has(`k${i}`), `newest pattern k${i} is listed`);
+	for (let i = 0; i < 300; i += 10) assert.ok(listed.has(`k${i}`), `dismissed pattern k${i} is listed`);
+	const seenLater = { ...records[5]!, seen: [['s5', records[5]!.createdAt.slice(0, 10)], ['s9', ago(0).slice(0, 10)]] as [string, string][] };
+	assert.equal(listOrder(state.patterns, new Map([...byId, [seenLater.id, seenLater]])).find((p) => !p.state)?.key, 'k5',
+		'a pattern said again today counts as new, whenever its first record was');
+	assert.deepEqual(listOrder([{ key: 'a', owner: 'local', statement: 'a', cites: [] }, { key: 'b', owner: 'local', statement: 'b', cites: [] }], byId).map((p) => p.key),
+		['b', 'a'], 'with nothing to tell them apart, the later one first');
 });
 
 test('a reply is checked: unknown ids, assistant restatements and redacted statements never count', () => {
