@@ -46,6 +46,8 @@ class World {
 			checkProfilePlan(p, (id) => this.byId.get(id));
 			for (const g of p.groups) for (const m of g.changes) this.byId.set(m.id, m);
 			if (p.clock) (this.clocks[p.header.owner] ??= {})[p.header.applies] = p.clock;
+			// As findHabits does once a plan is written.
+			if (p.retire) this.habits.patterns = this.habits.patterns.filter((q) => !p.retire!.includes(habitId(q.owner, q.key)));
 		}
 		return plans;
 	}

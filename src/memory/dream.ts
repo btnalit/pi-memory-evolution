@@ -12,7 +12,7 @@ import { contextFor, modelKey, routeCandidates, siblingEligible } from "./schedu
 import { callTimeoutMs } from "./locality.ts";
 import { packGroups, planHygiene, reverted, selectGroups, type HygieneRule } from "./dream-select.ts";
 import { DREAM_PROMPT, dreamPayload, judgeDream } from "./dream-contract.ts";
-import { emptyHabitState, habitInput, habitMaterial, HABIT_PROMPT, joinFound, judgeHabits, listOrder, ownerOf, parseHabitState, restorePatterns } from "./patterns.ts";
+import { emptyHabitState, habitId, habitInput, habitMaterial, HABIT_PROMPT, joinFound, judgeHabits, listOrder, ownerOf, parseHabitState, restorePatterns } from "./patterns.ts";
 import { planProfile, recoverClock, type ProfilePlan } from "./profile.ts";
 import { seenOf } from "./seen.ts";
 import { dayBook } from "./data-days.ts";
@@ -285,6 +285,8 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 			continue;
 		}
 		report.events += events.length;
+		// A replacement carried out: the older pattern leaves the list now that it is written (convention 17).
+		if (plan.retire?.length) { const gone = new Set(plan.retire); state.patterns = state.patterns.filter((p) => !gone.has(habitId(p.owner, p.key))); }
 		if (plan.kind === "profile_version") report.habits.versions++;
 		report.habits.added += plan.header.added.length; report.habits.retired += plan.header.removed.length;
 		report.habits.updated += plan.header.moved.length + plan.updated;

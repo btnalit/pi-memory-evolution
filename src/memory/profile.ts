@@ -157,6 +157,9 @@ export interface ProfilePlan {
 	clock?: Clock;
 	/** Members whose counts or wording were brought up to date (not a membership change). */
 	updated: number;
+	/** The habits a replacement here carries out: their patterns leave the list once the plan is
+	 * written, and stay if it is not (convention 17). */
+	retire?: string[];
 }
 
 export interface ProfileContext {
@@ -242,8 +245,6 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 	listed = listedAt();
 	for (const [oldId, newId] of pending) if (!listed.has(newId) || listed.get(newId)!.state === "dismissed") pending.delete(oldId);
 	if (pending.size) state.replaced = Object.fromEntries(pending); else delete state.replaced;
-	// Carrying a replacement out takes the older pattern out of the list with it.
-	const retire = (oldId: string) => { const p = listed.get(oldId); if (p) state.patterns = state.patterns.filter((q) => q !== p); };
 
 	const patternOf = new Map<string, Pattern>(), counts = new Map<string, Count>();
 	for (const p of state.patterns) {
@@ -277,17 +278,16 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 		const owner = ownerOf(old.scope), p = patternOf.get(newId)!, count = counts.get(newId)!, current = ctx.byId.get(newId);
 		const gone = { ...old, status: "forgotten" as const, revision: old.revision + 1, supersededBy: newId };
 		if (current && member(current)) {
-			plans.push(change({ owner, applies: member(old) ? old.profile!.applies : current.profile!.applies, added: [], removed: [oldId], moved: [], replaced: [oldId] },
-				[[gone, old]]));
-			retire(oldId);
+			// Carrying a replacement out takes the older pattern out of the list with it, once it is written.
+			plans.push({ ...change({ owner, applies: member(old) ? old.profile!.applies : current.profile!.applies, added: [], removed: [oldId], moved: [], replaced: [oldId] },
+				[[gone, old]]), retire: [oldId] });
 			continue;
 		}
 		if (!ctx.join || !count.pass) continue;
 		const joined = joining(p, count, current, { basis: "inferred", applies: count.applies, version: versionOf(owner, count.applies), since: at }, ctx, at);
 		if (!joined) continue;
 		p.state = undefined;
-		plans.push(change({ owner, applies: count.applies, added: [newId], removed: [oldId], moved: [], replaced: [oldId] }, [[gone, old], [joined, current]]));
-		retire(oldId);
+		plans.push({ ...change({ owner, applies: count.applies, added: [newId], removed: [oldId], moved: [], replaced: [oldId] }, [[gone, old], [joined, current]]), retire: [oldId] });
 	}
 
 	// 3. The versions that are due.
@@ -360,10 +360,10 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 			const heir = by ? ctx.byId.get(by) : undefined;
 			records.push([{ ...m, status: "forgotten", revision: m.revision + 1, ...(count ? { habit: count.habit } : {}), ...(heir && active(heir) ? { supersededBy: by } : {}) }, m]);
 			removed.push(m.id);
-			if (by) { replacedHere.push(m.id); retire(m.id); } else if (p) p.state = "expired";
+			if (by) replacedHere.push(m.id); else if (p) p.state = "expired";
 		}
 		const plan = change({ owner, applies, dataDays: [first, clock.through], added, removed, moved, ...(replacedHere.length ? { replaced: replacedHere } : {}) }, records);
-		return { ...plan, kind: "profile_version", header: { ...plan.header, version: clock.version }, clock, updated };
+		return { ...plan, kind: "profile_version", header: { ...plan.header, version: clock.version }, clock, updated, ...(replacedHere.length ? { retire: replacedHere } : {}) };
 	}
 
 	// Nothing left to rest on and nothing standing: the pattern goes. A dismissed one stays, so the
