@@ -1,0 +1,289 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { DurableMemory } from './memory-store.ts';
+import { fingerprint } from './privacy.ts';
+import { dayBook, EXIT_FLOOR_DAYS, type SourceDay } from './data-days.ts';
+import { countPattern, emptyHabitState, habitId, type HabitState } from './patterns.ts';
+import { checkProfilePlan, member, planProfile, recoverClock, SETTLE_DATA_DAYS, type Clock, type ProfileContext, type ProfilePlan } from './profile.ts';
+import { seenOf } from './seen.ts';
+
+const DAY = 86_400_000;
+const now = Date.parse('2026-12-01T12:00:00.000Z');
+const ago = (d: number) => new Date(now - d * DAY).toISOString();
+const day = (d: number) => ago(d).slice(0, 10);
+let n = 0;
+function pref(content: string, session: string, daysAgo: number, scope = '/a', extra: Partial<DurableMemory> = {}): DurableMemory {
+	const at = ago(daysAgo), source = `compact:${session}:e${n}`;
+	return { id: fingerprint(`${content}:${n++}`), kind: 'preference', content, scope, sourceEntryId: source, createdAt: at, updatedAt: at,
+		revision: 1, layer: 'durable', status: 'provisional', evidence: { basis: 'summary', method: 'local', sourceId: source, at }, ...extra };
+}
+/** Days worked in `scope`, one session a day, saying nothing that is a rule. */
+const work = (scope: string, ...daysAgo: number[]): SourceDay[] => daysAgo.map((d) => ({ session: `w${scope}${d}`, scope, day: day(d) }));
+const span = (from: number, count: number) => Array.from({ length: count }, (_, i) => from - i);
+
+/** A store in miniature: records, the days worked, the clocks and the patterns, and plans applied the
+ * way `applyProfileChange` writes them. */
+class World {
+	byId = new Map<string, DurableMemory>();
+	sources: SourceDay[] = [];
+	clocks: Record<string, Record<string, Clock>> = {};
+	habits: HabitState = emptyHabitState();
+	notOwn = new Set<string>();
+	reverted = new Set<string>();
+	setAside: Record<string, number> = {};
+	add(...records: DurableMemory[]) { for (const m of records) this.byId.set(m.id, m); return records; }
+	pattern(key: string, records: DurableMemory[], statement = `Habit ${key}`, owner = 'local') {
+		this.habits.patterns.push({ key, owner, statement, cites: records.map((m) => m.id) }); return habitId(owner, key);
+	}
+	ctx(join = true): ProfileContext {
+		const said = [...this.byId.values()].filter((m) => !m.habit).flatMap((m) => seenOf(m).map(([session, d]) => ({ session, scope: m.scope, day: d })));
+		return { byId: new Map(this.byId), notOwn: this.notOwn, book: dayBook([...said, ...this.sources], this.notOwn), now, runId: 'run1',
+			blocked: () => false, reverted: (m) => this.reverted.has(m.id), join, clocks: (owner, applies) => this.clocks[owner]?.[applies] };
+	}
+	plan(join = true, replaced = new Map<string, { owner: string; by: string }>()): ProfilePlan[] { return planProfile(this.habits, replaced, this.ctx(join), this.setAside); }
+	apply(plans: ProfilePlan[]) {
+		for (const p of plans) {
+			checkProfilePlan(p, (id) => this.byId.get(id));
+			for (const g of p.groups) for (const m of g.changes) this.byId.set(m.id, m);
+			if (p.clock) (this.clocks[p.header.owner] ??= {})[p.header.applies] = p.clock;
+		}
+		return plans;
+	}
+	run(join = true, replaced?: Map<string, { owner: string; by: string }>) { return this.apply(this.plan(join, replaced)); }
+	get(id: string) { return this.byId.get(id)!; }
+}
+const versions = (plans: ProfilePlan[]) => plans.filter((p) => p.kind === 'profile_version');
+/** Three of the person's sessions on three days, 7 or more apart: a habit that qualifies. */
+const three = (w: World, word: string, scope = '/a', at = [30, 22, 15]) => w.add(...at.map((d, i) => pref(`${word} ${i}`, `${word}${i}`, d, scope)));
+
+test('a clock settles a version once it has run 7 data days since the last one, and only then does a habit join', () => {
+	const w = new World();
+	const id = w.pattern('k1', three(w, 'check'));
+	w.sources.push(...work('/a', 29, 28, 27));
+	assert.equal(w.ctx().book.byScope.get('/a')!.length, SETTLE_DATA_DAYS - 1, 'fixture: six data days');
+	assert.ok(countPattern(w.habits.patterns[0]!, w.byId, w.notOwn, w.ctx().book).pass, 'fixture: it qualifies');
+	assert.deepEqual(w.run(), [], 'six days: no version, and qualifying is not membership');
+	assert.equal(w.byId.get(id), undefined);
+	w.sources.push(...work('/a', 14));
+	const [global, a] = versions(w.run());
+	assert.deepEqual(global!.header, { owner: 'local', applies: 'global', version: 1, dataDays: [day(30), day(14)], added: [], removed: [], moved: [] });
+	assert.deepEqual(global!.groups, [], 'nothing changed everywhere: the clock moves on, no event');
+	assert.deepEqual(a!.header, { owner: 'local', applies: '/a', version: 1, dataDays: [day(30), day(14)], added: [id], removed: [], moved: [] });
+	assert.deepEqual(a!.clock, { version: 1, through: day(14) });
+	const joined = w.get(id);
+	assert.ok(member(joined));
+	assert.deepEqual(joined.profile, { basis: 'inferred', applies: '/a', version: 1, since: ago(0) });
+	assert.equal(a!.groups[0]!.expected.size, 0, 'a new record: nothing to have changed');
+	// Six more days: nothing. The seventh: version 2, with no change, so no event.
+	w.sources.push(...work('/a', ...span(13, 6)));
+	assert.deepEqual(w.run(), []);
+	w.sources.push(...work('/a', 7));
+	const second = versions(w.run());
+	assert.deepEqual(second.map((p) => [p.header.applies, p.header.version, p.groups.length]), [['global', 2, 0], ['/a', 2, 0]]);
+});
+
+test('counts and wording are brought up to date only at a version, in its event, and are no membership change', () => {
+	const w = new World();
+	w.sources.push(...work('/a', ...span(60, 7)));
+	const records = three(w, 'check');
+	const id = w.pattern('k1', records);
+	w.run();
+	assert.equal(w.get(id).habit!.sessions, 3);
+	const more = w.add(pref('check 3', 'check3', 10))[0]!;
+	w.habits.patterns[0]!.cites.push(more.id);
+	w.habits.patterns[0]!.statement = 'Run the full check first';
+	assert.deepEqual(w.run(), [], 'between versions the register stands still');
+	assert.equal(w.get(id).habit!.sessions, 3);
+	w.sources.push(...work('/a', ...span(9, 6)));
+	const [, a] = versions(w.run());
+	assert.deepEqual([a!.header.added, a!.header.removed, a!.header.moved, a!.updated], [[], [], [], 1]);
+	assert.equal(a!.groups[0]!.changes[0]!.habit!.sessions, 4);
+	assert.equal(a!.groups[0]!.changes[0]!.content, 'Run the full check first');
+	assert.equal(a!.groups[0]!.expected.get(id), 1, 'written only if the record is as the plan saw it');
+});
+
+test('each project keeps its own clock: work elsewhere settles nothing here', () => {
+	const w = new World();
+	const id = w.pattern('k1', three(w, 'check', '/a'));
+	w.sources.push(...work('/b', ...span(14, 10)));
+	const plans = versions(w.run());
+	assert.deepEqual(plans.map((p) => p.header.applies), ['global', '/b'], '/a has three days, /b ten, everywhere thirteen');
+	assert.equal(w.byId.get(id), undefined, 'a /a habit waits for /a\'s clock');
+});
+
+test('only work in other projects: a global habit nears its exit line, a project habit does not move', () => {
+	const w = new World();
+	w.pattern('g', [...three(w, 'everywhere', '/a', [40, 33]), ...w.add(pref('everywhere b', 'eb', 26, '/b'))]);
+	w.pattern('p', three(w, 'here', '/a', [40, 33, 26]));
+	const standing = (key: string) => countPattern(w.habits.patterns.find((p) => p.key === key)!, w.byId, w.notOwn, w.ctx().book);
+	assert.equal(standing('g').applies, 'global'); assert.equal(standing('p').applies, '/a');
+	const before = [standing('g').standing.absent, standing('p').standing.absent];
+	w.sources.push(...work('/c', ...span(20, 10)));
+	assert.deepEqual([standing('g').standing.absent, standing('p').standing.absent], [before[0]! + 10, before[1]!]);
+	assert.equal(standing('g').standing.exitLine, EXIT_FLOOR_DAYS);
+});
+
+test('a member that no longer qualifies leaves at its clock\'s next version, as expired, and comes back on the same record', () => {
+	const w = new World();
+	w.sources.push(...work('/a', ...span(60, 7)));
+	const records = three(w, 'check');
+	const id = w.pattern('k1', records);
+	w.run();
+	for (const m of records) w.byId.set(m.id, { ...m, status: 'forgotten' });
+	assert.deepEqual(w.run(), []);
+	assert.ok(member(w.get(id)), 'still in the register until its clock settles');
+	w.sources.push(...work('/a', ...span(14, 7)));
+	const [, a] = versions(w.run());
+	assert.deepEqual(a!.header.removed, [id]); assert.equal(a!.header.replaced, undefined);
+	assert.equal(w.get(id).status, 'forgotten');
+	assert.equal(w.habits.patterns[0]!.state, 'expired');
+	// Its records return and it is said again: the same record is revived at the next version.
+	for (const m of records) w.byId.set(m.id, m);
+	w.habits.patterns[0]!.cites = [...records, ...w.add(pref('check 3', 'check3', 5))].map((m) => m.id);
+	w.sources.push(...work('/a', ...span(7, 7)));
+	const [, back] = versions(w.run());
+	assert.deepEqual(back!.header.added, [id]);
+	assert.equal(w.get(id).status, 'provisional'); assert.equal(w.get(id).profile!.version, 3);
+});
+
+test('the person turns a habit down: forgetting takes it out at once with their own event; dreaming never writes it again', () => {
+	const w = new World();
+	w.sources.push(...work('/a', ...span(60, 7)));
+	const id = w.pattern('k1', three(w, 'check'));
+	w.run();
+	w.byId.set(id, { ...w.get(id), status: 'forgotten', revision: 9 });
+	assert.ok(!member(w.get(id)), 'out of the register with the forget itself');
+	assert.deepEqual(w.run(), [], 'dreaming writes nothing for it');
+	assert.equal(w.habits.patterns[0]!.state, 'dismissed');
+	w.sources.push(...work('/a', ...span(14, 7)));
+	const [, a] = versions(w.run());
+	assert.deepEqual(a!.groups, [], 'though its records still qualify, the next version leaves it out');
+	// Taken back: an undo brings it back live, and the pattern with it, with no event.
+	w.byId.set(id, { ...w.get(id), status: 'provisional', revision: 10 });
+	assert.deepEqual(w.run(), []);
+	assert.equal(w.habits.patterns[0]!.state, undefined);
+	assert.ok(member(w.get(id)));
+});
+
+test('a corrected habit is the person\'s own statement: its pattern is dismissed and never written again, and nothing else is', () => {
+	const w = new World();
+	w.sources.push(...work('/a', ...span(60, 7)));
+	const corrected = w.pattern('k1', three(w, 'check'));
+	w.run();
+	// `act('correct')` drops habit and profile in the person's own event.
+	const { habit: _h, profile: _p, ...own } = w.get(corrected);
+	w.byId.set(corrected, { ...own, content: 'My own words', evidence: { basis: 'manual_correction', method: 'manual', sourceId: 'manual:x', at: ago(0) }, revision: 2 });
+	assert.deepEqual(w.run(), []);
+	assert.equal(w.habits.patterns[0]!.state, 'dismissed');
+	assert.equal(w.get(corrected).content, 'My own words', 'the correction is left as the person wrote it');
+	w.sources.push(...work('/a', ...span(13, 7)));
+	assert.deepEqual(versions(w.run()).flatMap((p) => p.groups), [], 'and it is not written again');
+});
+
+test('a replacement waits for the newer pattern to qualify; until then the older one stays, and leaves at its next version as replaced', () => {
+	const w = new World();
+	w.sources.push(...work('/a', ...span(60, 7)));
+	const oldId = w.pattern('old', three(w, 'yarn'));
+	w.run();
+	const young = w.add(pref('pnpm 0', 'pnpm0', 10))[0]!;
+	w.habits.patterns = [{ key: 'new', owner: 'local', statement: 'Use pnpm', cites: [young.id] }];
+	assert.deepEqual(w.run(true, new Map([['old', { owner: 'local', by: 'new' }]])), [], 'the newer one does not qualify yet: nothing at once');
+	assert.ok(member(w.get(oldId)));
+	w.sources.push(...work('/a', ...span(9, 7)));
+	const [, a] = versions(w.run());
+	assert.deepEqual([a!.header.removed, a!.header.replaced], [[oldId], [oldId]], 'its pattern was replaced: it leaves as replaced, not as absent');
+	// An explicit entry is never replaced by an inferred habit (I6).
+	const v = new World();
+	v.sources.push(...work('/a', ...span(60, 7)));
+	const said = v.pattern('said', three(v, 'tabs'));
+	v.run();
+	v.byId.set(said, { ...v.get(said), profile: { ...v.get(said).profile!, basis: 'explicit' } });
+	v.pattern('inferred', three(v, 'spaces', '/a', [29, 21, 14]));
+	assert.deepEqual(v.run(true, new Map([['said', { owner: 'local', by: 'inferred' }]])).filter((p) => p.kind === 'profile_change'), []);
+	assert.deepEqual(v.setAside, { 'profile: inferred replacing explicit': 1 });
+});
+
+test('a move is one change: anything to or from everywhere is settled by the global clock, between projects by where it goes', () => {
+	const w = new World();
+	w.sources.push(...work('/a', ...span(80, 7)), ...work('/b', ...span(70, 7)));
+	const a = three(w, 'check', '/a', [60, 52, 45]);
+	const id = w.pattern('k1', a);
+	w.run();
+	assert.equal(w.get(id).profile!.applies, '/a');
+	// Said in /b too: it now applies everywhere. /a's clock settles first and leaves it be.
+	w.habits.patterns[0]!.cites.push(...w.add(pref('check b', 'cb', 40, '/b')).map((m) => m.id));
+	w.sources.push(...work('/a', ...span(39, 7)));
+	const first = w.plan();
+	const aVersion = first.find((p) => p.header.applies === '/a')!;
+	assert.deepEqual([aVersion.header.removed, aVersion.header.moved], [[], []], '/a does not remove what moves elsewhere');
+	const global = first.find((p) => p.header.applies === 'global')!;
+	assert.deepEqual(global.header.moved, [id], 'everywhere settles the move');
+	w.apply(first);
+	assert.deepEqual(w.get(id).profile, { basis: 'inferred', applies: 'global', version: 2, since: ago(0) }, 'its version is the global clock\'s, where it now applies');
+	// Its /b records go: it narrows back to /a, again at the global clock, though /a has not run.
+	for (const m of [...w.byId.values()].filter((r) => r.scope === '/b' && !r.habit)) w.byId.set(m.id, { ...m, status: 'forgotten' });
+	w.sources.push(...work('/b', ...span(30, 7)));
+	const back = w.run();
+	assert.deepEqual(back.map((p) => [p.header.applies, p.header.moved]), [['global', [id]], ['/b', []]]);
+	assert.equal(w.get(id).profile!.applies, '/a');
+	assert.equal(w.get(id).profile!.version, w.clocks.local!['/a']!.version, 'its run of versions starts afresh where it now applies');
+});
+
+test('records an older release wrote are judged again at their clock\'s first version; one with no pattern leaves as replaced', () => {
+	const w = new World();
+	w.sources.push(...work('/a', ...span(60, 7)));
+	const records = three(w, 'check');
+	const id = w.pattern('k1', records);
+	const legacy = { ...pref('Run the check', 'x', 15), id, sourceEntryId: 'dream:old', habit: { cites: [], sessions: 3, days: 15, lastAt: ago(15) } };
+	const orphan = { ...pref('Old habit', 'y', 15), id: habitId('local', 'gone'), sourceEntryId: 'dream:old', habit: { cites: [], sessions: 3, days: 15, lastAt: ago(15) } };
+	w.add(legacy, orphan);
+	const [, a] = versions(w.run());
+	assert.deepEqual([a!.header.added, a!.header.removed, a!.header.replaced], [[id], [orphan.id], [orphan.id]]);
+	assert.equal(w.get(id).profile!.applies, '/a');
+	assert.equal(w.get(orphan.id).status, 'forgotten');
+});
+
+test('with habits off nothing joins, and an owner holding no habit record settles nothing at all', () => {
+	const w = new World();
+	w.sources.push(...work('/a', ...span(60, 7)));
+	w.pattern('k1', three(w, 'check'));
+	assert.deepEqual(w.run(false), [], 'no habit record: no clock moves, nothing is written');
+	const v = new World();
+	v.sources.push(...work('/a', ...span(60, 7)));
+	const records = three(v, 'check');
+	const id = v.pattern('k1', records);
+	v.run();
+	v.pattern('k2', three(v, 'other', '/a', [29, 21, 14]));
+	for (const m of records) v.byId.set(m.id, { ...m, status: 'forgotten' });
+	v.sources.push(...work('/a', ...span(13, 7)));
+	const [, a] = versions(v.run(false));
+	assert.deepEqual([a!.header.added, a!.header.removed], [[], [id]], 'what no longer qualifies still leaves; nothing new joins');
+});
+
+test('the register\'s rules are enforced where it is written', () => {
+	const w = new World();
+	w.sources.push(...work('/a', ...span(60, 7)));
+	const id = w.pattern('k1', three(w, 'check'));
+	const [, a] = versions(w.plan());
+	const plain = pref('not a habit', 's', 3);
+	const bad = (mutate: (p: ProfilePlan) => void, why: RegExp) => {
+		const p = structuredClone(a!) as ProfilePlan;
+		mutate(p);
+		assert.throws(() => checkProfilePlan(p, (x) => w.byId.get(x)), why);
+	};
+	bad((p) => { p.groups[0]!.changes.push(plain); }, /not a habit record/u);
+	bad((p) => { p.header.added = []; p.header.moved = [id]; }, /added|moved/u);
+	bad((p) => { p.groups[0]!.changes[0]!.profile!.basis = 'explicit'; }, /member/u);
+	bad((p) => { p.clock = { version: 2, through: p.clock!.through }; }, /clock/u);
+	bad((p) => { p.header.removed = [id]; }, /header|removed/u);
+	bad((p) => { p.header.added = []; }, /added/u);
+	assert.doesNotThrow(() => checkProfilePlan(a!, (x) => w.byId.get(x)));
+});
+
+test('a lost state: each clock goes on from its newest version event', () => {
+	const headers = [{ owner: 'local', applies: '/a', version: 3, dataDays: [day(30), day(20)] as [string, string], added: [], removed: [], moved: [] },
+		{ owner: 'local', applies: '/a', version: 4, dataDays: [day(19), day(10)] as [string, string], added: [], removed: [], moved: [] },
+		{ owner: 'tenant-a', applies: 'global', version: 9, dataDays: [day(9), day(1)] as [string, string], added: [], removed: [], moved: [] }];
+	assert.deepEqual(recoverClock(headers, 'local', '/a'), { version: 4, through: day(10) });
+	assert.equal(recoverClock(headers, 'local', 'global'), undefined);
+});

@@ -21,7 +21,8 @@ import { emptyUntil, reliability, routeRecords, routeYields, seedFromHistory, un
 import { loadRoutingPolicy, type RoutingPolicy } from './routing-policy.ts';
 import { MAX_ANCESTORS, versionDrafts } from './versions.ts';
 import { CONFLICT_EXPIRY_MS, DREAM_REVERTED, disowned, type DreamContext } from './dream-select.ts';
-import { mergeSeen, seenOf, sessionOfSource, validHabit, validSeen, withSeen, type Habit, type SeenPair } from './seen.ts';
+import { mergeSeen, seenOf, sessionOfSource, validHabit, validProfile, validSeen, withSeen, type Habit, type Profile, type SeenPair } from './seen.ts';
+import { checkProfilePlan, groupHeader, parseProfileState, validHeader, type ProfileEventKind, type ProfileHeader, type ProfilePlan, type ProfileState } from './profile.ts';
 import type { SourceDay } from './data-days.ts';
 
 export type RetryMode = boolean | 'auto' | 'fallback';
@@ -81,6 +82,8 @@ export interface DurableMemory {
 	 * the field and carry it through their edits, so it is only meaningful while the record rests on a
 	 * summary. */
 	notMine?: string;
+	/** In the person's profile: the register's member (see `Profile` in seen.ts). */
+	profile?: Profile;
 }
 export interface Source {
 	id: string;
@@ -124,6 +127,10 @@ interface Event {
 	 * undoing the undo puts back exactly what it changed. */
 	undoes?: string;
 	blocks?: { added: [string, string][]; removed: [string, string][] };
+	/** On a change to the person's profile (profile.ts): which kind, and what it did. Older releases
+	 * ignore both and undo such an event like any other. */
+	kind?: ProfileEventKind;
+	profile?: ProfileHeader;
 }
 export type MemoryAction = "correct" | "forget" | "pin" | "unpin" | "conflict" | "resolve" | "adopt";
 export const MEMORY_KINDS = new Set<MemoryKind>(["fact", "preference", "decision", "project_state"]);
@@ -497,7 +504,7 @@ export class MemoryStore {
 		this.db.prepare("UPDATE memories SET data=? WHERE id=?").run(JSON.stringify(next), id);
 		this.cache.clear();
 	}
-	private record(actor: string, reason: string, after: DurableMemory[], scope: string): string {
+	private record(actor: string, reason: string, after: DurableMemory[], scope: string, profile?: { kind: ProfileEventKind; profile: ProfileHeader }): string {
 		after = this.followReplacements(after);
 		const before = after.map((m) => this.get(m.id) ?? null);
 		// A confirmation stamp moves only forward and writes no event (see `reinforce`), so a result
@@ -530,7 +537,7 @@ export class MemoryStore {
 			return withSeen(memory, pairs);
 		});
 		const at = new Date().toISOString();
-		const event: Event = { id: randomUUID(), at, actor, reason, scope, before, after };
+		const event: Event = { id: randomUUID(), at, actor, reason, scope, before, after, ...profile };
 		for (const memory of after) {
 			if (!isMemory(memory)) throw new Error("Invalid memory update");
 			this.db.prepare("INSERT INTO memories VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET scope=excluded.scope,hash=excluded.hash,data=excluded.data")
@@ -1274,6 +1281,49 @@ export class MemoryStore {
 	setHabitState(value: object): void {
 		this.db.prepare("INSERT INTO metadata VALUES ('dream_habits',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(value));
 	}
+	/** Where each profile clock stands (profile.ts): metadata `profile_state`. `lost` when it is there
+	 * but unreadable; the clocks are then recovered from the version events (`profileVersions`). */
+	profileState(): { state: ProfileState; lost: boolean } {
+		const row = this.db.prepare("SELECT value FROM metadata WHERE key='profile_state'").get();
+		if (!row) return { state: { version: 1, clocks: {} }, lost: false };
+		let value: unknown;
+		try { value = JSON.parse(String(row.value)); } catch { value = undefined; }
+		const state = parseProfileState(value);
+		return state ? { state, lost: false } : { state: { version: 1, clocks: {} }, lost: true };
+	}
+	/** What every profile version event says it settled (profile.ts `recoverClock`). */
+	profileVersions(): ProfileHeader[] {
+		const headers: ProfileHeader[] = [];
+		for (const row of this.db.prepare("SELECT json_extract(data,'$.profile') AS profile FROM events WHERE json_extract(data,'$.kind')='profile_version'").all()) {
+			let header: unknown;
+			try { header = JSON.parse(String(row.profile)); } catch { continue; }
+			if (validHeader(header, "profile_version")) headers.push(header);
+		}
+		return headers;
+	}
+	/** The one way the person's profile changes (profile.ts): a plan's records, one event per scope,
+	 * each carrying the plan's kind and what it did, and on a version its clock moved on, all in one
+	 * transaction. Nothing is written, and undefined returned, when a record it names changed since the
+	 * plan was made; a plan that breaks the register's rules throws. A version with no member change
+	 * moves its clock and writes no event. */
+	applyProfileChange(plan: ProfilePlan, reason: string): string[] | undefined {
+		return this.transaction(() => {
+			checkProfilePlan(plan, (id) => this.get(id));
+			const nominated = this.dreamContext().pendingTargets;
+			for (const group of plan.groups) for (const m of group.changes) {
+				const current = this.get(m.id), revision = group.expected.get(m.id);
+				if (revision !== undefined ? !current || current.revision !== revision || !active(current) || nominated.has(m.id)
+					: current && (active(current) || current.revision !== m.revision - 1)) return undefined;
+			}
+			const events = plan.groups.map((group) => this.record("model", reason, group.changes, group.scope, { kind: plan.kind, profile: groupHeader(plan, group) }));
+			if (plan.clock) {
+				const { state } = this.profileState();
+				const clocks = { ...state.clocks, [plan.header.owner]: { ...state.clocks[plan.header.owner], [plan.header.applies]: plan.clock } };
+				this.db.prepare("INSERT INTO metadata VALUES ('profile_state',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({ version: 1, clocks }));
+			}
+			return events;
+		});
+	}
 	/** Whether a text is blocked where a record of `scope` would be written. */
 	textBlocked(scope: string, content: string): boolean { return this.isBlocked(scope, fingerprint(content)); }
 	startDreamRun(id: string, data: object, now = Date.now()): void {
@@ -1396,7 +1446,10 @@ export class MemoryStore {
 				case "correct": {
 					const content = redact(value ?? "").trim();
 					if (content.length < MIN_CLAIM_CHARS || content.length > MAX_CLAIM_CHARS || content.includes("[REDACTED")) throw new CommandError(`Correction must be ${MIN_CLAIM_CHARS}–${MAX_CLAIM_CHARS} characters without credentials`);
-					next = { ...next, content, status: "confirmed", searchTerms: undefined, feedback: undefined, conflictsWith: undefined,
+					// A habit the person corrects is their own statement now: it leaves the register with this
+					// event and is no longer dreaming's (profile.ts reads it as the person turning the habit down).
+					const { habit: _habit, profile: _profile, ...own } = next;
+					next = { ...own, content, status: "confirmed", searchTerms: undefined, feedback: undefined, conflictsWith: undefined,
 						evidence: { basis: "manual_correction", method: "manual", sourceId: `manual:${randomUUID()}`, at } }; break;
 				}
 				case "forget": next.status = "forgotten"; delete next.conflictsWith; break;
@@ -1891,6 +1944,8 @@ function isMemory(value: unknown): value is DurableMemory {
 		&& (m.mergedFrom === undefined || (Array.isArray(m.mergedFrom) && m.mergedFrom.length <= 8 && m.mergedFrom.every((id) => typeof id === "string" && !!id && id.length <= 512)))
 		&& (m.conflictsWith === undefined || (Array.isArray(m.conflictsWith) && m.conflictsWith.length <= 8 && m.conflictsWith.every((id) => typeof id === "string" && !!id && id.length <= 512 && id !== m.id)))
 		&& validSeen(m.seen) && validHabit(m.habit)
+		&& validProfile(m.profile) && (m.profile === undefined || (m.kind === "preference" && (m.profile.basis !== "inferred" || !!m.habit)
+			&& (m.profile.applies === "global" || isPathScope(m.scope) || m.scope === "legacy")))
 		&& (m.notMine === undefined || (typeof m.notMine === "string" && Number.isFinite(Date.parse(m.notMine))))
 		&& Number.isInteger(m.revision) && m.revision > 0 && ["durable", "pinned"].includes(m.layer)
 		&& ["provisional", "confirmed", "forgotten", "conflicted"].includes(m.status);

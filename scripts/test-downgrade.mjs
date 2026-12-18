@@ -1,6 +1,7 @@
 // A store this release wrote, opened and edited by the last published release, then read back here.
-// Phase 3 adds record fields (`seen`, `habit`), metadata (`dream_habits`, `disowned_sessions`) and keeps
-// #120's `notMine`; an older release must neither refuse the store nor drop what it does not know.
+// Phase 3 adds record fields (`seen`, `habit`, `profile`), metadata (`dream_habits`, `disowned_sessions`,
+// `profile_state`), event fields (`kind`, `profile`) and keeps #120's `notMine`; an older release must
+// neither refuse the store nor drop what it does not know.
 // Downloads the old release from the npm registry (`npm pack`), so it needs the network; run it in CI.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -26,13 +27,16 @@ try {
 	execFileSync('tar', ['-xzf', join(dir, tarball), '-C', join(dir, 'old')], { stdio: 'pipe' });
 	const { MemoryStore: OldStore } = await import(pathToFileURL(join(dir, 'old', 'package', 'src', 'memory', 'memory-store.ts')).href);
 
-	// This release: four sessions of one habit (each record with its sessions), the habit record, a
-	// record disowned with `/memory notmine`, a session marked with `--session`, and the habit state.
+	// This release: four sessions of one habit (each record with its sessions), the habit record in the
+	// profile (settled in a version event), a record disowned with `/memory notmine`, a session marked
+	// with `--session`, and the habit and profile state.
 	const day = (n) => new Date(Date.now() - n * 86_400_000).toISOString();
 	const said = (session, n, line) => ({ id: `compact:${session}:${n}`, scope: '/p', kind: 'summary', content: `## Constraints & Preferences\n- ${line}`, createdAt: day(n) });
 	let s = new MemoryStore(stateDir, { legacyImport: false });
 	let ids;
 	try {
+		// Seven days of work long before: the clocks settle a first version at the first run.
+		for (let n = 96; n > 89; n--) s.capture({ id: `user:w${n}:x`, scope: '/p', kind: 'user', content: 'go on', createdAt: day(n) });
 		for (const [session, n] of [['s1', 25], ['s2', 18], ['s3', 11], ['s4', 4]]) s.capture(said(session, n, `Run the check before a PR (${session}).`));
 		s.capture(said('s5', 3, 'Run the check before a PR (s1).'));
 		s.capture({ id: 'user:b1:1', scope: '/p', kind: 'user', content: 'Answer in French, per the brief.', createdAt: day(2) });
@@ -52,20 +56,24 @@ try {
 		const all = s.readMemories();
 		const habit = all.find((m) => m.habit && m.status !== 'forgotten');
 		assert.ok(habit, 'fixture: a habit was written');
+		assert.equal(habit.profile?.applies, '/p', 'fixture: in the profile');
+		assert.ok(s.history().some((e) => e.kind === 'profile_version'), 'fixture: a version event');
+		assert.ok(s.profileState().state.clocks.local, 'fixture: the profile state');
 		const repeated = all.find((m) => m.content === 'Run the check before a PR (s1).');
 		assert.equal(repeated.seen?.length, 2, 'fixture: a record said in two sessions');
 		const plain = all.find((m) => m.content === 'Run the check before a PR (s2).');
 		ids = { habit: habit.id, repeated: repeated.id, plain: plain.id, brief: brief.id, count: all.length };
 	} finally { s.close(); }
 
-	// The old release opens it, reads it and edits it: a pin on a record with sessions, a forget of the
-	// habit, a correction, and a new capture.
+	// The old release opens it, reads it and its history, and edits it: a pin on a record with sessions,
+	// a pin of the habit in the profile, a correction, and a new capture.
 	const old = new OldStore(stateDir);
 	try {
 		const records = old.readMemories();
 		assert.equal(records.length, ids.count, `${OLD} reads every record`);
+		assert.ok(old.history().length, `${OLD} reads the history, version events included`);
 		old.act(ids.repeated, 'pin');
-		old.act(ids.habit, 'forget');
+		old.act(ids.habit, 'pin');
 		old.act(ids.plain, 'correct', 'Run the full test suite before a PR.');
 		old.capture(said('s6', 0, 'Keep pull requests small.'));
 	} finally { old.close(); }
@@ -78,8 +86,12 @@ try {
 		assert.equal(repeated.layer, 'pinned', 'the old release\'s edit stands');
 		assert.equal(repeated.seen?.length, 2, 'the sessions it was said in survive the old release\'s edit');
 		const habit = byId.get(ids.habit);
-		assert.equal(habit.status, 'forgotten');
+		assert.equal(habit.layer, 'pinned');
 		assert.ok(habit.habit?.cites.length, 'the habit keeps what it rests on');
+		assert.equal(habit.profile?.applies, '/p', 'and its place in the profile');
+		assert.equal(s.profileState().lost, false, 'the profile state is still readable');
+		assert.ok(s.history().some((e) => e.kind === 'profile_version' && e.profile?.added.includes(ids.habit)), 'the version event still says what it did');
+		s.act(ids.habit, 'forget');
 		assert.ok(byId.get(ids.brief).notMine, 'the notmine stamp survives');
 		assert.deepEqual([...s.disownedSessions().keys()], ['bot'], 'the marked sessions survive');
 		const state = parseHabitState(s.habitState());
@@ -91,7 +103,7 @@ try {
 			complete: async () => ({ model: 'fake/model', text: JSON.stringify({ operations: [], patterns: [], single: [] }) }) });
 		assert.equal(s.readMemories().find((m) => m.id === ids.habit).status, 'forgotten', 'the habit forgotten there is not written again');
 	} finally { s.close(); }
-	console.log(`PASS: a store with seen, habit, notMine, dream_habits and disowned_sessions survives ${OLD} reading and editing it.`);
+	console.log(`PASS: a store with seen, habit, profile, notMine, dream_habits, disowned_sessions, profile_state and profile events survives ${OLD} reading and editing it.`);
 } finally {
 	rmSync(dir, { recursive: true, force: true });
 }

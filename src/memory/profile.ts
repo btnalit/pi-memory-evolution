@@ -1,0 +1,310 @@
+import type { DurableMemory } from "./memory-store.ts";
+import { isPathScope } from "./origin.ts";
+import { appliesOf, clockOf, GLOBAL, type Applies, type DayBook } from "./data-days.ts";
+import { countPattern, habitId, MAX_PATTERNS, ownerOf, type Count, type HabitState, type Pattern } from "./patterns.ts";
+import type { Profile } from "./seen.ts";
+
+/**
+ * The person's profile (Phase 3, docs/phase3-profile): which habit records the register holds.
+ *
+ * Three things are kept apart. A pattern *qualifies* when the host's count passes (patterns.ts); that
+ * can change at every dreaming run and writes nothing. A record is a *member* when it carries
+ * `profile` and is live; membership changes only when a version is settled, and at once when the
+ * person turns a habit down or a newer pattern replaces one. What reaches the agent (the resident
+ * block, Phase 3 PR-6) is read from the members, never from what merely qualifies.
+ *
+ * Each place a habit can apply has its own clock of data days (data-days.ts): everywhere (`global`,
+ * per owner) and each project. A clock that has run SETTLE_DATA_DAYS data days since its last
+ * version settles the next one: the qualifying patterns that apply there join, members that no
+ * longer qualify leave, and members whose patterns now apply elsewhere move. Counts and wording are
+ * brought up to date then too, and only then, so the register stands still between versions.
+ *
+ * Everything here is pure: it returns plans, and `MemoryStore.applyProfileChange` is the one place
+ * they are written, each change in exactly one event that names its kind and what it did.
+ */
+
+/** A clock settles a version once it has run this many data days since the last one. */
+export const SETTLE_DATA_DAYS = 7;
+
+export type ProfileEventKind = "profile_version" | "profile_change";
+/** What a profile event did. A version is named by (owner, applies, version); `dataDays` are the
+ * first and last data days it covers. `removed` lists the members that left; those among them that
+ * a newer pattern replaced are also in `replaced`. Counts and wording brought up to date in the
+ * same event are in its records, not in these lists. */
+export interface ProfileHeader {
+	owner: string;
+	applies: Applies;
+	version: number;
+	dataDays?: [string, string];
+	added: string[];
+	removed: string[];
+	moved: string[];
+	replaced?: string[];
+}
+/** Where one clock stands: its last version, and the last data day that version covered. */
+export interface Clock { version: number; through: string }
+/** Per owner, per place a habit applies: its clock. Metadata `profile_state`; older releases ignore it. */
+export interface ProfileState { version: 1; clocks: Record<string, Record<string, Clock>> }
+export const emptyProfileState = (): ProfileState => ({ version: 1, clocks: {} });
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/u;
+const validApplies = (a: unknown): a is Applies => typeof a === "string" && a.length <= 4096 && (a === GLOBAL || isPathScope(a));
+const validClock = (c: unknown): c is Clock => !!c && typeof c === "object" && Number.isSafeInteger((c as Clock).version) && (c as Clock).version >= 1
+	&& typeof (c as Clock).through === "string" && DAY.test((c as Clock).through);
+/** Unreadable as a whole: undefined, and the clocks are recovered from history (`recoverClock`). */
+export function parseProfileState(value: unknown): ProfileState | undefined {
+	if (!value || typeof value !== "object") return undefined;
+	const s = value as ProfileState;
+	if (s.version !== 1 || !s.clocks || typeof s.clocks !== "object" || Array.isArray(s.clocks)) return undefined;
+	for (const [owner, clocks] of Object.entries(s.clocks)) {
+		if (!owner || !clocks || typeof clocks !== "object" || Array.isArray(clocks)) return undefined;
+		for (const [applies, clock] of Object.entries(clocks)) if (!validApplies(applies) || !validClock(clock)) return undefined;
+	}
+	return s;
+}
+/** A clock as its newest version event left it: when the state is lost, versions go on from there. */
+export function recoverClock(headers: readonly ProfileHeader[], owner: string, applies: Applies): Clock | undefined {
+	let best: Clock | undefined;
+	for (const h of headers) if (h.owner === owner && h.applies === applies && h.dataDays && (!best || h.version > best.version))
+		best = { version: h.version, through: h.dataDays[1] };
+	return best;
+}
+
+const ids = (v: unknown): v is string[] => Array.isArray(v) && v.every((id) => typeof id === "string" && !!id && id.length <= 512) && new Set(v).size === v.length;
+export function validHeader(h: unknown, kind: ProfileEventKind): h is ProfileHeader {
+	if (!h || typeof h !== "object") return false;
+	const p = h as ProfileHeader;
+	if (typeof p.owner !== "string" || !p.owner || !validApplies(p.applies) || !Number.isSafeInteger(p.version) || p.version < 0) return false;
+	if (!ids(p.added) || !ids(p.removed) || !ids(p.moved) || (p.replaced !== undefined && (!ids(p.replaced) || !p.replaced.every((id) => p.removed.includes(id))))) return false;
+	if (new Set([...p.added, ...p.removed, ...p.moved]).size !== p.added.length + p.removed.length + p.moved.length) return false;
+	if (kind === "profile_version") return p.version >= 1 && Array.isArray(p.dataDays) && p.dataDays.length === 2
+		&& p.dataDays.every((d) => typeof d === "string" && DAY.test(d)) && p.dataDays[0] <= p.dataDays[1];
+	return p.dataDays === undefined;
+}
+
+const active = (m: DurableMemory): boolean => m.status === "provisional" || m.status === "confirmed";
+/** A member of the register: live, and carrying `profile`. */
+export const member = (m: DurableMemory): boolean => active(m) && !!m.profile;
+
+/** One event's worth of a plan: the records of one scope (an event is filed under one scope). */
+export interface ProfileGroup { scope: string; changes: DurableMemory[]; expected: Map<string, number> }
+/** A change to the register, written all or nothing. A version also moves its clock on, even when no
+ * member changed: then it writes no event. */
+export interface ProfilePlan {
+	kind: ProfileEventKind;
+	header: ProfileHeader;
+	groups: ProfileGroup[];
+	/** On a version: the clock after it. */
+	clock?: Clock;
+	/** Members whose counts or wording were brought up to date (not a membership change). */
+	updated: number;
+}
+
+export interface ProfileContext {
+	byId: ReadonlyMap<string, DurableMemory>;
+	/** Sessions that are not the person's own (`MemoryStore.notOwnSessions`). */
+	notOwn: ReadonlySet<string>;
+	/** The clocks habits are counted by (data-days.ts). */
+	book: DayBook;
+	now: number;
+	runId: string;
+	blocked: (scope: string, text: string) => boolean;
+	/** The person undid dreaming's change to this record and it has not changed since. */
+	reverted: (m: DurableMemory) => boolean;
+	/** Habits on: patterns may join. Off: the register only loses, moves and recounts what it holds. */
+	join: boolean;
+	/** Where each clock stands (`MemoryStore.profileState`). */
+	clocks: (owner: string, applies: Applies) => Clock | undefined;
+}
+
+/** The plans one dreaming run makes, in the order they are to be written: the person's own turning
+ * down of a habit first, then replacements, then the versions that are due. Patterns are marked as a
+ * side effect (dismissed, expired) and the list is pruned. */
+export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { owner: string; by: string }>, ctx: ProfileContext,
+	setAside: Record<string, number> = {}): ProfilePlan[] {
+	const at = new Date(ctx.now).toISOString();
+	const plans: ProfilePlan[] = [];
+	const patternOf = new Map<string, Pattern>(), counts = new Map<string, Count>();
+	for (const p of state.patterns) {
+		const id = habitId(p.owner, p.key);
+		patternOf.set(id, p);
+		counts.set(id, countPattern(p, ctx.byId, ctx.notOwn, ctx.book));
+	}
+	const touched = new Set<string>();
+	const versionOf = (owner: string, applies: Applies) => ctx.clocks(owner, applies)?.version ?? 0;
+	const change = (header: Omit<ProfileHeader, "owner" | "version"> & { owner: string }, records: [DurableMemory, DurableMemory | undefined][]): ProfilePlan => {
+		const groups = new Map<string, ProfileGroup>();
+		for (const [next, prior] of records) {
+			const g = groups.get(next.scope) ?? groups.set(next.scope, { scope: next.scope, changes: [], expected: new Map() }).get(next.scope)!;
+			g.changes.push(next);
+			if (prior && active(prior)) g.expected.set(prior.id, prior.revision);
+			touched.add(next.id);
+		}
+		return { kind: "profile_change", header: { ...header, version: versionOf(header.owner, header.applies) }, groups: [...groups.values()], updated: 0 };
+	};
+
+	// 1. What the person did to a habit record. Forgetting it, undoing it or marking it wrong took it
+	// out with their own event, and a correction made it their own statement (`act`): the pattern is
+	// turned down and never written again. Taking that back brings the pattern back, with no event.
+	// (`/memory notmine` takes only records filed as the person's words, so never a habit record.)
+	for (const p of state.patterns) {
+		const existing = ctx.byId.get(habitId(p.owner, p.key));
+		if (!existing) continue;
+		if (!active(existing)) { if (p.state !== "expired") p.state = "dismissed"; continue; }
+		if (!existing.habit) { p.state = "dismissed"; continue; }
+		if (p.state === "dismissed" && !ctx.reverted(existing)) p.state = undefined;
+	}
+
+	// 2. A newer pattern replaced an older one: at once, when the newer one qualifies. An inferred habit
+	// never replaces something the person said outright (I6).
+	if (ctx.join) for (const [older, { owner, by }] of replaced) {
+		const oldId = habitId(owner, older), old = ctx.byId.get(oldId);
+		if (!old || !active(old) || !old.habit || touched.has(oldId) || ctx.reverted(old)) continue;
+		if (old.profile?.basis === "explicit") { setAside["profile: inferred replacing explicit"] = (setAside["profile: inferred replacing explicit"] ?? 0) + 1; continue; }
+		const newId = habitId(owner, by), p = patternOf.get(newId), count = counts.get(newId);
+		if (!p || !count?.pass || p.state === "dismissed" || touched.has(newId)) continue;
+		const joined = joining(p, count, ctx.byId.get(newId), { basis: "inferred", applies: count.applies, version: versionOf(owner, count.applies), since: at }, ctx, at);
+		if (!joined) continue;
+		p.state = undefined;
+		plans.push(change({ owner, applies: count.applies, added: [newId], removed: [oldId], moved: [], replaced: [oldId] },
+			[[{ ...old, status: "forgotten", revision: old.revision + 1, supersededBy: newId }, old], [joined, ctx.byId.get(newId)]]));
+	}
+
+	// 3. The versions that are due.
+	const held = [...ctx.byId.values()].filter((m) => active(m) && !!m.habit);
+	const owners = new Set(held.map((m) => ownerOf(m.scope)));
+	if (ctx.join) for (const p of state.patterns) owners.add(p.owner);
+	for (const owner of [...owners].sort()) {
+		const scopes = [...ctx.book.byScope.keys()].filter((scope) => ownerOf(scope) === owner);
+		const places = owner === "local" ? [GLOBAL, ...scopes.filter(isPathScope).sort()] : [GLOBAL];
+		for (const applies of places) {
+			const clock = clockOf(ctx.book, applies, scopes), prev = ctx.clocks(owner, applies);
+			const fresh = prev ? clock.filter((day) => day > prev.through) : clock;
+			if (fresh.length < SETTLE_DATA_DAYS) continue;
+			plans.push(settle(owner, applies, { version: (prev?.version ?? 0) + 1, through: fresh.at(-1)! }, fresh[0]!));
+		}
+	}
+
+	function settle(owner: string, applies: Applies, clock: Clock, first: string): ProfilePlan {
+		const records: [DurableMemory, DurableMemory | undefined][] = [];
+		const added: string[] = [], removed: string[] = [], moved: string[] = [], orphaned: string[] = [];
+		let updated = 0;
+		const here = new Set<string>();
+		// A move that involves everywhere is settled by the global clock, either way: a project's clock may
+		// never run again once the person stops working there. Between projects, by where it goes.
+		const settles = (from: Applies, to: Applies) => from === GLOBAL || to === GLOBAL ? applies === GLOBAL : applies === to;
+		for (const p of state.patterns) {
+			if (p.owner !== owner) continue;
+			const id = habitId(owner, p.key), count = counts.get(id)!, existing = ctx.byId.get(id);
+			if (touched.has(id) || p.state === "dismissed" || !count.pass || (existing && ctx.reverted(existing))) continue;
+			const from = existing && active(existing) ? existing.profile?.applies : undefined;
+			if (from !== undefined && from !== count.applies ? !settles(from, count.applies) : count.applies !== applies) continue;
+			here.add(id);
+			if (!existing || !active(existing)) {
+				if (!ctx.join) continue;
+				const joined = joining(p, count, existing, { basis: "inferred", applies, version: clock.version, since: at }, ctx, at);
+				if (!joined) continue;
+				records.push([joined, existing]); added.push(id); p.state = undefined;
+				continue;
+			}
+			const content = ctx.blocked(existing.scope, p.statement) ? existing.content : p.statement;
+			const recounted = { ...existing, content, habit: count.habit, ...(content !== existing.content ? { updatedAt: at } : {}) };
+			p.state = undefined;
+			if (!existing.profile) {
+				// Written by an older release: judged again at its clock's first version.
+				records.push([{ ...recounted, profile: { basis: "inferred", applies: count.applies, version: clock.version, since: at }, revision: existing.revision + 1 }, existing]);
+				added.push(id);
+			} else if (existing.profile.applies !== count.applies) {
+				// Its version is where it now applies, so its run of versions there starts afresh.
+				const version = count.applies === applies ? clock.version : versionOf(owner, count.applies);
+				records.push([{ ...recounted, profile: { ...existing.profile, applies: count.applies, version }, revision: existing.revision + 1 }, existing]);
+				moved.push(id);
+			} else if (content !== existing.content || JSON.stringify(count.habit) !== JSON.stringify(existing.habit)) {
+				records.push([{ ...recounted, revision: existing.revision + 1 }, existing]);
+				updated++;
+			}
+		}
+		// Members (and records an older release wrote) timed by this clock that no longer qualify here.
+		for (const m of held) {
+			if (ownerOf(m.scope) !== owner || here.has(m.id) || touched.has(m.id) || ctx.reverted(m)) continue;
+			const p = patternOf.get(m.id), count = counts.get(m.id);
+			if (p?.state === "dismissed") continue;
+			const timed = m.profile?.applies ?? count?.applies ?? appliesOf([m.scope]);
+			if (timed !== applies) continue;
+			// Qualifies, but somewhere a later version of another clock settles.
+			if (p && count?.pass) continue;
+			records.push([{ ...m, status: "forgotten", revision: m.revision + 1, ...(count ? { habit: count.habit } : {}) }, m]);
+			removed.push(m.id);
+			if (p) p.state = "expired"; else orphaned.push(m.id);
+		}
+		const plan = change({ owner, applies, dataDays: [first, clock.through], added, removed, moved, ...(orphaned.length ? { replaced: orphaned } : {}) }, records);
+		return { ...plan, kind: "profile_version", header: { ...plan.header, version: clock.version }, clock, updated };
+	}
+
+	// Nothing left to rest on and nothing standing: the pattern goes. A dismissed one stays, so the
+	// records that would state it again join it rather than start it over.
+	const standing = new Set(held.map((m) => m.id));
+	state.patterns = state.patterns.filter((p) => p.state === "dismissed" || counts.get(habitId(p.owner, p.key))!.habit.cites.length
+		|| standing.has(habitId(p.owner, p.key)));
+	// Oldest evidence first out, once an owner keeps more than its share.
+	const byOwner = new Map<string, Pattern[]>();
+	for (const p of state.patterns) (byOwner.get(p.owner) ?? byOwner.set(p.owner, []).get(p.owner)!).push(p);
+	for (const [, list] of byOwner) if (list.length > MAX_PATTERNS) {
+		const keep = new Set([...list].sort((a, b) => Date.parse(counts.get(habitId(b.owner, b.key))?.habit.lastAt ?? "") - Date.parse(counts.get(habitId(a.owner, a.key))?.habit.lastAt ?? ""))
+			.filter((p, i) => i < MAX_PATTERNS || standing.has(habitId(p.owner, p.key))).map((p) => p.key));
+		state.patterns = state.patterns.filter((p) => keep.has(p.key) || !list.includes(p));
+	}
+	return plans;
+}
+
+/** The habit record a pattern joins with: new, or an earlier one of the same pattern brought back.
+ * Undefined when its wording is blocked where it would be filed. */
+function joining(p: Pattern, count: Count, existing: DurableMemory | undefined, profile: Profile, ctx: ProfileContext, at: string): DurableMemory | undefined {
+	const scope = existing?.scope ?? (p.owner === "local" ? count.scope : p.owner);
+	if (!scope) return undefined;
+	const content = ctx.blocked(scope, p.statement) ? existing?.content : p.statement;
+	if (!content || ctx.blocked(scope, content)) return undefined;
+	const id = habitId(p.owner, p.key);
+	if (!existing) return { id, kind: "preference", content, scope, sourceEntryId: `dream:${ctx.runId}`, createdAt: at, updatedAt: at,
+		revision: 1, layer: "durable", status: "provisional", evidence: { basis: "summary", method: "model", sourceId: `dream:${ctx.runId}`, at },
+		habit: count.habit, profile };
+	const { supersededBy: _gone, ...rest } = existing;
+	return { ...rest, content, status: "provisional", revision: existing.revision + 1, updatedAt: at, habit: count.habit, profile };
+}
+
+/** The header a group's event carries: the plan's, with its lists cut to the group's records. */
+export function groupHeader(plan: ProfilePlan, group: ProfileGroup): ProfileHeader {
+	const mine = new Set(group.changes.map((m) => m.id));
+	const cut = (list: string[]) => list.filter((id) => mine.has(id));
+	const { replaced, ...rest } = plan.header;
+	return { ...rest, added: cut(rest.added), removed: cut(rest.removed), moved: cut(rest.moved), ...(replaced && cut(replaced).length ? { replaced: cut(replaced) } : {}) };
+}
+
+/** What `applyProfileChange` refuses outright, as a programming error: anything but habit records, a
+ * header that does not match its records, or a member that breaks the register's rules. */
+export function checkProfilePlan(plan: ProfilePlan, current: (id: string) => DurableMemory | undefined): void {
+	const fail = (why: string): never => { throw new Error(`Invalid profile change: ${why}`); };
+	if (plan.kind !== "profile_version" && plan.kind !== "profile_change") fail("kind");
+	if (!validHeader(plan.header, plan.kind)) fail("header");
+	if ((plan.kind === "profile_version") !== !!plan.clock || (plan.clock && (!validClock(plan.clock) || plan.clock.version !== plan.header.version
+		|| plan.clock.through !== plan.header.dataDays![1]))) fail("clock");
+	// What each record's change does to the register must be exactly what the header says it did.
+	const added: string[] = [], removed: string[] = [], moved: string[] = [], seen = new Set<string>();
+	for (const g of plan.groups) for (const m of g.changes) {
+		if (m.scope !== g.scope || seen.has(m.id)) fail("group");
+		seen.add(m.id);
+		const prior = current(m.id);
+		if (!(prior?.habit ?? m.habit)) fail("not a habit record");
+		if (m.profile && (m.profile.basis !== "inferred" || !m.habit || ownerOf(m.scope) !== plan.header.owner)) fail("member");
+		const was = prior && member(prior) ? prior : undefined;
+		if (member(m) && !was) added.push(m.id);
+		else if (member(m) && was!.profile!.applies !== m.profile!.applies) moved.push(m.id);
+		if (prior && active(prior) && prior.habit && !active(m)) removed.push(m.id);
+	}
+	const same = (a: string[], b: string[]) => a.length === b.length && a.every((id) => b.includes(id));
+	const h = plan.header;
+	if (!same(added, h.added)) fail("added");
+	if (!same(moved, h.moved)) fail("moved");
+	if (!same(removed, h.removed)) fail("removed");
+	if (plan.kind === "profile_change") for (const id of h.added) if ([...plan.groups.flatMap((g) => g.changes)].find((m) => m.id === id)!.profile!.applies !== h.applies) fail("added");
+}
