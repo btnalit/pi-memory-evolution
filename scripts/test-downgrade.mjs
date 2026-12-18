@@ -49,7 +49,7 @@ try {
 			if (system !== HABIT_PROMPT) return { model: 'fake/model', text: JSON.stringify({ operations: [] }) };
 			const sent = JSON.parse(input);
 			const cites = sent.records.filter((r) => /check before a PR/u.test(r.content)).map((r) => r.id);
-			return { model: 'fake/model', text: JSON.stringify({ patterns: [{ statement: 'Run the check before every pull request', same: null, cites, assistantSaid: [], replaces: null }], single: [] }) };
+			return { model: 'fake/model', text: JSON.stringify({ patterns: [{ statement: 'Run the check before every pull request', same: null, cites, assistantSaid: [], replaces: null, category: 'process' }], single: [] }) };
 		};
 		const host = { model: { provider: 'fake', id: 'model' } };
 		await runDream(s, host, AbortSignal.timeout(10_000), { policy: { ...DEFAULT_DREAM_POLICY, habits: true }, manual: true, complete });

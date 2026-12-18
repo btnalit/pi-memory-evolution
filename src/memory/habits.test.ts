@@ -30,7 +30,7 @@ function using(fn: (s: MemoryStore) => Promise<void>) {
 		try { await fn(s); } finally { s.close(); rmSync(dir, { recursive: true, force: true }); }
 	};
 }
-type Group = { statement: string; match: RegExp; same?: string; replaces?: string };
+type Group = { statement: string; match: RegExp; same?: string; replaces?: string; category?: string; lasting?: boolean };
 /** A model that groups the records it is shown by keyword, and says which earlier habit each group is. */
 function grouping(groups: Group[], assistant: RegExp = /^$/u): CompleteMemory & { inputs: { habits?: { id: string; statement: string }[]; records: { id: string; content: string }[] }[] } {
 	const inputs: { habits?: { id: string; statement: string }[]; records: { id: string; content: string }[] }[] = [];
@@ -42,7 +42,7 @@ function grouping(groups: Group[], assistant: RegExp = /^$/u): CompleteMemory & 
 			const cites = sent.records.filter((r) => g.match.test(r.content)).map((r) => r.id);
 			const same = g.same && sent.habits?.find((h) => h.statement === g.same)?.id;
 			const replaces = g.replaces && (sent.habits?.find((h) => h.statement === g.replaces)?.id ?? g.replaces);
-			return { statement: g.statement, same: same ?? null, cites, assistantSaid: sent.records.filter((r) => cites.includes(r.id) && assistant.test(r.content)).map((r) => r.id), replaces: replaces ?? null };
+			return { statement: g.statement, same: same ?? null, cites, assistantSaid: sent.records.filter((r) => cites.includes(r.id) && assistant.test(r.content)).map((r) => r.id), replaces: replaces ?? null, category: g.category ?? 'process', ...(g.lasting === undefined ? {} : { lasting: g.lasting }) };
 		}).filter((p) => p.cites.length);
 		return { model: 'fake/model', text: JSON.stringify({ patterns, single: [] }) };
 	};
@@ -100,7 +100,7 @@ test('later runs read only what changed, beside the habits found so far, and the
 	await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
 	const second = complete.inputs[1]!;
 	assert.deepEqual(second.records.map((r) => r.content).sort(), ['Run the test suite before opening the pull request, always.', 'Unrelated: the staging bucket is read-only on Fridays.']);
-	assert.deepEqual(second.habits, [{ id: 'h1', statement: CHECK.statement }]);
+	assert.deepEqual(second.habits, [{ id: 'h1', statement: CHECK.statement, resident: true }], 'a habit in the profile now is marked as one the assistant is shown (T5 convention 11)');
 	assert.equal(habits(s).length, 1, 'the same habit, not a second one');
 	assert.equal(habits(s)[0]!.habit!.sessions, 4);
 	// The incremental state equals a full rebuild: a store that never had a run reads all of it at once.
@@ -523,3 +523,39 @@ test('a habit list that cannot be read is rebuilt from the members: the same rec
 		assert.deepEqual([version.profile!.version, version.profile!.added, version.profile!.removed], [2, [], []]);
 	} finally { s.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+// T5 end to end: what the person says outright, through the real capture, learning, dreaming and notmine.
+const SAID_PNPM: Group = { statement: 'Use pnpm for installs', match: /pnpm/iu, same: 'Use pnpm for installs', category: 'tools', lasting: true };
+test('said outright in one session, a lasting habit joins at the next dream; a one-off does not; taken back as theirs, the next dream archives it and turns it down', using(async (s) => {
+	settled(s);
+	// A first run with something to count settles the clocks (version 1); nothing is due for a while after.
+	s.capture(said('s0', 95, 'Run the check before a PR.'));
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete: grouping([CHECK]) });
+	// Said once, as a one-off: set aside, nothing joins.
+	stated(s, 'u0', 6, 'Use pnpm for this one install only.');
+	const once = await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete: grouping([{ ...SAID_PNPM, lasting: false }]) });
+	assert.equal(once.setAside['habits: one-off'], 1);
+	assert.equal(habits(s).length, 0);
+	// Said as a lasting rule: in the profile after this one dream, as said outright.
+	const rule = stated(s, 'u1', 3, 'Always use pnpm for installs.');
+	const complete = grouping([SAID_PNPM]);
+	const report = await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
+	const [habit] = habits(s).filter(live);
+	assert.ok(habit && member(habit), 'joined at once, without three sessions over a week');
+	assert.equal(habit.profile!.basis, 'explicit');
+	assert.equal(habit.profile!.applies, '/p');
+	assert.equal(habit.profile!.version, 1, 'at the version its clock is on');
+	assert.ok(habit.habit!.cites.includes(rule.id), 'it rests on their own record');
+	assert.equal(s.readMemories().find((m) => m.id === rule.id)!.profile, undefined, 'which stays as it was');
+	assert.equal(report.habits.added, 1);
+	assert.equal(report.habits.versions, 0, 'no version');
+	// Taken back as theirs: the next dream takes it out in one change and turns the pattern down.
+	s.notMine([rule.id]);
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
+	assert.equal(s.readMemories().find((m) => m.id === habit.id)!.status, 'forgotten');
+	const pattern = parseHabitState(s.habitState())!.patterns.find((p) => habitId(p.owner, p.key) === habit.id)!;
+	assert.equal(pattern.state, 'dismissed');
+	assert.equal(pattern.dismissedOn, new Date().toISOString().slice(0, 10));
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
+	assert.equal(s.readMemories().find((m) => m.id === habit.id)!.status, 'forgotten', 'not written again');
+}));

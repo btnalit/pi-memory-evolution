@@ -53,7 +53,9 @@ function answer(o: Observed, byText: Map<string, Bullet>, input: string): string
 			const older = [...o.itemOf].filter(([, item]) => item === olderItem).map(([k]) => o.statements.get(k)!);
 			replaces = older.map((s) => listed.get(s)).find((id) => id) ?? older.find((s) => [...groups.keys()].some((k) => o.statements.get(k) === s)) ?? null;
 		}
-		return { statement, same: listed.get(statement) ?? null, cites: g.cites, assistantSaid: g.assistantSaid, replaces };
+		// Every simulated habit is a way of working the person keeps up: the four categories a habit may join in
+		// are the model's call, and "process" stands for all of them here.
+		return { statement, same: listed.get(statement) ?? null, cites: g.cites, assistantSaid: g.assistantSaid, replaces, category: "process" };
 	});
 	return JSON.stringify({ patterns, single: [] });
 }

@@ -20,7 +20,7 @@ const host = { model: { provider: 'fake', id: 'model' } } as unknown as Extensio
 const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
 const said = (session: string, daysAgo: number, line: string, scope = '/p'): Source =>
 	({ id: `compact:${session}:${daysAgo}`, scope, kind: 'summary', content: `## Constraints & Preferences\n- ${line}`, createdAt: ago(daysAgo) });
-type Group = { statement: string; match: RegExp; same?: string; replaces?: string };
+type Group = { statement: string; match: RegExp; same?: string; replaces?: string; category?: string; lasting?: boolean };
 /** A model that groups the records it is shown by keyword, and says which earlier habit each group is. */
 function grouping(groups: Group[]): CompleteMemory {
 	return async (_ctx, system, input) => {
@@ -30,7 +30,7 @@ function grouping(groups: Group[]): CompleteMemory {
 			const cites = sent.records.filter((r) => g.match.test(r.content)).map((r) => r.id);
 			const same = g.same && sent.habits?.find((h) => h.statement === g.same)?.id;
 			const replaces = g.replaces && (sent.habits?.find((h) => h.statement === g.replaces)?.id ?? g.replaces);
-			return { statement: g.statement, same: same ?? null, cites, assistantSaid: [], replaces: replaces ?? null };
+			return { statement: g.statement, same: same ?? null, cites, assistantSaid: [], replaces: replaces ?? null, category: g.category ?? 'process', ...(g.lasting === undefined ? {} : { lasting: g.lasting }) };
 		}).filter((p) => p.cites.length);
 		return { model: 'fake/model', text: JSON.stringify({ patterns, single: [] }) };
 	};
@@ -357,4 +357,22 @@ test('the newest version with a change here is the one to undo; versions of othe
 	assert.equal(s.latestProfileVersion('local', ['/p', 'global']), undefined, 'undone: nothing left here');
 	assert.throws(() => s.undoProfileVersion('local', '/p', 7), /No profile version 7 in \/p/u);
 	assert.equal(get(s, habit.id).status, 'forgotten');
+}));
+
+test('a member the person then says outright becomes theirs in one change; undoing that change makes it inferred again, as an undo listing it rebased (T5 convention 8)', () => using(async (s, dir) => {
+	const habit = await joined(s);
+	assert.equal(habit.profile!.basis, 'inferred', 'fixture: joined at version 1');
+	const id = 'user:u9:12';
+	s.capture({ id, scope: '/p', kind: 'user', content: 'From now on always run the check before a PR.', createdAt: ago(12) });
+	s.finishEvolution(s.beginEvolution(id)!, [{ kind: 'preference', content: 'Always run the check before a PR.' }], 'model');
+	await dream(s, [{ ...CHECK, lasting: true }]);
+	const rebased = get(s, habit.id);
+	assert.deepEqual(rebased.profile, { ...habit.profile!, basis: 'explicit' }, 'only the basis changes');
+	const change = events(dir).find((e) => e.kind === 'profile_change')!;
+	assert.deepEqual([change.profile!.added, change.profile!.removed, change.profile!.rebased], [[], [], [habit.id]]);
+	const undone = s.undo(change.id);
+	assert.equal(get(s, habit.id).profile!.basis, 'inferred');
+	const undo = events(dir).find((e) => e.id === undone)!;
+	assert.equal(undo.kind, 'profile_undo');
+	assert.deepEqual(undo.profile!.rebased, [habit.id]);
 }));

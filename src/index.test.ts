@@ -943,7 +943,7 @@ test('/memory profile undo takes back the newest version here, says how to take 
 		const complete:CompleteMemory=async(_ctx,system,input)=>{
 			if(system!==HABIT_PROMPT)return{model:'fake/model',text:'{"operations":[]}'};
 			const sent=JSON.parse(input) as {records:{id:string}[]};
-			return{model:'fake/model',text:JSON.stringify({patterns:[{statement:'Run the full check before opening a pull request',same:null,cites:sent.records.map((r)=>r.id),assistantSaid:[],replaces:null}],single:[]})};
+			return{model:'fake/model',text:JSON.stringify({patterns:[{statement:'Run the full check before opening a pull request',same:null,cites:sent.records.map((r)=>r.id),assistantSaid:[],replaces:null,category:'process'}],single:[]})};
 		};
 		await runDream(s,{model:{provider:'fake',id:'model'}} as unknown as ExtensionContext,AbortSignal.timeout(5000),{policy:{...DEFAULT_DREAM_POLICY,habits:true},manual:true,complete});
 		const habit=s.readMemories().find((m)=>m.habit)!;

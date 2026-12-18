@@ -4,7 +4,8 @@ import type { DurableMemory } from './memory-store.ts';
 import { fingerprint } from './privacy.ts';
 import { dayBook, EXIT_FLOOR_DAYS, type SourceDay } from './data-days.ts';
 import { countPattern, emptyHabitState, habitId, restorePatterns, type HabitState } from './patterns.ts';
-import { checkProfilePlan, member, planProfile, recoverClock, SETTLE_DATA_DAYS, type Clock, type ProfileContext, type ProfilePlan } from './profile.ts';
+import { checkProfilePlan, member, planProfile, recoverClock, SETTLE_DATA_DAYS, undoHeader, type Clock, type ProfileContext, type ProfilePlan } from './profile.ts';
+import { MAX_HABIT_CITES } from './seen.ts';
 import { seenOf } from './seen.ts';
 
 const DAY = 86_400_000;
@@ -31,14 +32,18 @@ class World {
 	notOwn = new Set<string>();
 	reverted = new Set<string>();
 	setAside: Record<string, number> = {};
+	/** Patterns this run's reply called lasting (T5 convention 3), and what the run reported. */
+	lasting = new Set<string>();
+	warnings: string[] = [];
 	add(...records: DurableMemory[]) { for (const m of records) this.byId.set(m.id, m); return records; }
 	pattern(key: string, records: DurableMemory[], statement = `Habit ${key}`, owner = 'local') {
-		this.habits.patterns.push({ key, owner, statement, cites: records.map((m) => m.id) }); return habitId(owner, key);
+		this.habits.patterns.push({ key, owner, statement, cites: records.map((m) => m.id), category: 'process' }); return habitId(owner, key);
 	}
 	ctx(join = true): ProfileContext {
 		const said = [...this.byId.values()].filter((m) => !m.habit).flatMap((m) => seenOf(m).map(([session, d]) => ({ session, scope: m.scope, day: d })));
 		return { byId: new Map(this.byId), notOwn: this.notOwn, book: dayBook([...said, ...this.sources], this.notOwn), now, runId: 'run1',
-			blocked: () => false, reverted: (m) => this.reverted.has(m.id), join, clocks: (owner, applies) => this.clocks[owner]?.[applies] };
+			blocked: () => false, reverted: (m) => this.reverted.has(m.id), join, clocks: (owner, applies) => this.clocks[owner]?.[applies],
+			lasting: this.lasting, warn: (line) => this.warnings.push(line) };
 	}
 	plan(join = true, replaced = new Map<string, { owner: string; by: string }>()): ProfilePlan[] { return planProfile(this.habits, replaced, this.ctx(join), this.setAside); }
 	apply(plans: ProfilePlan[]) {
@@ -188,7 +193,7 @@ test('a replacement waits for the newer pattern to qualify; until then the older
 	const oldId = w.pattern('old', three(w, 'yarn'));
 	w.run();
 	const young = w.add(pref('pnpm 0', 'pnpm0', 10))[0]!;
-	w.habits.patterns = [{ key: 'new', owner: 'local', statement: 'Use pnpm', cites: [young.id] }];
+	w.habits.patterns = [{ key: 'new', owner: 'local', statement: 'Use pnpm', cites: [young.id], category: 'tools' }];
 	assert.deepEqual(w.run(true, new Map([['old', { owner: 'local', by: 'new' }]])), [], 'the newer one does not qualify yet: nothing at once');
 	assert.ok(member(w.get(oldId)));
 	assert.deepEqual(w.habits.replaced, { [oldId]: habitId('local', 'new') }, 'remembered: its pattern has left the list');
@@ -206,7 +211,7 @@ test('a replacement waits for the newer pattern to qualify; until then the older
 	v.byId.set(said, { ...v.get(said), profile: { ...v.get(said).profile!, basis: 'explicit' } });
 	v.pattern('inferred', three(v, 'spaces', '/a', [29, 21, 14]));
 	assert.deepEqual(v.run(true, new Map([['said', { owner: 'local', by: 'inferred' }]])).filter((p) => p.kind === 'profile_change'), []);
-	assert.deepEqual(v.setAside, { 'profile: inferred replacing explicit': 1 });
+	assert.deepEqual(v.setAside, { 'profile: inferred cannot replace explicit': 1 });
 	assert.equal(v.habits.replaced, undefined, 'and the claim is not kept');
 });
 
@@ -235,7 +240,7 @@ test('a replacement waiting for its newer habit happens at once when that one qu
 	const oldId = w.pattern('old', three(w, 'yarn'));
 	w.run();
 	const young = w.add(pref('pnpm 0', 'pnpm0', 10))[0]!;
-	w.habits.patterns = [{ key: 'new', owner: 'local', statement: 'Use pnpm', cites: [young.id] }];
+	w.habits.patterns = [{ key: 'new', owner: 'local', statement: 'Use pnpm', cites: [young.id], category: 'tools' }];
 	assert.deepEqual(w.run(true, new Map([['old', { owner: 'local', by: 'new' }]])), []);
 	w.habits.patterns[0]!.cites.push(...w.add(pref('pnpm 1', 'pnpm1', 6), pref('pnpm 2', 'pnpm2', 2)).map((m) => m.id));
 	const [swap] = w.run();
@@ -494,7 +499,9 @@ test('the register\'s rules are enforced where it is written', () => {
 	};
 	bad((p) => { p.groups[0]!.changes.push(plain); }, /not a habit record/u);
 	bad((p) => { p.header.added = []; p.header.moved = [id]; }, /added|moved/u);
-	bad((p) => { p.groups[0]!.changes[0]!.profile!.basis = 'explicit'; }, /member/u);
+	// Said outright or inferred, a member is written only as a habit record (T5 convention 1).
+	bad((p) => { const m = p.groups[0]!.changes[0]!; m.profile!.basis = 'explicit'; delete m.habit; }, /not a habit record|member/u);
+	bad((p) => { p.header.rebased = [id]; }, /header|rebased/u);
 	bad((p) => { p.clock = { version: 2, through: p.clock!.through }; }, /clock/u);
 	bad((p) => { p.header.removed = [id]; }, /header|removed/u);
 	bad((p) => { p.header.added = []; }, /added/u);
@@ -507,4 +514,227 @@ test('a lost state: each clock goes on from its newest version event', () => {
 		{ owner: 'tenant-a', applies: 'global', version: 9, dataDays: [day(9), day(1)] as [string, string], added: [], removed: [], moved: [] }];
 	assert.deepEqual(recoverClock(headers, 'local', '/a'), { version: 4, through: day(10) });
 	assert.equal(recoverClock(headers, 'local', 'global'), undefined);
+});
+
+// T5: what the person says outright (design doc "T5 实现约定" 1-12). It is carried by a habit record
+// like any member, rests on records filed as their own words (I5), joins at the next dream when the
+// reply calls it lasting, and leaves by the same exit line, or at once when what it rests on is taken back.
+/** A record filed as the person's own words, said in `session`. */
+function own(content: string, session: string, daysAgo: number, scope = '/a', extra: Partial<DurableMemory> = {}): DurableMemory {
+	const at = ago(daysAgo), source = `user:${session}:e${n}`;
+	return { ...pref(content, session, daysAgo, scope), sourceEntryId: source, evidence: { basis: 'user_statement', method: 'model', sourceId: source, at }, ...extra };
+}
+/** Clocks that settled version 2 the day after `through` days ago: no version is due for a while. */
+function between(through = 41): World {
+	const w = new World();
+	w.clocks = { local: { global: { version: 2, through: day(through) }, '/a': { version: 2, through: day(through) } } };
+	return w;
+}
+/** A pattern about tools resting on `records`, called lasting in this run. */
+function outright(w: World, key: string, records: DurableMemory[], statement = 'Use pnpm for installs') {
+	const id = w.pattern(key, records, statement);
+	w.habits.patterns.find((p) => p.key === key)!.category = 'tools';
+	w.lasting.add(key);
+	return id;
+}
+
+test('said outright in one session, it joins at the next dream between versions, at its clock\'s version; not unless called lasting, about what a profile holds, in the person\'s own words', () => {
+	const w = between();
+	const id = outright(w, 'k1', w.add(own('Always use pnpm for installs', 'u1', 40)));
+	w.lasting.clear();
+	assert.deepEqual(w.run(), [], 'not called lasting by this run\'s reply');
+	w.lasting.add('k1');
+	w.habits.patterns[0]!.category = 'other';
+	assert.deepEqual(w.run(), [], 'not one of the four things a profile holds');
+	w.habits.patterns[0]!.category = 'tools';
+	const [plan, ...more] = w.run();
+	assert.equal(more.length, 0);
+	assert.equal(plan!.kind, 'profile_change', 'an instant change, no version');
+	assert.deepEqual(plan!.header, { owner: 'local', applies: '/a', version: 2, added: [id], removed: [], moved: [] });
+	const joined = w.get(id);
+	assert.deepEqual(joined.profile, { basis: 'explicit', applies: '/a', version: 2, since: ago(0) }, 'said once, in one project: it applies there');
+	assert.equal(joined.habit!.sessions, 1, 'one session is enough');
+	assert.ok(joined.habit, 'carried by a habit record, like an inferred member (convention 1)');
+	assert.equal(w.get(w.byId.get(joined.habit!.cites[0]!)!.id).profile, undefined, 'the person\'s own record is left as it is');
+
+	// The same words from a summary are not said outright; nor is a correction no session has said since.
+	const v = between();
+	outright(v, 'k1', v.add(pref('Always use pnpm for installs', 's1', 40)));
+	assert.deepEqual(v.run(), [], 'filed from a summary');
+	const u = between();
+	const fixed = u.add(own('Use pnpm for installs', 'u1', 40, '/a', { evidence: { basis: 'manual_correction', method: 'manual', sourceId: 'manual:x', at: ago(39) } }))[0]!;
+	outright(u, 'k1', [fixed]);
+	assert.deepEqual(u.run(), [], 'a correction counts only sessions from its day on (convention 2)');
+});
+
+test('said outright, it leaves by the same exit line as any member, at a version, as expired', () => {
+	const w = between();
+	const id = outright(w, 'k1', w.add(own('Always use pnpm for installs', 'u1', 40)));
+	w.run();
+	w.lasting.clear();
+	w.sources.push(...work('/a', ...span(39, 14)));
+	const [, held] = versions(w.run());
+	assert.equal(held!.header.removed.length, 0, 'absent 14 data days: not past the line, though one session would never pass the count');
+	assert.equal(w.get(id).profile!.basis, 'explicit');
+	w.sources.push(...work('/a', ...span(25, 7)));
+	const [, gone] = versions(w.run());
+	assert.deepEqual(gone!.header.removed, [id]);
+	assert.equal(w.get(id).status, 'forgotten');
+	assert.equal(w.habits.patterns[0]!.state, 'expired', 'it can come back, on the same record');
+});
+
+test('an inferred habit never replaces one said outright, whatever record carries it; one said outright does (T5 convention 9)', () => {
+	const w = between();
+	const old = outright(w, 'k1', w.add(own('Always use pnpm for installs', 'u1', 40)));
+	w.run();
+	w.lasting.clear();
+	const yarn = w.pattern('k2', three(w, 'yarn', '/a', [39, 31, 24]), 'Use yarn for installs');
+	w.habits.patterns.find((p) => p.key === 'k2')!.category = 'tools';
+	assert.ok(countPattern(w.habits.patterns.find((p) => p.key === 'k2')!, w.byId, w.notOwn, w.ctx().book).pass, 'fixture: the newer one qualifies');
+	const claim = new Map([['k1', { owner: 'local', by: 'k2' }]]);
+	assert.deepEqual(w.run(true, claim), []);
+	assert.deepEqual(w.setAside, { 'profile: inferred cannot replace explicit': 1 });
+	assert.equal(w.habits.replaced, undefined, 'not kept waiting either');
+	assert.ok(member(w.get(old)));
+
+	// The newer one said outright too: it replaces at once and joins as said outright.
+	w.habits.patterns.find((p) => p.key === 'k2')!.cites.push(w.add(own('Use yarn for installs from now on', 'u5', 20))[0]!.id);
+	w.lasting.add('k2');
+	const [plan] = w.run(true, claim);
+	assert.deepEqual(plan!.header, { owner: 'local', applies: '/a', version: 2, added: [yarn], removed: [old], moved: [], replaced: [old] });
+	assert.equal(w.get(old).supersededBy, yarn);
+	assert.equal(w.get(yarn).profile!.basis, 'explicit');
+
+	// An older release's member said outright without a habit record: still never replaced by an inferred one.
+	const v = between();
+	const legacy = habitId('local', 'k9');
+	v.add({ ...own('Always use pnpm for installs', 'u1', 40), id: legacy, profile: { basis: 'explicit', applies: '/a', version: 1, since: ago(40) } });
+	v.pattern('k9', []);
+	v.pattern('k2', three(v, 'yarn', '/a', [39, 31, 24]), 'Use yarn for installs');
+	v.run(true, new Map([['k9', { owner: 'local', by: 'k2' }]]));
+	assert.deepEqual(v.setAside, { 'profile: inferred cannot replace explicit': 1 });
+	assert.equal(v.get(legacy).status, 'provisional');
+});
+
+test('what it rests on taken back by the person: the next dream archives it in one change and turns it down; only what they say outright after that day brings it back', () => {
+	const w = between();
+	const [rule] = w.add(own('Always use pnpm for installs', 'u1', 40));
+	const id = outright(w, 'k1', [rule!]);
+	w.run();
+	w.lasting.clear();
+	// `/memory notmine`: filed back as summary, stamped.
+	w.byId.set(rule!.id, { ...rule!, notMine: ago(10), evidence: { ...rule!.evidence!, basis: 'summary' }, revision: 2 });
+	const [plan, ...more] = w.run();
+	assert.equal(more.length, 0);
+	assert.equal(plan!.kind, 'profile_change');
+	assert.deepEqual(plan!.header, { owner: 'local', applies: '/a', version: 2, added: [], removed: [id], moved: [] });
+	assert.equal(w.get(id).status, 'forgotten');
+	assert.equal(w.habits.patterns[0]!.state, 'dismissed');
+	assert.equal(w.habits.patterns[0]!.dismissedOn, day(10), 'turned down on the day the person acted');
+	assert.deepEqual(w.run(), [], 'one event for one leaving');
+
+	// Said again the day it was turned down: not back (that is what undo is for). A later session: back, on the same record.
+	w.habits.patterns[0]!.cites.push(w.add(own('pnpm for installs, really', 'u2', 10))[0]!.id);
+	w.lasting.add('k1');
+	assert.deepEqual(w.run(), [], 'not on what was said that day');
+	w.habits.patterns[0]!.cites.push(w.add(own('Installs go through pnpm', 'u3', 9))[0]!.id);
+	const [back] = w.run();
+	assert.deepEqual(back!.header.added, [id]);
+	assert.equal(w.get(id).profile!.basis, 'explicit');
+	assert.equal(w.habits.patterns[0]!.state, undefined);
+	assert.equal(w.habits.patterns[0]!.dismissedOn, undefined);
+
+	// Forgotten by the person: the same. Gone for a reason that is no act of theirs: reported, kept as it is.
+	const v = between();
+	const [said] = v.add(own('Always use pnpm for installs', 'u1', 40));
+	const vid = outright(v, 'k1', [said!]);
+	v.run();
+	v.lasting.clear();
+	v.byId.delete(said!.id);
+	assert.deepEqual(v.run(), []);
+	assert.match(v.warnings.join('\n'), /said outright and rests on nothing the person said/u);
+	assert.ok(member(v.get(vid)));
+	v.byId.set(said!.id, { ...said!, status: 'forgotten', updatedAt: ago(5), revision: 2 });
+	assert.deepEqual(v.run()[0]!.header.removed, [vid]);
+	assert.equal(v.habits.patterns[0]!.dismissedOn, day(5));
+});
+
+test('an inferred member the person then says outright becomes theirs in one change, listed as rebased; its undo lists it again', () => {
+	const w = new World();
+	w.sources.push(...work('/a', ...span(60, 7)));
+	const id = w.pattern('k1', three(w, 'pnpm'), 'Use pnpm for installs');
+	w.run();
+	const before = w.get(id);
+	assert.equal(before.profile!.basis, 'inferred', 'fixture: joined at a version');
+	w.habits.patterns[0]!.cites.push(w.add(own('Always use pnpm for installs', 'u9', 12))[0]!.id);
+	w.habits.patterns[0]!.category = 'tools';
+	w.lasting.add('k1');
+	const [plan, ...more] = w.run();
+	assert.equal(more.length, 0);
+	assert.deepEqual(plan!.header, { owner: 'local', applies: '/a', version: 1, added: [], removed: [], moved: [], rebased: [id] });
+	const after = w.get(id);
+	assert.deepEqual(after.profile, { ...before.profile!, basis: 'explicit' }, 'version and since stay');
+	assert.deepEqual(undoHeader(plan!.header, [after], [before], {}).rebased, [id], 'an undo of it is reported the same way');
+	assert.deepEqual(w.run(), [], 'once');
+});
+
+test('cites are cut to the newest 64, but what it was said outright on is kept first', () => {
+	const w = new World();
+	const [old] = w.add(own('Always use pnpm for installs', 'u0', 90));
+	const said = w.add(...Array.from({ length: MAX_HABIT_CITES + 6 }, (_, i) => pref(`pnpm, again ${i}`, `s${i}`, 80 - i)));
+	w.pattern('k1', [old!, ...said]);
+	const count = countPattern(w.habits.patterns[0]!, w.byId, w.notOwn, w.ctx().book);
+	assert.equal(count.habit.cites.length, MAX_HABIT_CITES);
+	assert.ok(count.habit.cites.includes(old!.id), 'the old statement is not pushed out, so it is not read as taken back');
+	assert.deepEqual(count.basis, [old!.id]);
+	assert.equal(count.basisLast, day(90));
+	assert.ok(!count.habit.cites.includes(said[0]!.id), 'the oldest summary record is the one that goes');
+});
+
+test('the model may narrow where a habit applies to one project, never widen it (T5 convention 7)', () => {
+	const w = new World();
+	w.pattern('k1', [...three(w, 'lint', '/a', [30, 22]), ...three(w, 'lint', '/b', [15])]);
+	const p = w.habits.patterns[0]!;
+	assert.equal(countPattern(p, w.byId, w.notOwn, w.ctx().book).applies, 'global', 'fixture: said in two projects');
+	p.scope = 'project';
+	assert.equal(countPattern(p, w.byId, w.notOwn, w.ctx().book).applies, '/b', 'narrowed to the project of its newest evidence');
+	const v = new World();
+	v.pattern('k1', three(v, 'lint'));
+	v.habits.patterns[0]!.scope = 'anywhere';
+	assert.equal(countPattern(v.habits.patterns[0]!, v.byId, v.notOwn, v.ctx().book).applies, '/a', 'never widened');
+});
+
+test('a pattern whose record the person corrected into their own takes a new key when they say it outright again later (T5 convention 1)', () => {
+	const w = between();
+	const taken = habitId('local', 'k1');
+	const fixed = w.add({ ...own('Use pnpm for installs', 'u1', 12), id: taken, seen: [['u1', day(12)]],
+		evidence: { basis: 'manual_correction', method: 'manual', sourceId: 'manual:x', at: ago(12) } })[0]!;
+	outright(w, 'k1', [fixed]);
+	w.habits.patterns[0]!.state = 'dismissed';
+	w.habits.patterns[0]!.dismissedOn = day(12);
+	assert.deepEqual(w.run(), [], 'corrected that day: no later session yet');
+	w.byId.set(taken, { ...fixed, seen: [['u1', day(12)], ['u4', day(8)]], revision: 2 });
+	const [plan] = w.run();
+	const key = w.habits.patterns[0]!.key, id = habitId('local', key);
+	assert.notEqual(key, 'k1');
+	assert.deepEqual(plan!.header.added, [id]);
+	assert.equal(w.get(id).profile!.basis, 'explicit');
+	assert.deepEqual(w.get(taken), { ...fixed, seen: [['u1', day(12)], ['u4', day(8)]], revision: 2 }, 'the person\'s own record is never written over');
+});
+
+test('a new pattern joins at a version only with a category the profile holds; a member without one stays', () => {
+	const w = new World();
+	w.sources.push(...work('/a', ...span(60, 7)));
+	const id = w.pattern('k1', three(w, 'check'));
+	delete w.habits.patterns[0]!.category;
+	const [, a] = versions(w.run());
+	assert.deepEqual(a!.header.added, [], 'no category: not in');
+	w.habits.patterns[0]!.category = 'process';
+	w.sources.push(...work('/a', ...span(13, 7)));
+	assert.deepEqual(versions(w.run())[1]!.header.added, [id]);
+	delete w.habits.patterns[0]!.category;
+	w.sources.push(...work('/a', ...span(6, 7)));
+	const [, later] = versions(w.run());
+	assert.deepEqual(later!.header.removed, [], 'a member is not taken out for want of a category');
+	assert.ok(member(w.get(id)));
 });
