@@ -139,6 +139,8 @@ export const PARENT_PI_ENV = "PI_MEMORY_EVOLUTION_PID";
 const EXTENSION_TEXTS = 32;
 /** How many records shown to the agent are remembered per session, and for how many sessions. */
 const SHOWN_IDS = 512, SHOWN_SESSIONS = 16;
+/** Records one `/memory notmine` takes: enough for a batch someone found, few enough to read back. */
+const MAX_NOT_MINE = 64;
 /** An HTTP header name (RFC 9110 token). */
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u;
 export { isReservedHeader, RESERVED_HEADERS, RESERVED_HEADER_PREFIXES };
@@ -806,7 +808,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	});
 
 	pi.registerCommand("memory", {
-		description: "Automatic memory: list, show, search, explain, learning, status, history, evolve, dream, export, backup, import, archive-legacy, undo, feedback, correct, forget, pin, conflict, resolve, adopt",
+		description: "Automatic memory: list, show, search, explain, learning, status, history, evolve, dream, export, backup, import, archive-legacy, undo, feedback, correct, forget, notmine, pin, conflict, resolve, adopt",
 		handler: async (args, ctx) => {
 			if (lifetime.signal.aborted) return;
 			try {
@@ -918,13 +920,20 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 						}
 						return `${m.id} [${m.scope}; ${m.kind}/${m.status}/${m.layer}; r${m.revision}] ${content}`;
 					}).join("\n") || "No matching memories. /memory list legacy shows unscoped imports.") + pageInfo;
+				} else if (operation === "notmine") {
+					const ids = [id, ...value.split(/\s+/u)].filter((v): v is string => !!v);
+					if (!ids.length || ids.length > MAX_NOT_MINE) throw new CommandError(`Usage: /memory notmine <id> [<id> ...] (at most ${MAX_NOT_MINE})`);
+					const { events, changed, skipped } = current.notMine(ids);
+					const why = skipped.map(([skip, reason]) => `${skip}: ${reason}`).join("; ");
+					if (!changed) throw new CommandError(`Nothing changed. ${why}`);
+					text = `Not yours: ${changed} record(s) now count as inferred from a summary, not your words. Undo: ${events.map((e) => `/memory undo ${e}`).join(", ")}${why ? `\nSkipped: ${why}` : ""}`;
 				} else if (["correct", "forget", "pin", "unpin", "conflict", "resolve", "adopt"].includes(operation)) {
 					if (!id) throw new CommandError("A memory id is required");
 					// Only these two read a second argument. Adopt takes the current origin, so a typed
 					// path would otherwise be accepted and thrown away without a word.
 					if (value && !["correct", "conflict"].includes(operation)) throw new CommandError(`Usage: /memory ${operation} <id>`);
 					text = `Update recorded: ${current.act(id, operation as MemoryAction, operation === "adopt" ? scope : value)}`;
-				} else throw new CommandError("Unknown operation. Use /memory list|show|search|explain|learning|status|history|evolve|dream|export|backup|undo|feedback|correct|forget|pin|unpin|conflict|resolve|adopt");
+				} else throw new CommandError("Unknown operation. Use /memory list|show|search|explain|learning|status|history|evolve|dream|export|backup|undo|feedback|correct|forget|notmine|pin|unpin|conflict|resolve|adopt");
 				notify(ctx, text, "info");
 			} catch (error) {
 				// Our own refusals say exactly what was wrong; anything else stays generic, and is

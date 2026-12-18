@@ -10,6 +10,9 @@ import { isPlaceholder } from "./extractor.ts";
 export const isProtected = (m: DurableMemory): boolean => m.layer === "pinned" || m.status === "confirmed" || !!m.feedback
 	|| !m.evidence || m.evidence.basis === "user_statement" || m.evidence.basis === "manual_correction";
 export const active = (m: DurableMemory): boolean => m.status === "provisional" || m.status === "confirmed";
+/** Said by the person not to be their words (`/memory notmine`) and still resting on that summary. An
+ * older release can correct such a record and keep the stamp; it is then the person's again. */
+const disowned = (m: DurableMemory): boolean => !!m.notMine && m.evidence?.basis === "summary";
 const NEGATION = /\b(?:not|no|never|without|cannot|can't|isn't|wasn't|didn't|doesn't|won't|unresolved|failed|fails)\b|未|没有|不|无|失败/iu;
 export const negates = (text: string): boolean => NEGATION.test(text);
 const RELATIVE_TIME = /\b(?:currently|now|today|yesterday|tomorrow|recently|latest|this week|last week)\b|当前|目前|现在|今天|昨天|明天|最近|本周|上周/iu;
@@ -68,7 +71,9 @@ export function planHygiene(memories: readonly DurableMemory[], ctx: DreamContex
 	const plans: HygienePlan[] = [];
 	const byScope = new Map<string, DurableMemory[]>();
 	// A habit is counted from other records (patterns.ts): it neither stands in for them nor goes for them.
-	for (const m of memories) if (active(m) && !m.habit) (byScope.get(m.scope) ?? byScope.set(m.scope, []).get(m.scope)!).push(m);
+	// A record the person said is not theirs takes no part: nothing is retired into it, and it is never
+	// retired into a record of theirs.
+	for (const m of memories) if (active(m) && !m.habit && !disowned(m)) (byScope.get(m.scope) ?? byScope.set(m.scope, []).get(m.scope)!).push(m);
 	for (const [scope, records] of byScope) {
 		let budget = Math.max(1, Math.floor(records.length * capRatio));
 		const gone = new Set<string>();
@@ -157,7 +162,7 @@ function debtOf(m: DurableMemory, neighbours: DurableMemory[], ctx: DreamContext
  * are formed first; similarity groups then form around the highest-debt changed records, with at
  * most `GROUP_CONTEXT` unchanged records already looked at as context. */
 export function selectGroups(memories: readonly DurableMemory[], ctx: DreamContext, cap: number): { groups: DreamGroup[]; waiting: number } {
-	const universe = memories.filter((m) => active(m) && !m.habit && m.layer !== "pinned" && !ctx.pendingTargets.has(m.id) && !ctx.recentlyChanged.has(m.id) && !reverted(m, ctx));
+	const universe = memories.filter((m) => active(m) && !m.habit && !disowned(m) && m.layer !== "pinned" && !ctx.pendingTargets.has(m.id) && !ctx.recentlyChanged.has(m.id) && !reverted(m, ctx));
 	const byId = new Map(universe.map((m) => [m.id, m]));
 	const vocab = new Map(universe.map((m) => [m.id, features(m.content)]));
 	const similarity = (a: string, b: string) => { const fa = vocab.get(a)!, fb = vocab.get(b)!;

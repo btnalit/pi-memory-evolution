@@ -486,6 +486,7 @@ These are optional direct controls, **not approval gates**:
 /memory feedback <id> <verdict>       # useful | unhelpful | accurate | incorrect
 /memory correct <id> <replacement>    # literal replacement, 4–800 characters
 /memory forget <id>
+/memory notmine <id> [<id> ...]       # not your words: kept, but as inferred; up to 64 IDs, one undo per scope
 /memory pin <id>
 /memory unpin <id>
 /memory conflict <id> <other-id>       # suppress both
@@ -532,6 +533,13 @@ bookkeeping actions do not restart the seven-day project-state recall window. Al
 model enrichment also preserves that date. A new, explicitly incorporated progress
 observation can refresh it, even if the observed state is still unchanged/pending.
 Manual correction clears old search aliases rather than attaching them to new content.
+`notmine` is for records filed as your words that you did not write, such as a brief another
+program typed into the session. Nothing is deleted and recall still finds them: each now rests on a
+summary (provenance "inferred", no longer protected as a user statement), and dreaming neither
+retires records into it nor merges it into your own records. The command names what it skipped and
+why (unknown, not active, or not filed as your words). Your own
+statement or correction of the same record later makes it yours again; `/memory undo` of the
+printed event restores it as it was.
 
 Undo reverses claim changes only when the affected records have not changed since;
 it is not a database rollback, and jobs are not reopened. Text the undone event brought in,
