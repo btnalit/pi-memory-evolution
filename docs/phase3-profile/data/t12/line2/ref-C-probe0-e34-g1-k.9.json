@@ -1,0 +1,208 @@
+{
+ "rules": "C",
+ "probe": {
+  "every": 0,
+  "e": 0.34,
+  "g": 1,
+  "keep": 0.9
+ },
+ "users": 1000,
+ "seconds": 129,
+ "results": {
+  "train": {
+   "sparse": {
+    "users": 1000,
+    "endedResident": 1910,
+    "endedStillInAfter4Versions": 0.006,
+    "endedStillInCI": [
+     0.003,
+     0.01
+    ],
+    "endedStillInMeasurable": 0.012,
+    "endedExitLagMedDataDays": 9,
+    "longEverResident": 0.998,
+    "longOutAfterFirstIn": 0.001,
+    "longExitsPerHabit": 0.007,
+    "probesPerItem": 0,
+    "longDaysOut": 0.001,
+    "longDaysOutCI": [
+     0.001,
+     0.002
+    ],
+    "longDaysOutSameDay": 0.001
+   },
+   "normal": {
+    "users": 1000,
+    "endedResident": 1998,
+    "endedStillInAfter4Versions": 0.01,
+    "endedStillInCI": [
+     0.006,
+     0.014
+    ],
+    "endedStillInMeasurable": 0.01,
+    "endedExitLagMedDataDays": 15,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0,
+    "longExitsPerHabit": 0.005,
+    "probesPerItem": 0,
+    "longDaysOut": 0,
+    "longDaysOutCI": [
+     0,
+     0
+    ],
+    "longDaysOutSameDay": 0
+   },
+   "heavy": {
+    "users": 1000,
+    "endedResident": 2000,
+    "endedStillInAfter4Versions": 0.001,
+    "endedStillInCI": [
+     0,
+     0.003
+    ],
+    "endedStillInMeasurable": 0.001,
+    "endedExitLagMedDataDays": 16,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0,
+    "longExitsPerHabit": 0,
+    "probesPerItem": 0,
+    "longDaysOut": 0,
+    "longDaysOutCI": [
+     0,
+     0
+    ],
+    "longDaysOutSameDay": 0
+   }
+  },
+  "heldoutSeeds": {
+   "sparse": {
+    "users": 1000,
+    "endedResident": 1921,
+    "endedStillInAfter4Versions": 0.003,
+    "endedStillInCI": [
+     0.001,
+     0.005
+    ],
+    "endedStillInMeasurable": 0.005,
+    "endedExitLagMedDataDays": 9,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.001,
+    "longExitsPerHabit": 0.006,
+    "probesPerItem": 0,
+    "longDaysOut": 0.001,
+    "longDaysOutCI": [
+     0,
+     0.001
+    ],
+    "longDaysOutSameDay": 0.001
+   },
+   "normal": {
+    "users": 1000,
+    "endedResident": 1998,
+    "endedStillInAfter4Versions": 0.009,
+    "endedStillInCI": [
+     0.005,
+     0.013
+    ],
+    "endedStillInMeasurable": 0.009,
+    "endedExitLagMedDataDays": 15,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0,
+    "longExitsPerHabit": 0.003,
+    "probesPerItem": 0,
+    "longDaysOut": 0,
+    "longDaysOutCI": [
+     0,
+     0
+    ],
+    "longDaysOutSameDay": 0
+   },
+   "heavy": {
+    "users": 1000,
+    "endedResident": 2000,
+    "endedStillInAfter4Versions": 0.003,
+    "endedStillInCI": [
+     0.001,
+     0.006
+    ],
+    "endedStillInMeasurable": 0.003,
+    "endedExitLagMedDataDays": 16,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0,
+    "longExitsPerHabit": 0,
+    "probesPerItem": 0,
+    "longDaysOut": 0,
+    "longDaysOutCI": [
+     0,
+     0
+    ],
+    "longDaysOutSameDay": 0
+   }
+  },
+  "heldoutPersonas": {
+   "sparse": {
+    "users": 1000,
+    "endedResident": 1356,
+    "endedStillInAfter4Versions": 0,
+    "endedStillInCI": [
+     0,
+     0
+    ],
+    "endedStillInMeasurable": 0,
+    "endedExitLagMedDataDays": 7,
+    "longEverResident": 0.921,
+    "longOutAfterFirstIn": 0.001,
+    "longExitsPerHabit": 0.003,
+    "probesPerItem": 0,
+    "longDaysOut": 0.001,
+    "longDaysOutCI": [
+     0,
+     0.002
+    ],
+    "longDaysOutSameDay": 0.001
+   },
+   "normal": {
+    "users": 1000,
+    "endedResident": 1895,
+    "endedStillInAfter4Versions": 0.015,
+    "endedStillInCI": [
+     0.01,
+     0.021
+    ],
+    "endedStillInMeasurable": 0.02,
+    "endedExitLagMedDataDays": 17,
+    "longEverResident": 0.987,
+    "longOutAfterFirstIn": 0.001,
+    "longExitsPerHabit": 0.012,
+    "probesPerItem": 0,
+    "longDaysOut": 0.001,
+    "longDaysOutCI": [
+     0.001,
+     0.002
+    ],
+    "longDaysOutSameDay": 0.001
+   },
+   "heavy": {
+    "users": 1000,
+    "endedResident": 2000,
+    "endedStillInAfter4Versions": 0.003,
+    "endedStillInCI": [
+     0.001,
+     0.005
+    ],
+    "endedStillInMeasurable": 0.003,
+    "endedExitLagMedDataDays": 18,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0,
+    "longExitsPerHabit": 0,
+    "probesPerItem": 0,
+    "longDaysOut": 0,
+    "longDaysOutCI": [
+     0,
+     0
+    ],
+    "longDaysOutSameDay": 0
+   }
+  }
+ }
+}

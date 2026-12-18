@@ -28,7 +28,9 @@ export const keyOf = (system: string, input: string): string => sha256(`${system
 /**
  * One run's calls and replies, kept in `dir`:
  * - `replies/<key>.json`: the reply to one call, as the subagent wrote it, never edited;
- * - `pending/<key>.json`: a call that has none yet, with its exact text;
+ * - `pending/<key>.json`: every call asked, with its exact text, whether or not it has a reply (a replay into a
+ *   fresh directory writes them down again, so scoring can read what each call said); `pending()` lists those
+ *   with no reply yet;
  * - `calls.jsonl`: one line per reply, with the hashes of the call and the reply (written by `accept`).
  * A run that has stalled asks nothing more, so a person never waits on a call that a later reply makes moot.
  */
@@ -49,10 +51,9 @@ export class Recorder {
 	ask(purpose: Purpose, system: string, input: string): Reply {
 		if (this.stalled) throw this.stalled;
 		const key = keyOf(system, input);
-		const reply = this.reply(key);
-		if (reply) { if (!this.used.includes(key)) this.used.push(key); return reply; }
-		const path = join(this.dir, "pending", `${key}.json`);
+		const reply = this.reply(key), path = join(this.dir, "pending", `${key}.json`);
 		if (!existsSync(path)) writeFileSync(path, JSON.stringify({ key, purpose, system, input } satisfies Call));
+		if (reply) { if (!this.used.includes(key)) this.used.push(key); return reply; }
 		throw (this.stalled = new Pending(key, purpose));
 	}
 	/** The extension's and dreaming's model: system prompt and input, as the real code builds them. */

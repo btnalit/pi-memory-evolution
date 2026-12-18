@@ -105,3 +105,21 @@ test('one-sided 95% Clopper-Pearson bounds: 0 of 200 gives about .0149 (design d
 	assert.ok(Math.abs(lower95(190, 200) - (1 - upper95(10, 200))) < 1e-9);
 	assert.equal(lower95(0, 10), 0);
 });
+
+test('line 3\'s recordings in the repo: every reply matches the hash logged when it was taken, and a replay directory is set up from them', async () => {
+	const { unpack } = await import('./eval-model/line3/unpack.ts');
+	run((dir) => {
+		assert.equal(unpack(dir), 400);
+		const r = new Recorder(join(dir, 'calls'));
+		assert.deepEqual(r.pending(), [], 'nothing pending before the replay');
+		assert.throws(() => unpack(dir), /not empty/u, 'never over a run that has replies');
+	});
+	// The pending directory keeps every call's text, answered or not, so a replay into a fresh directory can be scored.
+	run((dir) => {
+		const r = new Recorder(dir);
+		writeFileSync(join(dir, 'replies', `${keyOf('S', 'I')}.json`), JSON.stringify({ key: keyOf('S', 'I'), purpose: 'learning', model: 'm', text: 'x' }));
+		assert.equal(r.ask('learning', 'S', 'I').text, 'x');
+		assert.deepEqual(JSON.parse(readFileSync(join(dir, 'pending', `${keyOf('S', 'I')}.json`), 'utf8')), { key: keyOf('S', 'I'), purpose: 'learning', system: 'S', input: 'I' });
+		assert.deepEqual(r.pending(), [], 'answered: not pending');
+	});
+});

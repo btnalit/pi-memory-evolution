@@ -21,6 +21,10 @@ export const requestText = (call: Call, answer: string): string =>
 	`${WRAPPER}\n===== SYSTEM =====\n${call.system}\n===== INPUT =====\n${call.input}\n===== END =====\n\nReply path: ${answer}\nKey: ${call.key}\n`;
 
 export const MAX_LINE = 40_000;
+/** File times come from the kernel's coarse clock, a few milliseconds behind `Date.now()`: a reply written just
+ * after the hand-out can carry an earlier time. `prepare` deletes any old reply file anyway; this check is for a
+ * file put back from before, which is older by far more than this. */
+const CLOCK_SLACK_MS = 1000;
 interface Handed { key: string; at: number; wrapper: string }
 
 export function prepare(dir: string, truth: readonly string[]): { key: string; purpose: string; request: string; answer: string }[] {
@@ -57,7 +61,7 @@ export function collect(dir: string, done: readonly { key: string; done: string;
 			: d.done.trim() !== `done ${d.key}` ? `ended with "${d.done.trim().slice(0, 80)}"`
 			: d.tools !== undefined && d.tools > toolsAllowed(join(dir, "requests", `${d.key}.md`)) ? `used ${d.tools} tools, more than reading its request and writing its reply`
 			: !existsSync(answer) ? "no reply file"
-			: statSync(answer).mtimeMs < handed.at ? "reply file older than the hand-out"
+			: statSync(answer).mtimeMs + CLOCK_SLACK_MS < handed.at ? "reply file older than the hand-out"
 			: !readFileSync(answer, "utf8").trim() ? "empty reply" : undefined;
 		if (why) { voided.push({ key: d.key, why }); rmSync(answer, { force: true }); continue; }
 		accept(dir, call, readFileSync(answer, "utf8"), d.model, d.tokens);
