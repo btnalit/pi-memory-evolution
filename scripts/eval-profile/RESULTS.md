@@ -1,6 +1,6 @@
 # 验收线 1：仿真结果
 
-规格第 6 节验收线 1（`docs/phase3-profile/phase3-profile-spec.md`）在本目录的仿真上量出来的结果。前面是手写的说明，后面的表是
+规格第 6 节验收线 1（`docs/phase3-profile/phase3-profile-spec.md`）在本目录的仿真上量出来的结果；验收线 2（撤出探测）见 `RESULTS-probe.md`。前面是手写的说明，后面的表是
 `compare.ts` 原样打出来的。表背后的 JSON 在 `docs/phase3-profile/data/t11/`。
 
 ## 这一跑
