@@ -128,10 +128,12 @@ export function observe(person: Person, fidelity: Fidelity, seed: number): Obser
 /** Acceptance line 2's echo through the resident block (spec section 7, the probe's stress test): in a
  * session whose block shows a line the person does not bring up, the assistant follows it and the summary
  * restates it as the person's, with chance `e`; the dream's model marks that as the assistant's with
- * chance `g` (speaker discrimination), else it counts as the person saying it. */
-export interface BlockEcho { e: number; g: number }
+ * chance `g` (speaker discrimination), else it counts as the person saying it. `keep` (F17, reference rules
+ * only, default 1): a session where a line was in the block counts for it from the person's own words only
+ * with chance `keep`, the price of a check that asks such evidence for the person's verbatim words. */
+export interface BlockEcho { e: number; g: number; keep?: number }
 /** FNV-1a: a draw that depends only on what it is about, not on the order things happen in. */
-const hash = (text: string) => { let h = 2_166_136_261; for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16_777_619); } return h >>> 0; };
+export const hash = (text: string) => { let h = 2_166_136_261; for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16_777_619); } return h >>> 0; };
 /**
  * The echoes of one session, given the patterns in its block when it started: one per line the person did
  * not bring up (a habit kept as two patterns is one line, as the block shows it once in effect), each
