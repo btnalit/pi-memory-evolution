@@ -47,8 +47,11 @@ export const MAX_HABIT_CITES = 64;
 /** On a habit dreaming found (see patterns.ts): the records it rests on, and what the host counted
  * over them when it last checked: distinct sessions, days from the first to the last, and the last day.
  * `key` is its pattern's, so a lost list of patterns can be rebuilt from the profile (`restorePatterns`);
- * records written before it was kept have none. */
-export interface Habit { cites: string[]; sessions: number; days: number; lastAt: string; key?: string }
+ * records written before it was kept have none. `kept`: the habits the person undid its replacement by
+ * (their record ids); the same replacement is not made again (profile.ts). */
+export interface Habit { cites: string[]; sessions: number; days: number; lastAt: string; key?: string; kept?: string[] }
+/** At most this many replacements the person undid a habit keeps (`habit.kept`), the newest. */
+export const MAX_KEPT = 8;
 export function validHabit(value: unknown): value is Habit | undefined {
 	if (value === undefined) return true;
 	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -56,7 +59,8 @@ export function validHabit(value: unknown): value is Habit | undefined {
 	return Array.isArray(h.cites) && h.cites.length <= MAX_HABIT_CITES && h.cites.every((id) => typeof id === "string" && !!id && id.length <= 512)
 		&& Number.isSafeInteger(h.sessions) && h.sessions >= 0 && Number.isSafeInteger(h.days) && h.days >= 0
 		&& typeof h.lastAt === "string" && Number.isFinite(Date.parse(h.lastAt))
-		&& (h.key === undefined || (typeof h.key === "string" && !!h.key && h.key.length <= 64));
+		&& (h.key === undefined || (typeof h.key === "string" && !!h.key && h.key.length <= 64))
+		&& (h.kept === undefined || (Array.isArray(h.kept) && h.kept.length <= MAX_KEPT && h.kept.every((id) => typeof id === "string" && !!id && id.length <= 512)));
 }
 
 /** Membership in the person's profile (docs/phase3-profile, profile.ts): on a record the register
@@ -67,8 +71,9 @@ export function validHabit(value: unknown): value is Habit | undefined {
  * register changes only through `MemoryStore.applyProfileChange`. Older releases ignore the field
  * and carry it through their edits, which may leave it on a record that can no longer be a member
  * (one their dreaming made a decision): so reading checks only its shape, and what makes a member is
- * `member()` (profile.ts). */
-export interface Profile { basis: "inferred" | "explicit"; applies: string; version: number; since: string }
+ * `member()` (profile.ts). `heldAt`: when the person undid dreaming's change to it, kept as it then
+ * was; only evidence after it may take it out or move it (profile.ts). */
+export interface Profile { basis: "inferred" | "explicit"; applies: string; version: number; since: string; heldAt?: string }
 export function validProfile(value: unknown): value is Profile | undefined {
 	if (value === undefined) return true;
 	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -76,5 +81,6 @@ export function validProfile(value: unknown): value is Profile | undefined {
 	return (p.basis === "inferred" || p.basis === "explicit")
 		&& typeof p.applies === "string" && p.applies.length <= 4096 && (p.applies === "global" || isPathScope(p.applies))
 		&& Number.isSafeInteger(p.version) && p.version >= 0
-		&& typeof p.since === "string" && Number.isFinite(Date.parse(p.since));
+		&& typeof p.since === "string" && Number.isFinite(Date.parse(p.since))
+		&& (p.heldAt === undefined || (typeof p.heldAt === "string" && Number.isFinite(Date.parse(p.heldAt))));
 }

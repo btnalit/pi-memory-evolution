@@ -6,7 +6,9 @@ import { memoryQuality, type FeedbackVerdict } from "./memory/quality.ts";
 import { feedbackCue } from "./memory/feedback.ts";
 import { join, resolve } from "node:path";
 import { isSubagentProcess } from "./child-process.ts";
-import { MemoryStore, type DurableMemory, type MemoryAction, type RetryMode } from "./memory/memory-store.ts";
+import { MemoryStore, nothingUndone, type DurableMemory, type MemoryAction, type ProfileUndo, type RetryMode } from "./memory/memory-store.ts";
+import { ownerOf } from "./memory/patterns.ts";
+import { isPathScope } from "./memory/origin.ts";
 import { recallQuery, resolveRecallQuery, retrieveMemories, selectRelevantMemories } from "./memory/retriever.ts";
 import { learningIntent } from "./memory/learning.ts";
 import { nominateProgress } from "./memory/progress-targets.ts";
@@ -808,7 +810,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	});
 
 	pi.registerCommand("memory", {
-		description: "Automatic memory: list, show, search, explain, learning, status, history, evolve, dream, export, backup, import, archive-legacy, undo, feedback, correct, forget, notmine, pin, conflict, resolve, adopt",
+		description: "Automatic memory: list, show, search, explain, learning, status, history, evolve, dream, export, backup, import, archive-legacy, undo, profile undo, feedback, correct, forget, notmine, pin, conflict, resolve, adopt",
 		handler: async (args, ctx) => {
 			if (lifetime.signal.aborted) return;
 			try {
@@ -859,7 +861,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 							...groups.slice(0, 12).map((g, i) => `g${i + 1} [${g.type}, debt ${g.debt}: ${g.reasons.join(", ")}]\n${g.ids.map((gid) => `  ${gid} ${clipBytes(redact(byId.get(gid)!.content), 160)}`).join("\n")}`)].join("\n");
 					} else if (id === "undo") {
 						const result = current.undoDreamRun(value.trim() || undefined);
-						text = `Dream run ${result.runId}: undid ${result.undone} change group(s)${result.refused ? `; ${result.refused} refused because records changed since (use /memory correct or forget there)` : ""}.`;
+						text = `Dream run ${result.runId}: undid ${result.undone} change group(s)${result.refused ? `; ${result.refused} refused because records changed since (use /memory correct or forget there)` : ""}${result.skipped ? `; ${result.skipped} profile entr${result.skipped === 1 ? "y" : "ies"} left as they are because they changed since` : ""}.`;
 					} else if (!id) {
 						if (loaded.error) throw new CommandError(`Dreaming is disabled: ${join(stateDir, "dream.json")} is invalid. Fix or remove it.`);
 						const result = await enqueueDream(ctx, loaded.policy, true);
@@ -892,7 +894,21 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 					text = current.history().map((e) => `${e.id} ${e.at} [${e.scope}] ${e.actor}: ${e.reason} (${e.after.length} changes)`).join("\n") || "No history.";
 				} else if (operation === "undo") {
 					if (!id) throw new CommandError("Usage: /memory undo <event-id>");
-					text = `Undo recorded: ${current.undo(id)}`;
+					const result = current.undoChanges(id);
+					if (!result.event) throw new CommandError(nothingUndone(result.skipped));
+					text = `Undo recorded: ${result.events.join(", ")}${leftAlone(current, result)}`;
+				} else if (operation === "profile") {
+					// Undo one version of the person's profile: by default the newest that changed something
+					// here (everywhere, and this project), or number N of this project's clock (of everywhere's
+					// with "global", or outside a project).
+					const words = value.split(/\s+/u).filter(Boolean);
+					const number = words.find((w) => /^\d+$/u.test(w)), global = words.includes("global");
+					if (id !== "undo" || words.some((w) => w !== number && w !== "global") || words.length > 2) throw new CommandError("Usage: /memory profile undo [N] [global]");
+					const owner = ownerOf(scope), here = isPathScope(scope) && !global ? scope : "global";
+					const target = number ? { applies: here, version: Number(number) } : current.latestProfileVersion(owner, global || !isPathScope(scope) ? ["global"] : [scope, "global"]);
+					if (!target) throw new CommandError("No profile version left to undo here.");
+					const result = current.undoProfileVersion(owner, target.applies, target.version);
+					text = `Profile version ${target.version} (${target.applies === "global" ? "everywhere" : target.applies}): undid ${result.undone.length} change(s). Take it back: ${result.events.map((e) => `/memory undo ${e}`).join("; ")}${leftAlone(current, result)}`;
 				} else if (["list", "search", "show"].includes(operation)) {
 					let memories = current.readMemories(operation === "list" && id === "legacy" ? "legacy"
 						: operation === "list" && id === "here" ? scope : undefined);
@@ -950,7 +966,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 					// path would otherwise be accepted and thrown away without a word.
 					if (value && !["correct", "conflict"].includes(operation)) throw new CommandError(`Usage: /memory ${operation} <id>`);
 					text = `Update recorded: ${current.act(id, operation as MemoryAction, operation === "adopt" ? scope : value)}`;
-				} else throw new CommandError("Unknown operation. Use /memory list|show|search|explain|learning|status|history|evolve|dream|export|backup|undo|feedback|correct|forget|notmine|pin|unpin|conflict|resolve|adopt");
+				} else throw new CommandError("Unknown operation. Use /memory list|show|search|explain|learning|status|history|evolve|dream|export|backup|undo|profile|feedback|correct|forget|notmine|pin|unpin|conflict|resolve|adopt");
 				notify(ctx, text, "info");
 			} catch (error) {
 				// Our own refusals say exactly what was wrong; anything else stays generic, and is
@@ -964,6 +980,12 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	});
 }
 
+/** The records an undo of a profile change left as they are, and why, for the person. */
+function leftAlone(store: MemoryStore, result: ProfileUndo): string {
+	if (!result.skipped.length) return "";
+	const byId = new Map(store.readMemories().map((m) => [m.id, m]));
+	return `\nLeft as they are (${result.skipped.length}):\n${result.skipped.slice(0, 12).map(({ id, why }) => `  ${id} (${why}) ${clipBytes(redact(byId.get(id)?.content ?? ""), 160)}`).join("\n")}`;
+}
 function diagnosticText(value: unknown): string {
 	const text = redact(JSON.stringify(value, null, 2));
 	const clipped = clipBytes(text, 8000);

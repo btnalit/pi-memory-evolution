@@ -88,9 +88,11 @@ export interface HabitState {
 	 * record is read again. Missing: none were marked. */
 	disowned?: string;
 	/** Replacements the model claimed that are not carried out yet: the id of a habit record still
-	 * live, with the id of the one that replaces it. Its pattern left the list (`joinFound`), so it is
-	 * not rebuilt (`restorePatterns`) and leaves as replaced; profile.ts keeps the table free of cycles
-	 * and drops a claim whose newer pattern was turned down or has left the list. */
+	 * live, with the id of the one that replaces it. A claim is judged before it is used and changes no
+	 * pattern until it is carried out (convention 17): meanwhile the older pattern stays in the list,
+	 * counted as before and shown to the model, and it leaves only when the replacement is carried out.
+	 * profile.ts keeps the table free of cycles and drops a claim whose newer pattern was turned down or
+	 * has left the list. */
 	replaced?: Record<string, string>;
 }
 const str = (v: unknown, max = 4096): v is string => typeof v === "string" && !!v && v.length <= max;
@@ -110,16 +112,18 @@ export function parseHabitState(value: unknown): HabitState | undefined {
 export const emptyHabitState = (): HabitState => ({ version: 1, read: {}, patterns: [] });
 
 /** The patterns of the live habit records that carry their key but have none in the list (it was lost
- * or unreadable), put back from the records: key, owner, wording and cites. Done by the host before
+ * or unreadable), put back from the records: key, owner, wording and cites (turned down, for a record
+ * the person took out of the profile by undoing its version). Done by the host before
  * any model call, so the members keep their ids and the model matches them as before; no event, as
- * the list is dreaming's own working state. Records a newer pattern replaced are not brought back. */
+ * the list is dreaming's own working state. */
 export function restorePatterns(state: HabitState, memories: readonly DurableMemory[]): number {
 	const known = new Set(state.patterns.map((p) => habitId(p.owner, p.key)));
 	let restored = 0;
 	for (const m of memories) {
 		const key = m.habit?.key, owner = ownerOf(m.scope);
-		if (!active(m) || !key || known.has(m.id) || state.replaced?.[m.id] || habitId(owner, key) !== m.id || m.content.length > MAX_CLAIM_CHARS) continue;
-		state.patterns.push({ key, owner, statement: m.content, cites: [...m.habit!.cites] });
+		if (!active(m) || !key || known.has(m.id) || habitId(owner, key) !== m.id || m.content.length > MAX_CLAIM_CHARS) continue;
+		// A habit record out of the profile with its key is one whose joining the person undid: turned down.
+		state.patterns.push({ key, owner, statement: m.content, cites: [...m.habit!.cites], ...(m.profile ? {} : { state: "dismissed" as const }) });
 		known.add(m.id);
 		restored++;
 	}
@@ -231,7 +235,8 @@ const fold = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[\p
 const newKey = () => randomBytes(6).toString("hex");
 
 /** Joins what one reply found to the owner's patterns. Returns the keys of patterns a newer one
- * replaced, mapped to the key that replaced them; those leave the list. */
+ * replaced, mapped to the key that replaced them: only the model's claims, which profile.ts judges
+ * and carries out (convention 17), so every pattern stays in the list here. */
 export function joinFound(state: HabitState, owner: string, found: readonly Found[]): Map<string, string> {
 	const mine = state.patterns.filter((p) => p.owner === owner);
 	const byKey = new Map(mine.map((p) => [p.key, p]));
@@ -268,7 +273,6 @@ export function joinFound(state: HabitState, owner: string, found: readonly Foun
 	});
 	// A pattern replaced and replacing in the same reply keeps its place only as the replacer.
 	for (const older of replaced.keys()) if ([...replaced.values()].includes(older)) replaced.delete(older);
-	state.patterns = state.patterns.filter((p) => !(p.owner === owner && replaced.has(p.key)));
 	return replaced;
 }
 
@@ -281,7 +285,10 @@ export interface Count { habit: Habit; pass: boolean; scope?: string; applies: A
  * record or session disowned after it was cited drops out here, so the habit is recounted. A record
  * the person corrected counts only sessions from the day of the correction on: one an older release
  * corrected still carries the old text's sessions. */
-export function countPattern(p: Pattern, byId: ReadonlyMap<string, DurableMemory>, notOwn: ReadonlySet<string>, book: DayBook): Count {
+/** `held`: the person undid dreaming's change to its record at `at`, leaving it where it applies
+ * (`applies`); only evidence after that day may move it, and its absence counts from then. */
+export function countPattern(p: Pattern, byId: ReadonlyMap<string, DurableMemory>, notOwn: ReadonlySet<string>, book: DayBook,
+	held?: { at: string; applies: Applies }): Count {
 	const cites: DurableMemory[] = [];
 	for (const id of p.cites) {
 		let m = byId.get(id);
@@ -304,8 +311,10 @@ export function countPattern(p: Pattern, byId: ReadonlyMap<string, DurableMemory
 	const at = (day: string) => Date.parse(`${day}T00:00:00.000Z`);
 	const last = evidence.length ? at(evidence.at(-1)!) : 0;
 	const span = evidence.length ? Math.floor((last - at(evidence[0]!)) / DAY_MS) : 0;
-	const applies = appliesOf(cites.map((m) => m.scope));
-	const place = standing(evidence, clockOf(book, applies, [...book.byScope.keys()].filter((scope) => ownerOf(scope) === p.owner)));
+	const anchor = held?.at.slice(0, 10);
+	const since = anchor ? cites.filter((m) => said(m).some(([s, day]) => (book.firstDay.get(s) ?? day) > anchor)) : cites;
+	const applies = held && !since.length ? held.applies : appliesOf(since.map((m) => m.scope));
+	const place = standing(evidence, clockOf(book, applies, [...book.byScope.keys()].filter((scope) => ownerOf(scope) === p.owner)), anchor);
 	const habit: Habit = { cites: cites.slice(-MAX_HABIT_CITES).map((m) => m.id), sessions: firstOf.size, days: span, lastAt: new Date(last).toISOString(), key: p.key };
 	p.cites = habit.cites;
 	return { habit, pass: firstOf.size >= HABIT_SESSIONS && evidence.length >= HABIT_DATA_DAYS && span >= HABIT_SPAN_DAYS && !place.gone,

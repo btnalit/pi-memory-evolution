@@ -1,7 +1,7 @@
 import type { DurableMemory } from "./memory-store.ts";
 import { isPathScope } from "./origin.ts";
 import { appliesOf, clockOf, GLOBAL, type Applies, type DayBook } from "./data-days.ts";
-import { countPattern, habitId, MAX_PATTERNS, ownerOf, restorePatterns, type Count, type HabitState, type Pattern } from "./patterns.ts";
+import { countPattern, habitId, MAX_PATTERNS, ownerOf, type Count, type HabitState, type Pattern } from "./patterns.ts";
 import type { Profile } from "./seen.ts";
 
 /**
@@ -26,11 +26,14 @@ import type { Profile } from "./seen.ts";
 /** A clock settles a version once it has run this many data days since the last one. */
 export const SETTLE_DATA_DAYS = 7;
 
-export type ProfileEventKind = "profile_version" | "profile_change";
+export type ProfileEventKind = "profile_version" | "profile_change" | "profile_undo";
+/** Events that change the register; undone by their members' standing only (I14, `undoStanding`). */
+export const PROFILE_EVENT_KINDS: ReadonlySet<string> = new Set<ProfileEventKind>(["profile_version", "profile_change", "profile_undo"]);
 /** What a profile event did. A version is named by (owner, applies, version); `dataDays` are the
  * first and last data days it covers. `removed` lists the members that left; those among them that
  * a newer pattern replaced are also in `replaced`. Counts and wording brought up to date in the
- * same event are in its records, not in these lists. */
+ * same event are in its records, not in these lists. An undo (`profile_undo`) carries the identity of
+ * the event it undid and what it put back (`added`), took out (`removed`) and moved back (`moved`). */
 export interface ProfileHeader {
 	owner: string;
 	applies: Applies;
@@ -40,6 +43,11 @@ export interface ProfileHeader {
 	removed: string[];
 	moved: string[];
 	replaced?: string[];
+	/** On an undo: the replacements it took back, the record put back and the one that had replaced it. */
+	replacedBy?: Record<string, string>;
+	/** Shared by the events of one write filed in several scopes (T4 convention 18): a replacement whose
+	 * records are in two scopes is undone whole across them. Absent on a write of one event. */
+	change?: string;
 }
 /** Where one clock stands: its last version, and the last data day that version covered. */
 export interface Clock { version: number; through: string }
@@ -77,6 +85,9 @@ export function validHeader(h: unknown, kind: ProfileEventKind): h is ProfileHea
 	if (typeof p.owner !== "string" || !p.owner || !validApplies(p.applies) || !Number.isSafeInteger(p.version) || p.version < 0) return false;
 	if (!ids(p.added) || !ids(p.removed) || !ids(p.moved) || (p.replaced !== undefined && (!ids(p.replaced) || !p.replaced.every((id) => p.removed.includes(id))))) return false;
 	if (new Set([...p.added, ...p.removed, ...p.moved]).size !== p.added.length + p.removed.length + p.moved.length) return false;
+	if (p.change !== undefined && !(typeof p.change === "string" && /^[0-9a-f]{1,64}$/u.test(p.change))) return false;
+	if (p.replacedBy !== undefined && (kind !== "profile_undo" || !p.replacedBy || typeof p.replacedBy !== "object" || Array.isArray(p.replacedBy)
+		|| !Object.entries(p.replacedBy).every(([back, by]) => p.added.includes(back) && typeof by === "string" && !!by && by.length <= 512))) return false;
 	if (kind === "profile_version") return p.version >= 1 && Array.isArray(p.dataDays) && p.dataDays.length === 2
 		&& p.dataDays.every((d) => typeof d === "string" && DAY.test(d)) && p.dataDays[0] <= p.dataDays[1];
 	return p.dataDays === undefined;
@@ -91,6 +102,48 @@ const holds = (m: DurableMemory): boolean => !!m.profile && m.kind === "preferen
  * edited out of shape (made a decision, say) keeps the field but is not a member: it is judged again
  * at its clock's next version like any record that release wrote. */
 export const member = (m: DurableMemory): boolean => active(m) && holds(m);
+
+/** What undoing a profile event compares and restores (I14): whether the record is live, its kind,
+ * its entry in the register and what replaced it. Content, counts, sessions, confirmation and layer
+ * are not compared and stay as they are now, so dreaming having counted a habit again since (a later
+ * version, a restatement) does not stop the undo. Nor does the anchor of the person's undo of a later
+ * version (`heldAt`): undoing the later version first is how an earlier one is reached. */
+export const standingOf = (m: DurableMemory | null | undefined): string => {
+	if (!m) return "none";
+	const { heldAt: _held, ...entry } = m.profile ?? {};
+	return JSON.stringify([active(m), m.kind, m.profile ? entry : null, m.supersededBy ?? null]);
+};
+/** `current` with its standing as it was in `before` (none: the event created it, so it goes). With
+ * `heldAt`, an entry it keeps in the profile is held from then (convention 15). */
+export function restoreStanding(current: DurableMemory, before: DurableMemory | null, heldAt?: string): DurableMemory {
+	const { profile: _profile, supersededBy: _by, ...rest } = current;
+	if (!before) return { ...rest, status: "forgotten", revision: current.revision + 1 };
+	return { ...rest, kind: before.kind, status: active(before) === active(current) ? current.status : before.status,
+		...(before.profile ? { profile: heldAt ? { ...before.profile, heldAt } : before.profile } : {}),
+		...(before.supersededBy ? { supersededBy: before.supersededBy } : {}), revision: current.revision + 1 };
+}
+/** The records of one event that are undone together, in event order: each alone, except a record and
+ * the one that replaced it in the same event (a replacement is undone whole or not at all). */
+export function undoUnits(before: readonly (DurableMemory | null)[], after: readonly DurableMemory[]): string[][] {
+	const ids = after.map((m) => m.id), root = new Map(ids.map((id) => [id, id]));
+	const find = (id: string): string => { let r = id; while (root.get(r) !== r) r = root.get(r)!; return r; };
+	for (const m of [...after, ...before]) if (m?.supersededBy && root.has(m.supersededBy) && root.has(m.id)) root.set(find(m.id), find(m.supersededBy));
+	const units = new Map<string, string[]>();
+	for (const id of ids) (units.get(find(id)) ?? units.set(find(id), []).get(find(id))!).push(id);
+	return [...units.values()];
+}
+/** What an undo did to the register, under the identity of the event it undid; `replacedBy`, the
+ * replacements it took back (the record put back, and what had replaced it). */
+export function undoHeader(undone: ProfileHeader, was: readonly DurableMemory[], now: readonly DurableMemory[], replacedBy: Record<string, string>): ProfileHeader {
+	const added: string[] = [], removed: string[] = [], moved: string[] = [];
+	now.forEach((m, i) => {
+		const prior = was[i]!;
+		if (member(m) && !member(prior)) added.push(m.id);
+		else if (!member(m) && member(prior)) removed.push(m.id);
+		else if (member(m) && m.profile!.applies !== prior.profile!.applies) moved.push(m.id);
+	});
+	return { owner: undone.owner, applies: undone.applies, version: undone.version, added, removed, moved, ...(Object.keys(replacedBy).length ? { replacedBy } : {}) };
+}
 
 /** One event's worth of a plan: the records of one scope (an event is filed under one scope). */
 export interface ProfileGroup { scope: string; changes: DurableMemory[]; expected: Map<string, number> }
@@ -121,6 +174,8 @@ export interface ProfileContext {
 	join: boolean;
 	/** Where each clock stands (`MemoryStore.profileState`). */
 	clocks: (owner: string, applies: Applies) => Clock | undefined;
+	/** Something in dreaming's own state had to be set right: for the run's report. */
+	warn?: (line: string) => void;
 }
 
 /** The plans one dreaming run makes, in the order they are to be written: the person's own turning
@@ -139,15 +194,20 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 		if (!existing) continue;
 		if (!active(existing)) { if (p.state !== "expired") p.state = "dismissed"; continue; }
 		if (!existing.habit) { p.state = "dismissed"; continue; }
-		if (p.state === "dismissed" && !ctx.reverted(existing)) p.state = undefined;
+		// Back in the profile (an undone forget or correction): the person took the turning down back.
+		// A habit record live but out of the profile is one whose joining they undid: still turned down.
+		if (p.state === "dismissed" && member(existing) && !ctx.reverted(existing)) p.state = undefined;
 	}
 
 	// 2. Replacements the model claimed: this run's, and earlier ones still waiting (`state.replaced`).
 	// A claim is only that until it is carried out, so the table is dreaming's working state. The newest
 	// claim wins and the table never has a cycle (two habits flipping back and forth would otherwise
 	// both leave). Nothing the person said outright is replaced by an inferred habit (I6). A claim whose
-	// newer pattern the person turned down, or that has left the list, no longer holds.
-	const pending = new Map(Object.entries(state.replaced ?? {}));
+	// newer pattern the person turned down, or that has left the list, no longer holds. A claim is judged
+	// before it is used and touches no pattern until it is carried out (convention 17): the older
+	// pattern stays in the list and is counted as before while it waits, so a claim set aside loses
+	// nothing it was shown. Only a pattern no record stands on yet goes at once when it is replaced.
+	const pending = new Map<string, string>();
 	const claim = (oldId: string, newId: string) => {
 		pending.set(oldId, newId);
 		for (let id = newId, hops = 0; pending.has(id) && hops <= pending.size; hops++) {
@@ -156,30 +216,44 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 			id = next;
 		}
 	};
-	for (const [older, { owner, by }] of replaced) claim(habitId(owner, older), habitId(owner, by));
-	for (const [oldId] of pending) {
+	// The saved claims go through the same rule, so a damaged table (a habit replacing itself, a
+	// cycle) is set right rather than refused every run.
+	const saved = Object.entries(state.replaced ?? {});
+	for (const [oldId, newId] of saved) claim(oldId, newId);
+	if (pending.size !== saved.length) ctx.warn?.(`habits: replacement list repaired, ${saved.length - pending.size} entr${saved.length - pending.size === 1 ? "y" : "ies"} dropped`);
+	const listedAt = () => new Map(state.patterns.map((p) => [habitId(p.owner, p.key), p]));
+	let listed = listedAt();
+	for (const [older, { owner, by }] of replaced) {
+		const oldId = habitId(owner, older), newId = habitId(owner, by), old = ctx.byId.get(oldId);
+		if (old && active(old) && old.habit) { claim(oldId, newId); continue; }
+		// A candidate no live record stands on is replaced at once, as there is nothing to carry out;
+		// unless the newer one was turned down or is not listed.
+		const newer = listed.get(newId), p = listed.get(oldId);
+		if (newer && newer.state !== "dismissed" && p && p.state !== "dismissed") state.patterns = state.patterns.filter((q) => q !== p);
+	}
+	const aside = (why: string) => { setAside[why] = (setAside[why] ?? 0) + 1; };
+	for (const [oldId, newId] of pending) {
 		const old = ctx.byId.get(oldId);
 		if (!old || !active(old) || !old.habit) pending.delete(oldId);
-		else if (old.profile?.basis === "explicit") {
-			setAside["profile: inferred replacing explicit"] = (setAside["profile: inferred replacing explicit"] ?? 0) + 1;
-			pending.delete(oldId);
-		}
+		else if (old.profile?.basis === "explicit") { aside("profile: inferred replacing explicit"); pending.delete(oldId); }
+		// The person undid this very replacement: the claim is not made again (convention 15).
+		else if (old.habit.kept?.includes(newId)) { aside("profile: replacement the person undid"); pending.delete(oldId); }
 	}
-	const keep = () => { if (pending.size) state.replaced = Object.fromEntries(pending); else delete state.replaced; };
-	// A habit no claim stands against is counted as before: its pattern is put back if it left the list.
-	keep();
-	restorePatterns(state, [...ctx.byId.values()]);
-	const listed = new Map(state.patterns.map((p) => [habitId(p.owner, p.key), p]));
-	let dropped = false;
-	for (const [oldId, newId] of pending) if (!listed.has(newId) || listed.get(newId)!.state === "dismissed") { pending.delete(oldId); dropped = true; }
-	keep();
-	if (dropped) restorePatterns(state, [...ctx.byId.values()]);
+	listed = listedAt();
+	for (const [oldId, newId] of pending) if (!listed.has(newId) || listed.get(newId)!.state === "dismissed") pending.delete(oldId);
+	if (pending.size) state.replaced = Object.fromEntries(pending); else delete state.replaced;
+	// Carrying a replacement out takes the older pattern out of the list with it.
+	const retire = (oldId: string) => { const p = listed.get(oldId); if (p) state.patterns = state.patterns.filter((q) => q !== p); };
 
 	const patternOf = new Map<string, Pattern>(), counts = new Map<string, Count>();
 	for (const p of state.patterns) {
-		const id = habitId(p.owner, p.key);
+		const id = habitId(p.owner, p.key), existing = ctx.byId.get(id);
 		patternOf.set(id, p);
-		counts.set(id, countPattern(p, ctx.byId, ctx.notOwn, ctx.book));
+		// A member the person kept as it was (an undone exit or move) is counted from then on (convention 15).
+		const held = existing && member(existing) && existing.profile!.heldAt ? { at: existing.profile!.heldAt, applies: existing.profile!.applies } : undefined;
+		const count = countPattern(p, ctx.byId, ctx.notOwn, ctx.book, held);
+		// The replacements the person undid stay with the record whatever is counted.
+		counts.set(id, existing?.habit?.kept ? { ...count, habit: { ...count.habit, kept: existing.habit.kept } } : count);
 	}
 	const touched = new Set<string>();
 	const versionOf = (owner: string, applies: Applies) => ctx.clocks(owner, applies)?.version ?? 0;
@@ -205,6 +279,7 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 		if (current && member(current)) {
 			plans.push(change({ owner, applies: member(old) ? old.profile!.applies : current.profile!.applies, added: [], removed: [oldId], moved: [], replaced: [oldId] },
 				[[gone, old]]));
+			retire(oldId);
 			continue;
 		}
 		if (!ctx.join || !count.pass) continue;
@@ -212,6 +287,7 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 		if (!joined) continue;
 		p.state = undefined;
 		plans.push(change({ owner, applies: count.applies, added: [newId], removed: [oldId], moved: [], replaced: [oldId] }, [[gone, old], [joined, current]]));
+		retire(oldId);
 	}
 
 	// 3. The versions that are due.
@@ -240,7 +316,8 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 		for (const p of state.patterns) {
 			if (p.owner !== owner) continue;
 			const id = habitId(owner, p.key), count = counts.get(id)!, existing = ctx.byId.get(id);
-			if (touched.has(id) || p.state === "dismissed" || !count.pass || (existing && ctx.reverted(existing))) continue;
+			// One waiting to be replaced leaves at this version instead (below).
+			if (touched.has(id) || pending.has(id) || p.state === "dismissed" || !count.pass || (existing && ctx.reverted(existing))) continue;
 			const from = existing && member(existing) ? existing.profile!.applies : undefined;
 			if (from !== undefined && from !== count.applies ? !settles(from, count.applies) : count.applies !== applies) continue;
 			here.add(id);
@@ -271,19 +348,19 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 		// Members (and records an older release wrote) timed by this clock that no longer qualify here.
 		for (const m of held) {
 			if (ownerOf(m.scope) !== owner || here.has(m.id) || touched.has(m.id) || ctx.reverted(m)) continue;
-			const p = patternOf.get(m.id), count = counts.get(m.id);
+			const p = patternOf.get(m.id), count = counts.get(m.id), by = pending.get(m.id);
 			if (p?.state === "dismissed") continue;
 			const timed = member(m) ? m.profile!.applies : count?.applies ?? appliesOf([m.scope]);
 			if (timed !== applies) continue;
 			// Qualifies, but somewhere a later version of another clock settles.
-			if (p && count?.pass) continue;
-			// Without a pattern: replaced by a newer one that has not joined (step 2), or an orphan (an
-			// older release's record, or one whose pattern could not be rebuilt), which simply leaves.
-			// It points at what replaced it only while that record is there and live.
-			const by = p ? undefined : pending.get(m.id), heir = by ? ctx.byId.get(by) : undefined;
+			if (!by && p && count?.pass) continue;
+			// Replaced by a newer one that has not joined (step 2), and its pattern goes with it; or no
+			// longer qualifying; or an orphan (an older release's record, or one whose pattern could not be
+			// rebuilt), which simply leaves. It points at what replaced it only while that record is there and live.
+			const heir = by ? ctx.byId.get(by) : undefined;
 			records.push([{ ...m, status: "forgotten", revision: m.revision + 1, ...(count ? { habit: count.habit } : {}), ...(heir && active(heir) ? { supersededBy: by } : {}) }, m]);
 			removed.push(m.id);
-			if (p) p.state = "expired"; else if (by) replacedHere.push(m.id);
+			if (by) { replacedHere.push(m.id); retire(m.id); } else if (p) p.state = "expired";
 		}
 		const plan = change({ owner, applies, dataDays: [first, clock.through], added, removed, moved, ...(replacedHere.length ? { replaced: replacedHere } : {}) }, records);
 		return { ...plan, kind: "profile_version", header: { ...plan.header, version: clock.version }, clock, updated };
@@ -317,6 +394,7 @@ function joining(p: Pattern, count: Count, existing: DurableMemory | undefined, 
 		revision: 1, layer: "durable", status: "provisional", evidence: { basis: "summary", method: "model", sourceId: `dream:${ctx.runId}`, at },
 		habit: count.habit, profile };
 	const { supersededBy: _gone, ...rest } = existing;
+	// count.habit carries the record's `kept` (planProfile counts with it).
 	return { ...rest, kind: "preference", content, status: "provisional", revision: existing.revision + 1, updatedAt: at, habit: count.habit, profile };
 }
 

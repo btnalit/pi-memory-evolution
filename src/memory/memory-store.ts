@@ -21,8 +21,9 @@ import { emptyUntil, reliability, routeRecords, routeYields, seedFromHistory, un
 import { loadRoutingPolicy, type RoutingPolicy } from './routing-policy.ts';
 import { MAX_ANCESTORS, versionDrafts } from './versions.ts';
 import { CONFLICT_EXPIRY_MS, DREAM_REVERTED, disowned, type DreamContext } from './dream-select.ts';
-import { mergeSeen, seenOf, sessionOfSource, validHabit, validProfile, validSeen, withSeen, type Habit, type Profile, type SeenPair } from './seen.ts';
-import { checkProfilePlan, groupHeader, parseProfileState, validHeader, type ProfileEventKind, type ProfileHeader, type ProfilePlan, type ProfileState } from './profile.ts';
+import { MAX_KEPT, mergeSeen, seenOf, sessionOfSource, validHabit, validProfile, validSeen, withSeen, type Habit, type Profile, type SeenPair } from './seen.ts';
+import { checkProfilePlan, groupHeader, member, parseProfileState, PROFILE_EVENT_KINDS, restoreStanding, standingOf, undoHeader, undoUnits, validHeader, type ProfileEventKind, type ProfileHeader, type ProfilePlan, type ProfileState } from './profile.ts';
+import { habitId } from './patterns.ts';
 import type { SourceDay } from './data-days.ts';
 
 export type RetryMode = boolean | 'auto' | 'fallback';
@@ -131,6 +132,17 @@ interface Event {
 	 * ignore both and undo such an event like any other. */
 	kind?: ProfileEventKind;
 	profile?: ProfileHeader;
+}
+/** Why undoing a change to the profile left a record as it is. */
+export type UndoSkip = "changed by you since" | "changed since by a later change" | "already undone";
+/** What an undo wrote (`events`, the first as `event`; none when nothing could be undone), the records
+ * it changed back, and the records it left as they are. */
+export interface ProfileUndo { event?: string; events: string[]; undone: string[]; skipped: { id: string; why: UndoSkip }[] }
+/** Why nothing was undone, for the person. */
+export function nothingUndone(skipped: ProfileUndo["skipped"]): string {
+	const by = new Map<UndoSkip, number>();
+	for (const s of skipped) by.set(s.why, (by.get(s.why) ?? 0) + 1);
+	return `Nothing undone: ${[...by].map(([why, n]) => `${n} record(s) ${why}`).join(", ") || "no change left to undo"}`;
 }
 export type MemoryAction = "correct" | "forget" | "pin" | "unpin" | "conflict" | "resolve" | "adopt";
 export const MEMORY_KINDS = new Set<MemoryKind>(["fact", "preference", "decision", "project_state"]);
@@ -504,7 +516,7 @@ export class MemoryStore {
 		this.db.prepare("UPDATE memories SET data=? WHERE id=?").run(JSON.stringify(next), id);
 		this.cache.clear();
 	}
-	private record(actor: string, reason: string, after: DurableMemory[], scope: string, profile?: { kind: ProfileEventKind; profile: ProfileHeader }): string {
+	private record(actor: string, reason: string, after: DurableMemory[], scope: string, profile?: { kind: ProfileEventKind; profile: ProfileHeader; undoes?: string }): string {
 		after = this.followReplacements(after);
 		const before = after.map((m) => this.get(m.id) ?? null);
 		// A confirmation stamp moves only forward and writes no event (see `reinforce`), so a result
@@ -1316,7 +1328,10 @@ export class MemoryStore {
 				if (revision !== undefined ? !current || current.revision !== revision || !active(current) || nominated.has(m.id)
 					: current && (active(current) || current.revision !== m.revision - 1)) return undefined;
 			}
-			const events = plan.groups.map((group) => this.record("model", reason, group.changes, group.scope, { kind: plan.kind, profile: groupHeader(plan, group) }));
+			// One write in several scopes is one change (T4 convention 18): its events share a key.
+			const change = plan.groups.length > 1 ? randomUUID().replaceAll("-", "").slice(0, 12) : undefined;
+			const events = plan.groups.map((group) => this.record("model", reason, group.changes, group.scope,
+				{ kind: plan.kind, profile: { ...groupHeader(plan, group), ...(change ? { change } : {}) } }));
 			if (plan.clock) {
 				const { state } = this.profileState();
 				const clocks = { ...state.clocks, [plan.header.owner]: { ...state.clocks[plan.header.owner], [plan.header.applies]: plan.clock } };
@@ -1342,16 +1357,25 @@ export class MemoryStore {
 		return this.db.prepare("SELECT id,started_at,finished_at,data FROM dream_runs ORDER BY started_at DESC, rowid DESC LIMIT ?").all(limit)
 			.map((r) => ({ id: String(r.id), startedAt: Number(r.started_at), finishedAt: Number(r.finished_at), data: JSON.parse(String(r.data)) }));
 	}
-	/** Undo one run, newest change first. A group whose records changed since is reported, not forced. */
-	undoDreamRun(runId?: string): { runId: string; undone: number; refused: number } {
+	/** Undo one run, newest change first. A group whose records changed since is reported, not forced;
+	 * a change to the profile is undone record by record, and `skipped` counts the records it left. */
+	undoDreamRun(runId?: string): { runId: string; undone: number; refused: number; skipped: number } {
 		// Without an id: the latest run that changed something - a later empty run is not what one means.
 		const id = runId ?? this.dreamRuns(50).find((run) => Number(run.data.events) > 0)?.id;
 		if (!id || !/^[a-f0-9]{8}$/u.test(id) || !this.db.prepare("SELECT 1 FROM dream_runs WHERE id=?").get(id)) throw new CommandError("Unknown dream run");
-		let undone = 0, refused = 0;
+		let undone = 0, refused = 0, skipped = 0;
+		const covered = new Set<string>();
 		for (const row of this.db.prepare("SELECT id FROM events WHERE json_extract(data,'$.reason') LIKE ? ORDER BY rowid DESC").all(`Dream ${id} %`)) {
-			try { this.undo(String(row.id)); undone++; } catch (error) { if (error instanceof CommandError) refused++; else throw error; }
+			// A sibling of a change already undone with another of its events (a replacement across scopes).
+			if (covered.has(String(row.id))) continue;
+			try {
+				const result = this.undoChanges(String(row.id));
+				for (const e of result.covered) covered.add(e);
+				if (result.event) undone++; else refused++;
+				skipped += result.skipped.length;
+			} catch (error) { if (error instanceof CommandError) refused++; else throw error; }
 		}
-		return { runId: id, undone, refused };
+		return { runId: id, undone, refused, skipped };
 	}
 	routeAvailable(model: string, provider: string, now = Date.now()): boolean {
 		return routeUntil(this.db, modelLabel(model), modelLabel(provider), now) <= now;
@@ -1660,33 +1684,181 @@ export class MemoryStore {
 			.all(...(scope ? [scope] : [])).map((row) => parseEvent(row.data, row.id, row.scope));
 	}
 	undo(id: string): string {
+		const result = this.undoChanges(id);
+		if (!result.event) throw new CommandError(nothingUndone(result.skipped));
+		return result.event;
+	}
+	/** Undoes one event, as `undo`; a change to the person's profile is undone record by record (see
+	 * `undoStanding`), and what was left as it is comes back in `skipped` rather than refusing it all.
+	 * No `event` when nothing could be undone. */
+	undoChanges(id: string): ProfileUndo & { covered: string[] } {
+		return this.transaction(() => this.undoOne(id));
+	}
+	/** Every event of one version of the person's profile, newest first, each as `undoChanges` does:
+	 * what it put in goes, what it took out comes back, what it moved goes back. Records the person
+	 * changed since, or a later version changed again, are left as they are and reported. */
+	undoProfileVersion(owner: string, applies: string, version: number): ProfileUndo {
 		return this.transaction(() => {
-			const row = this.db.prepare("SELECT scope,data FROM events WHERE id=?").get(id);
-			if (!row) throw new CommandError("Unknown event id");
-			const event = parseEvent(row.data, id, row.scope);
-			if (!event.after.length) throw new CommandError("Event has no memory changes");
-			// `reinforcedAt` is deliberately outside this comparison. Confirmation writes no event, so an
-			// event's snapshot can never carry a stamp written after it; comparing it would make every
-			// confirmed record permanently un-undoable. It is also not part of what an undo restores -
-			// there is nothing to undo about having been mentioned - so the current stamp is carried
-			// forward onto the restored record rather than reverted with it.
-			// `seen` likewise: a restatement in another session writes no event either (see `restate`).
-			const settled = (memory: DurableMemory | undefined) => memory && JSON.stringify({ ...memory, reinforcedAt: undefined, seen: undefined });
-			for (const after of event.after)
-				if (settled(this.get(after.id)) !== settled(after)) throw new CommandError("Memory changed since this event; undo refused");
-			const blockedNow = () => new Set(this.db.prepare("SELECT scope,hash FROM blocked").all().map((r) => `${String(r.scope)}\u0000${String(r.hash)}`));
-			const blockedBefore = blockedNow();
-			// Every undo records the block rows it changed (below), so undoing an undo is its exact inverse:
-			// the records get back the state that undo replaced, and its block rows are taken back. A row
-			// a record still rejects (its `suppressedHashes`) stays.
-			const undoEvent = event.undoes !== undefined && event.blocks ? this.reverseUndo(event) : this.undoChange(id, event);
-			const blockedAfter = blockedNow();
-			const pairs = (from: Set<string>, without: Set<string>) => [...from].filter((k) => !without.has(k)).map((k) => k.split("\u0000") as [string, string]);
-			const saved = this.db.prepare("SELECT data FROM events WHERE id=?").get(undoEvent);
-			const written: Event = { ...JSON.parse(String(saved!.data)), undoes: id, blocks: { added: pairs(blockedAfter, blockedBefore), removed: pairs(blockedBefore, blockedAfter) } };
-			this.db.prepare("UPDATE events SET data=? WHERE id=?").run(JSON.stringify(written), undoEvent);
-			return undoEvent;
+			const rows = this.db.prepare(`SELECT id,scope,data FROM events WHERE json_extract(data,'$.kind')='profile_version' AND json_extract(data,'$.profile.owner')=?
+				AND json_extract(data,'$.profile.applies')=? AND json_extract(data,'$.profile.version')=? ORDER BY rowid DESC`).all(owner, applies, version)
+				.map((row) => ({ id: String(row.id), event: parseEvent(row.data, row.id, row.scope) })).filter(({ event }) => validHeader(event.profile, "profile_version"));
+			if (!rows.length) throw new CommandError(`No profile version ${version} ${applies === "global" ? "everywhere" : `in ${applies}`}`);
+			const { covered: _covered, ...result } = this.undoStanding(rows);
+			if (!result.event) throw new CommandError(nothingUndone(result.skipped));
+			return result;
 		});
+	}
+	/** The newest version of the owner's profile in one of `places` that changed a member and is not
+	 * undone yet: what `/memory profile undo` with no number takes back. */
+	latestProfileVersion(owner: string, places: readonly string[]): { applies: string; version: number } | undefined {
+		const rows = this.db.prepare(`SELECT id,data FROM events WHERE json_extract(data,'$.kind')='profile_version' AND json_extract(data,'$.profile.owner')=?
+			ORDER BY rowid DESC LIMIT 200`).all(owner);
+		for (const row of rows) {
+			const header = (JSON.parse(String(row.data)) as Event).profile;
+			if (!validHeader(header, "profile_version") || !places.includes(header.applies)) continue;
+			if (header.added.length + header.removed.length + header.moved.length && !this.undoneNow(String(row.id))) return { applies: header.applies, version: header.version };
+		}
+		return undefined;
+	}
+	/** Whether an event stands undone: it was undone, and that undo was not itself undone, and so on. */
+	private undoneNow(id: string): boolean {
+		const next = this.db.prepare("SELECT id FROM events WHERE json_extract(data,'$.undoes')=? ORDER BY rowid DESC LIMIT 1");
+		let undone = false;
+		for (let at = id, n = 0; n < 64; n++) {
+			const row = next.get(at);
+			if (!row) break;
+			undone = !undone; at = String(row.id);
+		}
+		return undone;
+	}
+	private undoOne(id: string): ProfileUndo & { covered: string[] } {
+		const row = this.db.prepare("SELECT scope,data FROM events WHERE id=?").get(id);
+		if (!row) throw new CommandError("Unknown event id");
+		const event = parseEvent(row.data, id, row.scope);
+		if (!event.after.length) throw new CommandError("Event has no memory changes");
+		if (event.kind && PROFILE_EVENT_KINDS.has(event.kind) && validHeader(event.profile, event.kind)) return this.undoStanding([{ id, event }]);
+		// `reinforcedAt` is deliberately outside this comparison. Confirmation writes no event, so an
+		// event's snapshot can never carry a stamp written after it; comparing it would make every
+		// confirmed record permanently un-undoable. It is also not part of what an undo restores -
+		// there is nothing to undo about having been mentioned - so the current stamp is carried
+		// forward onto the restored record rather than reverted with it.
+		// `seen` likewise: a restatement in another session writes no event either (see `restate`).
+		const settled = (memory: DurableMemory | undefined) => memory && JSON.stringify({ ...memory, reinforcedAt: undefined, seen: undefined });
+		for (const after of event.after)
+			if (settled(this.get(after.id)) !== settled(after)) throw new CommandError("Memory changed since this event; undo refused");
+		const blockedNow = () => new Set(this.db.prepare("SELECT scope,hash FROM blocked").all().map((r) => `${String(r.scope)}\u0000${String(r.hash)}`));
+		const blockedBefore = blockedNow();
+		// Every undo records the block rows it changed (below), so undoing an undo is its exact inverse:
+		// the records get back the state that undo replaced, and its block rows are taken back. A row
+		// a record still rejects (its `suppressedHashes`) stays.
+		const undoEvent = event.undoes !== undefined && event.blocks ? this.reverseUndo(event) : this.undoChange(id, event);
+		const blockedAfter = blockedNow();
+		const pairs = (from: Set<string>, without: Set<string>) => [...from].filter((k) => !without.has(k)).map((k) => k.split("\u0000") as [string, string]);
+		const saved = this.db.prepare("SELECT data FROM events WHERE id=?").get(undoEvent);
+		const written: Event = { ...JSON.parse(String(saved!.data)), undoes: id, blocks: { added: pairs(blockedAfter, blockedBefore), removed: pairs(blockedBefore, blockedAfter) } };
+		this.db.prepare("UPDATE events SET data=? WHERE id=?").run(JSON.stringify(written), undoEvent);
+		return { event: undoEvent, events: [undoEvent], undone: event.after.map((m) => m.id), skipped: [], covered: [id] };
+	}
+	/** Undoes changes to the person's profile by the standing of their records only (I14, profile.ts
+	 * `standingOf`): each unit (a record, or a replacement with what replaced it) the events moved, whose
+	 * standing is still what they left and that the person has not changed since, gets back the standing
+	 * it had before, keeping everything dreaming brought up to date since. A unit the events did not move
+	 * (a member only counted again) is not touched or reported (T6 convention 14); the rest are left and
+	 * reported. One `profile_undo` per event, which can itself be undone the same way. No block rows change.
+	 *
+	 * The events one write made share `change` (T4 convention 18): undoing one of them undoes the units of
+	 * its own records, and a replacement whose other record was filed in a sibling event is undone whole
+	 * with it, or left whole (T6 convention 13).
+	 *
+	 * The person's undo is an anchor, not a freeze (convention 15): what it keeps in the profile is held
+	 * from now (`profile.heldAt`), so only evidence after it takes it out or moves it; a replacement it
+	 * takes back is kept on the record (`habit.kept`), so the same claim is not carried out again; a habit
+	 * whose joining it takes back is turned down. Undoing that undo puts back what it changed, anchor and all. */
+	private undoStanding(requested: { id: string; event: Event }[]): ProfileUndo & { covered: string[] } {
+		type Entry = { id: string; event: Event; since: number };
+		const rowid = (eventId: string) => Number(this.db.prepare("SELECT rowid FROM events WHERE id=?").get(eventId)!.rowid);
+		const pool = new Map<string, Entry>();
+		for (const { id, event } of requested) {
+			pool.set(id, { id, event, since: rowid(id) });
+			const key = event.profile!.change;
+			if (!key) continue;
+			for (const row of this.db.prepare("SELECT id,scope,data,rowid FROM events WHERE json_extract(data,'$.profile.change')=? ORDER BY rowid").all(key)) {
+				const sibling = parseEvent(row.data, row.id, row.scope);
+				if (!pool.has(String(row.id)) && sibling.kind === event.kind && validHeader(sibling.profile, sibling.kind!))
+					pool.set(String(row.id), { id: String(row.id), event: sibling, since: Number(row.rowid) });
+			}
+		}
+		const entries = [...pool.values()];
+		const home = new Map<string, { entry: Entry; before: DurableMemory | null; after: DurableMemory }>();
+		for (const entry of entries) entry.event.after.forEach((after, i) => home.set(after.id, { entry, before: entry.event.before[i] ?? null, after }));
+		// The person's own changes since (not learning's, nor dreaming's; and not undoing the profile, as
+		// undoing a later version first is how an earlier one is reached).
+		const theirs = this.db.prepare(`SELECT 1 FROM events WHERE rowid>? AND json_extract(data,'$.actor')='manual'
+			AND COALESCE(json_extract(data,'$.kind'),'')!='profile_undo' AND EXISTS (SELECT 1 FROM json_each(data,'$.after') WHERE json_extract(value,'$.id')=?) LIMIT 1`);
+		const why = new Map<string, UndoSkip>();
+		for (const [rid, { entry, after }] of home) {
+			if (theirs.get(entry.since, rid)) why.set(rid, "changed by you since");
+			else if (standingOf(this.get(rid)) !== standingOf(after)) why.set(rid, this.undoneNow(entry.id) ? "already undone" : "changed since by a later change");
+		}
+		// Undoing an undo puts back what it changed; undoing that is the person's undo again, and so on.
+		let redo = false;
+		for (let at: Event | undefined = requested[0]!.event, n = 0; at?.kind === "profile_undo" && at.undoes && n < 64; n++) {
+			redo = !redo;
+			const prior: Record<string, unknown> | undefined = this.db.prepare("SELECT scope,data FROM events WHERE id=?").get(at.undoes);
+			at = prior ? parseEvent(prior.data, at.undoes, prior.scope) : undefined;
+		}
+		const heldAt = redo ? undefined : new Date().toISOString();
+		const asked = new Set(requested.flatMap(({ event }) => event.after.map((m) => m.id)));
+		const units = undoUnits(entries.flatMap((e) => e.event.before), entries.flatMap((e) => e.event.after)).filter((unit) => unit.some((rid) => asked.has(rid)));
+		const done = new Map<string, { was: DurableMemory[]; now: DurableMemory[]; replacedBy: Record<string, string> }>();
+		const skipped: ProfileUndo["skipped"] = [];
+		for (const unit of units) {
+			// Not moved by these events (a member only counted again): nothing to undo, nothing to report.
+			if (unit.every((rid) => standingOf(home.get(rid)!.before) === standingOf(home.get(rid)!.after))) continue;
+			const stuck = unit.find((rid) => why.has(rid));
+			if (stuck) { for (const rid of unit) skipped.push({ id: rid, why: why.get(rid) ?? why.get(stuck)! }); continue; }
+			for (const rid of unit) {
+				const { entry, before } = home.get(rid)!;
+				const current = this.get(rid)!;
+				let next = restoreStanding(current, before, heldAt);
+				const group = done.get(entry.id) ?? done.set(entry.id, { was: [], now: [], replacedBy: {} }).get(entry.id)!;
+				const kept = new Set(next.habit?.kept ?? []);
+				if (!redo && !active(current) && current.supersededBy && active(next)) { group.replacedBy[rid] = current.supersededBy; kept.add(current.supersededBy); }
+				const taken = redo ? entry.event.profile!.replacedBy?.[rid] : undefined;
+				if (taken) kept.delete(taken);
+				if (next.habit && kept.size !== (next.habit.kept?.length ?? 0)) {
+					const { kept: _kept, ...habit } = next.habit;
+					next = { ...next, habit: kept.size ? { ...habit, kept: [...kept].slice(-MAX_KEPT) } : habit };
+				}
+				group.was.push(current); group.now.push(next);
+			}
+		}
+		const unitOf = new Map(units.flatMap((unit) => unit.map((rid) => [rid, unit] as const)));
+		const covered = entries.filter((e) => e.event.after.every((m) => unitOf.has(m.id))).map((e) => e.id);
+		if (!done.size) return { events: [], undone: [], skipped, covered };
+		// One event per event undone, in the scope it was filed in; several share a key, as their source did.
+		const change = done.size > 1 ? randomUUID().replaceAll("-", "").slice(0, 12) : undefined;
+		const events = entries.filter((e) => done.has(e.id)).map((e) => {
+			const { was, now, replacedBy } = done.get(e.id)!;
+			return this.record("manual", `Undo ${e.id}`, now, e.event.scope,
+				{ kind: "profile_undo", profile: { ...undoHeader(e.event.profile!, was, now, replacedBy), ...(change ? { change } : {}) }, undoes: e.id });
+		});
+		const was = [...done.values()].flatMap((g) => g.was), now = [...done.values()].flatMap((g) => g.now);
+		// Dreaming's working state follows: the claims of replacements taken back go, and a habit whose
+		// joining was taken back while its record stays live (one an older release wrote) is turned down.
+		const back = new Set([...done.values()].flatMap((g) => Object.keys(g.replacedBy)));
+		const declined = new Set(now.filter((m, i) => member(was[i]!) && active(m) && !m.profile && m.habit?.key).map((m) => m.id));
+		const state = back.size || declined.size ? this.habitState() as { replaced?: Record<string, string>; patterns?: { key: string; owner: string; state?: string }[] } | null | undefined : undefined;
+		if (state && typeof state === "object" && !Array.isArray(state)) {
+			let changed = false;
+			if (state.replaced && typeof state.replaced === "object") {
+				for (const rid of back) if (rid in state.replaced) { delete state.replaced[rid]; changed = true; }
+				if (changed && !Object.keys(state.replaced).length) delete state.replaced;
+			}
+			if (Array.isArray(state.patterns)) for (const p of state.patterns) if (p && declined.has(habitId(p.owner, p.key))) { p.state = "dismissed"; changed = true; }
+			if (changed) this.setHabitState(state);
+		}
+		return { event: events[0], events, undone: now.map((m) => m.id), skipped, covered };
 	}
 	/** Undoes an undo: the exact inverse of what `event` (an undo) changed, as long as the rest of the
 	 * scope still agrees with it. Records the redo does not touch may have changed since the undo. */

@@ -163,8 +163,10 @@ that session do not count.
 With habits on, a member's habits join its profile at versions settled on that member's own data
 days, and always apply to the whole member: a member scope has no projects. A habit record in the
 profile carries a `profile` field, and the events that change the profile carry `kind`
-(`profile_version` or `profile_change`) and `profile` (what they did); readers of records and
-history that list their fields should pass unknown ones through. Releases before 0.13.0 ignore them.
+(`profile_version`, `profile_change`, or `profile_undo` for the person's undo of either) and
+`profile` (what they did); readers of records and history that list their fields should pass
+unknown ones through. A record the person kept by an undo also carries `profile.heldAt` or
+`habit.kept`, and the events of one change filed in several scopes share `profile.change`. Releases before 0.13.0 ignore them.
 
 An invalid `policy`, `scope` or `normalizePrompt` throws when the extension loads. Pi reports
 that on stderr and runs the session without memory, so a host should check its startup output

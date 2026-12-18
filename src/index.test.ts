@@ -9,6 +9,9 @@ import { Database, openDatabase } from './memory/sqlite.ts';
 import { MemoryStore } from './memory/memory-store.ts';
 import type { CompleteMemory } from './adapter/pi-api.ts';
 import { EvolutionError } from './memory/recovery.ts';
+import { runDream } from './memory/dream.ts';
+import { DEFAULT_DREAM_POLICY } from './memory/dream-policy.ts';
+import { HABIT_PROMPT } from './memory/patterns.ts';
 
 async function fixture(fn:(f:any)=>Promise<void>,complete?:CompleteMemory,env:NodeJS.ProcessEnv={},timing:Pick<MemoryEvolutionDependencies,'pollMs'|'timeoutMs'|'dreamIdleMs'|'dreamScanMs'|'idlePollMs'>={}) {
 	const dir=mkdtempSync(join(tmpdir(),'pme-index-v2-'));const stateDir=join(dir,'state');const cwd=join(dir,'project');mkdirSync(cwd);
@@ -929,3 +932,31 @@ test('a hosted stand-in the user listed in fallbackModels gets the ordinary info
 		assert.equal(fallback.length,1);assert.match(fallback[0],/^Memory fallback used openrouter\/cheap/);
 	},busyLocal(calls));
 });
+// `/memory profile undo`: the newest version that changed something here, or one by number; the
+// records it left as they are are listed, and `/memory undo` takes the undo back.
+test('/memory profile undo takes back the newest version here, says how to take that back, and refuses what is not there',()=>fixture(async({command,notifications,stateDir,cwd})=>{
+	const scope=realpathSync(cwd),ago=(d:number)=>new Date(Date.now()-d*86_400_000).toISOString();
+	const s=new MemoryStore(stateDir);
+	try{
+		for(let d=96;d>89;d--)s.capture({id:`user:w${d}:x`,scope,kind:'user',content:'go on',createdAt:ago(d)});
+		for(const [session,d] of [['s1',50],['s2',42],['s3',35]] as const)s.capture({id:`compact:${session}:${d}`,scope,kind:'summary',content:`## Constraints & Preferences\n- Run the check before a PR (${session}).`,createdAt:ago(d)});
+		const complete:CompleteMemory=async(_ctx,system,input)=>{
+			if(system!==HABIT_PROMPT)return{model:'fake/model',text:'{"operations":[]}'};
+			const sent=JSON.parse(input) as {records:{id:string}[]};
+			return{model:'fake/model',text:JSON.stringify({patterns:[{statement:'Run the full check before opening a pull request',same:null,cites:sent.records.map((r)=>r.id),assistantSaid:[],replaces:null}],single:[]})};
+		};
+		await runDream(s,{model:{provider:'fake',id:'model'}} as unknown as ExtensionContext,AbortSignal.timeout(5000),{policy:{...DEFAULT_DREAM_POLICY,habits:true},manual:true,complete});
+		const habit=s.readMemories().find((m)=>m.habit)!;
+		assert.equal(habit.profile?.applies,scope,'fixture: in the profile here');
+		await command('profile undo');
+		const said=notifications.at(-1)!;
+		assert.match(said,new RegExp(`^Profile version 1 \\(${scope.replace(/[.*+?^${}()|[\]\\]/gu,'\\$&')}\\): undid 1 change\\(s\\)\\. Take it back: /memory undo [0-9a-f-]{36}$`,'u'));
+		assert.equal(s.readMemories().find((m)=>m.id===habit.id)!.status,'forgotten');
+		await command('profile undo');assert.match(notifications.at(-1)!,/No profile version left to undo here\./u);
+		await command('profile undo 1 global');assert.match(notifications.at(-1)!,/No profile version 1 everywhere/u);
+		await command('profile undo 2 3');assert.match(notifications.at(-1)!,/Usage: \/memory profile undo \[N\] \[global\]/u);
+		await command(said.slice(said.indexOf('/memory undo ')+'/memory '.length));
+		assert.match(notifications.at(-1)!,/^Undo recorded: [0-9a-f-]{36}$/u);
+		assert.ok(s.readMemories().find((m)=>m.id===habit.id)!.profile,'back in the profile');
+	}finally{s.close();}
+}));

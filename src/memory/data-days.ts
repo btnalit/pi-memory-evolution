@@ -71,13 +71,15 @@ const position = (clock: readonly string[], day: string): number => {
  * said it. The exit line is max(14, 2 × the longest of the last 5 gaps between evidence days), in data
  * days, so one unusually long break is forgotten once five newer gaps follow it; with fewer than two
  * evidence days there is no gap and the line is 14. `absent` is how many data days passed since the
- * last evidence day; the habit leaves once `absent` exceeds the line. */
+ * last evidence day; the habit leaves once `absent` exceeds the line. With an `anchor` (the day the
+ * person undid dreaming's change to it) absence counts from whichever is later. */
 export interface Standing { absent: number; exitLine: number; gone: boolean }
-export function standing(evidence: readonly string[], clock: readonly string[]): Standing {
+export function standing(evidence: readonly string[], clock: readonly string[], anchor?: string): Standing {
 	const at = evidence.map((day) => position(clock, day));
 	const gaps = at.slice(1).map((p, i) => p - at[i]!);
 	const longest = Math.max(0, ...gaps.slice(-EXIT_RECENT_GAPS));
 	const exitLine = Math.max(EXIT_FLOOR_DAYS, 2 * longest);
-	const absent = evidence.length ? clock.length - at.at(-1)! : clock.length;
+	const from = [evidence.at(-1), anchor].filter((d): d is string => !!d).sort().at(-1);
+	const absent = from ? clock.length - position(clock, from) : clock.length;
 	return { absent, exitLine, gone: absent > exitLine };
 }
