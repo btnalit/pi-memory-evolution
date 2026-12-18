@@ -115,7 +115,7 @@ export async function drive(o: Observed, options: { gates: Gates; root: string; 
 				// daily, later under the real gates. The global clock counts every data day, so it is the
 				// furthest along; two versions settled in one run both show what the run left.
 				const settled = Math.max(0, ...Object.values(store.profileState().state.clocks.local ?? {}).map((c) => c.version));
-				while (taken < settled) snapshots.push({ scope: "global", version: ++taken, day, members: members(store, keyOf) });
+				while (taken < settled) snapshots.push({ scope: "global", version: ++taken, day, ...members(store, keyOf) });
 			}
 		}
 	} finally {
@@ -126,15 +126,15 @@ export async function drive(o: Observed, options: { gates: Gates; root: string; 
 	return { snapshots, versionEvents: [], undo, dreamRuns: runs, habitCalls, failures };
 }
 
-/** The keys of the patterns in the profile now: live records the profile holds, by their wording. */
-function members(store: MemoryStore, keyOf: Map<string, string>): Set<string> {
-	const out = new Set<string>();
+/** The keys of the patterns in the profile now (live records the profile holds, by their wording), and each as `key@applies`. */
+function members(store: MemoryStore, keyOf: Map<string, string>): { members: Set<string>; placed: Set<string> } {
+	const out = new Set<string>(), placed = new Set<string>();
 	for (const m of store.readMemories()) {
 		if (!m.profile || (m.status !== "provisional" && m.status !== "confirmed")) continue;
 		const key = keyOf.get(m.content);
-		if (key) out.add(key);
+		if (key) { out.add(key); placed.add(`${key}@${m.profile.applies}`); }
 	}
-	return out;
+	return { members: out, placed };
 }
 
 /** Versions that changed something wait until their clock has settled one more, then are undone on a copy. */

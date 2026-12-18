@@ -38,7 +38,10 @@ const MEASURES: Measure[] = [
 	{ key: "pausefade", label: "异常空档，停用 4 版后仍在", spec: (r) => (at(r, "x", "pausefade", "n") ? at(r, "x", "pausefade", "stillInAfter4Versions") : null), ours: (r) => at(r, "pausefadeStillInAfter4Versions"),
 		line: (g, b) => g === "stress" && b !== "sparse" ? ["<=", 0.15] : undefined },
 	// Heavy ≥ .89: the settled rules' own number is .899 (victor, 2026-12-18; follow-up F7).
+	// Beside the real code, reference C also counts a record moved since (where it applies) as stopping the undo, as the
+	// real code does; the spec's number, and the verdict, count membership only.
 	{ key: "undo1", label: "1 版后撤销整组成功", spec: (r) => at(r, "x", "undo", "after 1 version(s)", "batchOk_membershipOnly"), ours: (r) => at(r, "undo1BatchOk"),
+		real: (r) => at(r, "undo1BatchOkPlaced") ?? at(r, "undo1BatchOk"),
 		line: (g, b) => g === "train" ? [">=", b === "heavy" ? 0.89 : 0.9] : undefined },
 ];
 const f = (v: number | null) => (v === null ? "–" : v.toFixed(3).replace(/^0\./u, "."));
@@ -77,8 +80,14 @@ for (const group of groups) {
 		const source = rc === null || sc === null || Math.abs(rc - sc) <= 0.02 + 1e-9 ? "" : effect === null ? "无 A 对照，见说明" : Math.abs(effect) <= 0.015 ? "模拟人群（A 同样偏）" : "规则，见说明";
 		out.push(`| ${m.label} | ${band} | ${f(sa)} | ${f(ra)} | ${f(sc)} | ${f(rc)} | ${d(rc, sc)} | ${d(ra, sa)} | ${effect === null ? "–" : d(rc! - ra!, sc! - sa!)} | ${source} | ${realCells.join(" | ")}${realCells.length ? " | " : ""}${line ? `${line[0] === ">=" ? "≥" : "≤"} ${f(line[1])}` : ""} | ${passes(verdict, line)} |`);
 	}
-	const agree = reals.filter((r) => r.results[group]).map((r) => `${r.gates === "real" ? "真实门槛" : "每天跑"}：${BANDS.map((b) => `${b} ${f(num(r.results[group]?.[b]?.agreement))}`).join("，")}`);
-	if (agree.length) out.push("", `真实代码与参考 C 每版成员完全相同的比例：${agree.join("；")}。`);
+	const agree = reals.filter((r) => r.results[group]).map((r) => {
+		const cell = (b: string) => {
+			const row = r.results[group]?.[b], members = num(row?.agreementMembers);
+			return `${b} ${f(num(row?.agreement))}${members === null ? "" : `（只比成员 ${f(members)}）`}`;
+		};
+		return `${r.gates === "real" ? "真实门槛" : "每天跑"}：${BANDS.map(cell).join("，")}`;
+	});
+	if (agree.length) out.push("", `真实代码与参考 C 每版成员和各自适用范围都相同的比例：${agree.join("；")}。`);
 	out.push("");
 }
 console.log(out.join("\n"));

@@ -3,7 +3,8 @@
 //   node scripts/eval-profile/run.ts --rules real --gates daily --groups train --users 40 --workers 4
 // --rules A | C | Cmax: the rules as the spec writes them (reference.ts), fast; Cmax is C with the first draft's exit ruler. real: the real code (drive.ts),
 // one store per person, in --workers processes; each person is also run through reference C, and the
-// share of versions where the two held the same patterns is reported as `agreement`.
+// share of versions where the two held the same patterns, each where it applies, is reported as
+// `agreement` (`agreementMembers`: the same patterns, wherever they apply).
 // --override / --bandOverride (reference rules only): JSON merged into the group's settings, for calibration.
 import { spawn } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -76,24 +77,27 @@ if (rules === "A" || rules === "C" || rules === "Cmax") {
 		results[name] = {};
 		for (const band of bands) {
 			const tally: Tally = emptyTally(), reference: Tally = emptyTally();
-			let same = 0, compared = 0, runs = 0;
+			let same = 0, sameMembers = 0, compared = 0, runs = 0;
 			const failures = new Map<string, number>();
 			for (const d of done.filter((d) => d.task.group === name && d.task.band === band).sort((a, b) => a.task.index - b.task.index)) {
 				const o = observe(person(group, band as never, seed, d.task.index), fidelity, seed);
-				const snapshots: Snapshot[] = d.snapshots.map((s) => ({ scope: "global", version: s.version, day: s.day, members: new Set(s.members) }));
+				const snapshots: Snapshot[] = d.snapshots.map((s) => ({ scope: "global", version: s.version, day: s.day, members: new Set(s.members), placed: new Set(s.placed) }));
 				score(o, { snapshots, versionEvents: [], undo: d.undo }, tally);
 				const ref = evaluate(o, "C");
 				score(o, ref, reference);
 				const theirs = ref.snapshots.filter((s) => s.scope === "global");
+				const key = (s: Set<string> | undefined) => [...(s ?? [])].sort().join("\n");
 				for (let v = 0; v < Math.min(theirs.length, snapshots.length); v++) {
 					compared++;
-					if ([...theirs[v]!.members].sort().join() === [...snapshots[v]!.members].sort().join()) same++;
+					if (key(theirs[v]!.placed) === key(snapshots[v]!.placed)) same++;
+					if (key(theirs[v]!.members) === key(snapshots[v]!.members)) sameMembers++;
 				}
 				runs += d.dreamRuns;
 				for (const f of d.failures) { const kind = f.replace(/\d+/gu, "N"); failures.set(kind, (failures.get(kind) ?? 0) + 1); }
 			}
 			results[name]![band] = {
 				...summary(tally), agreement: compared ? Math.round((same / compared) * 1000) / 1000 : null,
+				agreementMembers: compared ? Math.round((sameMembers / compared) * 1000) / 1000 : null,
 				dreamRunsPerUser: Math.round((runs / Math.max(1, tally.users)) * 10) / 10,
 				failures: Object.fromEntries(failures), referenceC: summary(reference),
 			};
