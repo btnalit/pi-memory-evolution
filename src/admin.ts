@@ -106,6 +106,14 @@ export interface MemoryAdmin {
 	undo(eventId: string): { eventId: string };
 	/** Write a private JSON export; refuses to overwrite an existing file. */
 	export(target?: string): { file: string; memories: number; events: number; sources: number };
+	/** Sessions the person said are not theirs, as `/memory notmine --session` marks them: session id
+	 * and when. With a bound scope, only sessions with a source in it. */
+	disownedSessions(): { session: string; at: string }[];
+	/** Marks whole sessions as not the person's (a program typed into them): they stop counting toward a
+	 * habit. No record changes and no event is written; `reownSessions` takes the mark back. Unknown
+	 * sessions and ones already marked are skipped, with the reason. */
+	disownSessions(sessions: string[]): { changed: string[]; skipped: { session: string; reason: string }[] };
+	reownSessions(sessions: string[]): { changed: string[]; skipped: { session: string; reason: string }[] };
 	dreamRuns(limit?: number): { id: string; startedAt: string; finishedAt: string; summary: Record<string, unknown> }[];
 	/** Undo one dream run (the latest that changed something, when no id is given). */
 	undoDream(runId?: string): { runId: string; undone: number; refused: number };
@@ -241,6 +249,17 @@ export function openMemoryAdmin(options: MemoryAdminOptions): MemoryAdmin {
 			return { eventId: store.undo(eventId) };
 		},
 		export: (target) => storeWide(() => store.export(target)),
+		disownedSessions: () => [...store.disownedSessions(bound)].map(([session, at]) => ({ session, at })),
+		disownSessions(sessions) {
+			if (!Array.isArray(sessions)) throw new CommandError("disownSessions needs an array of session ids");
+			const { changed, skipped } = store.disownSessions(sessions, bound);
+			return { changed, skipped: skipped.map(([session, reason]) => ({ session, reason })) };
+		},
+		reownSessions(sessions) {
+			if (!Array.isArray(sessions)) throw new CommandError("reownSessions needs an array of session ids");
+			const { changed, skipped } = store.reownSessions(sessions, bound);
+			return { changed, skipped: skipped.map(([session, reason]) => ({ session, reason })) };
+		},
 		dreamRuns: (limit = 10) => store.dreamRuns(limit).map((r) => ({ id: r.id, startedAt: new Date(r.startedAt).toISOString(),
 			finishedAt: new Date(r.finishedAt).toISOString(), summary: r.data })),
 		undoDream: (runId) => storeWide(() => store.undoDreamRun(runId)),

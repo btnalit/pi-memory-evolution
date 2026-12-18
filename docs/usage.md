@@ -487,6 +487,7 @@ These are optional direct controls, **not approval gates**:
 /memory correct <id> <replacement>    # literal replacement, 4–800 characters
 /memory forget <id>
 /memory notmine <id> [<id> ...]       # not your words: kept, but as inferred; up to 64 IDs, one undo per scope
+/memory notmine --session [--undo] [<session> ...]  # whole sessions not yours: no habit counts them; no IDs lists them
 /memory pin <id>
 /memory unpin <id>
 /memory conflict <id> <other-id>       # suppress both
@@ -540,6 +541,14 @@ retires records into it nor merges it into your own records, nor counts it towar
 why (unknown, not active, or not filed as your words). Your own
 statement or correction of the same record later makes it yours again; `/memory undo` of the
 printed event restores it as it was.
+
+`notmine --session` is for whole sessions another program typed into, such as an orchestrator's
+briefs to a subagent before such sessions were told apart. The session id is the middle part of a
+record's source (`compact:<session>:...`, shown by `/memory show`). A marked session stops counting
+toward a habit: its records are not read for habits, its sessions are left out of every count, and a
+summary of it repeating a record adds nothing. Nothing is deleted and no record changes (demote one
+with `/memory notmine <id>`). `--undo` takes the mark back, and the next dreaming run reads every
+record again so nothing said there is missed. `/memory status` shows how many sessions are marked.
 
 Undo reverses claim changes only when the affected records have not changed since;
 it is not a database rollback, and jobs are not reopened. Text the undone event brought in,

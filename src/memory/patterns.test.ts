@@ -16,7 +16,7 @@ function pref(content: string, session: string, daysAgo: number, extra: Partial<
 		revision: 1, layer: 'durable', status: 'provisional', evidence: { basis: 'summary', method: 'local', sourceId: source, at }, ...extra };
 }
 const ctx = (records: DurableMemory[], extra: Partial<HabitContext> = {}): HabitContext => ({ byId: new Map(records.map((m) => [m.id, m])),
-	automated: new Set(), now, runId: 'run1', blocked: () => false, reverted: () => false, ...extra });
+	notOwn: new Set(), now, runId: 'run1', blocked: () => false, reverted: () => false, ...extra });
 const pattern = (state: HabitState, cites: DurableMemory[], statement = 'Run the full check before opening a PR', key = 'k1') => {
 	state.patterns.push({ key, owner: 'local', statement, cites: cites.map((m) => m.id) }); return state;
 };

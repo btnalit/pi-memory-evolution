@@ -4,7 +4,7 @@ import { MAX_CLAIM_CHARS, MIN_CLAIM_CHARS } from "./limits.ts";
 import { clipBytes, fingerprint, redact } from "./privacy.ts";
 import { isPathScope } from "./origin.ts";
 import { jsonValue } from "./output.ts";
-import { MAX_HABIT_CITES, mergeSeen, seenOf, sessionOfSource, type Habit, type SeenPair } from "./seen.ts";
+import { MAX_HABIT_CITES, mergeSeen, ownSession, seenOf, sessionOfSource, type Habit, type SeenPair } from "./seen.ts";
 import { disowned } from "./dream-select.ts";
 
 /**
@@ -79,6 +79,9 @@ export interface HabitState {
 	/** Per owner: what was read up to (an events watermark), and records a full input left out. */
 	read: Record<string, { watermark: number; backlog: string[] }>;
 	patterns: Pattern[];
+	/** A fingerprint of the sessions marked not the person's at the last read; when it changes, every
+	 * record is read again. Missing: none were marked. */
+	disowned?: string;
 }
 const str = (v: unknown, max = 4096): v is string => typeof v === "string" && !!v && v.length <= max;
 /** Anything else is read as no state at all: the next run reads every record again. */
@@ -87,6 +90,7 @@ export function parseHabitState(value: unknown): HabitState | undefined {
 	const s = value as HabitState;
 	if (s.version !== 1 || !s.read || typeof s.read !== "object" || !Array.isArray(s.patterns)) return undefined;
 	for (const r of Object.values(s.read)) if (!r || !Number.isSafeInteger(r.watermark) || !Array.isArray(r.backlog) || !r.backlog.every((id) => str(id, 512))) return undefined;
+	if (s.disowned !== undefined && !str(s.disowned, 64)) return undefined;
 	if (!s.patterns.every((p) => p && str(p.key, 64) && str(p.owner, 512) && str(p.statement, MAX_CLAIM_CHARS) && Array.isArray(p.cites)
 		&& p.cites.every((id) => str(id, 512)) && (p.state === undefined || p.state === "expired" || p.state === "dismissed"))) return undefined;
 	return s;
@@ -95,10 +99,10 @@ export const emptyHabitState = (): HabitState => ({ version: 1, read: {}, patter
 
 /** The records habits are found in: the person's own preferences and decisions, live, not habits
  * themselves, not ones the person said are not their words (`/memory notmine`), and not only ever
- * said in sessions nobody typed in. */
-export function habitMaterial(memories: readonly DurableMemory[], automated: ReadonlySet<string>): DurableMemory[] {
+ * said in sessions that are not the person's own (`ownSession`). */
+export function habitMaterial(memories: readonly DurableMemory[], notOwn: ReadonlySet<string>): DurableMemory[] {
 	return memories.filter((m) => active(m) && !m.habit && !disowned(m) && HABIT_KINDS.has(m.kind)
-		&& !(seenOf(m).length && seenOf(m).every(([session]) => automated.has(session))));
+		&& !(seenOf(m).length && seenOf(m).every(([session]) => !ownSession(session, notOwn))));
 }
 
 /** The order an owner's patterns are listed in, as far as the list's budget goes. The ones the person
@@ -241,9 +245,10 @@ export function joinFound(state: HabitState, owner: string, found: readonly Foun
 
 export interface Count { habit: Habit; pass: boolean; scope?: string }
 /** What a pattern rests on, as the host counts it: its records followed through merges to the one
- * that stands now, of its own owner and still the person's own words, their sessions less those
- * nobody typed in. A record disowned after it was cited drops out here, so the habit is recounted. */
-export function countPattern(p: Pattern, byId: ReadonlyMap<string, DurableMemory>, automated: ReadonlySet<string>, now: number): Count {
+ * that stands now, of its own owner and still the person's own words, their sessions less those that
+ * are not the person's own (`ownSession`). A record or session disowned after it was cited drops out
+ * here, so the habit is recounted. */
+export function countPattern(p: Pattern, byId: ReadonlyMap<string, DurableMemory>, notOwn: ReadonlySet<string>, now: number): Count {
 	const cites: DurableMemory[] = [];
 	for (const id of p.cites) {
 		let m = byId.get(id);
@@ -251,7 +256,7 @@ export function countPattern(p: Pattern, byId: ReadonlyMap<string, DurableMemory
 		if (m && active(m) && !m.habit && !disowned(m) && HABIT_KINDS.has(m.kind) && ownerOf(m.scope) === p.owner && !cites.includes(m)) cites.push(m);
 	}
 	cites.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
-	const pairs = cites.reduce((all, m) => mergeSeen(all, seenOf(m).filter(([s]) => !automated.has(s)), Infinity), [] as SeenPair[]);
+	const pairs = cites.reduce((all, m) => mergeSeen(all, seenOf(m).filter(([s]) => ownSession(s, notOwn)), Infinity), [] as SeenPair[]);
 	const sessions = new Set(pairs.map(([s]) => s)).size;
 	const days = pairs.map(([, d]) => Date.parse(`${d}T00:00:00.000Z`));
 	const first = days.length ? Math.min(...days) : now, last = days.length ? Math.max(...days) : 0;
@@ -266,7 +271,8 @@ export function countPattern(p: Pattern, byId: ReadonlyMap<string, DurableMemory
 export interface HabitPlan { changes: DurableMemory[]; expected: Map<string, number>; added: number; updated: number; retired: number }
 export interface HabitContext {
 	byId: ReadonlyMap<string, DurableMemory>;
-	automated: ReadonlySet<string>;
+	/** Sessions that are not the person's own (`MemoryStore.notOwnSessions`). */
+	notOwn: ReadonlySet<string>;
 	now: number;
 	runId: string;
 	blocked: (scope: string, text: string) => boolean;
@@ -285,7 +291,7 @@ export function planHabits(state: HabitState, replaced: ReadonlyMap<string, { ow
 	for (const p of state.patterns) {
 		const id = habitId(p.owner, p.key);
 		const existing = ctx.byId.get(id);
-		const count = countPattern(p, ctx.byId, ctx.automated, ctx.now);
+		const count = countPattern(p, ctx.byId, ctx.notOwn, ctx.now);
 		counts.set(p.key, count);
 		// Gone, and not by dreaming's own retirement: the person (or learning) took it away.
 		if (existing && !active(existing) && p.state !== "expired") p.state = "dismissed";

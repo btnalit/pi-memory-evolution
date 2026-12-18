@@ -185,6 +185,26 @@ test('/memory notmine demotes the named records in one undoable event and names 
 		await command('bogus');assert.match(notifications.at(-1),/\|notmine\|/);
 	} finally {s.close();}
 }));
+// `/memory notmine --session`: whole sessions another program typed into stop counting toward a
+// habit; no record changes, and `--undo` takes the mark back.
+test('/memory notmine --session marks whole sessions, lists them, and takes the mark back',()=>fixture(async({call,command,notifications,stateDir})=>{
+	await call('session_compact',compact());
+	const s=new MemoryStore(stateDir);
+	try {
+		s.capture({id:'user:brief1:1',scope:'/p',kind:'user',content:'Run the check before a PR, per the brief.',createdAt:new Date().toISOString()});
+		const before=JSON.stringify(s.readMemories());
+		await command('notmine --session brief1 nosuch');
+		assert.match(notifications.at(-1)!,/^Not yours: 1 session\(s\) no longer count toward a habit\..*\/memory notmine --session --undo brief1\nSkipped: nosuch: unknown session$/su);
+		assert.equal(JSON.stringify(s.readMemories()),before,'no record changes');
+		await command('notmine --session');assert.match(notifications.at(-1)!,/^Sessions marked not yours \(1\)[^]*\nbrief1 \(since /u);
+		await command('status');assert.match(notifications.at(-1)!,/Sessions marked not yours: 1;/);
+		await command('notmine --session brief1');assert.match(notifications.at(-1)!,/^Nothing changed\. brief1: already not yours/);
+		await command('notmine --session --undo brief1');assert.match(notifications.at(-1)!,/^Yours again: 1 session\(s\)/);
+		await command('notmine --session');assert.equal(notifications.at(-1),'No sessions are marked not yours.');
+		await command('status');assert.doesNotMatch(notifications.at(-1)!,/Sessions marked not yours/);
+		await command('notmine --session --undo');assert.match(notifications.at(-1)!,/^Usage: \/memory notmine --session \[--undo\]/);
+	} finally {s.close();}
+}));
 // The command's own refusals were all collapsed into "Memory command failed", and an unknown
 // operation also raised a second, background-style "operation failed (unknown)" warning.
 test('a refused command says what was wrong, exactly once; unexpected failures stay generic, once',()=>fixture(async({call,command,notifications,stateDir})=>{

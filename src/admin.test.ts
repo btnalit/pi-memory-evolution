@@ -731,3 +731,26 @@ test('undo, redo, undo ends where the first undo did', () => {
 		assert.deepEqual(stored(f.stateDir, port.id).suppressedHashes, afterUndo.port);
 	} finally { f.close(); }
 });
+
+test('sessions marked not the person\'s: listed, marked and taken back, within a bound scope only its own', () => {
+	const f = fixture(['/project-a', '/project-b']);
+	try {
+		const seed = new MemoryStore(f.stateDir);
+		try {
+			seed.capture({ id: 'user:sa:1', scope: '/project-a', kind: 'user', content: 'A brief typed into project a.', createdAt: new Date().toISOString() });
+			seed.capture({ id: 'user:sb:1', scope: '/project-b', kind: 'user', content: 'A brief typed into project b.', createdAt: new Date().toISOString() });
+		} finally { seed.close(); }
+		assert.deepEqual(f.admin.disownSessions(['sa', 'zz']), { changed: ['sa'], skipped: [{ session: 'zz', reason: 'unknown session' }] });
+		assert.deepEqual(f.admin.disownedSessions().map((d) => d.session), ['sa']);
+		const bound = openMemoryAdmin({ stateDir: f.stateDir, scope: '/project-b' });
+		try {
+			assert.deepEqual(bound.disownedSessions(), [], 'a session of another scope is not listed');
+			assert.deepEqual(bound.disownSessions(['sa']).skipped, [{ session: 'sa', reason: 'unknown session' }]);
+			assert.deepEqual(bound.reownSessions(['sa']).skipped, [{ session: 'sa', reason: 'not marked not yours' }]);
+			assert.deepEqual(bound.disownSessions(['sb']).changed, ['sb']);
+		} finally { bound.close(); }
+		assert.deepEqual(f.admin.reownSessions(['sa', 'sb']).changed, ['sa', 'sb']);
+		assert.deepEqual(f.admin.disownedSessions(), []);
+		assert.throws(() => f.admin.disownSessions('sa' as unknown as string[]), MemoryAdminError);
+	} finally { f.close(); }
+});

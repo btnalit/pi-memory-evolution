@@ -513,9 +513,11 @@ however each is worded. For each pattern it lists the records it rests on, marks
 assistant, not the person, said it, and names any earlier habits the pattern replaces (a
 routine it had kept as two is replaced whole). The host then
 checks everything it was told: every cited id must be one it sent; assistant restatements are
-dropped; records said only in sessions nobody typed in (see [usage](usage.md#what-happens-automatically))
-are dropped, and so are records the person said are not their words (`/memory notmine`): those are
-never sent, and one disowned after a habit cited it stops counting at the next run. It counts the distinct sessions and the days from the first to the last over what is
+dropped; records said only in sessions that are not the person's own are dropped: sessions nobody
+typed in (see [usage](usage.md#what-happens-automatically)) and sessions the person marked with
+`/memory notmine --session`. So are records the person said are not their words (`/memory notmine`):
+those are never sent, and a record or session disowned after a habit cited it stops counting at the
+next run. Only the person's own sessions are counted. It counts the distinct sessions and the days from the first to the last over what is
 left. A pattern **said in 3 or more sessions, across 7 or more days, the last time within 60 days**
 is a habit.
 

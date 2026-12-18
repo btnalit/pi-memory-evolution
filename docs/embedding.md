@@ -357,6 +357,7 @@ it through a TypeScript loader ([below](#loading-the-package-outside-pi)).
 | `undo(eventId)` | reverts one event, including one the automatic loop recorded |
 | `export(target?)` | a private JSON file, as `/memory export` |
 | `dreamRuns(limit?)`, `undoDream(runId?)` | dreaming's run log and its undo |
+| `disownedSessions()`, `disownSessions(sessions)`, `reownSessions(sessions)` | sessions marked not the person's, as `/memory notmine --session`: no habit counts them; `{ changed, skipped }` |
 
 Each record carries `provenance`, read from its evidence: `stated` (the user said it),
 `inferred` (taken from a summary of the work), `observed` (a tool result showed it),
@@ -444,7 +445,7 @@ keep their working-directory or `legacy` origin and are still recalled, so only 
 scope lists them and clears them. A `forget` or `clear` there holds for that user in every session,
 since with a `scope` a blocked text is blocked in the whole store. A host that keeps several
 projects in one store and acts for one of them opens the admin with that scope,
-`openMemoryAdmin({ stateDir, scope })`. Then `list`, `search` and `clear` see only that scope,
+`openMemoryAdmin({ stateDir, scope })`. Then `list`, `search`, `clear` and the session marks see only that scope,
 ids and event ids from another scope read as unknown, and the store-wide `export` and `undoDream`
 throw. `dreamRuns` stays store-wide; it returns run times, counts, cost, models and failure
 codes, not record text. Without `scope` nothing changes.

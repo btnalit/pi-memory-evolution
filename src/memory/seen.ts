@@ -41,6 +41,11 @@ export function withSeen<T extends DurableMemory>(m: T, pairs: readonly SeenPair
 	return same(mergeSeen([], pairs), seenOf(rest)) ? rest as T : { ...rest, seen: mergeSeen([], pairs) } as T;
 }
 
+/** Whether a session is the person's own: typed in by them (not #118's automated sessions) and not
+ * one they said is not theirs (`/memory notmine --session`). `notOwn` is `MemoryStore.notOwnSessions()`.
+ * The one test habits use, for what they read and what they count. */
+export const ownSession = (session: string, notOwn: ReadonlySet<string>): boolean => !notOwn.has(session);
+
 /** At most this many records a habit names; the newest are kept. */
 export const MAX_HABIT_CITES = 64;
 /** On a habit dreaming found (see patterns.ts): the records it rests on, and what the host counted

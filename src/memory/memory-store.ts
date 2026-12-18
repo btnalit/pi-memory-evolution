@@ -127,6 +127,10 @@ interface Event {
 export type MemoryAction = "correct" | "forget" | "pin" | "unpin" | "conflict" | "resolve" | "adopt";
 export const MEMORY_KINDS = new Set<MemoryKind>(["fact", "preference", "decision", "project_state"]);
 const active = (m: DurableMemory) => m.status !== "forgotten" && m.status !== "conflicted";
+/** A Pi session id as `sessionOfSource` reads it out of a source id. */
+const validSession = (session: unknown): session is string => typeof session === "string" && !!session && session.length <= 512 && !/[\u0000-\u001f:]/u.test(session);
+/** How many sessions `/memory notmine --session` can mark in all. */
+const MAX_DISOWNED_SESSIONS = 4096;
 /** Freezes a value and everything inside it, in place. */
 export function deepFreeze<T>(value: T): T {
 	if (value && typeof value === "object" && !Object.isFrozen(value)) {
@@ -449,7 +453,8 @@ export class MemoryStore {
 	 * is (`reinforce`): no event, no undo point, nothing a running result can go stale on. A session's
 	 * own repeats change nothing: a session's later summaries carry its earlier bullets forward (on a
 	 * real store 105 of 107 word-for-word repeats were that), which is no new evidence and would keep a
-	 * value the person has since changed looking fresh. Not for a session nobody typed in, and not for a record
+	 * value the person has since changed looking fresh. Not for a session nobody typed in or one the person
+	 * said is not theirs (`disownSessions`), and not for a record
 	 * shown to the agent in that session (`capture`'s `shown`): a summary repeating what the agent was
 	 * told is the agent's echo, not the person saying it again. Not for a project state either: its
 	 * seven-day cap is what retires stale progress, and nothing but a replacement resets it, the same
@@ -460,7 +465,7 @@ export class MemoryStore {
 	 * words (`/memory notmine`): whoever repeats it, it is not theirs. */
 	private restate(repeats: Iterable<[id: string, content: string]>, source: Source): void {
 		const session = sessionOfSource(source.id), stamp = Date.parse(source.createdAt);
-		if (source.automated || !session || !Number.isFinite(stamp)) return;
+		if (source.automated || !session || !Number.isFinite(stamp) || this.disownedSessions().has(session)) return;
 		let touched = false;
 		for (const [id, content] of repeats) {
 			const memory = this.get(id);
@@ -1153,6 +1158,71 @@ export class MemoryStore {
 		if (!row) return undefined;
 		const source = parseSource(row.data);
 		return { kind: source.kind, content: source.content };
+	}
+	/** Sessions the person said are not theirs (`/memory notmine --session`), with when they said so:
+	 * a session another program typed into before #118 could tell, its briefs filed as the person's
+	 * words. Their sessions do not count toward a habit (see `notOwnSessions`); nothing is deleted or
+	 * demoted, and `reownSessions` takes it back. Metadata `disowned_sessions`; older releases ignore it.
+	 * An unreadable value reads as none. With `scope`, only sessions with a source in that scope. */
+	disownedSessions(scope?: string): Map<string, string> {
+		const row = this.db.prepare("SELECT value FROM metadata WHERE key='disowned_sessions'").get();
+		let value: unknown;
+		try { value = row ? JSON.parse(String(row.value)) : undefined; } catch { value = undefined; }
+		const all = new Map<string, string>();
+		if (value && typeof value === "object" && !Array.isArray(value))
+			for (const [session, at] of Object.entries(value)) if (validSession(session) && typeof at === "string" && Number.isFinite(Date.parse(at))) all.set(session, at);
+		if (scope === undefined) return all;
+		const here = this.sessionsIn(scope);
+		return new Map([...all].filter(([session]) => here.has(session)));
+	}
+	/** The sessions a captured source came from, in `scope` or in any scope. */
+	private sessionsIn(scope?: string): Set<string> {
+		const sessions = new Set<string>();
+		for (const row of this.db.prepare(scope === undefined ? "SELECT id FROM sources" : "SELECT id FROM sources WHERE json_extract(data,'$.scope')=?").all(...(scope === undefined ? [] : [scope]))) {
+			const session = sessionOfSource(String(row.id));
+			if (session) sessions.add(session);
+		}
+		return sessions;
+	}
+	/** Marks sessions as not the person's (`disownedSessions`). Unknown sessions (none of this store's
+	 * sources, or none in `scope`) and ones already marked are skipped, with the reason. No event: the
+	 * mark changes no record, and `reownSessions` is its undo. */
+	disownSessions(sessions: readonly string[], scope?: string): { changed: string[]; skipped: [string, string][] } {
+		return this.transaction(() => {
+			const marked = this.disownedSessions(), known = this.sessionsIn(scope), at = new Date().toISOString();
+			const changed: string[] = [], skipped: [string, string][] = [];
+			for (const session of new Set(sessions)) {
+				const why = !validSession(session) || !known.has(session) ? "unknown session" : marked.has(session) ? "already not yours" : undefined;
+				if (why) { skipped.push([session, why]); continue; }
+				marked.set(session, at); changed.push(session);
+			}
+			if (marked.size > MAX_DISOWNED_SESSIONS) throw new CommandError(`At most ${MAX_DISOWNED_SESSIONS} sessions can be marked not yours`);
+			if (changed.length) this.writeDisowned(marked);
+			return { changed, skipped };
+		});
+	}
+	/** Takes back `disownSessions`: the sessions count as the person's again. */
+	reownSessions(sessions: readonly string[], scope?: string): { changed: string[]; skipped: [string, string][] } {
+		return this.transaction(() => {
+			const marked = this.disownedSessions(), here = scope === undefined ? undefined : this.sessionsIn(scope);
+			const changed: string[] = [], skipped: [string, string][] = [];
+			for (const session of new Set(sessions)) {
+				if (!marked.has(session) || (here && !here.has(session))) { skipped.push([session, "not marked not yours"]); continue; }
+				marked.delete(session); changed.push(session);
+			}
+			if (changed.length) this.writeDisowned(marked);
+			return { changed, skipped };
+		});
+	}
+	private writeDisowned(marked: ReadonlyMap<string, string>): void {
+		if (!marked.size) this.db.prepare("DELETE FROM metadata WHERE key='disowned_sessions'").run();
+		else this.db.prepare("INSERT INTO metadata VALUES ('disowned_sessions',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+			.run(JSON.stringify(Object.fromEntries([...marked].sort(([a], [b]) => a.localeCompare(b)))));
+	}
+	/** The sessions that are not the person's own: nobody typed in them (#118), or the person said so
+	 * (`disownedSessions`). Habits count only the rest (see `ownSession` in seen.ts). */
+	notOwnSessions(): Set<string> {
+		return new Set([...this.automatedSessions(), ...this.disownedSessions().keys()]);
 	}
 	/** Sessions nobody typed in: every source captured from them was marked `automated`. */
 	automatedSessions(): Set<string> {

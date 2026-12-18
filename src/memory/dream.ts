@@ -4,7 +4,7 @@ import { completeMemory, type CompleteMemory, type UsageSink } from "../adapter/
 import type { DurableMemory, MemoryStore } from "./memory-store.ts";
 import type { DreamPolicy } from "./dream-policy.ts";
 import { answerCeiling, estimateTokens, MAX_OUTPUT_TOKENS } from "./limits.ts";
-import { clipBytes, redactEvidence } from "./privacy.ts";
+import { clipBytes, fingerprint, redactEvidence } from "./privacy.ts";
 import { containment, features } from "./search.ts";
 import { failureCode, EvolutionError, type FailureCode } from "./recovery.ts";
 import type { Diagnostic } from "./diagnostics.ts";
@@ -206,13 +206,21 @@ export async function runDream(store: MemoryStore, ctx: ExtensionContext, signal
 async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Model | undefined, signal: AbortSignal, options: DreamOptions, report: DreamReport): Promise<void> {
 	const state = parseHabitState(store.habitState()) ?? emptyHabitState();
 	if (!options.policy.habits && !state.patterns.length) return;
-	const automated = store.automatedSessions();
+	const notOwn = store.notOwnSessions();
+	// The person marked sessions not theirs, or took a mark back, since the last read: read everything
+	// again. A record said only in a session taken back was never read, and nothing else would bring it.
+	const disowned = [...store.disownedSessions().keys()].sort();
+	const marks = disowned.length ? fingerprint(JSON.stringify(disowned)) : undefined;
+	if (state.disowned !== marks) {
+		state.read = {};
+		if (marks) state.disowned = marks; else delete state.disowned;
+	}
 	const replaced = new Map<string, { owner: string; by: string }>();
 	if (options.policy.habits && primary) {
 		const watermark = store.historyWatermark();
 		const owners = new Map<string, DurableMemory[]>();
 		const all = store.readMemories();
-		for (const m of habitMaterial(all, automated)) {
+		for (const m of habitMaterial(all, notOwn)) {
 			const owner = ownerOf(m.scope);
 			(owners.get(owner) ?? owners.set(owner, []).get(owner)!).push(m);
 		}
@@ -246,7 +254,7 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 	}
 	const memories = store.readMemories();
 	const dctx = store.dreamContext();
-	const plans = planHabits(state, replaced, { byId: new Map(memories.map((m) => [m.id, m])), automated, now: Date.now(), runId: report.runId,
+	const plans = planHabits(state, replaced, { byId: new Map(memories.map((m) => [m.id, m])), notOwn, now: Date.now(), runId: report.runId,
 		blocked: (scope, text) => store.textBlocked(scope, text), reverted: (m) => reverted(m, dctx) });
 	for (const plan of plans.values()) {
 		const changes = options.policy.habits ? plan.changes : plan.changes.filter((c) => c.status === "forgotten");

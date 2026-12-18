@@ -245,3 +245,34 @@ test('a record the person disowned gains no session when another session repeats
 	s.capture(said('s3', 10, own.content));
 	assert.equal(s.readMemories().find((m) => m.id === own.id)!.seen?.length, 2);
 }));
+
+test('sessions the person said are not theirs do not count: not read, not counted, not restated; taken back, they are read again', using(async (s) => {
+	for (const [session, days] of [['s1', 25], ['s2', 18], ['s3', 11], ['s4', 4]] as const) s.capture(said(session, days, `Run the check before a PR (${session}).`));
+	assert.deepEqual(s.disownSessions(['s2', 's4', 'nope']), { changed: ['s2', 's4'], skipped: [['nope', 'unknown session']] });
+	assert.deepEqual(s.disownSessions(['s2']).skipped, [['s2', 'already not yours']]);
+	const complete = grouping([{ ...CHECK, same: CHECK.statement }]);
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
+	assert.deepEqual(complete.inputs[0]!.records.map((r) => r.content).sort(), ['Run the check before a PR (s1).', 'Run the check before a PR (s3).'], 'records said only in them are not read');
+	assert.equal(habits(s).filter(live).length, 0, 'two sessions of their own');
+
+	// A summary of a marked session repeating a record word for word adds nothing.
+	const s1 = s.readMemories().find((m) => m.content === 'Run the check before a PR (s1).')!;
+	s.capture(said('s4', 3, s1.content, { id: 'compact:s4:late' }));
+	assert.equal(s.readMemories().find((m) => m.id === s1.id)!.seen, undefined);
+
+	// Taken back: the next run reads everything again, so the records said only there join the pattern.
+	assert.deepEqual(s.reownSessions(['s2', 's4', 's9']), { changed: ['s2', 's4'], skipped: [['s9', 'not marked not yours']] });
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
+	assert.equal(complete.inputs[1]!.records.length, 4, 'everything is read again');
+	const [habit] = habits(s).filter(live);
+	assert.ok(habit, 'four sessions of their own');
+	assert.equal(habit.habit!.sessions, 4);
+
+	// Marked again after the habit was written: the next count leaves them out and it expires.
+	s.disownSessions(['s2', 's3']);
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
+	const after = s.readMemories().find((m) => m.id === habit.id)!;
+	assert.equal(after.status, 'forgotten');
+	assert.equal(after.habit!.sessions, 2);
+	assert.equal(s.notOwnSessions().size, 2);
+}));
