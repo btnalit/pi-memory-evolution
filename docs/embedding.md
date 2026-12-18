@@ -160,6 +160,12 @@ and the digest may rank it higher than before. Sessions nobody typed in, session
 `/memory notmine --session` (or the admin's `disownSessions`) and records shown to the agent in
 that session do not count.
 
+With habits on, a member's habits join its profile at versions settled on that member's own data
+days, and always apply to the whole member: a member scope has no projects. A habit record in the
+profile carries a `profile` field, and the events that change the profile carry `kind`
+(`profile_version` or `profile_change`) and `profile` (what they did); readers of records and
+history that list their fields should pass unknown ones through. Releases before 0.13.0 ignore them.
+
 An invalid `policy`, `scope` or `normalizePrompt` throws when the extension loads. Pi reports
 that on stderr and runs the session without memory, so a host should check its startup output
 rather than expect a crash; it never runs with a policy it did not intend. Options that are not an

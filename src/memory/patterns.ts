@@ -87,6 +87,11 @@ export interface HabitState {
 	/** A fingerprint of the sessions marked not the person's at the last read; when it changes, every
 	 * record is read again. Missing: none were marked. */
 	disowned?: string;
+	/** Replacements the model claimed that are not carried out yet: the id of a habit record still
+	 * live, with the id of the one that replaces it. Its pattern left the list (`joinFound`), so it is
+	 * not rebuilt (`restorePatterns`) and leaves as replaced; profile.ts keeps the table free of cycles
+	 * and drops a claim whose newer pattern was turned down or has left the list. */
+	replaced?: Record<string, string>;
 }
 const str = (v: unknown, max = 4096): v is string => typeof v === "string" && !!v && v.length <= max;
 /** Anything else is read as no state at all: the next run reads every record again. */
@@ -96,11 +101,30 @@ export function parseHabitState(value: unknown): HabitState | undefined {
 	if (s.version !== 1 || !s.read || typeof s.read !== "object" || !Array.isArray(s.patterns)) return undefined;
 	for (const r of Object.values(s.read)) if (!r || !Number.isSafeInteger(r.watermark) || !Array.isArray(r.backlog) || !r.backlog.every((id) => str(id, 512))) return undefined;
 	if (s.disowned !== undefined && !str(s.disowned, 64)) return undefined;
+	if (s.replaced !== undefined && (!s.replaced || typeof s.replaced !== "object" || Array.isArray(s.replaced)
+		|| !Object.entries(s.replaced).every(([older, by]) => str(older, 512) && str(by, 512)))) return undefined;
 	if (!s.patterns.every((p) => p && str(p.key, 64) && str(p.owner, 512) && str(p.statement, MAX_CLAIM_CHARS) && Array.isArray(p.cites)
 		&& p.cites.every((id) => str(id, 512)) && (p.state === undefined || p.state === "expired" || p.state === "dismissed"))) return undefined;
 	return s;
 }
 export const emptyHabitState = (): HabitState => ({ version: 1, read: {}, patterns: [] });
+
+/** The patterns of the live habit records that carry their key but have none in the list (it was lost
+ * or unreadable), put back from the records: key, owner, wording and cites. Done by the host before
+ * any model call, so the members keep their ids and the model matches them as before; no event, as
+ * the list is dreaming's own working state. Records a newer pattern replaced are not brought back. */
+export function restorePatterns(state: HabitState, memories: readonly DurableMemory[]): number {
+	const known = new Set(state.patterns.map((p) => habitId(p.owner, p.key)));
+	let restored = 0;
+	for (const m of memories) {
+		const key = m.habit?.key, owner = ownerOf(m.scope);
+		if (!active(m) || !key || known.has(m.id) || state.replaced?.[m.id] || habitId(owner, key) !== m.id || m.content.length > MAX_CLAIM_CHARS) continue;
+		state.patterns.push({ key, owner, statement: m.content, cites: [...m.habit!.cites] });
+		known.add(m.id);
+		restored++;
+	}
+	return restored;
+}
 
 /** The records habits are found in: the person's own preferences and decisions, live, not habits
  * themselves, not ones the person said are not their words (`/memory notmine`), and not only ever
@@ -282,98 +306,8 @@ export function countPattern(p: Pattern, byId: ReadonlyMap<string, DurableMemory
 	const span = evidence.length ? Math.floor((last - at(evidence[0]!)) / DAY_MS) : 0;
 	const applies = appliesOf(cites.map((m) => m.scope));
 	const place = standing(evidence, clockOf(book, applies, [...book.byScope.keys()].filter((scope) => ownerOf(scope) === p.owner)));
-	const habit: Habit = { cites: cites.slice(-MAX_HABIT_CITES).map((m) => m.id), sessions: firstOf.size, days: span, lastAt: new Date(last).toISOString() };
+	const habit: Habit = { cites: cites.slice(-MAX_HABIT_CITES).map((m) => m.id), sessions: firstOf.size, days: span, lastAt: new Date(last).toISOString(), key: p.key };
 	p.cites = habit.cites;
 	return { habit, pass: firstOf.size >= HABIT_SESSIONS && evidence.length >= HABIT_DATA_DAYS && span >= HABIT_SPAN_DAYS && !place.gone,
 		scope: cites.at(-1)?.scope, applies, evidence, standing: place };
-}
-
-export interface HabitPlan { changes: DurableMemory[]; expected: Map<string, number>; added: number; updated: number; retired: number }
-export interface HabitContext {
-	byId: ReadonlyMap<string, DurableMemory>;
-	/** Sessions that are not the person's own (`MemoryStore.notOwnSessions`). */
-	notOwn: ReadonlySet<string>;
-	/** The clocks habits are counted by (data-days.ts). */
-	book: DayBook;
-	now: number;
-	runId: string;
-	blocked: (scope: string, text: string) => boolean;
-	/** The person undid dreaming's change to this record and it has not changed since. */
-	reverted: (m: DurableMemory) => boolean;
-}
-/** The habit records as the patterns now count, one plan per scope. Patterns whose records were
- * dismissed are marked so (and never written again); `replaced` patterns' records are retired,
- * pointing at their replacement's when that stands. */
-export function planHabits(state: HabitState, replaced: ReadonlyMap<string, { owner: string; by: string }>, ctx: HabitContext): Map<string, HabitPlan> {
-	const plans = new Map<string, HabitPlan>();
-	const plan = (scope: string) => plans.get(scope) ?? plans.set(scope, { changes: [], expected: new Map(), added: 0, updated: 0, retired: 0 }).get(scope)!;
-	const at = new Date(ctx.now).toISOString();
-	const standing = new Set<string>();
-	const counts = new Map<string, Count>();
-	for (const p of state.patterns) {
-		const id = habitId(p.owner, p.key);
-		const existing = ctx.byId.get(id);
-		const count = countPattern(p, ctx.byId, ctx.notOwn, ctx.book);
-		counts.set(p.key, count);
-		// Gone, and not by dreaming's own retirement: the person (or learning) took it away.
-		if (existing && !active(existing) && p.state !== "expired") p.state = "dismissed";
-		if (p.state === "dismissed" || (existing && ctx.reverted(existing))) { if (existing && active(existing)) standing.add(id); continue; }
-		if (count.pass) {
-			const scope = existing?.scope ?? (p.owner === "local" ? count.scope : p.owner);
-			if (!scope) continue;
-			const content = ctx.blocked(scope, p.statement) ? existing?.content : p.statement;
-			if (!content) continue;
-			if (!existing) {
-				const q = plan(scope);
-				q.changes.push({ id, kind: "preference", content, scope, sourceEntryId: `dream:${ctx.runId}`, createdAt: at, updatedAt: at,
-					revision: 1, layer: "durable", status: "provisional", evidence: { basis: "summary", method: "model", sourceId: `dream:${ctx.runId}`, at },
-					habit: count.habit });
-				q.added++;
-			} else if (!active(existing)) {
-				// Back from an expiry: its sessions or its recency returned.
-				if (ctx.blocked(scope, content)) continue;
-				const q = plan(scope);
-				const { supersededBy: _gone, ...rest } = existing;
-				q.changes.push({ ...rest, content, status: "provisional", revision: existing.revision + 1, updatedAt: at, habit: count.habit });
-				q.added++;
-			} else if (content !== existing.content || JSON.stringify(count.habit) !== JSON.stringify(existing.habit)) {
-				const q = plan(scope);
-				q.expected.set(id, existing.revision);
-				q.changes.push({ ...existing, content, revision: existing.revision + 1, habit: count.habit,
-					...(content !== existing.content ? { updatedAt: at } : {}) });
-				q.updated++;
-			}
-			p.state = undefined;
-			standing.add(id);
-		} else if (existing && active(existing)) {
-			const q = plan(existing.scope);
-			q.expected.set(id, existing.revision);
-			q.changes.push({ ...existing, status: "forgotten", revision: existing.revision + 1, habit: count.habit });
-			q.retired++;
-			p.state = "expired";
-		}
-	}
-	// Nothing left to rest on and nothing standing: the pattern goes. A dismissed one stays, so the
-	// records that would state it again join it rather than start it over.
-	state.patterns = state.patterns.filter((p) => p.state === "dismissed" || counts.get(p.key)!.habit.cites.length
-		|| active(ctx.byId.get(habitId(p.owner, p.key)) ?? { status: "forgotten" } as DurableMemory));
-	for (const [key, { owner, by }] of replaced) {
-		const existing = ctx.byId.get(habitId(owner, key));
-		if (!existing || !active(existing) || ctx.reverted(existing)) continue;
-		const successor = habitId(owner, by);
-		const q = plan(existing.scope);
-		q.expected.set(existing.id, existing.revision);
-		q.changes.push({ ...existing, status: "forgotten", revision: existing.revision + 1,
-			...(standing.has(successor) || [...plans.values()].some((x) => x.changes.some((c) => c.id === successor && active(c))) ? { supersededBy: successor } : {}) });
-		q.retired++;
-	}
-	// Oldest evidence first out, once an owner keeps more than its share.
-	const byOwner = new Map<string, Pattern[]>();
-	for (const p of state.patterns) (byOwner.get(p.owner) ?? byOwner.set(p.owner, []).get(p.owner)!).push(p);
-	for (const [, list] of byOwner) if (list.length > MAX_PATTERNS) {
-		const keep = new Set([...list].sort((a, b) => Date.parse(counts.get(b.key)?.habit.lastAt ?? "") - Date.parse(counts.get(a.key)?.habit.lastAt ?? ""))
-			.filter((p, i) => i < MAX_PATTERNS || standing.has(habitId(p.owner, p.key))).map((p) => p.key));
-		state.patterns = state.patterns.filter((p) => keep.has(p.key) || !list.includes(p));
-	}
-	return plans;
 }

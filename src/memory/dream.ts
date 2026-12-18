@@ -12,7 +12,8 @@ import { contextFor, modelKey, routeCandidates, siblingEligible } from "./schedu
 import { callTimeoutMs } from "./locality.ts";
 import { packGroups, planHygiene, reverted, selectGroups, type HygieneRule } from "./dream-select.ts";
 import { DREAM_PROMPT, dreamPayload, judgeDream } from "./dream-contract.ts";
-import { emptyHabitState, habitInput, habitMaterial, HABIT_PROMPT, joinFound, judgeHabits, listOrder, ownerOf, parseHabitState, planHabits } from "./patterns.ts";
+import { emptyHabitState, habitInput, habitMaterial, HABIT_PROMPT, joinFound, judgeHabits, listOrder, ownerOf, parseHabitState, restorePatterns } from "./patterns.ts";
+import { planProfile, recoverClock, type ProfilePlan } from "./profile.ts";
 import { seenOf } from "./seen.ts";
 import { dayBook } from "./data-days.ts";
 
@@ -41,19 +42,20 @@ export interface DreamReport {
 	/** Operations the host set aside, and why, by rule. */
 	setAside: Record<string, number>;
 	/** Habits (patterns.ts): records read, patterns known after the run, habit records written. */
-	habits: { read: number; patterns: number; added: number; updated: number; retired: number };
+	habits: { read: number; patterns: number; added: number; updated: number; retired: number; versions: number };
 }
 const emptyReport = (runId: string, manual: boolean): DreamReport => ({ runId, manual, hygiene: { duplicates: 0, contained: 0, fragments: 0, conflicts: 0 },
 	groups: 0, merged: 0, mergedAway: 0, retired: 0, rewritten: 0, calls: 0, usd: 0, waiting: 0, models: [], failures: [], events: 0, setAside: {},
-	habits: { read: 0, patterns: 0, added: 0, updated: 0, retired: 0 } });
+	habits: { read: 0, patterns: 0, added: 0, updated: 0, retired: 0, versions: 0 } });
 export const changedSomething = (r: DreamReport): boolean => r.events > 0;
 export function summarize(r: DreamReport): string {
 	if (!r?.hygiene) return "incomplete";
 	const hygiene = r.hygiene.duplicates + r.hygiene.contained + r.hygiene.fragments + (r.hygiene.conflicts ?? 0);
 	return `${r.groups} group(s): merged ${r.merged + r.mergedAway}→${r.merged}, retired ${r.retired}, rewritten ${r.rewritten}; `
 		+ `hygiene retired ${hygiene} (duplicates ${r.hygiene.duplicates}, contained ${r.hygiene.contained}, fragments ${r.hygiene.fragments}, stale conflicts ${r.hygiene.conflicts ?? 0}); `
-		+ (r.habits && (r.habits.read || r.habits.added || r.habits.updated || r.habits.retired)
-			? `habits: read ${r.habits.read}, ${r.habits.patterns} pattern(s), added ${r.habits.added}, updated ${r.habits.updated}, retired ${r.habits.retired}; ` : "")
+		+ (r.habits && (r.habits.read || r.habits.added || r.habits.updated || r.habits.retired || r.habits.versions)
+			? `habits: read ${r.habits.read}, ${r.habits.patterns} pattern(s), added ${r.habits.added}, updated ${r.habits.updated}, retired ${r.habits.retired}`
+				+ `${r.habits.versions ? `, ${r.habits.versions} profile version(s)` : ""}; ` : "")
 		+ `${r.calls} call(s)${r.usd ? `, $${r.usd.toFixed(2)} reported` : ""}${r.failures.length ? `; failed: ${r.failures.join(", ")}` : ""}`
 		+ (Object.keys(r.setAside ?? {}).length ? `; set aside: ${Object.entries(r.setAside).map(([k, n]) => `${n}× ${k}`).join(", ")}` : "");
 }
@@ -205,7 +207,11 @@ export async function runDream(store: MemoryStore, ctx: ExtensionContext, signal
  * and the habit records follow the count. With `habits` off nothing is read and no habit is added,
  * but the ones there are still counted, and retired when they no longer pass. */
 async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Model | undefined, signal: AbortSignal, options: DreamOptions, report: DreamReport): Promise<void> {
-	const state = parseHabitState(store.habitState()) ?? emptyHabitState();
+	const saved = store.habitState(), parsed = parseHabitState(saved), state = parsed ?? emptyHabitState();
+	// Patterns whose list was lost come back from the members that carry their key, before any model
+	// call, so the members keep their ids (rather than leaving as orphans and joining again anew).
+	const restored = restorePatterns(state, store.readMemories());
+	if (saved !== undefined && !parsed) report.failures.push(`habits: state unreadable, ${restored} pattern(s) rebuilt from the profile, the rest are found again`);
 	if (!options.policy.habits && !state.patterns.length) return;
 	const notOwn = store.notOwnSessions();
 	// The person marked sessions not theirs, or took a mark back, since the last read: read everything
@@ -255,18 +261,42 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 	}
 	const memories = store.readMemories();
 	const dctx = store.dreamContext();
-	const plans = planHabits(state, replaced, { byId: new Map(memories.map((m) => [m.id, m])), notOwn, book: dayBook(store.sourceDays(), notOwn), now: Date.now(), runId: report.runId,
-		blocked: (scope, text) => store.textBlocked(scope, text), reverted: (m) => reverted(m, dctx) });
-	for (const plan of plans.values()) {
-		const changes = options.policy.habits ? plan.changes : plan.changes.filter((c) => c.status === "forgotten");
-		if (!changes.length) continue;
-		const added = options.policy.habits ? plan.added : 0, updated = options.policy.habits ? plan.updated : 0;
-		if (!store.applyDream(changes, plan.expected, "model", `Dream ${report.runId} habits: added=${added} updated=${updated} retired=${plan.retired}`)) continue;
-		report.events++;
-		report.habits.added += added; report.habits.updated += updated; report.habits.retired += plan.retired;
+	const { state: clocks, lost } = store.profileState();
+	const versions = store.profileVersions();
+	// A state that cannot be read: each clock goes on from its newest version event, so no version is numbered twice.
+	if (lost) report.failures.push("profile: state unreadable, clocks recovered from history");
+	const plans = planProfile(state, replaced, { byId: new Map(memories.map((m) => [m.id, m])), notOwn, book: dayBook(store.sourceDays(), notOwn),
+		now: Date.now(), runId: report.runId, blocked: (scope, text) => store.textBlocked(scope, text), reverted: (m) => reverted(m, dctx),
+		join: options.policy.habits, clocks: (owner, applies) => clocks.clocks[owner]?.[applies] ?? recoverClock(versions, owner, applies) }, report.setAside);
+	for (const plan of plans) {
+		const what = plan.kind === "profile_version" ? `version ${plan.header.version} of ${plan.header.applies}` : "change";
+		let events: string[] | undefined;
+		// Each plan is written all or nothing, and one that cannot be written never stops the others or
+		// the run: it is reported, and a version is tried again next run.
+		try { events = store.applyProfileChange(plan, `Dream ${report.runId} ${profileReason(plan)}`); }
+		catch (error) {
+			report.failures.push(`profile: ${what} not written (${error instanceof Error ? error.message : String(error)})`);
+			continue;
+		}
+		if (!events) {
+			// Someone changed a record it names since it was made.
+			report.failures.push(`profile: ${what} not written, records changed meanwhile`);
+			continue;
+		}
+		report.events += events.length;
+		if (plan.kind === "profile_version") report.habits.versions++;
+		report.habits.added += plan.header.added.length; report.habits.retired += plan.header.removed.length;
+		report.habits.updated += plan.header.moved.length + plan.updated;
 	}
 	report.habits.patterns = state.patterns.length;
 	store.setHabitState(state);
+}
+
+/** What a profile event says it did, for the person reading history. */
+function profileReason(plan: ProfilePlan): string {
+	const h = plan.header, where = h.applies === "global" ? "everywhere" : h.applies;
+	return `${plan.kind === "profile_version" ? `profile version ${h.version} (${where}, data days ${h.dataDays![0]}..${h.dataDays![1]})` : `profile change (${where})`}: `
+		+ `added=${h.added.length} removed=${h.removed.length} moved=${h.moved.length} updated=${plan.updated}${h.replaced?.length ? ` replaced=${h.replaced.length}` : ""}`;
 }
 
 /** The session model first; one stand-in chosen by the failure, as learning chooses one. "stop" ends

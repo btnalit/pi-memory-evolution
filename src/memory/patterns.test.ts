@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DurableMemory } from './memory-store.ts';
 import { fingerprint } from './privacy.ts';
-import { emptyHabitState, habitId, habitInput, habitMaterial, judgeHabits, joinFound, countPattern, planHabits, parseHabitState, ownerOf, listOrder,
-	HABIT_DATA_DAYS, HABIT_SESSIONS, HABIT_SPAN_DAYS, type HabitContext, type HabitState } from './patterns.ts';
+import { emptyHabitState, habitInput, habitMaterial, judgeHabits, joinFound, countPattern, parseHabitState, ownerOf, listOrder,
+	HABIT_DATA_DAYS, HABIT_SESSIONS, HABIT_SPAN_DAYS, type HabitState } from './patterns.ts';
 import { mergeSeen, seenOf, withSeen, MAX_SEEN } from './seen.ts';
 import { dayBook, EXIT_FLOOR_DAYS, type SourceDay } from './data-days.ts';
 
@@ -22,8 +22,6 @@ const bookOf = (records: DurableMemory[], also: SourceDay[] = [], notOwn: Readon
 	dayBook([...records.flatMap((m) => seenOf(m).map(([session, day]) => ({ session, scope: m.scope, day }))), ...also], notOwn);
 /** Other sessions worked in `scope`, one a day, on these days ago. */
 const worked = (scope: string, ...daysAgo: number[]): SourceDay[] => daysAgo.map((d) => ({ session: `w${scope}${d}`, scope, day: ago(d).slice(0, 10) }));
-const ctx = (records: DurableMemory[], extra: Partial<HabitContext> = {}): HabitContext => ({ byId: new Map(records.map((m) => [m.id, m])),
-	notOwn: new Set(), book: bookOf(records), now, runId: 'run1', blocked: () => false, reverted: () => false, ...extra });
 const pattern = (state: HabitState, cites: DurableMemory[], statement = 'Run the full check before opening a PR', key = 'k1') => {
 	state.patterns.push({ key, owner: 'local', statement, cites: cites.map((m) => m.id) }); return state;
 };
@@ -187,63 +185,6 @@ test('count: distinct sessions and days the host can see, through merges, minus 
 	const tenantRecord = pref('x', 's9', 3, { scope: 'tenant-a' });
 	assert.equal(countPattern({ key: 'k', owner: 'local', statement: 'x', cites: [tenantRecord.id] }, new Map([[tenantRecord.id, tenantRecord]]), new Set(), bookOf([tenantRecord])).habit.sessions, 0,
 		'another owner\'s record never counts');
-});
-
-test('plan: a passing pattern is written once as a preference, updated as it grows, expired, revived, and dismissed for good', () => {
-	const records = [pref('a', 's1', 30), pref('b', 's2', 20), pref('c', 's3', 10)];
-	const state = pattern(emptyHabitState(), records);
-	const id = habitId('local', 'k1');
-	let plans = planHabits(state, new Map(), ctx(records));
-	const created = plans.get('/p')!.changes[0]!;
-	assert.equal(created.id, id); assert.equal(created.kind, 'preference'); assert.equal(created.content, 'Run the full check before opening a PR');
-	assert.deepEqual(created.habit, { cites: records.map((m) => m.id), sessions: 3, days: 20, lastAt: `${ago(10).slice(0, 10)}T00:00:00.000Z` });
-	assert.equal(created.evidence?.method, 'model');
-	assert.equal(plans.get('/p')!.added, 1);
-	// Applied; nothing changed since: nothing to do.
-	assert.equal(planHabits(state, new Map(), ctx([...records, created])).size, 0);
-	// A fourth session: the count is updated in place.
-	const more = [...records, pref('d', 's4', 2)];
-	state.patterns[0]!.cites.push(more[3]!.id);
-	plans = planHabits(state, new Map(), ctx([...more, created]));
-	assert.equal(plans.get('/p')!.updated, 1);
-	assert.equal(plans.get('/p')!.changes[0]!.habit!.sessions, 4);
-	assert.equal(plans.get('/p')!.expected.get(id), 1);
-	// Its records are forgotten: it no longer passes and is retired as expired.
-	const forgotten = records.map((m) => ({ ...m, status: 'forgotten' as const }));
-	plans = planHabits(state, new Map(), ctx([...forgotten, more[3]!, created]));
-	assert.equal(plans.get('/p')!.retired, 1);
-	assert.equal(plans.get('/p')!.changes[0]!.status, 'forgotten');
-	assert.equal(state.patterns[0]!.state, 'expired');
-	// The records come back: the same record is revived.
-	const expired = plans.get('/p')!.changes[0]!;
-	state.patterns[0]!.cites = more.map((m) => m.id);
-	plans = planHabits(state, new Map(), ctx([...more, expired]));
-	assert.equal(plans.get('/p')!.changes[0]!.id, id);
-	assert.equal(plans.get('/p')!.changes[0]!.status, 'provisional');
-	assert.equal(plans.get('/p')!.changes[0]!.revision, expired.revision + 1);
-	// The person forgets it: dismissed, never written again, though its records still pass.
-	const byPerson = { ...plans.get('/p')!.changes[0]!, status: 'forgotten' as const, revision: 9 };
-	assert.equal(planHabits(state, new Map(), ctx([...more, byPerson])).size, 0);
-	assert.equal(state.patterns[0]!.state, 'dismissed');
-	assert.equal(planHabits(state, new Map(), ctx([...more, byPerson])).size, 0);
-	assert.equal(state.patterns.length, 1, 'kept, so its records join it rather than start it over');
-});
-
-test('plan: a replaced habit is retired at once, pointing at its successor when that stands; an undone one is left alone', () => {
-	const old = [pref('a', 's1', 50), pref('b', 's2', 40), pref('c', 's3', 30)];
-	const fresh = [pref('x', 's4', 20), pref('y', 's5', 10), pref('z', 's6', 3)];
-	const state = pattern(emptyHabitState(), fresh, 'New routine', 'k2');
-	const oldHabit = { ...pref('Old routine', 's1', 30), id: habitId('local', 'k1'), sourceEntryId: 'dream:r0', habit: { cites: [], sessions: 3, days: 20, lastAt: ago(30) } };
-	const plans = planHabits(state, new Map([['k1', { owner: 'local', by: 'k2' }]]), ctx([...old, ...fresh, oldHabit]));
-	const changes = plans.get('/p')!.changes;
-	assert.equal(changes.find((c) => c.id === oldHabit.id)!.status, 'forgotten');
-	assert.equal(changes.find((c) => c.id === oldHabit.id)!.supersededBy, habitId('local', 'k2'), 'the new routine is written in the same run');
-	// A successor that does not pass yet: the old one still goes, with no successor.
-	const young = pattern(emptyHabitState(), [fresh[2]!], 'New routine', 'k2');
-	const alone = planHabits(young, new Map([['k1', { owner: 'local', by: 'k2' }]]), ctx([...old, ...fresh, oldHabit])).get('/p')!.changes[0]!;
-	assert.equal(alone.status, 'forgotten'); assert.equal(alone.supersededBy, undefined);
-	// The person undid dreaming's change to it: left as it is.
-	assert.equal(planHabits(young, new Map([['k1', { owner: 'local', by: 'k2' }]]), ctx([...old, ...fresh, oldHabit], { reverted: () => true })).size, 0);
 });
 
 test('state: anything malformed is read as none, so the next run reads everything again', () => {

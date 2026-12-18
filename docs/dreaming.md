@@ -487,8 +487,8 @@ memory. An invalid `dream.json` disables only dreaming, and status names the fil
 ```
 
 `habits` turns Phase 3's one call a run, and the weekly run for quiet users, on or off. It is off by
-default for now (see [Phase 3](#phase-3--habits)); with it off, the habits already written are still
-counted, and retired when they no longer pass. Releases before 0.13.0 reject the key, so a
+default for now (see [Phase 3](#phase-3--habits)); with it off, nothing new joins the profile, but
+the habits already in it are still counted, and leave at their next version when they no longer pass. Releases before 0.13.0 reject the key, so a
 `dream.json` that sets it turns dreaming off there; leave it out to keep the default. A host sets
 both under `policy.dream`, where dreaming and habits default to off ([embedding](embedding.md#host-set-policy)).
 
@@ -533,13 +533,46 @@ side of midnight UTC falls on two days (a known limit). Everything here is count
 captured sources and `seen`; nothing is the model's number and nothing new is stored.
 
 **What a habit is.** One ordinary `preference` record, `summary` evidence with `model` method, with
-an optional `habit` field naming the records it rests on and the counts the host last made. It needs
-no new kind, evidence method or schema, and it reaches the agent the way every record does, through
-the digest and `memory_recall`, under a host's filter. A habit is retired as soon as a newer pattern
-replaces it (whether or not the newer one passes yet), and when it no longer passes, which a habit
-absent past its exit line does. It is written again if its sessions return. One the person forgets,
-corrects or undoes is never written again; its pattern is kept so the records that would state it
-join it rather than start it over.
+an optional `habit` field naming the records it rests on and the counts the host last made, and a
+`profile` field while it is in the person's profile: `basis` (`inferred` for a counted habit),
+`applies` (`global` or the one project it holds in), the `version` it joined or last moved in, and
+`since`. It needs no new kind, evidence method or schema, and it reaches the agent the way every
+record does, through the digest and `memory_recall`, under a host's filter.
+
+**Versions.** Qualifying is not joining. Each place a habit can apply keeps its own clock of data
+days (everywhere, per owner, and each project), and a clock that has run 7 data days since its last
+version settles the next one: the habits that qualify there join, those in the profile that no
+longer qualify leave (their record is archived and comes back if they qualify again), and those
+whose evidence now applies elsewhere move. A move to or from everywhere is settled by the
+everywhere clock, since a project's clock may never run again; a move between projects by the
+project it goes to. Counts and wording are brought up to date only then, so the profile stands still
+between versions. A version is one event per scope its records are filed in, each naming its kind
+(`profile_version`), the owner, the place, the version number, the data days it covers and what it
+added, removed and moved; a version where nothing changed moves its clock and writes no event. A
+version is written all or nothing: if the person changed one of its records meanwhile, none of it is
+written and the next run tries again; a change that cannot be written for any other reason is
+reported and never stops the rest of the run. Where each clock stands is metadata `profile_state`; if
+it cannot be read, each clock goes on from its newest version event and the run says so. Each habit
+record carries its pattern's key (`habit.key`), so if the list of patterns (metadata `dream_habits`)
+is lost or unreadable, the run says so and rebuilds the patterns of the habits in the profile from
+their records before any model call: they keep their records and are not taken out and added again.
+
+**Between versions.** A newer pattern that replaces a habit in the profile takes its place at once,
+in one `profile_change` event, as soon as the newer one qualifies (if the newer one is already in
+the profile, only the older one leaves); until then the older one stays, and leaves at its next
+version as replaced. Until it is carried out a replacement is only the model's claim, kept in
+dreaming's working state: the newest claim wins (two habits flipping back and forth never both
+leave), and a claim whose newer habit the person turned down, or that has left the list, is dropped
+and the older habit is counted as before. A habit with no pattern left that nothing replaced (one an older release wrote)
+simply leaves, and is not counted as replaced. Something the person said outright is never replaced
+by an inferred habit. A record an older release edited so it can no longer be in the profile (made a
+decision, say) keeps the field and is still read, but is not in the profile until its clock's next
+version judges it again. The person turning a habit down takes it out at once, with their own event:
+forgetting or undoing it, marking it wrong, or correcting it, which makes it their own statement
+(the correction drops `habit` and `profile` in the same event). Dreaming then never writes that
+habit again; its pattern is kept so the records that would state it join it rather than start it
+over. Taking the forget or the correction back brings the habit back as it was, with no event from
+dreaming. Habits a release before this one wrote are judged again at their clock's first version.
 
 **Sessions, not counts.** A record carries the sessions and days it was said in (`seen`, at most 24
 pairs: the first and the newest). A summary from another session that states a stored record word
@@ -610,7 +643,8 @@ only lineage display and target resolution would be affected, never the records.
 
 **Release mapping.** Phase 0 ships alone as **0.7.0**. It has no model-call path and stops new
 noise. Phases 1 and 2 ship together as **0.8.0**, with dreaming on by default; their first runs clear
-the backlog. Phase 3 (habits) ships in **0.13.0**, on by default where dreaming is.
+the backlog. Phase 3 (habits) ships in batches from **0.13.0**, off by default until the release that
+turns it on passes the [spec's](phase3-profile/phase3-profile-spec.md) acceptance lines.
 
 **Who runs the gates.** Both gates are pre-release checks, not per-install checks. The agent
 preparing the release runs them on a sandbox copy of a real store and records the sample and the
