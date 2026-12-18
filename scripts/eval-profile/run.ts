@@ -6,6 +6,7 @@
 // share of versions where the two held the same patterns, each where it applies, is reported as
 // `agreement` (`agreementMembers`: the same patterns, wherever they apply).
 // --override / --bandOverride (reference rules only): JSON merged into the group's settings, for calibration.
+// F17: --keep k (line 2, both rules) and --join-keep k (line 1, reference rules), see below.
 // Acceptance line 2: --probe N (0: the probe off, the control) turns the resident block on, with its echo
 // --echo e (default .15) and the dream's speaker discrimination --speaker g (default .9); the report then
 // holds line 2's measures (metrics-probe.ts), and for the real code also reference C run the same way and
@@ -36,11 +37,20 @@ const root = args.get("root") ?? (process.platform === "linux" ? "/dev/shm" : tm
 const out = args.get("out");
 const probe = args.has("probe") ? { every: Number(args.get("probe")), e: Number(args.get("echo") ?? 0.15), g: Number(args.get("speaker") ?? 0.9),
 	...(args.has("keep") ? { keep: Number(args.get("keep")) } : {}) } : undefined;
-// --keep k (F17): the reference rules count the person's own words for a line in the session's block with chance k.
-// The real code has no such check yet, so it is refused there rather than silently ignored.
-if (probe?.keep !== undefined && (rules === "real" || !(probe.keep >= 0 && probe.keep <= 1))) throw new Error("--keep takes a number in [0, 1], with reference rules only");
+// --keep k (F17, line 2): in a session that showed the block, the person's own words for a pattern are found with
+// chance k, and the block's echo passes the check as often as the speaker check misses it (1 - --speaker). Reference
+// C counts what was not found only for a member whose line that block did not show, as the code does; the real code
+// writes the block down, keeps the person's turns and learns the quotes (drive.ts).
+if (probe?.keep !== undefined && !(probe.keep >= 0 && probe.keep <= 1)) throw new Error("--keep takes a number in [0, 1]");
+// --join-keep k (F17, line 1, reference rules only): line 1's measures with the block on as it would ship, the
+// probe every 4 versions and no echo, the person's words found with chance k in each session that showed the
+// block: what F17 costs joining, replacements and returns (at least one found to come in; the replaced line's
+// and a returning line's sessions each need theirs), and members' renewals with the probe.
+const joinKeep = args.has("join-keep") ? Number(args.get("join-keep")) : undefined;
+if (joinKeep !== undefined && (probe || rules === "real" || !(joinKeep >= 0 && joinKeep <= 1))) throw new Error("--join-keep takes a number in [0, 1], for line 1 with reference rules");
 const dynamicFor = (fidelity: Dynamic["fidelity"], seed: number): Dynamic | undefined =>
-	probe ? { probeEvery: probe.every, echo: { e: probe.e, g: probe.g, ...(probe.keep === undefined ? {} : { keep: probe.keep }) }, fidelity, seed } : undefined;
+	probe ? { probeEvery: probe.every, echo: { e: probe.e, g: probe.g, ...(probe.keep === undefined ? {} : { keep: probe.keep }) }, fidelity, seed }
+	: joinKeep !== undefined ? { probeEvery: 4, echo: { e: 0, g: 1, keep: joinKeep }, fidelity, seed } : undefined;
 
 type Row = Record<string, unknown>;
 const results: Record<string, Record<string, Row>> = {};
@@ -58,9 +68,9 @@ if (rules === "A" || rules === "C" || rules === "Cmax") {
 			for (let i = 0; i < users; i++) {
 				const o = observe(person(group, band as never, setup.seed, i), setup.fidelity, setup.seed);
 				const timeline = evaluate(o, rules, dynamic);
-				if (dynamic) people.push(scoreProbe(o, timeline)); else score(o, timeline, tally);
+				if (probe) people.push(scoreProbe(o, timeline)); else score(o, timeline, tally);
 			}
-			results[name]![band] = dynamic ? summaryProbe(people) : summary(tally);
+			results[name]![band] = probe ? summaryProbe(people) : summary(tally);
 		}
 	}
 } else {

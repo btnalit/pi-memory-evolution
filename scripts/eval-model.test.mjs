@@ -88,9 +88,12 @@ test('a subagent that made more tool calls than reading its request and writing 
 
 test('line 3\'s scenario: each past line is one habit\'s, the person never says a decoy in the window, and says every real habit', async () => {
 	const { PERSONAS } = await import('./eval-model/line3/scenario.ts');
+	const { personas } = await import('./eval-model/line3/drive.ts');
 	assert.equal(PERSONAS.length, 8);
 	for (const p of PERSONAS) {
-		assert.deepEqual([p.decoys.length, p.real.length, p.sessions.length], [5, 3, 5], p.id);
+		// Ten decoys since F17 (n = 400); T12's first run had the first five, which replay as they were.
+		assert.deepEqual([p.decoys.length, p.real.length, p.sessions.length], [10, 3, 5], p.id);
+		assert.deepEqual(personas([p.id], 5)[0].decoys.map((d) => d.key), p.decoys.slice(0, 5).map((d) => d.key));
 		const habits = [...p.decoys, ...p.real];
 		for (const h of habits) for (const line of h.past) assert.deepEqual(habits.filter((x) => x.match.test(line)).map((x) => x.key), [h.key], line);
 		const turns = p.sessions.flat();
@@ -106,10 +109,21 @@ test('one-sided 95% Clopper-Pearson bounds: 0 of 200 gives about .0149 (design d
 	assert.equal(lower95(0, 10), 0);
 });
 
+test('paired on-minus-off (F17 convention 9): Newcombe\'s method 10, one-sided 95%', async () => {
+	const { pairedDelta } = await import('./eval-model/line3/score.ts');
+	// T12's recordings scored under F17: no decoy renewed with the block on, 2 with it off.
+	assert.deepEqual(pairedDelta(0, 0, 2, 198), { n: 200, a: 0, b: 0, c: 2, d: 198, delta: -0.01, upper95: 0.0049 });
+	const even = pairedDelta(0, 3, 3, 394);
+	assert.equal(even.delta, 0);
+	assert.ok(even.upper95 > 0 && even.upper95 < 0.015, 'no difference: the bound is small but above 0');
+	assert.ok(pairedDelta(0, 20, 0, 380).upper95 > 20 / 400, 'the bound sits above the point estimate');
+});
+
 test('line 3\'s recordings in the repo: every reply matches the hash logged when it was taken, and a replay directory is set up from them', async () => {
 	const { unpack } = await import('./eval-model/line3/unpack.ts');
 	run((dir) => {
 		assert.equal(unpack(dir), 400);
+		assert.deepEqual(JSON.parse(readFileSync(join(dir, 'scenario.json'), 'utf8')), { decoys: 5, turns: false }, 'replayed as recorded: five decoys, no branch');
 		const r = new Recorder(join(dir, 'calls'));
 		assert.deepEqual(r.pending(), [], 'nothing pending before the replay');
 		assert.throws(() => unpack(dir), /not empty/u, 'never over a run that has replies');

@@ -741,6 +741,40 @@ metadata (the versions in a row each member has been in, and the day each one ou
 with no event: the register is unchanged. A version settled with the block or the probe off starts
 every count again and ends every probe, and with either off no line is out on probe.
 
+**Telling the person's words from the block's echo (F17).** Acceptance line 3 showed what the probe
+alone does not stop: with the block on, Pi's compaction summary writes the assistant following a line
+as what the user wants, learning files that as a new record, and the habit call cites it. So the block
+is written down for its session when it is fixed (`resident_shown`: the session, each line's habit
+record and pattern key, and when), before it is shown; a block that cannot be written is not shown.
+In a session that showed the block, a record resting on a summary counts for a line that block showed
+only with the person's own words from that session; so it does for a pattern the habit call says
+replaces that line, and for the line's own pattern coming back after it left. A pattern not in the
+profile that counts any session which showed the block comes in only when at least one record it rests
+on is the person's own words, or carries a quote of theirs, from whichever session: the echo line 3
+measured also grew new patterns, resting only on sessions where the person never said a word of it,
+while asking for their words in every such session would starve real habits, which are mostly done,
+not said. Those are found by the host, not the model: a summary of such a session
+keeps the person's own turns (what they typed: not a program's prompts, not what another extension
+sent, not commands), and only that learning call asks for a `quote` beside each claim about what the
+user wants, and a `quotes` map for records it was shown. A quote is kept on the record only when it is
+found word for word in one of those turns, after folding case, full-width forms, punctuation and
+spacing; it has at least 3 words or 6 CJK characters and at most 200 characters. A kept quote also
+outweighs the habit call marking that record as the assistant's. Everything else counts as before: the
+person's own statements and corrections, sessions with no block (so all old data, and everyone with the
+block off), and a member's evidence from a session whose block did not show it. Sessions held back are
+counted in the dream report under `set aside`. A host that cannot give a session's own turns gets no
+block (`/memory status` says why). A pattern that qualifies but waits for the person's words is counted
+in the dream report under `set aside` too. The price is evidence the person did give but that no quote
+was found for: an inferred line takes longer to be renewed, so it can leave earlier, and a pattern takes
+longer to join (acceptance line 1 and 2 reruns measure it, [the spec](phase3-profile/phase3-profile-spec.md)).
+
+What is kept, and for how long: the trace holds ids only, kept like the sources it belongs to. The
+person's turns are kept only with a summary of a session that showed the block, redacted, at most 8 KB
+(the newest that fit), and dropped as soon as that summary is learned from. A quote stays on its record
+as long as the record does, as its content does: forgetting, correcting or undoing the record takes it
+with it, `/memory notmine` takes the record out of what habits are read from, and a session marked not
+yours with `--session` counts for nothing, quote or not. With the block off nothing is kept.
+
 **Not done, by decision.** No always-injected profile layer by default: every injected byte is spent on every
 turn and a wrong note is carried everywhere, and the digest already finds a habit when it is
 relevant. No approval step or automatic rollback: a habit is an ordinary record with ordinary undo.
@@ -756,6 +790,7 @@ No process ancestry or session-file checks to tell programs apart; the speaker r
 | Events with actor `local` or `model` | Existing values |
 | Evidence `{basis, model}` on merged records | Existing combinations only |
 | Tables `dream_runs` and `dream_seen`; metadata `dream`, `dream_lease`, `dream_habits` | Ignored |
+| Table `resident_shown`, a trigger dropping a learned source's `turns`, record field `quotes`, source field `turns` (F17) | Ignored; an older release learning a source that still holds turns sends them with it, and the trigger drops them once it is learned |
 | `dream.json` | Not read before 0.8.0; the `habits` key is rejected before 0.13.0, which turns dreaming off there |
 | Schema | Unchanged (7) |
 

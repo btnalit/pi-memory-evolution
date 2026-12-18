@@ -12,7 +12,8 @@ import { MemoryStore } from "../../src/memory/memory-store.ts";
 import { HABIT_PROMPT } from "../../src/memory/patterns.ts";
 import { onProbe } from "../../src/memory/profile.ts";
 import { residentRows } from "../../src/memory/resident.ts";
-import { blockEchoes, type Bullet, type Observed } from "./model.ts";
+import { blockEchoes, hash, type Bullet, type Observed } from "./model.ts";
+import { rng } from "./population.ts";
 import type { Block, Dynamic, Snapshot, Timeline } from "./reference.ts";
 
 /** "daily": a run at the end of every working day. "real": only when dreamDue says one is due. */
@@ -103,6 +104,10 @@ export async function drive(o: Observed, options: { gates: Gates; root: string; 
 				const minutes = 8 * 60 + k * 50;
 				simNow = at(day, minutes);
 				let bullets = s.bullets;
+				// F17 (`dynamic.echo.keep` given): the person's words for each pattern this session says, as the host
+				// would find them in the session's turns: with chance `keep` (the draw reference C makes), and for an
+				// echo only when the speaker check missed it (the quote check's own slip, `g`).
+				let turns: string[] = [];
 				if (dynamic) {
 					// The session's block, as the extension fixes it at the session's first prompt.
 					if (dynamic.probeEvery) store.endProbe();
@@ -116,13 +121,31 @@ export async function drive(o: Observed, options: { gates: Gates; root: string; 
 					const echoes = blockEchoes(o, dynamic.seed, s, keys, dynamic.fidelity, dynamic.echo);
 					for (const b of echoes) byText.set(b.text, b);
 					bullets = [...s.bullets, ...echoes];
+					const keep = dynamic.echo.keep;
+					if (keep !== undefined && rows.length) {
+						store.traceResident(s.id, rows.map((r) => ({ habit: r.id, pattern: byId.get(r.id)?.habit?.key ?? "" })));
+						// Never what the habit call marks as the assistant's (a quote would outweigh that mark). The block's own
+						// echoes pass only as the speaker check's slip; the rest the session says, the model layer's older echo
+						// included, is the person's words with chance `keep`, as reference C draws it.
+						const fromBlock = new Set(echoes);
+						turns = bullets.filter((b) => b.pattern && !b.assistant && (fromBlock.has(b) || rng(hash(`${dynamic.seed}|${o.person.id}|${s.id}|${b.pattern}|keep`))() < keep)).map((b) => b.text);
+					}
 				}
 				store.capture({ id: `user:${s.id}:1`, scope: s.scope, kind: "user", content: "Carry on with the task from where we left it.", createdAt: new Date(at(day, minutes)).toISOString() });
 				// Background facts go where a summary keeps context: they are filed as facts, never read for habits.
 				const fact = (b: Bullet) => b.item.startsWith("fact");
 				const prefs = bullets.filter((b) => !fact(b)).map((b) => `- ${b.text}`), facts = bullets.filter(fact).map((b) => `- ${b.text}`);
 				const summary = [prefs.length ? `## Constraints & Preferences\n${prefs.join("\n")}` : "", facts.length ? `## Critical Context\n${facts.join("\n")}` : ""].filter(Boolean).join("\n\n");
-				if (summary) store.capture({ id: `compact:${s.id}:1`, scope: s.scope, kind: "summary", content: summary, createdAt: new Date(at(day, minutes + 30)).toISOString() });
+				if (summary) {
+					const id = `compact:${s.id}:1`;
+					store.capture({ id, scope: s.scope, kind: "summary", content: summary, createdAt: new Date(at(day, minutes + 30)).toISOString() }, { turns });
+					// Learning, where it has something to check: each record the summary says, with the person's words when
+					// they are in the turns (finishEvolution keeps a quote only where they are).
+					if (dynamic?.echo.keep !== undefined && turns.length) {
+						const run = store.beginEvolution(id);
+						if (run) store.finishEvolution(run, [], "eval/stub", {}, undefined, [], run.candidates.filter((m) => turns.includes(m.content)).map((m) => ({ id: m.id, text: m.content })));
+					}
+				}
 				if (dynamic?.probeEvery) { simNow = at(day, minutes + 30); store.endProbe(); }
 			});
 			// Learning is not simulated: what it would add, the summaries' own bullets already are.
