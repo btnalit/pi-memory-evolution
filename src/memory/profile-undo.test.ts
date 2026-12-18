@@ -246,6 +246,31 @@ test('a version undone, taken back, then changed by a later one is reported as c
 	assert.throws(() => s.undoProfileVersion('local', '/p', 1), /1 record\(s\) changed since by a later change/u);
 }));
 
+test('a replacement that could not be written leaves the older pattern listed with what the reply found (review F6)', () => using(async (s) => {
+	work(s, days(96, 7));
+	for (const [session, d] of [['s1', 60], ['s2', 52], ['s3', 45]] as const) s.capture(said(session, d, `Install packages with yarn (${session}).`));
+	for (const [session, d] of [['s4', 58], ['s5', 50], ['s6', 43]] as const) s.capture(said(session, d, `Install packages with pnpm now (${session}).`));
+	await dream(s, [YARN, PNPM]);
+	const [yarn, pnpm] = [YARN, PNPM].map((g) => s.readMemories().find((m) => m.content === g.statement)!);
+	assert.ok(member(yarn!) && member(pnpm!), 'fixture: both in the profile');
+	// One reply finds yarn said again and claims pnpm replaces it; the write is refused this time.
+	s.capture(said('s7', 30, 'Install packages with yarn (s7).'));
+	s.capture(said('s8', 29, 'Install packages with pnpm now (s8).'));
+	const write = s.applyProfileChange.bind(s);
+	s.applyProfileChange = (plan, reason) => { if (plan.kind === 'profile_change') throw new Error('refused'); return write(plan, reason); };
+	const report = await dream(s, [YARN, { ...PNPM, replaces: YARN.statement }]);
+	assert.ok(report.failures.some((f) => /profile: change not written/u.test(f)), 'fixture: the replacement was not written');
+	const s7 = s.readMemories().find((m) => m.content.includes('(s7)'))!;
+	const listed = parseHabitState(s.habitState())!.patterns.find((p) => p.statement === YARN.statement);
+	assert.ok(listed?.cites.includes(s7.id), 'still listed, with the record that reply found');
+	assert.ok(member(get(s, yarn!.id)));
+	// Written on the next run: the older pattern goes then.
+	s.applyProfileChange = write;
+	await dream(s, [YARN]);
+	assert.equal(get(s, yarn!.id).supersededBy, pnpm!.id);
+	assert.ok(!parseHabitState(s.habitState())!.patterns.some((p) => p.statement === YARN.statement));
+}));
+
 test('a replacement waiting to be carried out moves no pattern: what the older habit gathers meanwhile counts when the claim falls', () => using(async (s) => {
 	work(s, days(96, 7));
 	for (const [session, d] of [['s1', 50], ['s2', 42], ['s3', 35]] as const) s.capture(said(session, d, `Install packages with yarn (${session}).`));
