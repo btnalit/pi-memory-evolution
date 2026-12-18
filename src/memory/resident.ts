@@ -47,6 +47,14 @@ export interface ResidentInput {
 
 type Lookup = (id: string) => DurableMemory | undefined;
 
+/** Whether the resident block is on: the one test for it in the whole system (T7 convention 7, F13). The
+ * block goes into the prompt, the dream marks the habits in it, and the probe counts and takes members out
+ * while, and only while, this holds: `habits` keeps the profile settled, `resident` asks for the block, and
+ * the host really places it. A host that takes the digest itself (`onDigest`) places no block yet; when it
+ * can (T13), this is the one place that changes. */
+export const blockOn = (policy: { readonly habits: boolean; readonly resident: boolean }, takesDigest: boolean): boolean =>
+	policy.habits && policy.resident && !takesDigest;
+
 /** A member of this scope's owner that applies here: everywhere, or in this very project (convention 8). */
 export const appliesHere = (m: DurableMemory, scope: string): boolean =>
 	!!m.profile && ownerOf(m.scope) === ownerOf(scope) && (m.profile.applies === GLOBAL || m.profile.applies === scope);

@@ -4,9 +4,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { GROUPS, GROUP_SEEDS, person } from './eval-profile/population.ts';
-import { FIDELITY, observe } from './eval-profile/model.ts';
+import { blockEchoes, FIDELITY, observe } from './eval-profile/model.ts';
 import { evaluate } from './eval-profile/reference.ts';
 import { emptyTally, score, summary } from './eval-profile/metrics.ts';
+import { scoreProbe, summaryProbe } from './eval-profile/metrics-probe.ts';
 import { drive } from './eval-profile/drive.ts';
 
 const RealDate = Date;
@@ -43,4 +44,39 @@ test('the real code holds what reference C holds, version by version', async () 
 	assert.ok(real.undo[1] > 0 && real.undo[0] === real.undo[1], `undo ${real.undo}`);
 	assert.deepEqual(real.failures, []);
 	assert.equal(globalThis.Date, RealDate, 'the real clock is back');
+});
+
+test('line 2: with the block on, its echo and the probe, the real code shows what reference C shows, session by session', async () => {
+	const o = one('sparse', 0);
+	const dynamic = { probeEvery: 4, echo: { e: 0.15, g: 0.9 }, fidelity: FIDELITY, seed };
+	const real = await drive(o, { gates: 'daily', root: tmpdir(), dynamic });
+	const ref = evaluate(o, 'C', dynamic);
+	const keys = (b) => [[...b.keys].sort(), [...b.probing].sort()];
+	assert.equal(real.blocks.length, o.sessions.length, 'one block a session');
+	for (const [i, b] of real.blocks.entries()) assert.deepEqual(keys(b), keys(ref.blocks[i]), `session ${b.session}`);
+	const global = ref.snapshots.filter((s) => s.scope === 'global');
+	for (const [i, s] of real.snapshots.entries()) assert.deepEqual([...s.resident].sort(), [...global[i].resident].sort(), `version ${s.version}`);
+	assert.deepEqual([...real.probes].sort(), [...ref.probes].sort(), 'the same members went out on probe as often');
+	assert.ok(real.blocks.some((b) => b.probing.size), 'fixture: a block left a member out on probe');
+	assert.ok(real.blocks.some((b) => blockEchoes(o, seed, o.sessions.find((s) => s.id === b.session), b.keys, FIDELITY, dynamic.echo).length), 'fixture: the block echoed');
+	assert.deepEqual(real.failures, []);
+	assert.equal(globalThis.Date, RealDate, 'the real clock is back');
+	// The measures: the probe on takes members out; off, the control never does.
+	const on = summaryProbe([scoreProbe(o, ref)]), off = summaryProbe([scoreProbe(o, evaluate(o, 'C', { ...dynamic, probeEvery: 0 }))]);
+	assert.ok(on.probesPerItem > 0 && on.longDaysOut > 0, JSON.stringify(on));
+	assert.equal(off.probesPerItem, 0);
+	assert.equal(off.longDaysOut, 0);
+});
+
+test('line 2: an echo is drawn from the session and the line alone, so every arm sees the same one', () => {
+	const o = one('normal', 2);
+	const echo = { e: 0.5, g: 0.5 };
+	const keys = [...o.statements.keys()];
+	const s = o.sessions.find((x) => !x.bullets.length) ?? o.sessions[0];
+	const all = blockEchoes(o, seed, s, keys, FIDELITY, echo), reversed = blockEchoes(o, seed, s, [...keys].reverse(), FIDELITY, echo);
+	assert.deepEqual(all, reversed, 'the order of the block does not matter');
+	const one_ = blockEchoes(o, seed, s, [all[0].pattern ?? keys.find((k) => o.itemOf.get(k) === all[0].item)], FIDELITY, echo);
+	assert.deepEqual(one_, [all[0]], 'nor what else is in it');
+	assert.deepEqual(blockEchoes(o, seed, s, keys, FIDELITY, { e: 0, g: 0.5 }), [], 'no echo at e = 0');
+	assert.ok(all.every((b) => b.echo && !s.bullets.some((x) => x.item === b.item)), 'only lines the session did not bring up');
 });

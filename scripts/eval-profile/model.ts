@@ -124,3 +124,40 @@ export function observe(person: Person, fidelity: Fidelity, seed: number): Obser
 	return { person, sessions, statements, itemOf, replaces };
 }
 
+
+/** Acceptance line 2's echo through the resident block (spec section 7, the probe's stress test): in a
+ * session whose block shows a line the person does not bring up, the assistant follows it and the summary
+ * restates it as the person's, with chance `e`; the dream's model marks that as the assistant's with
+ * chance `g` (speaker discrimination), else it counts as the person saying it. */
+export interface BlockEcho { e: number; g: number }
+/** FNV-1a: a draw that depends only on what it is about, not on the order things happen in. */
+const hash = (text: string) => { let h = 2_166_136_261; for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16_777_619); } return h >>> 0; };
+/**
+ * The echoes of one session, given the patterns in its block when it started: one per line the person did
+ * not bring up (a habit kept as two patterns is one line, as the block shows it once in effect), each
+ * drawn from the seed, the session and the line alone. So the reference rules and the real code, and the
+ * probe on and off, draw the same echo for the same session and line, and differ only in what was shown.
+ */
+export function blockEchoes(o: Observed, seed: number, session: Seen, block: Iterable<string>, fidelity: Fidelity, echo: BlockEcho): Bullet[] {
+	if (!echo.e) return [];
+	const said = new Set(o.person.sessions.find((s) => s.id === session.id)?.items ?? []);
+	for (const b of session.bullets) said.add(b.item);
+	const lines = new Map<string, string>();
+	for (const key of [...block].sort()) {
+		const item = o.itemOf.get(key);
+		if (!item) continue;
+		const line = item === "merge" ? key : item;
+		if (!lines.has(line)) lines.set(line, key);
+	}
+	const out: Bullet[] = [];
+	for (const [line, key] of lines) {
+		if (said.has(line)) continue;
+		const r = rng(hash(`${seed}|${o.person.id}|${session.id}|${line}`));
+		if (r() >= echo.e) continue;
+		const cited = r() < fidelity.cite, assistant = r() < echo.g;
+		const item = o.person.items.find((i) => i.id === line);
+		const base = item ? statementOf(o.person, item) : o.statements.get(key)!;
+		out.push({ text: `${base} as the assistant applied it (${session.id})`, item: line, ...(cited ? { pattern: key } : {}), assistant, echo: true });
+	}
+	return out;
+}

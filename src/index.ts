@@ -32,8 +32,9 @@ import { hostRoutingPolicy, type HostRoutingPolicy } from './memory/routing-poli
 import { checkHostScope, promptNormalizer, type NormalizePrompt } from './host-prompt.ts';
 import { changedSomething, dreamDue, runDream, summarize, type DreamReport } from './memory/dream.ts';
 import { planHygiene, selectGroups } from './memory/dream-select.ts';
-import { residentDropped, residentRows, residentText, type ResidentRow } from './memory/resident.ts';
-import { onProbe } from './memory/profile.ts';
+import { appliesHere, blockOn, residentDropped, residentRows, residentText, type ResidentRow } from './memory/resident.ts';
+import { noticeText } from './memory/profile-notice.ts';
+import { member, onProbe } from './memory/profile.ts';
 
 export { openMemoryAdmin, provenanceOf, confidenceOf, MemoryAdminError, type MemoryAdmin, type MemoryAdminOptions, type AdminMemory, type AdminMemoryDetail, type AdminEvent, type AdminChange, type AdminQuality, type Provenance } from "./admin.ts";
 
@@ -358,38 +359,70 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	};
 	/** Each session's resident block (resident.ts; design doc, "T7 实现约定"): put together at the
 	 * session's first prompt, with the history watermark it was read at, and fixed for the session. Lines
-	 * only leave it, when the person turns one down since. No lines when it is off: both `habits` and
-	 * `resident` must be on, and a host that takes the digest itself (`onDigest`) gets none until it can
-	 * place the block too. Kept in memory only, so a reload puts it together again. */
+	 * only leave it, when the person turns one down since. No lines while `blockOn` says it is off (both
+	 * `habits` and `resident` on, and not a host that takes the digest itself). Kept in memory only, so a
+	 * reload puts it together again. */
 	const residentIn = new Map<string, { rows: ResidentRow[]; since: number; probe: boolean }>();
+	const takesDigest = !!dependencies.onDigest;
 	/** After a capture: a member out on probe said again in it is back from the next session (T8 convention 3). */
 	const probeAfterCapture = (ctx: ExtensionContext): void => {
 		if (!residentIn.get(sessionOf(ctx) ?? "")?.probe) return;
 		try { getStore().endProbe(); } catch (error) { report(ctx, error); }
 	};
+	/** The block as it is fixed for a new session. Whatever fails here is reported and the session keeps the
+	 * block it got, an empty one at worst: it is never put together again on a later prompt, where it could
+	 * gain lines (T7 convention 3, F14). */
+	const freezeResident = (ctx: ExtensionContext): { rows: ResidentRow[]; since: number; probe: boolean } => {
+		const { policy } = dreamPolicy();
+		const on = blockOn(policy, takesDigest), probe = on && policy.probeEvery > 0;
+		if (!on) return { rows: [], since: 0, probe };
+		try {
+			const store = getStore();
+			// A member out on probe said again since is back from this session on (T8 conventions 3, 4). When
+			// that check fails, the block goes by the probe as it is stored.
+			if (probe) try { store.endProbe(); } catch (error) { report(ctx, error); }
+			const since = store.historyWatermark(), records = store.readMemories();
+			const byId = new Map(records.map((m) => [m.id, m]));
+			const probing = probe ? new Set(onProbe(store.profileState().state, (id) => byId.get(id)).keys()) : undefined;
+			return { since, probe, rows: residentRows({ records, scope: scopeOf(ctx), notOwn: store.notOwnSessions(), disowned: store.disownedSessions(), ...(probing ? { probing } : {}) }) };
+		} catch (error) {
+			report(ctx, error);
+			return { rows: [], since: 0, probe };
+		}
+	};
+	/** Where a habit can apply in this session: everywhere, and this project when it is one. */
+	const placesOf = (scope: string): string[] => (isPathScope(scope) ? ["global", scope] : ["global"]);
+	let noticeReset = false;
+	/** At a session's first prompt: what dreaming changed in the profile that applies here since it was last
+	 * said, once, to the person and never to the model (T9 conventions 1–5). Without a UI, or with habits
+	 * off, nothing is said and nothing is marked said: turned on again, the first session says the newest
+	 * lines of what changed meanwhile (T9 convention 3). */
+	const announceProfile = (ctx: ExtensionContext): void => {
+		if (!ctx.hasUI) return;
+		try {
+			if (!dreamPolicy().policy.habits) return;
+			const scope = scopeOf(ctx), taken = getStore().takeProfileNotices(ownerOf(scope), placesOf(scope));
+			if (taken.reset) noticeReset = true;
+			const text = noticeText(taken.clocks);
+			if (text) notify(ctx, text, "info");
+		} catch (error) { report(ctx, error); }
+	};
 	const residentFor = (ctx: ExtensionContext): ResidentRow[] => {
 		const session = sessionOf(ctx) ?? "";
-		const store = getStore();
 		let entry = residentIn.get(session);
 		// Most recently used last, as `shownIn`: a session in use is never the one dropped to make room (F12).
 		if (entry) { residentIn.delete(session); residentIn.set(session, entry); }
 		if (!entry) {
-			const { policy } = dreamPolicy();
-			const on = policy.habits && policy.resident && !dependencies.onDigest, probe = on && policy.probeEvery > 0;
-			// A member out on probe said again since is back from this session on (T8 conventions 3, 4).
-			if (probe) store.endProbe();
-			const since = store.historyWatermark(), records = on ? store.readMemories() : [];
-			const byId = new Map(records.map((m) => [m.id, m]));
-			const probing = probe ? new Set(onProbe(store.profileState().state, (id) => byId.get(id)).keys()) : undefined;
-			entry = { since, probe, rows: on ? residentRows({ records, scope: scopeOf(ctx), notOwn: store.notOwnSessions(), disowned: store.disownedSessions(), ...(probing ? { probing } : {}) }) : [] };
+			entry = freezeResident(ctx);
 			residentIn.set(session, entry);
 			for (const key of residentIn.keys()) { if (residentIn.size <= SHOWN_SESSIONS) break; residentIn.delete(key); }
 		} else if (entry.rows.length) {
 			// Turned off mid-session: the block is empty from this prompt on, and stays so for the session;
 			// turned on again, it waits for the next session (F11, T7 convention 3).
 			const { policy } = dreamPolicy();
-			if (!policy.habits || !policy.resident) entry.rows = [];
+			if (!blockOn(policy, takesDigest)) entry.rows = [];
 			else {
+				const store = getStore();
 				const touched = store.changedByPersonSince(entry.since, entry.rows.map((r) => r.id));
 				const dropped = residentDropped(entry.rows, (id) => store.memory(id), touched, scopeOf(ctx), store.notOwnSessions(), store.disownedSessions());
 				if (dropped.size) entry.rows = entry.rows.filter((r) => !dropped.has(r.id));
@@ -398,7 +431,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		const keep = dependencies.filter;
 		if (!keep || !entry.rows.length) return entry.rows;
 		// The host's filter is asked again each prompt: what it hides is its own boundary, not a change to the block.
-		const { frozen } = store.snapshot();
+		const { frozen } = getStore().snapshot();
 		return entry.rows.filter((r) => { const m = frozen.get(r.id); return !!m && hostKeeps(keep, m, "digest", ctx); });
 	};
 	/** The host's tags for one background call, when it asked for any. */
@@ -514,6 +547,41 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		const due = dreamDue(current, loaded.policy);
 		const lastText = last ? `last run ${new Date(last.startedAt).toISOString()} (${last.id}): ${summarize(last.data as unknown as DreamReport)}` : "never run";
 		return `Dreaming: ${lastText}; ${due.due ? "due once Pi is idle" : due.why}; about ${current.dreamState().waiting} group(s) waiting.${loaded.warning ? ` dream.json: ${loaded.warning}.` : ""}`;
+	};
+	/** The profile in /memory status (T9 convention 7): whether habits and the block are on, and where each
+	 * clock that applies here stands, with D; and this session's block as it was fixed. */
+	const profileStatus = (current: MemoryStore, ctx: ExtensionContext): string => {
+		const loaded = dreamPolicy();
+		if (loaded.error) return "";
+		try {
+			const { policy } = loaded, scope = scopeOf(ctx), clocks = current.profileSummary(ownerOf(scope), placesOf(scope));
+			const kept = clocks.reduce((n, c) => n + c.stated + c.inferred, 0);
+			if (!policy.habits) return `\nProfile: habits off; ${kept} member(s) kept here`;
+			const on = blockOn(policy, takesDigest);
+			const block = on ? `resident block on, probe ${policy.probeEvery ? `every ${policy.probeEvery} versions` : "off"}`
+				: `resident block off (${takesDigest ? "the host takes the digest itself" : hostDream ? "set by the host" : "dream.json"})`;
+			const lines = [`Profile: habits on; ${block}`];
+			for (const c of clocks) lines.push(`Profile ${c.applies === "global" ? "everywhere" : "in this project"}: ${c.version ? `version ${c.version}` : "no version yet"}, ${c.stated + c.inferred} member(s) (${c.stated} stated, ${c.inferred} inferred), ${c.probing} out on probe; turned down in the last 8 versions: ${c.turnedDown}`);
+			if (on) {
+				const entry = residentIn.get(sessionOf(ctx) ?? ""), text = entry ? residentText(entry.rows) : undefined;
+				lines.push(entry ? `Resident block this session: ${entry.rows.length} line(s), ${text ? Buffer.byteLength(text) : 0} bytes` : "Resident block this session: not put together yet");
+			}
+			if (noticeReset) lines.push("Profile notices: their record could not be read and was reset; earlier changes are in /memory history");
+			return `\n${lines.join("\n")}`;
+		} catch (error) {
+			return `\nProfile: could not be read (${failureCode(error)})`;
+		}
+	};
+	/** /memory profile: the members that apply here, each with how it got in and when it was last said
+	 * (Habit.lastAt, T9 convention 8). Read only. */
+	const profileView = (current: MemoryStore, scope: string): string => {
+		const records = current.readMemories(), byId = new Map(records.map((m) => [m.id, m]));
+		const out = onProbe(current.profileState().state, (id) => byId.get(id));
+		const here = records.filter((m) => member(m) && appliesHere(m, scope));
+		if (!here.length) return `No profile here yet.${dreamPolicy().policy.habits ? "" : " Habits are off (dream.json \"habits\")."}`;
+		here.sort((a, b) => (a.profile!.basis === b.profile!.basis ? 0 : a.profile!.basis === "explicit" ? -1 : 1) || (b.habit?.sessions ?? 0) - (a.habit?.sessions ?? 0) || (a.id < b.id ? -1 : 1));
+		return [`Profile here: ${here.length} member(s). /memory forget <id> takes one out; /memory profile undo [N] [global] undoes a version.`,
+			...here.map((m) => `- ${m.id} (${m.profile!.basis === "explicit" ? "stated" : "inferred"}) ${redact(m.content).replace(/\s+/gu, " ").trim()}; applies ${m.profile!.applies === "global" ? "everywhere" : "in this project"}; since version ${m.profile!.version}; last said ${m.habit?.lastAt?.slice(0, 10) ?? "not known"}${out.has(m.id) ? "; out on probe" : ""}`)].join("\n");
 	};
 	/** Cross-provider fallback stays on by default and never blocks a route. But a stand-in that takes
 	 * learning input off the user's own machine or network, to a hosted model they never listed in
@@ -659,7 +727,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				const signal = AbortSignal.any([lifetime.signal, ...(manual && ctx.signal ? [ctx.signal] : [])]);
 				const result = await runDream(getStore(), ctx, signal, { policy, manual, complete: dependencies.requestHeaders ? tagged(dependencies.complete ?? completeMemory, "dreaming") : dependencies.complete,
 					onUsage: sessionUsage(ctx, "dream", "background dreaming"), timeoutMs: dependencies.timeoutMs,
-					onRoute: announceRoute(ctx, "dreaming"), ...(warning ? { warning } : {}) });
+					onRoute: announceRoute(ctx, "dreaming"), takesDigest, ...(warning ? { warning } : {}) });
 				if (!manual && changedSomething(result) && ctx.hasUI && getStore().takeNotice(`dream:${result.runId}`))
 					notify(ctx, `Memory dreaming (run ${result.runId}) tidied ${result.groups} group(s): merged ${result.merged + result.mergedAway}→${result.merged}, retired ${result.retired}, rewritten ${result.rewritten}, retired ${result.hygiene.duplicates + result.hygiene.contained + result.hygiene.fragments} duplicate/contained/fragment record(s), and closed ${result.hygiene.conflicts} conflict(s) unresolved for 30 days. /memory dream undo reverts the whole run; /memory history lists each change.`, "info");
 				return result;
@@ -771,7 +839,9 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		currentDigest?.abort();
 		// The resident block goes on every prompt, an empty one too, so the front of the prompt stays the same.
 		let rows: ResidentRow[] = [];
-		if (!dependencies.onDigest) try { rows = residentFor(ctx); } catch (error) { report(ctx, error); }
+		const firstPrompt = !residentIn.has(sessionOf(ctx) ?? "");
+		try { rows = residentFor(ctx); } catch (error) { report(ctx, error); }
+		if (firstPrompt) announceProfile(ctx);
 		const block = residentText(rows);
 		// What the block says, the digest does not say again: its lines and, for one said outright, the person's words it rests on.
 		const inBlock = new Set(rows.flatMap((r) => [r.id, ...r.basis]));
@@ -869,7 +939,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	});
 
 	pi.registerCommand("memory", {
-		description: "Automatic memory: list, show, search, explain, learning, status, history, evolve, dream, export, backup, import, archive-legacy, undo, profile undo, feedback, correct, forget, notmine, pin, conflict, resolve, adopt",
+		description: "Automatic memory: list, show, search, explain, learning, status, history, evolve, dream, export, backup, import, archive-legacy, undo, profile, profile undo, feedback, correct, forget, notmine, pin, conflict, resolve, adopt",
 		handler: async (args, ctx) => {
 			if (lifetime.signal.aborted) return;
 			try {
@@ -880,7 +950,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				if (operation === "status") {
 					// No model is not a route: captured sources wait, unclaimed, until Pi has one selected.
 					const model = ctx.model ? modelLabel(`${ctx.model.provider}/${ctx.model.id}`) : undefined;
-					text = `${current.status()}\nCurrent model: ${model ?? 'none selected; captured sources wait until one is'}\nRoutes: ${standIns(ctx, current)} (at most ${current.policy.sourceModels} models per source)\n${model ? current.budgetStatus(model, Date.now(), { provider: ctx.model!.provider, pricing: ctx.model!.cost }) : 'Shared model budget: no model selected.'}\n${dreamStatus(current)}${current.disownedSessions().size ? `\nSessions marked not yours: ${current.disownedSessions().size}; no habit counts them (/memory notmine --session lists them)` : ""}\nCapture origin: ${scope}${hostScope ? ' (set by the host)' : ''}\nRecall: all origins, topic-based${hosted ? `\nHost prompt normalizer: ${dependencies.normalizePrompt ? 'host function' : 'leading HTML comments removed'}${normalizeFailed ? '; the host function failed at least once, the default was used' : ''}` : ''}\nRecovery polling: every ${(dependencies.pollMs ?? RECOVERY_POLL_MS) / 1000}s while Pi is running${hostRouting ? "\nPolicy: set by the host; recovery.json, locality.json and dream.json are not read" : ""}${asyncFilter ? "\nHost filter: returned a promise at least once; the records it did so for were hidden" : ""}${digestTimeouts ? `\nHost digest callback: did not finish within ${(dependencies.onDigestTimeoutMs ?? ON_DIGEST_TIMEOUT_MS) / 1000}s on ${digestTimeouts} prompt(s); those turns went on without waiting for it` : ""}${reservedHeaders.size ? `\nHost request headers: ${[...reservedHeaders].sort().join(", ")} dropped; those names are reserved for credentials, framing or the provider's protocol` : ""}${presentHeaders.size ? `\nHost request headers: ${[...presentHeaders].sort().join(", ")} skipped; Pi's session or the model's configuration already sets them` : ""}${longHeaders.size ? `\nHost request headers: ${[...longHeaders].sort().join(", ")} dropped; a value may be at most ${MAX_TAG_VALUE_LENGTH} characters and all tags together ${MAX_TAGS_LENGTH}` : ""}${asyncHeaders ? "\nHost request headers: the callback returned a promise, so background calls go untagged" : ""}`;
+					text = `${current.status()}\nCurrent model: ${model ?? 'none selected; captured sources wait until one is'}\nRoutes: ${standIns(ctx, current)} (at most ${current.policy.sourceModels} models per source)\n${model ? current.budgetStatus(model, Date.now(), { provider: ctx.model!.provider, pricing: ctx.model!.cost }) : 'Shared model budget: no model selected.'}\n${dreamStatus(current)}${profileStatus(current, ctx)}${current.disownedSessions().size ? `\nSessions marked not yours: ${current.disownedSessions().size}; no habit counts them (/memory notmine --session lists them)` : ""}\nCapture origin: ${scope}${hostScope ? ' (set by the host)' : ''}\nRecall: all origins, topic-based${hosted ? `\nHost prompt normalizer: ${dependencies.normalizePrompt ? 'host function' : 'leading HTML comments removed'}${normalizeFailed ? '; the host function failed at least once, the default was used' : ''}` : ''}\nRecovery polling: every ${(dependencies.pollMs ?? RECOVERY_POLL_MS) / 1000}s while Pi is running${hostRouting ? "\nPolicy: set by the host; recovery.json, locality.json and dream.json are not read" : ""}${asyncFilter ? "\nHost filter: returned a promise at least once; the records it did so for were hidden" : ""}${digestTimeouts ? `\nHost digest callback: did not finish within ${(dependencies.onDigestTimeoutMs ?? ON_DIGEST_TIMEOUT_MS) / 1000}s on ${digestTimeouts} prompt(s); those turns went on without waiting for it` : ""}${reservedHeaders.size ? `\nHost request headers: ${[...reservedHeaders].sort().join(", ")} dropped; those names are reserved for credentials, framing or the provider's protocol` : ""}${presentHeaders.size ? `\nHost request headers: ${[...presentHeaders].sort().join(", ")} skipped; Pi's session or the model's configuration already sets them` : ""}${longHeaders.size ? `\nHost request headers: ${[...longHeaders].sort().join(", ")} dropped; a value may be at most ${MAX_TAG_VALUE_LENGTH} characters and all tags together ${MAX_TAGS_LENGTH}` : ""}${asyncHeaders ? "\nHost request headers: the callback returned a promise, so background calls go untagged" : ""}`;
 				}
 				else if (operation === "learning") text = `Last learning capture (transient, not proof of updates):\n${lastLearning}\n${current.processingStatus()}`;
 				else if (operation === "explain") {
@@ -956,6 +1026,8 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 					const result = current.undoChanges(id);
 					if (!result.event) throw new CommandError(nothingUndone(result.skipped));
 					text = `Undo recorded: ${result.events.join(", ")}${leftAlone(current, result)}`;
+				} else if (operation === "profile" && !id) {
+					text = profileView(current, scope);
 				} else if (operation === "profile") {
 					// Undo one version of the person's profile: by default the newest that changed something
 					// here (everywhere, and this project), or number N of this project's clock (of everywhere's

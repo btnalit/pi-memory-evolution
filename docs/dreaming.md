@@ -618,6 +618,36 @@ about how the person works with the assistant, tools, format or process; a habit
 profile is never taken out for that. The model can narrow where a habit applies to the one project
 it is about (the project of its newest evidence), never widen it.
 
+**Being told.** What dreaming changed in the profile is said once, as a notice to the person (never
+to the model), at the first prompt of the next session it applies to: everywhere's changes in any
+session of the owner's, a project's only in that project. One line per change: a version says what
+it added and removed and how many it moved or made stated, with `/memory profile undo N` (`... N
+global` for everywhere) to take it back; a change between versions (a habit said outright joining or
+becoming stated, a replacement carried out, one archived when the person took back what it rested
+on) says the same with `/memory undo <event-id>`. A change whose records are filed in several scopes
+is still one line: a version's events are one line, and so are those of one change between versions
+(their shared `change` key), whose undo names the first of them and takes back all of it. What the
+person did themselves is not said back to them, nor a change that stands undone (one of its events
+undone is all of it). At most the 3 newest lines per place are said; older ones are counted and are
+in `/memory history`. Without a UI nothing is said and nothing is marked said. Nor while habits are
+off: versions still settle then and members still leave at their line, but none of it is said or
+marked said, so the first session after habits are turned on again says the newest 3 lines per place
+and counts the rest. What was said is kept per owner and place as the last event said (metadata
+`profile_notice`); if it cannot be read it is set to now and nothing older is said, and
+`/memory status` says so.
+
+**Turned down (D).** For each place, D is how many inferred members the person took out themselves
+(forget, correct, or undoing the version that put one in) within the last 8 versions of that place's
+clock, each habit once; a move, a habit said outright and one that left at a settlement do not
+count, nor an act of the person's that stands undone (it counts again if that undo is undone). It is
+a reminder that the profile may be learning the wrong things, said after a place's newest notice
+line when above 0 and always in `/memory status`, which shows per place the version, the members
+(stated and inferred), how many are out on probe, and D, whether habits and the resident block are
+on and why not, and this session's block (lines and bytes).
+`/memory profile` lists the members that apply here, with how each got in, where it applies, the
+version it joined in, when it was last said (the first day of its newest evidence session) and
+whether it is out on probe.
+
 **Undoing a version.** `/memory profile undo [N] [global]` takes back version N of the profile here
 (the project, or everywhere with `global`); without N, the newest version here that changed
 something and was not undone. `/memory undo <id>` on a `profile_version` or `profile_change` event
@@ -691,8 +721,9 @@ all the words one said outright rests on; a member a version took out or added s
 session. Turning `habits` or `resident` off empties the block from the next prompt for the rest of
 the session; turning it on waits for the next session. The digest does not repeat a line, nor the person's words a stated line rests on, and those
 count as shown in the session, so a summary of it repeating them adds no session to them. A host
-that takes the digest itself (`onDigest`) gets no block yet, and a host's `filter` is asked about each
-line on every prompt, with `use` `"digest"`. This is the settled design's resident block (spec
+that takes the digest itself (`onDigest`) gets no block yet; for it the block counts as off
+everywhere, so the dream marks no habit as shown and the probe below neither counts nor takes out. A
+host's `filter` is asked about each line on every prompt, with `use` `"digest"`. This is the settled design's resident block (spec
 section 6); it is on by default only once that design passes its acceptance lines.
 
 **The probe.** A line shown in the block can come back as an echo: the agent follows it, a summary
@@ -702,7 +733,9 @@ that makes it four. It stays a member: the digest still finds it when it is rele
 model is no longer told it is shown, and undo, forget and leaving by absence work on it as on any
 member. It is back from the next session as soon as the person says it again in a session of their
 own that started after the day it went out; this is checked when a session starts, after each
-capture and after each dream. Said nowhere, it stays out until it leaves the profile. A line said
+capture and after each dream. When the check at a session's start fails, it is reported and that
+session's block goes by the probe as stored; the block is never put together again later in the
+session. Said nowhere, it stays out until it leaves the profile. A line said
 outright is never taken out. Where it stands is kept beside each clock in the `profile_state`
 metadata (the versions in a row each member has been in, and the day each one out on probe went),
 with no event: the register is unchanged. A version settled with the block or the probe off starts
