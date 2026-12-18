@@ -1,0 +1,75 @@
+# Acceptance line 1: the profile on simulated people
+
+`docs/phase3-profile/phase3-profile-spec.md` sets acceptance line 1 for the profile (spec C) on simulated
+people: habits taken in within 4 and 6 versions, stopped habits gone, long breaks survived, a habit with an
+unusual gap still leaving, a version undone one version later. The spec's own simulation is not in the
+repository (only its results, `docs/phase3-profile/data/`). This harness rebuilds it and measures the real
+code: `MemoryStore` and `runDream`, unchanged, with the model replaced by a stub.
+
+Nothing here ships: `scripts/` is not in the package, and the results live in `docs/phase3-profile/data/t11/`,
+which its `.npmignore` keeps out too.
+
+## What is in it
+
+| File | What it does |
+|---|---|
+| `population.ts` | The simulated people, seeded: bands (sparse / normal / heavy) and groups (train, held-out seeds, held-out personas, stress, stress held-out), as the spec's 方法 section describes them. Only the person's side: which day they work, how many sessions, which of their habits comes up in each. |
+| `model.ts` | What the model layer makes of it, drawn once per person: which mentions the summary keeps (.93), which records the habit call cites (.97), echoes (.1, 40% not marked as the assistant's), split habits (.05), misjudged non-habits (.1), wrong merges (.3 a person), noticed tool switches (.9). Held-out personas get the spec's worse model. |
+| `reference.ts` | The rules as the spec writes them, straight on that evidence: A (#119: 3 sessions, 7 calendar days, gone after 60 calendar days) and C (3 sessions on 3 data days over 7 calendar days, joins and leaves at versions of 7 data days per clock, leaves after max(14, 2 × the longest of the last 5 gaps) absent data days, replaced at once). Cmax is C with the spec's first-draft exit ruler (the longest of all gaps), kept to explain the undo numbers. |
+| `drive.ts` | The real code over one person, on a simulated clock: each session captured as Pi captures it (the person's turn, then the compaction summary), dreaming at the end of each working day (`daily`) or only when `dreamDue` says so (`real`), the profile read once dreaming has settled each version (its 7th data day when dreaming runs daily, later under the gates), and every version that changed something undone on a copy of the store once its clock has settled one more. |
+| `metrics.ts` | The measures, under the names of the spec's data files. |
+| `run.ts` | The runner: reference rules in-process, the real code in worker processes (`worker.ts`). |
+| `compare.ts` | The table: spec, reference and real code side by side, against the line. |
+
+The stub model answers each habit call from the decisions drawn in `model.ts`, by the record's text: each
+summary line carries its session's id, so the records of one habit in two sessions are told apart the way
+rewording tells them apart in real summaries. Background facts go under the summary's context heading,
+which files them as facts; the habit call never reads facts. Learning is not simulated: the summaries'
+own lines are the records.
+
+## Running it
+
+```sh
+# The reference rules, fast (one to two minutes each for 4 groups × 3 bands × 1000 people):
+node scripts/eval-profile/run.ts --rules C --groups train,heldoutPersonas,stress,stressHeldout --users 1000 --out c.json
+node scripts/eval-profile/run.ts --rules A --groups train,heldoutPersonas,stress,stressHeldout --users 1000 --out a.json
+node scripts/eval-profile/run.ts --rules Cmax --groups train --users 1000 --out cmax.json
+# The real code, one store per person in /dev/shm, 4 worker processes (a heavy person takes about 2 minutes):
+node scripts/eval-profile/run.ts --rules real --gates daily --groups train --users 40 --workers 4 --out real.json
+# The table:
+node scripts/eval-profile/compare.ts --refA a.json --refC c.json --real real.json
+```
+
+`npm test` runs `scripts/eval-profile.test.mjs`: one person through the real code, version by version
+against reference C.
+
+## How the numbers are read
+
+- **Calibration.** The spec's generator is not published, so this one was fitted to the spec's numbers for
+  rule A (#119), whose implementation is not in question: low-frequency habits come up on a working day
+  with probability .15 (weekly) and .14 (occasional), habits per session .25–.8 (the spec's "habit p base"),
+  and the spread of activity across people per band. Rule C was never fitted.
+- **Where a C number differs from the spec, whose is it?** The table's 规则效应之差 column is
+  (reference C − reference A) − (spec C − spec A): what C changes over A on these people, less what it
+  changed on the spec's. Near 0 while the C column is off, the gap is the simulated people's (the same gap
+  shows in A). Recall rows sit at +.02–.03 for sparse and normal and −.02 for heavy in both A and C.
+- **Real code against reference C.** Each person driven through the real code is also run through
+  reference C, and `agreement` is the share of versions in which the two held exactly the same habits.
+- **Recall.** The spec counts a habit as taken in once it passes the entry rule within 4 (6) versions'
+  data days: A and C give the same numbers there, though A's 60-day calendar expiry empties sparse
+  people's versions. The reference rules report it that way (`recall4v`); the real code can only show the
+  version a habit was published in, so its `recall4v` is "published by the 4th version" (`published4v`,
+  reported for the reference rules too).
+- **Unusual gap.** As in the spec's data, a habit whose person has no 4 more versions after it stopped
+  counts as gone (`pausefadeStillInAfter4Versions`); the share among the ones that do is
+  `pausefadeMeasurable`.
+- **Undo.** The real code undoes the whole version with `/memory profile undo N`'s own call; success is
+  nothing left over (no record skipped). The reference rules count a version whole when every record it
+  moved still stands where the version put it one version later, as the spec's `batchOk_membershipOnly`.
+
+- **The verdict** is reference C's on 1000 people a band: the real code holds the same members as
+  reference C version by version, on far fewer people (a heavy person takes about two minutes), so
+  reference C is its number with less sampling noise.
+
+`RESULTS.md` has the latest run: notes by hand, then the tables as `compare.ts` printed them. The JSON
+behind it is in `docs/phase3-profile/data/t11/`.

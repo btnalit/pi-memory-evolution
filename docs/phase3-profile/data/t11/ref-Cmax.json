@@ -1,0 +1,102 @@
+{
+ "rules": "Cmax",
+ "users": 1000,
+ "seconds": 38,
+ "results": {
+  "train": {
+   "sparse": {
+    "users": 1000,
+    "versionsPerUser": 7.471,
+    "recall4v": 0.899,
+    "lowFreqRecall6v": 0.912,
+    "published4v": 0.897,
+    "publishedLow6v": 0.903,
+    "recallEver": 0.975,
+    "stalePerUserVersion": 0.011,
+    "breakLost": 0.003,
+    "pausefadeStillInAfter4Versions": null,
+    "pausefadeN": 0,
+    "pausefadeMeasurable": null,
+    "undo1BatchOk": 0.951,
+    "undoEvents": 4528,
+    "medVersion": 2,
+    "medCalToPublished": 49,
+    "activeDaysMean": 55.3,
+    "byKind": {
+     "long": "0.999 0.999 0.999",
+     "weekly": "0.77 0.912 0.942",
+     "occasional": "0.721 0.894 0.935",
+     "drift-old": "0.965 0.965 0.965",
+     "drift-new": "0.347 0.712 0.956",
+     "stopping": "0.981 0.982 0.982",
+     "oneoff": "0 0 0",
+     "nonhabit": "0.062 0.075 0.082",
+     "burst": "0.04 0.059 0.084",
+     "fact": "0 0 0"
+    }
+   },
+   "normal": {
+    "users": 1000,
+    "versionsPerUser": 19.167,
+    "recall4v": 0.905,
+    "lowFreqRecall6v": 0.943,
+    "published4v": 0.905,
+    "publishedLow6v": 0.943,
+    "recallEver": 1,
+    "stalePerUserVersion": 0.011,
+    "breakLost": 0.009,
+    "pausefadeStillInAfter4Versions": null,
+    "pausefadeN": 0,
+    "pausefadeMeasurable": null,
+    "undo1BatchOk": 0.955,
+    "undoEvents": 6960,
+    "medVersion": 2,
+    "medCalToPublished": 20,
+    "activeDaysMean": 137.1,
+    "byKind": {
+     "long": "1 1 1",
+     "weekly": "0.778 0.951 1",
+     "occasional": "0.747 0.935 1",
+     "drift-old": "1 1 1",
+     "drift-new": "0.004 0.077 1",
+     "stopping": "1 1 1",
+     "oneoff": "0 0 0",
+     "nonhabit": "0.085 0.097 0.104",
+     "burst": "0.027 0.054 0.169",
+     "fact": "0 0 0"
+    }
+   },
+   "heavy": {
+    "users": 1000,
+    "versionsPerUser": 31.283,
+    "recall4v": 0.933,
+    "lowFreqRecall6v": 0.966,
+    "published4v": 0.933,
+    "publishedLow6v": 0.966,
+    "recallEver": 1,
+    "stalePerUserVersion": 0.012,
+    "breakLost": 0.004,
+    "pausefadeStillInAfter4Versions": null,
+    "pausefadeN": 0,
+    "pausefadeMeasurable": null,
+    "undo1BatchOk": 0.952,
+    "undoEvents": 7050,
+    "medVersion": 2,
+    "medCalToPublished": 14,
+    "activeDaysMean": 222.1,
+    "byKind": {
+     "long": "1 1 1",
+     "weekly": "0.861 0.975 1",
+     "occasional": "0.803 0.957 1",
+     "drift-old": "1 1 1",
+     "drift-new": "0 0 1",
+     "stopping": "1 1 1",
+     "oneoff": "0 0 0",
+     "nonhabit": "0.105 0.109 0.109",
+     "burst": "0.008 0.023 0.184",
+     "fact": "0 0 0"
+    }
+   }
+  }
+ }
+}
