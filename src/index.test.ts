@@ -93,9 +93,9 @@ test('dreaming starts by itself only once Pi is idle and learning has nothing to
 		assert.equal(s.dreamRuns(1)[0]!.data.manual,false);
 	}finally{s.close();}
 },async()=>({model:'test/active',text:'{"operations":[]}'}),{},{pollMs:10,dreamIdleMs:30,dreamScanMs:0}));
-test('factory has no filesystem writes; seven relevant hooks, no approval/signal machinery',()=>fixture(async({stateDir,hooks})=>{
+test('factory has no filesystem writes; eight relevant hooks, no approval/signal machinery',()=>fixture(async({stateDir,hooks})=>{
 	assert.equal(existsSync(stateDir),false);
-	assert.deepEqual([...hooks.keys()],['session_start','session_compact','agent_end','agent_start','agent_settled','before_agent_start','session_shutdown']);
+	assert.deepEqual([...hooks.keys()],['session_start','session_compact','input','agent_end','agent_start','agent_settled','before_agent_start','session_shutdown']);
 }));
 test('subagent factory registers nothing and never creates state',()=>fixture(async({stateDir,hooks})=>{
 	assert.equal(hooks.size,0);assert.equal(existsSync(stateDir),false);
@@ -670,7 +670,7 @@ async function session(stateDir:string,cwd:string,sessionId:string,complete:Comp
 	const hooks=new Map<string,any>();const notifications:string[]=[];let command:any;
 	const pi={on:(event:string,handler:any)=>hooks.set(event,handler),registerTool:()=>{},registerCommand:(_name:string,options:any)=>{command=options.handler;}} as unknown as ExtensionAPI;
 	const ctx={cwd,hasUI:true,model:{provider:'test',id:'active'},sessionManager:{getSessionId:()=>sessionId},ui:{notify:(text:string)=>notifications.push(text)}} as unknown as ExtensionContext;
-	await memoryEvolution(pi,{stateDir,complete,timeoutMs:2000,pollMs:60_000});
+	await memoryEvolution(pi,{stateDir,complete,timeoutMs:2000,pollMs:60_000,tty:{stdin:true,stdout:true}});
 	return {notifications,ctx,
 		command:async(args:string)=>{await command(args,ctx);return notifications.at(-1) as string;},
 		call:async(name:string,event:any={})=>{
@@ -725,7 +725,7 @@ test('background learning usage is recorded in the live session, labeled, and ne
 		const ctx={cwd,hasUI:false,model:{provider:'test',id:'active'},sessionManager:{getSessionId:()=>sessionId},ui:{notify:()=>{}}} as unknown as ExtensionContext;
 		let beforeReply=()=>{};
 		const complete:CompleteMemory=async(_ctx,_system,_input,_signal,onUsage)=>{sinks.push(onUsage);beforeReply();onUsage?.({provider:'served',model:'served-model',usage});return {model:'test/active',text:'{"memories":[]}'};};
-		await memoryEvolution(pi,{stateDir,complete,timeoutMs:2000,pollMs:60_000});
+		await memoryEvolution(pi,{stateDir,complete,timeoutMs:2000,pollMs:60_000,tty:{stdin:true,stdout:true}});
 		const call=async(name:string,event:any={})=>{await hooks.get(name)?.(event,ctx);if(name==='agent_end')await hooks.get('agent_settled')?.({aborted:false},ctx);await new Promise((r)=>setTimeout(r,20));};
 		return {call,sinks,switchSession:(id:string)=>{sessionId=id;},onReply:(fn:()=>void)=>{beforeReply=fn;},end:()=>hooks.get('session_shutdown')?.({},ctx)};
 	};

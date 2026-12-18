@@ -76,7 +76,8 @@ export async function evolve(store: MemoryStore, sourceId: string, ctx: Extensio
 	try {
 		signal.throwIfAborted();
 		const payload = {
-			source: { ...run.source, scope: originLabel(run.source.scope), content: clipBytes(redactEvidence(run.source.kind, run.source.content), 32_000) },
+			// `automated` is the host's bookkeeping for counting habits, not something for the model to weigh.
+			source: { ...run.source, automated: undefined, scope: originLabel(run.source.scope), content: clipBytes(redactEvidence(run.source.kind, run.source.content), 32_000) },
 			// The host already dropped every record this source never mentions, so the model judges a
 			// short list instead of searching a long one. Retrieval is the host's job; judgement is the model's.
 			existing: run.candidates.map(({ id, kind, content, layer, scope, searchTerms, evidence, feedback }) => ({ id, kind, content: clipBytes(redact(content), MAX_CLAIM_BYTES), layer, origin: originLabel(scope), searchTerms, evidence, feedback })),

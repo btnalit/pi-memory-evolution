@@ -23,7 +23,7 @@ async function host(fn: (h: { go: (b: any[]) => void; prompt: (t: string) => Pro
 	const sessionManager: any = { getSessionId: () => 'S1' };
 	if (manager === 'tree') sessionManager.getBranch = () => branch;
 	const ctx = { cwd, hasUI: false, model: { provider: 'test', id: 'active' }, sessionManager, ui: { notify: () => {} } } as unknown as ExtensionContext;
-	await memoryEvolution(pi, { stateDir, complete, timeoutMs: 30, pollMs: 10 });
+	await memoryEvolution(pi, { stateDir, complete, timeoutMs: 30, pollMs: 10, tty: { stdin: true, stdout: true } });
 	const call = async (n: string, e: any = {}) => { const r = await hooks.get(n)?.(e, ctx); await new Promise(r => setImmediate(r)); return r; };
 	const prompt = async (t: string) => ((await call('before_agent_start', { prompt: t, systemPrompt: 'base' }))?.systemPrompt ?? '') as string;
 	const recall = async (q: string) => (await tools.get('memory_recall').execute('x', { query: q }, undefined, undefined, ctx)).content[0].text as string;

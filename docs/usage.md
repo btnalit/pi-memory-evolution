@@ -108,6 +108,17 @@ rename the tool to hide the conflict; an old installation would still run its ho
   goes on. Without this, sessions that never compacted left almost no memory: on one real machine,
   most of three months of desktop configuration
   ([#85](https://github.com/btnalit/pi-memory-evolution/issues/85)).
+- Only what a person types is learned as their words. A prompt another extension sends
+  (Pi's `input` event with source `extension`, for example `pi.sendUserMessage`) is never a user
+  statement and never applies a `memory <id> is useful` verdict; each such text matches one message,
+  so the user typing the same words later is the user again. A Pi run as a program files no
+  statements at all: `pi -p` or `--mode json` with neither stdin nor stdout a terminal, or a Pi
+  started by another Pi (each standalone Pi sets `PI_MEMORY_EVOLUTION_PID` for the processes it
+  starts, and a Pi that finds another Pi's value there is a program). Its work and compaction
+  summaries are still learned, and their sources carry `automated`, as do those of a session
+  only other extensions prompted. Interactive and RPC sessions are a person, as before, and so
+  is a Pi embedded through the SDK with a host scope or policy: it neither reads nor sets the
+  marker. On one real machine, 34 of 43 stored prompts were briefs one Pi sent another.
 - Explicit user statements containing cues such as `remember`, `prefer`, `记住`,
   `偏好`, `纠正` or `以后` (but not `以后再`, which means "later") also trigger learning,
   without waiting for another compaction. `不对`, `改为` and `不要` are usually how a user
