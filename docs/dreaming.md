@@ -526,14 +526,9 @@ for word adds its session and refreshes the record's freshness instead of being 
 event and no model call. A session's own later summaries change nothing: they carry its earlier
 bullets forward (on a real store copy 105 of 107 word-for-word repeats were that), which would keep
 a value the person has since changed looking fresh. Not when the session was a program's, and not when the record was shown to the agent in that
-session by the digest or `memory_recall`: then the summary is the agent's echo. A project state
-counts only when it is tagged `[done]`: another session saying a thing was done again means it
-happened again, a routine the learner filed as progress ("[done] went over the mistakes notebook
-before bed"), and the seven-day cap would retire it a week after it was first written while it still
-happens. On the fast-forward personas that answered two more of eighteen habit questions on day 30.
-Every other state keeps the cap that retires stale progress: a later summary that repeats an old
-`[in_progress]`, `[Next Steps]` or `[Progress]` line does not keep it alive (it is dropped as a
-duplicate, as before). A person's own
+session by the digest or `memory_recall`: then the summary is the agent's echo. Not for a project
+state either: its seven-day cap is what retires stale progress, so a later summary that repeats an
+old `[in_progress]` line does not keep it alive (it is dropped as a duplicate, as before). A person's own
 statement that confirms a record adds its session too. Dreaming's hygiene and merges keep the
 sessions of the records they retire on the one that stands. The 30-day evaluation found this the
 signal that separates a habit from noise: the share of sessions a thing comes up in, never how often

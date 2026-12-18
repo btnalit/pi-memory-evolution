@@ -19,7 +19,7 @@ import { SCHEMA_VERSION, SUPPORTED_SCHEMAS } from './limits.ts';
 import { budgetUntil, reserveCall, finishCall, takeNotice, routeUntil, routeCode, estimatedCost, type CallOptions } from './processing-state.ts';
 import { emptyUntil, reliability, routeRecords, routeYields, seedFromHistory, unreliable, EMPTY_MIN_CHARS, ROUTE_STATS_HALF_LIFE_MS, type RouteRecord, type RouteYield } from './route-stats.ts';
 import { loadRoutingPolicy, type RoutingPolicy } from './routing-policy.ts';
-import { MAX_ANCESTORS, statusTag, versionDrafts } from './versions.ts';
+import { MAX_ANCESTORS, versionDrafts } from './versions.ts';
 import { CONFLICT_EXPIRY_MS, DREAM_REVERTED, type DreamContext } from './dream-select.ts';
 import { mergeSeen, seenOf, sessionOfSource, validHabit, validSeen, withSeen, type Habit, type SeenPair } from './seen.ts';
 
@@ -127,9 +127,6 @@ interface Event {
 export type MemoryAction = "correct" | "forget" | "pin" | "unpin" | "conflict" | "resolve" | "adopt";
 export const MEMORY_KINDS = new Set<MemoryKind>(["fact", "preference", "decision", "project_state"]);
 const active = (m: DurableMemory) => m.status !== "forgotten" && m.status !== "conflicted";
-/** A state that says its work was finished: "[done]", the tag the learning prompt asks for and the one
- * a summary's "Done" list and ticked boxes are filed under. A heading tag ("[Progress] ...") says neither. */
-const finished = (content: string) => statusTag(content) === "done";
 /** Freezes a value and everything inside it, in place. */
 export function deepFreeze<T>(value: T): T {
 	if (value && typeof value === "object" && !Object.isFrozen(value)) {
@@ -454,20 +451,16 @@ export class MemoryStore {
 	 * real store 105 of 107 word-for-word repeats were that), which is no new evidence and would keep a
 	 * value the person has since changed looking fresh. Not for a session nobody typed in, and not for a record
 	 * shown to the agent in that session (`capture`'s `shown`): a summary repeating what the agent was
-	 * told is the agent's echo, not the person saying it again. A project state counts only when it says
-	 * the thing was finished ("[done] went over the mistakes notebook before bed"): another session
-	 * saying it was finished again means it happened again, a routine the learner filed as progress,
-	 * and its seven-day cap would otherwise retire it a week after it was first written while it still
-	 * happens every day (on the fast-forward personas that was two of eighteen habit questions). Every
-	 * other state keeps the cap that retires stale progress: "[pending] ...", "[Next Steps] Continue
-	 * tomorrow" or "[Progress] ..." carried forward stay a week from when they were written, as before. */
+	 * told is the agent's echo, not the person saying it again. Not for a project state either: its
+	 * seven-day cap is what retires stale progress, and nothing but a replacement resets it, the same
+	 * as for a confirmation; habits are counted over preferences and decisions only. */
 	private restate(ids: Iterable<string>, source: Source): void {
 		const session = sessionOfSource(source.id), stamp = Date.parse(source.createdAt);
 		if (source.automated || !session || !Number.isFinite(stamp)) return;
 		let touched = false;
 		for (const id of ids) {
 			const memory = this.get(id);
-			if (!memory || !active(memory) || memory.habit || (memory.kind === "project_state" && !finished(memory.content))) continue;
+			if (!memory || !active(memory) || memory.habit || memory.kind === "project_state") continue;
 			const pairs = seenOf(memory);
 			if (pairs.some(([s]) => s === session)) continue;
 			let next = withSeen(memory, mergeSeen(pairs, [[session, source.createdAt.slice(0, 10)]]));
