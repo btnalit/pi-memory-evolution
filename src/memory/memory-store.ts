@@ -20,7 +20,7 @@ import { budgetUntil, reserveCall, finishCall, takeNotice, routeUntil, routeCode
 import { emptyUntil, reliability, routeRecords, routeYields, seedFromHistory, unreliable, EMPTY_MIN_CHARS, ROUTE_STATS_HALF_LIFE_MS, type RouteRecord, type RouteYield } from './route-stats.ts';
 import { loadRoutingPolicy, type RoutingPolicy } from './routing-policy.ts';
 import { MAX_ANCESTORS, versionDrafts } from './versions.ts';
-import { CONFLICT_EXPIRY_MS, DREAM_REVERTED, type DreamContext } from './dream-select.ts';
+import { CONFLICT_EXPIRY_MS, DREAM_REVERTED, disowned, type DreamContext } from './dream-select.ts';
 import { mergeSeen, seenOf, sessionOfSource, validHabit, validSeen, withSeen, type Habit, type SeenPair } from './seen.ts';
 
 export type RetryMode = boolean | 'auto' | 'fallback';
@@ -456,14 +456,15 @@ export class MemoryStore {
 	 * as for a confirmation; habits are counted over preferences and decisions only. Not for text the
 	 * person forgot or corrected away (it is blocked): repeating the old text is no evidence for the
 	 * correction. A record dreaming reworded in place blocks nothing, so its original wording said
-	 * again still counts: the same statement, said again. */
+	 * again still counts: the same statement, said again. Not for a record the person said is not their
+	 * words (`/memory notmine`): whoever repeats it, it is not theirs. */
 	private restate(repeats: Iterable<[id: string, content: string]>, source: Source): void {
 		const session = sessionOfSource(source.id), stamp = Date.parse(source.createdAt);
 		if (source.automated || !session || !Number.isFinite(stamp)) return;
 		let touched = false;
 		for (const [id, content] of repeats) {
 			const memory = this.get(id);
-			if (!memory || !active(memory) || memory.habit || memory.kind === "project_state") continue;
+			if (!memory || !active(memory) || memory.habit || memory.kind === "project_state" || disowned(memory)) continue;
 			if (this.isBlocked(memory.scope, fingerprint(content))) continue;
 			const pairs = seenOf(memory);
 			if (pairs.some(([s]) => s === session)) continue;
@@ -501,7 +502,13 @@ export class MemoryStore {
 			const current = before[i]?.reinforcedAt;
 			return current && (!memory.reinforcedAt || Date.parse(current) > Date.parse(memory.reinforcedAt)) ? { ...memory, reinforcedAt: current } : memory;
 		});
-		// Where a record was said is kept the same way: whatever writes it, from whatever snapshot, the
+		// Disowned, then said or corrected by the person themselves: theirs again.
+		after = after.map((memory) => {
+			if (!memory.notMine || memory.evidence?.basis === "summary") return memory;
+			const { notMine: _theirs, ...rest } = memory;
+			return rest;
+		});
+		// Where a record was said is kept like the confirmation stamp: whatever writes it, from whatever snapshot, the
 		// sessions it already had stay, and a source that takes it over (a reaffirmation, a newer
 		// version of a summary's draft) adds its own. A replacement is a new record and starts afresh.
 		// A correction that changes what the record says starts afresh: the sessions that said the old
@@ -514,12 +521,6 @@ export class MemoryStore {
 			const session = memory.sourceEntryId !== prior.sourceEntryId ? sessionOfSource(memory.sourceEntryId) : undefined;
 			if (session) pairs = mergeSeen(pairs, [[session, memory.updatedAt.slice(0, 10)]]);
 			return withSeen(memory, pairs);
-		});
-		// Disowned, then said or corrected by the person themselves: theirs again.
-		after = after.map((memory) => {
-			if (!memory.notMine || memory.evidence?.basis === "summary") return memory;
-			const { notMine: _theirs, ...rest } = memory;
-			return rest;
 		});
 		const at = new Date().toISOString();
 		const event: Event = { id: randomUUID(), at, actor, reason, scope, before, after };

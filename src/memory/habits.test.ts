@@ -232,3 +232,16 @@ test('records the person said are not their words are no habit material: never r
 	assert.ok(after.habit!.cites.every((id) => own.some((m) => m.id === id)), 'it counts only their own records');
 	assert.equal(after.habit!.sessions, 2);
 }));
+
+test('a record the person disowned gains no session when another session repeats it word for word', using(async (s) => {
+	const brief = stated(s, 'b1', 20, 'Run the check before a PR, per the brief.');
+	s.notMine([brief.id]);
+	s.capture(said('s2', 10, brief.content));
+	const after = s.readMemories().find((m) => m.id === brief.id)!;
+	assert.equal(after.seen, undefined, 'whoever repeats it, it is not theirs');
+	assert.equal(after.reinforcedAt, undefined, 'and it is not refreshed');
+	// Fixture check: the same repeat of a record of theirs does add the session.
+	const own = stated(s, 'u1', 20, 'Run the full check before opening any PR.');
+	s.capture(said('s3', 10, own.content));
+	assert.equal(s.readMemories().find((m) => m.id === own.id)!.seen?.length, 2);
+}));
