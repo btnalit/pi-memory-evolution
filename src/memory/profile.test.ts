@@ -275,6 +275,24 @@ test('the newest replacement claim wins: a flip back drops the older claim, and 
 	assert.deepEqual(v.habits.replaced, { [ka!]: kb!, [kc!]: ka! }, 'c by a is the newest claim; b by c, which closed the cycle, goes');
 });
 
+test('a damaged table of claims is set right when read: no habit replaces itself, and a saved cycle is broken', () => {
+	const w = new World();
+	w.sources.push(...work('/a', ...span(60, 7)));
+	const yarn = w.pattern('yarn', three(w, 'yarn'), 'Use yarn');
+	const pnpm = w.pattern('pnpm', three(w, 'pnpm', '/a', [29, 21, 14]), 'Use pnpm');
+	w.run();
+	w.habits.replaced = { [yarn]: yarn };
+	assert.deepEqual(w.run(), [], 'nothing is written, and nothing fails');
+	assert.equal(w.habits.replaced, undefined);
+	assert.ok(member(w.get(yarn)));
+	// A saved cycle: the later entry, as the newer claim, breaks it; the one left is carried out.
+	w.habits.patterns = w.habits.patterns.filter((p) => p.key !== 'yarn');
+	w.habits.replaced = { [pnpm]: yarn, [yarn]: pnpm };
+	const [swap] = w.run();
+	assert.deepEqual([swap!.kind, swap!.header.removed], ['profile_change', [yarn]]);
+	assert.ok(member(w.get(pnpm)));
+});
+
 test('a replacement claim whose newer habit the person turned down, or that left the list, no longer holds', () => {
 	const w = new World();
 	w.sources.push(...work('/a', ...span(60, 7)));

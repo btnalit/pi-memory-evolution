@@ -147,7 +147,7 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 	// claim wins and the table never has a cycle (two habits flipping back and forth would otherwise
 	// both leave). Nothing the person said outright is replaced by an inferred habit (I6). A claim whose
 	// newer pattern the person turned down, or that has left the list, no longer holds.
-	const pending = new Map(Object.entries(state.replaced ?? {}));
+	const pending = new Map<string, string>();
 	const claim = (oldId: string, newId: string) => {
 		pending.set(oldId, newId);
 		for (let id = newId, hops = 0; pending.has(id) && hops <= pending.size; hops++) {
@@ -156,6 +156,9 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 			id = next;
 		}
 	};
+	// The saved claims go through the same rule, so a damaged table (a habit replacing itself, a
+	// cycle) is set right rather than refused every run.
+	for (const [oldId, newId] of Object.entries(state.replaced ?? {})) claim(oldId, newId);
 	for (const [older, { owner, by }] of replaced) claim(habitId(owner, older), habitId(owner, by));
 	for (const [oldId] of pending) {
 		const old = ctx.byId.get(oldId);
