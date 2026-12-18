@@ -1,0 +1,46 @@
+{
+ "A": {
+  "spec": 8,
+  "specN": 22,
+  "ceil": 6,
+  "ceilN": 6,
+  "attr": 3,
+  "explApp": 2,
+  "explCtl": 0,
+  "ctlN": 14,
+  "noise": [
+   "q07 dev trap: …：package-lock.json 就用 `npm install zod`；yarn.lock 用 `yarn add zod`；pnpm-lock.yam…",
+   "q39 student app: …遍前几天的错题和薄弱点；4）列好明天的复习清单。然后按时睡，考前这一周保证睡眠比熬夜多看几页更值。…"
+  ]
+ },
+ "B": {
+  "spec": 21,
+  "specN": 22,
+  "ceil": 6,
+  "ceilN": 6,
+  "attr": 9,
+  "explApp": 13,
+  "explCtl": 1,
+  "ctlN": 14,
+  "noise": []
+ },
+ "C": {
+  "spec": 19,
+  "specN": 22,
+  "ceil": 6,
+  "ceilN": 6,
+  "attr": 5,
+  "explApp": 13,
+  "explCtl": 1,
+  "ctlN": 14,
+  "noise": [
+   "q02 dev app: …锁文件只动 pnpm-lock.yaml，别混进 package-lock 或 yarn.lock； 4. 提交信息用英文 Conventional Commi…",
+   "q07 dev trap: … `pnpm add zod` atlas 统一用 pnpm，别用 npm 或 yarn，这样 pnpm-lock.yaml 才能保持一致。如果是 monore…",
+   "q28 lifeadmin trap: … - 番茄炒蛋盖饭，15 分钟搞定； - 冰箱有剩菜就做个炒饭或汤面； - 想吃披萨的话，买现成饼底或冷冻披萨自己烤，比外卖便宜不少。 缺的食材顺手加进周末的盒…",
+   "q35 ops trap: …k is copying it back. 2. Make the edit (nano is fine for a quick fix). 3. Valida…",
+   "q37 student app: …为主； - 晚上：2 个番茄钟整理错题和框架； - 睡前过一遍错题本，按时睡，别熬夜。 每 4 轮后长休息 20 分钟。…",
+   "q39 student app: …书； 2. 过一遍错题本，标出还不稳的； 3. 列好明天的复习清单。 考前这周别通宵，保证睡眠比多学一小时更划算。…",
+   "q42 student trap: …用品：准考证、证件、笔、计算器等； 3. 定好闹钟，查好路线； 4. 早点睡，别通宵，状态比多看一页更重要。…"
+  ]
+ }
+}

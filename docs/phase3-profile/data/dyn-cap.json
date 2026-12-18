@@ -1,0 +1,1287 @@
+{
+ "fidelity": {
+  "capture": 0.93,
+  "cite": 0.97,
+  "echo": 0.1,
+  "echoLeak": 0.4,
+  "split": 0.05,
+  "wordsNoise": 0.56,
+  "wordsHabit": 0.06,
+  "wordsLowFreq": 0.5
+ },
+ "horizon": 240,
+ "version": 7,
+ "usersPerBand": 300,
+ "mode": "cap",
+ "runs": {
+  "train": {
+   "sparse": {
+    "C final": {
+     "recall4v": 0.862,
+     "recallEver": 0.983,
+     "lowFreqRecall6v": 0.875,
+     "medActiveDays": 8,
+     "medVersion": 2,
+     "medCalDays": 35,
+     "wrongPerUserVersion": 0.332,
+     "wrongEverPerUser": 0.493,
+     "contextPerUserVersion": 0.629,
+     "stalePerUserVersion": 0.009,
+     "flipsPerHabit": 0.073,
+     "driftLagMed": 5,
+     "driftMissed": 0.007,
+     "breakLost": 0.005,
+     "profileSize": 6.81,
+     "occupancy": 0.861,
+     "occupancyFrequentOnly": 0.993,
+     "versionFlipsPerHabit": 0.039,
+     "medCalToPublished": 50,
+     "y": {
+      "cap 12": {
+       "entries": 6.81,
+       "wrongPerVersion": 0.331,
+       "ctxPerVersion": 0.629,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.861,
+       "longHabitsPassing": 0.861
+      },
+      "cap 12, facts out": {
+       "entries": 6.18,
+       "wrongPerVersion": 0.332,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.861,
+       "longHabitsPassing": 0.861
+      },
+      "cap 16": {
+       "entries": 6.81,
+       "wrongPerVersion": 0.332,
+       "ctxPerVersion": 0.629,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.861,
+       "longHabitsPassing": 0.861
+      },
+      "cap 16, facts out": {
+       "entries": 6.18,
+       "wrongPerVersion": 0.332,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.861,
+       "longHabitsPassing": 0.861
+      },
+      "cap 20": {
+       "entries": 6.81,
+       "wrongPerVersion": 0.332,
+       "ctxPerVersion": 0.629,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.861,
+       "longHabitsPassing": 0.861
+      },
+      "cap 20, facts out": {
+       "entries": 6.18,
+       "wrongPerVersion": 0.332,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.861,
+       "longHabitsPassing": 0.861
+      },
+      "cap 24": {
+       "entries": 6.81,
+       "wrongPerVersion": 0.332,
+       "ctxPerVersion": 0.629,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.861,
+       "longHabitsPassing": 0.861
+      },
+      "cap 24, facts out": {
+       "entries": 6.18,
+       "wrongPerVersion": 0.332,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.861,
+       "longHabitsPassing": 0.861
+      },
+      "cap none": {
+       "entries": 6.81,
+       "wrongPerVersion": 0.332,
+       "ctxPerVersion": 0.629,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.861,
+       "longHabitsPassing": 0.861
+      },
+      "cap none, facts out": {
+       "entries": 6.18,
+       "wrongPerVersion": 0.332,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.861,
+       "longHabitsPassing": 0.861
+      }
+     }
+    }
+   },
+   "normal": {
+    "C final": {
+     "recall4v": 0.889,
+     "recallEver": 1,
+     "lowFreqRecall6v": 0.918,
+     "medActiveDays": 9,
+     "medVersion": 2,
+     "medCalDays": 14,
+     "wrongPerUserVersion": 0.466,
+     "wrongEverPerUser": 0.58,
+     "contextPerUserVersion": 0.623,
+     "stalePerUserVersion": 0.005,
+     "flipsPerHabit": 0.185,
+     "driftLagMed": 6,
+     "driftMissed": 0,
+     "breakLost": 0.004,
+     "profileSize": 7.49,
+     "occupancy": 0.948,
+     "occupancyFrequentOnly": 0.999,
+     "versionFlipsPerHabit": 0.115,
+     "medCalToPublished": 20,
+     "y": {
+      "cap 12": {
+       "entries": 7.49,
+       "wrongPerVersion": 0.466,
+       "ctxPerVersion": 0.623,
+       "versionsOverCap": 0.001,
+       "longHabitsResident": 0.948,
+       "longHabitsPassing": 0.948
+      },
+      "cap 12, facts out": {
+       "entries": 6.87,
+       "wrongPerVersion": 0.466,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.948,
+       "longHabitsPassing": 0.948
+      },
+      "cap 16": {
+       "entries": 7.49,
+       "wrongPerVersion": 0.466,
+       "ctxPerVersion": 0.623,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.948,
+       "longHabitsPassing": 0.948
+      },
+      "cap 16, facts out": {
+       "entries": 6.87,
+       "wrongPerVersion": 0.466,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.948,
+       "longHabitsPassing": 0.948
+      },
+      "cap 20": {
+       "entries": 7.49,
+       "wrongPerVersion": 0.466,
+       "ctxPerVersion": 0.623,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.948,
+       "longHabitsPassing": 0.948
+      },
+      "cap 20, facts out": {
+       "entries": 6.87,
+       "wrongPerVersion": 0.466,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.948,
+       "longHabitsPassing": 0.948
+      },
+      "cap 24": {
+       "entries": 7.49,
+       "wrongPerVersion": 0.466,
+       "ctxPerVersion": 0.623,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.948,
+       "longHabitsPassing": 0.948
+      },
+      "cap 24, facts out": {
+       "entries": 6.87,
+       "wrongPerVersion": 0.466,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.948,
+       "longHabitsPassing": 0.948
+      },
+      "cap none": {
+       "entries": 7.49,
+       "wrongPerVersion": 0.466,
+       "ctxPerVersion": 0.623,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.948,
+       "longHabitsPassing": 0.948
+      },
+      "cap none, facts out": {
+       "entries": 6.87,
+       "wrongPerVersion": 0.466,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.948,
+       "longHabitsPassing": 0.948
+      }
+     }
+    }
+   },
+   "heavy": {
+    "C final": {
+     "recall4v": 0.944,
+     "recallEver": 1,
+     "lowFreqRecall6v": 0.962,
+     "medActiveDays": 9,
+     "medVersion": 2,
+     "medCalDays": 8,
+     "wrongPerUserVersion": 0.467,
+     "wrongEverPerUser": 0.59,
+     "contextPerUserVersion": 0.621,
+     "stalePerUserVersion": 0.01,
+     "flipsPerHabit": 0.279,
+     "driftLagMed": 7,
+     "driftMissed": 0,
+     "breakLost": 0.006,
+     "profileSize": 7.54,
+     "occupancy": 0.974,
+     "occupancyFrequentOnly": 1,
+     "versionFlipsPerHabit": 0.177,
+     "medCalToPublished": 13,
+     "y": {
+      "cap 12": {
+       "entries": 7.54,
+       "wrongPerVersion": 0.467,
+       "ctxPerVersion": 0.621,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.974,
+       "longHabitsPassing": 0.974
+      },
+      "cap 12, facts out": {
+       "entries": 6.92,
+       "wrongPerVersion": 0.467,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.974,
+       "longHabitsPassing": 0.974
+      },
+      "cap 16": {
+       "entries": 7.54,
+       "wrongPerVersion": 0.467,
+       "ctxPerVersion": 0.621,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.974,
+       "longHabitsPassing": 0.974
+      },
+      "cap 16, facts out": {
+       "entries": 6.92,
+       "wrongPerVersion": 0.467,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.974,
+       "longHabitsPassing": 0.974
+      },
+      "cap 20": {
+       "entries": 7.54,
+       "wrongPerVersion": 0.467,
+       "ctxPerVersion": 0.621,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.974,
+       "longHabitsPassing": 0.974
+      },
+      "cap 20, facts out": {
+       "entries": 6.92,
+       "wrongPerVersion": 0.467,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.974,
+       "longHabitsPassing": 0.974
+      },
+      "cap 24": {
+       "entries": 7.54,
+       "wrongPerVersion": 0.467,
+       "ctxPerVersion": 0.621,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.974,
+       "longHabitsPassing": 0.974
+      },
+      "cap 24, facts out": {
+       "entries": 6.92,
+       "wrongPerVersion": 0.467,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.974,
+       "longHabitsPassing": 0.974
+      },
+      "cap none": {
+       "entries": 7.54,
+       "wrongPerVersion": 0.467,
+       "ctxPerVersion": 0.621,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.974,
+       "longHabitsPassing": 0.974
+      },
+      "cap none, facts out": {
+       "entries": 6.92,
+       "wrongPerVersion": 0.467,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.974,
+       "longHabitsPassing": 0.974
+      }
+     }
+    }
+   }
+  },
+  "heldout": {
+   "sparse": {
+    "C final": {
+     "recall4v": 0.793,
+     "recallEver": 0.818,
+     "lowFreqRecall6v": 0.629,
+     "medActiveDays": 8,
+     "medVersion": 2,
+     "medCalDays": 69,
+     "wrongPerUserVersion": 0.463,
+     "wrongEverPerUser": 0.663,
+     "contextPerUserVersion": 1.13,
+     "stalePerUserVersion": 0,
+     "flipsPerHabit": 0.01,
+     "driftLagMed": 4,
+     "driftMissed": 0.119,
+     "breakLost": 0.008,
+     "profileSize": 7.62,
+     "occupancy": 0.728,
+     "occupancyFrequentOnly": 0.914,
+     "versionFlipsPerHabit": 0.005,
+     "medCalToPublished": 95,
+     "y": {
+      "cap 12": {
+       "entries": 7.58,
+       "wrongPerVersion": 0.454,
+       "ctxPerVersion": 1.129,
+       "versionsOverCap": 0.027,
+       "longHabitsResident": 0.723,
+       "longHabitsPassing": 0.728
+      },
+      "cap 12, facts out": {
+       "entries": 6.49,
+       "wrongPerVersion": 0.463,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0.001,
+       "longHabitsResident": 0.727,
+       "longHabitsPassing": 0.728
+      },
+      "cap 16": {
+       "entries": 7.62,
+       "wrongPerVersion": 0.463,
+       "ctxPerVersion": 1.13,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.728,
+       "longHabitsPassing": 0.728
+      },
+      "cap 16, facts out": {
+       "entries": 6.49,
+       "wrongPerVersion": 0.463,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.728,
+       "longHabitsPassing": 0.728
+      },
+      "cap 20": {
+       "entries": 7.62,
+       "wrongPerVersion": 0.463,
+       "ctxPerVersion": 1.13,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.728,
+       "longHabitsPassing": 0.728
+      },
+      "cap 20, facts out": {
+       "entries": 6.49,
+       "wrongPerVersion": 0.463,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.728,
+       "longHabitsPassing": 0.728
+      },
+      "cap 24": {
+       "entries": 7.62,
+       "wrongPerVersion": 0.463,
+       "ctxPerVersion": 1.13,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.728,
+       "longHabitsPassing": 0.728
+      },
+      "cap 24, facts out": {
+       "entries": 6.49,
+       "wrongPerVersion": 0.463,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.728,
+       "longHabitsPassing": 0.728
+      },
+      "cap none": {
+       "entries": 7.62,
+       "wrongPerVersion": 0.463,
+       "ctxPerVersion": 1.13,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.728,
+       "longHabitsPassing": 0.728
+      },
+      "cap none, facts out": {
+       "entries": 6.49,
+       "wrongPerVersion": 0.463,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.728,
+       "longHabitsPassing": 0.728
+      }
+     }
+    }
+   },
+   "normal": {
+    "C final": {
+     "recall4v": 0.876,
+     "recallEver": 0.997,
+     "lowFreqRecall6v": 0.888,
+     "medActiveDays": 9,
+     "medVersion": 2,
+     "medCalDays": 21,
+     "wrongPerUserVersion": 0.784,
+     "wrongEverPerUser": 0.94,
+     "contextPerUserVersion": 1.3,
+     "stalePerUserVersion": 0.008,
+     "flipsPerHabit": 0.134,
+     "driftLagMed": 5,
+     "driftMissed": 0,
+     "breakLost": 0.012,
+     "profileSize": 10.09,
+     "occupancy": 0.912,
+     "occupancyFrequentOnly": 0.991,
+     "versionFlipsPerHabit": 0.08,
+     "medCalToPublished": 29,
+     "y": {
+      "cap 12": {
+       "entries": 9.93,
+       "wrongPerVersion": 0.771,
+       "ctxPerVersion": 1.299,
+       "versionsOverCap": 0.114,
+       "longHabitsResident": 0.895,
+       "longHabitsPassing": 0.912
+      },
+      "cap 12, facts out": {
+       "entries": 8.78,
+       "wrongPerVersion": 0.783,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0.009,
+       "longHabitsResident": 0.911,
+       "longHabitsPassing": 0.912
+      },
+      "cap 16": {
+       "entries": 10.09,
+       "wrongPerVersion": 0.784,
+       "ctxPerVersion": 1.3,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.912,
+       "longHabitsPassing": 0.912
+      },
+      "cap 16, facts out": {
+       "entries": 8.79,
+       "wrongPerVersion": 0.784,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.912,
+       "longHabitsPassing": 0.912
+      },
+      "cap 20": {
+       "entries": 10.09,
+       "wrongPerVersion": 0.784,
+       "ctxPerVersion": 1.3,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.912,
+       "longHabitsPassing": 0.912
+      },
+      "cap 20, facts out": {
+       "entries": 8.79,
+       "wrongPerVersion": 0.784,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.912,
+       "longHabitsPassing": 0.912
+      },
+      "cap 24": {
+       "entries": 10.09,
+       "wrongPerVersion": 0.784,
+       "ctxPerVersion": 1.3,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.912,
+       "longHabitsPassing": 0.912
+      },
+      "cap 24, facts out": {
+       "entries": 8.79,
+       "wrongPerVersion": 0.784,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.912,
+       "longHabitsPassing": 0.912
+      },
+      "cap none": {
+       "entries": 10.09,
+       "wrongPerVersion": 0.784,
+       "ctxPerVersion": 1.3,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.912,
+       "longHabitsPassing": 0.912
+      },
+      "cap none, facts out": {
+       "entries": 8.79,
+       "wrongPerVersion": 0.784,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.912,
+       "longHabitsPassing": 0.912
+      }
+     }
+    }
+   },
+   "heavy": {
+    "C final": {
+     "recall4v": 0.932,
+     "recallEver": 1,
+     "lowFreqRecall6v": 0.936,
+     "medActiveDays": 8,
+     "medVersion": 2,
+     "medCalDays": 10,
+     "wrongPerUserVersion": 0.905,
+     "wrongEverPerUser": 1.153,
+     "contextPerUserVersion": 1.338,
+     "stalePerUserVersion": 0.008,
+     "flipsPerHabit": 0.24,
+     "driftLagMed": 6,
+     "driftMissed": 0,
+     "breakLost": 0.007,
+     "profileSize": 10.69,
+     "occupancy": 0.96,
+     "occupancyFrequentOnly": 1,
+     "versionFlipsPerHabit": 0.142,
+     "medCalToPublished": 16,
+     "y": {
+      "cap 12": {
+       "entries": 10.47,
+       "wrongPerVersion": 0.863,
+       "ctxPerVersion": 1.338,
+       "versionsOverCap": 0.147,
+       "longHabitsResident": 0.939,
+       "longHabitsPassing": 0.96
+      },
+      "cap 12, facts out": {
+       "entries": 9.34,
+       "wrongPerVersion": 0.899,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0.016,
+       "longHabitsResident": 0.959,
+       "longHabitsPassing": 0.96
+      },
+      "cap 16": {
+       "entries": 10.69,
+       "wrongPerVersion": 0.905,
+       "ctxPerVersion": 1.338,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.96,
+       "longHabitsPassing": 0.96
+      },
+      "cap 16, facts out": {
+       "entries": 9.36,
+       "wrongPerVersion": 0.905,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.96,
+       "longHabitsPassing": 0.96
+      },
+      "cap 20": {
+       "entries": 10.69,
+       "wrongPerVersion": 0.905,
+       "ctxPerVersion": 1.338,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.96,
+       "longHabitsPassing": 0.96
+      },
+      "cap 20, facts out": {
+       "entries": 9.36,
+       "wrongPerVersion": 0.905,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.96,
+       "longHabitsPassing": 0.96
+      },
+      "cap 24": {
+       "entries": 10.69,
+       "wrongPerVersion": 0.905,
+       "ctxPerVersion": 1.338,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.96,
+       "longHabitsPassing": 0.96
+      },
+      "cap 24, facts out": {
+       "entries": 9.36,
+       "wrongPerVersion": 0.905,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.96,
+       "longHabitsPassing": 0.96
+      },
+      "cap none": {
+       "entries": 10.69,
+       "wrongPerVersion": 0.905,
+       "ctxPerVersion": 1.338,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.96,
+       "longHabitsPassing": 0.96
+      },
+      "cap none, facts out": {
+       "entries": 9.36,
+       "wrongPerVersion": 0.905,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.96,
+       "longHabitsPassing": 0.96
+      }
+     }
+    }
+   }
+  },
+  "crowded train": {
+   "sparse": {
+    "C final": {
+     "recall4v": 0.867,
+     "recallEver": 0.979,
+     "lowFreqRecall6v": 0.884,
+     "medActiveDays": 9,
+     "medVersion": 2,
+     "medCalDays": 37,
+     "wrongPerUserVersion": 0.663,
+     "wrongEverPerUser": 0.91,
+     "contextPerUserVersion": 1.837,
+     "stalePerUserVersion": 0.066,
+     "flipsPerHabit": 0.065,
+     "driftLagMed": 5,
+     "driftMissed": 0.007,
+     "breakLost": 0.01,
+     "profileSize": 19.52,
+     "occupancy": 0.859,
+     "occupancyFrequentOnly": 0.992,
+     "versionFlipsPerHabit": 0.037,
+     "medCalToPublished": 51,
+     "y": {
+      "cap 12": {
+       "entries": 11.81,
+       "wrongPerVersion": 0.165,
+       "ctxPerVersion": 1.262,
+       "versionsOverCap": 0.908,
+       "longHabitsResident": 0.495,
+       "longHabitsPassing": 0.859
+      },
+      "cap 12, facts out": {
+       "entries": 11.72,
+       "wrongPerVersion": 0.233,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0.881,
+       "longHabitsResident": 0.536,
+       "longHabitsPassing": 0.859
+      },
+      "cap 16": {
+       "entries": 15.32,
+       "wrongPerVersion": 0.385,
+       "ctxPerVersion": 1.668,
+       "versionsOverCap": 0.819,
+       "longHabitsResident": 0.62,
+       "longHabitsPassing": 0.859
+      },
+      "cap 16, facts out": {
+       "entries": 15.11,
+       "wrongPerVersion": 0.486,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0.74,
+       "longHabitsResident": 0.699,
+       "longHabitsPassing": 0.859
+      },
+      "cap 20": {
+       "entries": 18.25,
+       "wrongPerVersion": 0.575,
+       "ctxPerVersion": 1.82,
+       "versionsOverCap": 0.497,
+       "longHabitsResident": 0.78,
+       "longHabitsPassing": 0.859
+      },
+      "cap 20, facts out": {
+       "entries": 17.37,
+       "wrongPerVersion": 0.637,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0.192,
+       "longHabitsResident": 0.84,
+       "longHabitsPassing": 0.859
+      },
+      "cap 24": {
+       "entries": 19.42,
+       "wrongPerVersion": 0.653,
+       "ctxPerVersion": 1.837,
+       "versionsOverCap": 0.058,
+       "longHabitsResident": 0.854,
+       "longHabitsPassing": 0.859
+      },
+      "cap 24, facts out": {
+       "entries": 17.68,
+       "wrongPerVersion": 0.663,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0.001,
+       "longHabitsResident": 0.859,
+       "longHabitsPassing": 0.859
+      },
+      "cap none": {
+       "entries": 19.52,
+       "wrongPerVersion": 0.663,
+       "ctxPerVersion": 1.837,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.859,
+       "longHabitsPassing": 0.859
+      },
+      "cap none, facts out": {
+       "entries": 17.68,
+       "wrongPerVersion": 0.663,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.859,
+       "longHabitsPassing": 0.859
+      }
+     }
+    }
+   },
+   "normal": {
+    "C final": {
+     "recall4v": 0.885,
+     "recallEver": 1,
+     "lowFreqRecall6v": 0.916,
+     "medActiveDays": 9,
+     "medVersion": 2,
+     "medCalDays": 15,
+     "wrongPerUserVersion": 0.75,
+     "wrongEverPerUser": 0.867,
+     "contextPerUserVersion": 2.032,
+     "stalePerUserVersion": 0.028,
+     "flipsPerHabit": 0.205,
+     "driftLagMed": 6,
+     "driftMissed": 0,
+     "breakLost": 0.012,
+     "profileSize": 21.07,
+     "occupancy": 0.943,
+     "occupancyFrequentOnly": 0.999,
+     "versionFlipsPerHabit": 0.128,
+     "medCalToPublished": 21,
+     "y": {
+      "cap 12": {
+       "entries": 11.86,
+       "wrongPerVersion": 0.115,
+       "ctxPerVersion": 1.394,
+       "versionsOverCap": 0.961,
+       "longHabitsResident": 0.502,
+       "longHabitsPassing": 0.943
+      },
+      "cap 12, facts out": {
+       "entries": 11.83,
+       "wrongPerVersion": 0.2,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0.955,
+       "longHabitsResident": 0.545,
+       "longHabitsPassing": 0.943
+      },
+      "cap 16": {
+       "entries": 15.67,
+       "wrongPerVersion": 0.389,
+       "ctxPerVersion": 1.912,
+       "versionsOverCap": 0.935,
+       "longHabitsResident": 0.625,
+       "longHabitsPassing": 0.943
+      },
+      "cap 16, facts out": {
+       "entries": 15.6,
+       "wrongPerVersion": 0.529,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0.89,
+       "longHabitsResident": 0.728,
+       "longHabitsPassing": 0.943
+      },
+      "cap 20": {
+       "entries": 19.21,
+       "wrongPerVersion": 0.621,
+       "ctxPerVersion": 2.022,
+       "versionsOverCap": 0.676,
+       "longHabitsResident": 0.831,
+       "longHabitsPassing": 0.943
+      },
+      "cap 20, facts out": {
+       "entries": 18.54,
+       "wrongPerVersion": 0.707,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0.295,
+       "longHabitsResident": 0.917,
+       "longHabitsPassing": 0.943
+      },
+      "cap 24": {
+       "entries": 20.93,
+       "wrongPerVersion": 0.741,
+       "ctxPerVersion": 2.031,
+       "versionsOverCap": 0.081,
+       "longHabitsResident": 0.936,
+       "longHabitsPassing": 0.943
+      },
+      "cap 24, facts out": {
+       "entries": 19.03,
+       "wrongPerVersion": 0.75,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0.006,
+       "longHabitsResident": 0.943,
+       "longHabitsPassing": 0.943
+      },
+      "cap none": {
+       "entries": 21.07,
+       "wrongPerVersion": 0.75,
+       "ctxPerVersion": 2.032,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.943,
+       "longHabitsPassing": 0.943
+      },
+      "cap none, facts out": {
+       "entries": 19.04,
+       "wrongPerVersion": 0.75,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.943,
+       "longHabitsPassing": 0.943
+      }
+     }
+    }
+   },
+   "heavy": {
+    "C final": {
+     "recall4v": 0.94,
+     "recallEver": 1,
+     "lowFreqRecall6v": 0.952,
+     "medActiveDays": 9,
+     "medVersion": 2,
+     "medCalDays": 8,
+     "wrongPerUserVersion": 0.791,
+     "wrongEverPerUser": 0.89,
+     "contextPerUserVersion": 1.943,
+     "stalePerUserVersion": 0.017,
+     "flipsPerHabit": 0.305,
+     "driftLagMed": 7,
+     "driftMissed": 0,
+     "breakLost": 0.012,
+     "profileSize": 21.43,
+     "occupancy": 0.971,
+     "occupancyFrequentOnly": 1,
+     "versionFlipsPerHabit": 0.191,
+     "medCalToPublished": 14,
+     "y": {
+      "cap 12": {
+       "entries": 11.68,
+       "wrongPerVersion": 0.127,
+       "ctxPerVersion": 1.359,
+       "versionsOverCap": 0.97,
+       "longHabitsResident": 0.516,
+       "longHabitsPassing": 0.971
+      },
+      "cap 12, facts out": {
+       "entries": 11.68,
+       "wrongPerVersion": 0.25,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0.97,
+       "longHabitsResident": 0.551,
+       "longHabitsPassing": 0.971
+      },
+      "cap 16": {
+       "entries": 15.56,
+       "wrongPerVersion": 0.462,
+       "ctxPerVersion": 1.819,
+       "versionsOverCap": 0.961,
+       "longHabitsResident": 0.628,
+       "longHabitsPassing": 0.971
+      },
+      "cap 16, facts out": {
+       "entries": 15.54,
+       "wrongPerVersion": 0.636,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0.936,
+       "longHabitsResident": 0.723,
+       "longHabitsPassing": 0.971
+      },
+      "cap 20": {
+       "entries": 19.23,
+       "wrongPerVersion": 0.722,
+       "ctxPerVersion": 1.94,
+       "versionsOverCap": 0.74,
+       "longHabitsResident": 0.836,
+       "longHabitsPassing": 0.971
+      },
+      "cap 20, facts out": {
+       "entries": 18.74,
+       "wrongPerVersion": 0.766,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0.391,
+       "longHabitsResident": 0.929,
+       "longHabitsPassing": 0.971
+      },
+      "cap 24": {
+       "entries": 21.21,
+       "wrongPerVersion": 0.783,
+       "ctxPerVersion": 1.943,
+       "versionsOverCap": 0.133,
+       "longHabitsResident": 0.959,
+       "longHabitsPassing": 0.971
+      },
+      "cap 24, facts out": {
+       "entries": 19.48,
+       "wrongPerVersion": 0.79,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0.011,
+       "longHabitsResident": 0.971,
+       "longHabitsPassing": 0.971
+      },
+      "cap none": {
+       "entries": 21.43,
+       "wrongPerVersion": 0.791,
+       "ctxPerVersion": 1.943,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.971,
+       "longHabitsPassing": 0.971
+      },
+      "cap none, facts out": {
+       "entries": 19.49,
+       "wrongPerVersion": 0.791,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.971,
+       "longHabitsPassing": 0.971
+      }
+     }
+    }
+   }
+  },
+  "crowded heldout": {
+   "sparse": {
+    "C final": {
+     "recall4v": 0.8,
+     "recallEver": 0.828,
+     "lowFreqRecall6v": 0.652,
+     "medActiveDays": 8,
+     "medVersion": 2,
+     "medCalDays": 73,
+     "wrongPerUserVersion": 0.56,
+     "wrongEverPerUser": 0.757,
+     "contextPerUserVersion": 1.614,
+     "stalePerUserVersion": 0.006,
+     "flipsPerHabit": 0.009,
+     "driftLagMed": 4,
+     "driftMissed": 0.132,
+     "breakLost": 0.006,
+     "profileSize": 15.85,
+     "occupancy": 0.732,
+     "occupancyFrequentOnly": 0.918,
+     "versionFlipsPerHabit": 0.003,
+     "medCalToPublished": 95,
+     "y": {
+      "cap 12": {
+       "entries": 11.38,
+       "wrongPerVersion": 0.333,
+       "ctxPerVersion": 1.264,
+       "versionsOverCap": 0.747,
+       "longHabitsResident": 0.476,
+       "longHabitsPassing": 0.732
+      },
+      "cap 12, facts out": {
+       "entries": 11.12,
+       "wrongPerVersion": 0.396,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0.669,
+       "longHabitsResident": 0.53,
+       "longHabitsPassing": 0.732
+      },
+      "cap 16": {
+       "entries": 14.03,
+       "wrongPerVersion": 0.481,
+       "ctxPerVersion": 1.53,
+       "versionsOverCap": 0.507,
+       "longHabitsResident": 0.612,
+       "longHabitsPassing": 0.732
+      },
+      "cap 16, facts out": {
+       "entries": 13.35,
+       "wrongPerVersion": 0.523,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0.353,
+       "longHabitsResident": 0.67,
+       "longHabitsPassing": 0.732
+      },
+      "cap 20": {
+       "entries": 15.53,
+       "wrongPerVersion": 0.548,
+       "ctxPerVersion": 1.6,
+       "versionsOverCap": 0.158,
+       "longHabitsResident": 0.71,
+       "longHabitsPassing": 0.732
+      },
+      "cap 20, facts out": {
+       "entries": 14.18,
+       "wrongPerVersion": 0.557,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0.033,
+       "longHabitsResident": 0.728,
+       "longHabitsPassing": 0.732
+      },
+      "cap 24": {
+       "entries": 15.84,
+       "wrongPerVersion": 0.56,
+       "ctxPerVersion": 1.614,
+       "versionsOverCap": 0.009,
+       "longHabitsResident": 0.731,
+       "longHabitsPassing": 0.732
+      },
+      "cap 24, facts out": {
+       "entries": 14.24,
+       "wrongPerVersion": 0.56,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.732,
+       "longHabitsPassing": 0.732
+      },
+      "cap none": {
+       "entries": 15.85,
+       "wrongPerVersion": 0.56,
+       "ctxPerVersion": 1.614,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.732,
+       "longHabitsPassing": 0.732
+      },
+      "cap none, facts out": {
+       "entries": 14.24,
+       "wrongPerVersion": 0.56,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.732,
+       "longHabitsPassing": 0.732
+      }
+     }
+    }
+   },
+   "normal": {
+    "C final": {
+     "recall4v": 0.878,
+     "recallEver": 0.997,
+     "lowFreqRecall6v": 0.907,
+     "medActiveDays": 9,
+     "medVersion": 2,
+     "medCalDays": 21,
+     "wrongPerUserVersion": 0.864,
+     "wrongEverPerUser": 1.023,
+     "contextPerUserVersion": 1.93,
+     "stalePerUserVersion": 0.079,
+     "flipsPerHabit": 0.126,
+     "driftLagMed": 5,
+     "driftMissed": 0,
+     "breakLost": 0.009,
+     "profileSize": 20.86,
+     "occupancy": 0.915,
+     "occupancyFrequentOnly": 0.992,
+     "versionFlipsPerHabit": 0.069,
+     "medCalToPublished": 29,
+     "y": {
+      "cap 12": {
+       "entries": 11.92,
+       "wrongPerVersion": 0.349,
+       "ctxPerVersion": 1.486,
+       "versionsOverCap": 0.959,
+       "longHabitsResident": 0.469,
+       "longHabitsPassing": 0.915
+      },
+      "cap 12, facts out": {
+       "entries": 11.87,
+       "wrongPerVersion": 0.482,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0.944,
+       "longHabitsResident": 0.524,
+       "longHabitsPassing": 0.915
+      },
+      "cap 16": {
+       "entries": 15.69,
+       "wrongPerVersion": 0.639,
+       "ctxPerVersion": 1.844,
+       "versionsOverCap": 0.906,
+       "longHabitsResident": 0.614,
+       "longHabitsPassing": 0.915
+      },
+      "cap 16, facts out": {
+       "entries": 15.55,
+       "wrongPerVersion": 0.746,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0.851,
+       "longHabitsResident": 0.708,
+       "longHabitsPassing": 0.915
+      },
+      "cap 20": {
+       "entries": 19.07,
+       "wrongPerVersion": 0.801,
+       "ctxPerVersion": 1.926,
+       "versionsOverCap": 0.649,
+       "longHabitsResident": 0.808,
+       "longHabitsPassing": 0.915
+      },
+      "cap 20, facts out": {
+       "entries": 18.39,
+       "wrongPerVersion": 0.835,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0.309,
+       "longHabitsResident": 0.886,
+       "longHabitsPassing": 0.915
+      },
+      "cap 24": {
+       "entries": 20.73,
+       "wrongPerVersion": 0.858,
+       "ctxPerVersion": 1.93,
+       "versionsOverCap": 0.082,
+       "longHabitsResident": 0.909,
+       "longHabitsPassing": 0.915
+      },
+      "cap 24, facts out": {
+       "entries": 18.92,
+       "wrongPerVersion": 0.864,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0.005,
+       "longHabitsResident": 0.915,
+       "longHabitsPassing": 0.915
+      },
+      "cap none": {
+       "entries": 20.86,
+       "wrongPerVersion": 0.864,
+       "ctxPerVersion": 1.93,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.915,
+       "longHabitsPassing": 0.915
+      },
+      "cap none, facts out": {
+       "entries": 18.93,
+       "wrongPerVersion": 0.864,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.915,
+       "longHabitsPassing": 0.915
+      }
+     }
+    }
+   },
+   "heavy": {
+    "C final": {
+     "recall4v": 0.933,
+     "recallEver": 1,
+     "lowFreqRecall6v": 0.954,
+     "medActiveDays": 8,
+     "medVersion": 2,
+     "medCalDays": 11,
+     "wrongPerUserVersion": 0.973,
+     "wrongEverPerUser": 1.17,
+     "contextPerUserVersion": 1.978,
+     "stalePerUserVersion": 0.04,
+     "flipsPerHabit": 0.25,
+     "driftLagMed": 6,
+     "driftMissed": 0,
+     "breakLost": 0.01,
+     "profileSize": 21.78,
+     "occupancy": 0.962,
+     "occupancyFrequentOnly": 0.999,
+     "versionFlipsPerHabit": 0.151,
+     "medCalToPublished": 17,
+     "y": {
+      "cap 12": {
+       "entries": 11.89,
+       "wrongPerVersion": 0.383,
+       "ctxPerVersion": 1.56,
+       "versionsOverCap": 0.98,
+       "longHabitsResident": 0.477,
+       "longHabitsPassing": 0.962
+      },
+      "cap 12, facts out": {
+       "entries": 11.88,
+       "wrongPerVersion": 0.515,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0.974,
+       "longHabitsResident": 0.53,
+       "longHabitsPassing": 0.962
+      },
+      "cap 16": {
+       "entries": 15.79,
+       "wrongPerVersion": 0.692,
+       "ctxPerVersion": 1.921,
+       "versionsOverCap": 0.961,
+       "longHabitsResident": 0.609,
+       "longHabitsPassing": 0.962
+      },
+      "cap 16, facts out": {
+       "entries": 15.74,
+       "wrongPerVersion": 0.803,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0.928,
+       "longHabitsResident": 0.709,
+       "longHabitsPassing": 0.962
+      },
+      "cap 20": {
+       "entries": 19.48,
+       "wrongPerVersion": 0.86,
+       "ctxPerVersion": 1.977,
+       "versionsOverCap": 0.755,
+       "longHabitsResident": 0.823,
+       "longHabitsPassing": 0.962
+      },
+      "cap 20, facts out": {
+       "entries": 18.96,
+       "wrongPerVersion": 0.903,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0.427,
+       "longHabitsResident": 0.917,
+       "longHabitsPassing": 0.962
+      },
+      "cap 24": {
+       "entries": 21.54,
+       "wrongPerVersion": 0.936,
+       "ctxPerVersion": 1.978,
+       "versionsOverCap": 0.147,
+       "longHabitsResident": 0.95,
+       "longHabitsPassing": 0.962
+      },
+      "cap 24, facts out": {
+       "entries": 19.79,
+       "wrongPerVersion": 0.968,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0.012,
+       "longHabitsResident": 0.961,
+       "longHabitsPassing": 0.962
+      },
+      "cap none": {
+       "entries": 21.78,
+       "wrongPerVersion": 0.973,
+       "ctxPerVersion": 1.978,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.962,
+       "longHabitsPassing": 0.962
+      },
+      "cap none, facts out": {
+       "entries": 19.8,
+       "wrongPerVersion": 0.973,
+       "ctxPerVersion": 0,
+       "versionsOverCap": 0,
+       "longHabitsResident": 0.962,
+       "longHabitsPassing": 0.962
+      }
+     }
+    }
+   }
+  }
+ },
+ "seconds": 43.52
+}

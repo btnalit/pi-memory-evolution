@@ -1,0 +1,947 @@
+{
+ "fidelity": {
+  "capture": 0.93,
+  "cite": 0.97,
+  "echo": 0.1,
+  "echoLeak": 0.4,
+  "split": 0.05,
+  "wordsNoise": 0.56,
+  "wordsHabit": 0.06,
+  "wordsLowFreq": 0.5
+ },
+ "horizon": 240,
+ "version": 7,
+ "usersPerBand": 200,
+ "mode": "echo2",
+ "runs": {
+  "train / e=0 g=0 silence=1 no corrections": {
+   "sparse": {
+    "endedResident": 568,
+    "endedExitLagMedDataDays": 17,
+    "endedStillInAfter4Versions": 0.005,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.966,
+    "longOutAfterFirstIn": 0.018,
+    "longExitsPerHabit": 0.063
+   },
+   "normal": {
+    "endedResident": 598,
+    "endedExitLagMedDataDays": 17,
+    "endedStillInAfter4Versions": 0.033,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.013,
+    "longExitsPerHabit": 0.134
+   },
+   "heavy": {
+    "endedResident": 599,
+    "endedExitLagMedDataDays": 19,
+    "endedStillInAfter4Versions": 0.002,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.014,
+    "longExitsPerHabit": 0.236
+   }
+  },
+  "train / e=0.15 g=0 silence=1 no corrections": {
+   "sparse": {
+    "endedResident": 569,
+    "endedExitLagMedDataDays": 28,
+    "endedStillInAfter4Versions": 0.246,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.964,
+    "longOutAfterFirstIn": 0.013,
+    "longExitsPerHabit": 0.044
+   },
+   "normal": {
+    "endedResident": 597,
+    "endedExitLagMedDataDays": 64,
+    "endedStillInAfter4Versions": 0.786,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.013,
+    "longExitsPerHabit": 0.145
+   },
+   "heavy": {
+    "endedResident": 600,
+    "endedExitLagMedDataDays": 112,
+    "endedStillInAfter4Versions": 0.957,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.013,
+    "longExitsPerHabit": 0.217
+   }
+  },
+  "train / e=0.15 g=0.9 silence=1 no corrections": {
+   "sparse": {
+    "endedResident": 571,
+    "endedExitLagMedDataDays": 18,
+    "endedStillInAfter4Versions": 0.042,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.966,
+    "longOutAfterFirstIn": 0.017,
+    "longExitsPerHabit": 0.061
+   },
+   "normal": {
+    "endedResident": 596,
+    "endedExitLagMedDataDays": 18,
+    "endedStillInAfter4Versions": 0.156,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.013,
+    "longExitsPerHabit": 0.138
+   },
+   "heavy": {
+    "endedResident": 600,
+    "endedExitLagMedDataDays": 22,
+    "endedStillInAfter4Versions": 0.268,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.013,
+    "longExitsPerHabit": 0.221
+   }
+  },
+  "train / e=0.15 g=1 silence=1 no corrections": {
+   "sparse": {
+    "endedResident": 568,
+    "endedExitLagMedDataDays": 17,
+    "endedStillInAfter4Versions": 0.005,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.966,
+    "longOutAfterFirstIn": 0.018,
+    "longExitsPerHabit": 0.063
+   },
+   "normal": {
+    "endedResident": 598,
+    "endedExitLagMedDataDays": 17,
+    "endedStillInAfter4Versions": 0.033,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.013,
+    "longExitsPerHabit": 0.134
+   },
+   "heavy": {
+    "endedResident": 599,
+    "endedExitLagMedDataDays": 19,
+    "endedStillInAfter4Versions": 0.002,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.014,
+    "longExitsPerHabit": 0.236
+   }
+  },
+  "train / e=0.3 g=0 silence=1 no corrections": {
+   "sparse": {
+    "endedResident": 573,
+    "endedExitLagMedDataDays": 31,
+    "endedStillInAfter4Versions": 0.314,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.971,
+    "longOutAfterFirstIn": 0.014,
+    "longExitsPerHabit": 0.049
+   },
+   "normal": {
+    "endedResident": 600,
+    "endedExitLagMedDataDays": 69,
+    "endedStillInAfter4Versions": 0.928,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.011,
+    "longExitsPerHabit": 0.123
+   },
+   "heavy": {
+    "endedResident": 600,
+    "endedExitLagMedDataDays": 116,
+    "endedStillInAfter4Versions": 0.997,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.013,
+    "longExitsPerHabit": 0.214
+   }
+  },
+  "train / e=0.3 g=0.9 silence=1 no corrections": {
+   "sparse": {
+    "endedResident": 568,
+    "endedExitLagMedDataDays": 19,
+    "endedStillInAfter4Versions": 0.063,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.965,
+    "longOutAfterFirstIn": 0.017,
+    "longExitsPerHabit": 0.06
+   },
+   "normal": {
+    "endedResident": 599,
+    "endedExitLagMedDataDays": 20,
+    "endedStillInAfter4Versions": 0.279,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.014,
+    "longExitsPerHabit": 0.145
+   },
+   "heavy": {
+    "endedResident": 600,
+    "endedExitLagMedDataDays": 42,
+    "endedStillInAfter4Versions": 0.548,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.014,
+    "longExitsPerHabit": 0.23
+   }
+  },
+  "train / e=0.3 g=1 silence=1 no corrections": {
+   "sparse": {
+    "endedResident": 568,
+    "endedExitLagMedDataDays": 17,
+    "endedStillInAfter4Versions": 0.005,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.966,
+    "longOutAfterFirstIn": 0.018,
+    "longExitsPerHabit": 0.063
+   },
+   "normal": {
+    "endedResident": 598,
+    "endedExitLagMedDataDays": 17,
+    "endedStillInAfter4Versions": 0.033,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.013,
+    "longExitsPerHabit": 0.134
+   },
+   "heavy": {
+    "endedResident": 599,
+    "endedExitLagMedDataDays": 19,
+    "endedStillInAfter4Versions": 0.002,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.014,
+    "longExitsPerHabit": 0.236
+   }
+  },
+  "train / e=0 g=0 silence=0.5 no corrections": {
+   "sparse": {
+    "endedResident": 555,
+    "endedExitLagMedDataDays": 17,
+    "endedStillInAfter4Versions": 0.007,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.974,
+    "longOutAfterFirstIn": 0.04,
+    "longExitsPerHabit": 0.143
+   },
+   "normal": {
+    "endedResident": 598,
+    "endedExitLagMedDataDays": 17,
+    "endedStillInAfter4Versions": 0.082,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.03,
+    "longExitsPerHabit": 0.335
+   },
+   "heavy": {
+    "endedResident": 600,
+    "endedExitLagMedDataDays": 18,
+    "endedStillInAfter4Versions": 0.002,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.025,
+    "longExitsPerHabit": 0.461
+   }
+  },
+  "train / e=0.15 g=0 silence=0.5 no corrections": {
+   "sparse": {
+    "endedResident": 567,
+    "endedExitLagMedDataDays": 28,
+    "endedStillInAfter4Versions": 0.245,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.973,
+    "longOutAfterFirstIn": 0.029,
+    "longExitsPerHabit": 0.106
+   },
+   "normal": {
+    "endedResident": 598,
+    "endedExitLagMedDataDays": 64,
+    "endedStillInAfter4Versions": 0.796,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.025,
+    "longExitsPerHabit": 0.26
+   },
+   "heavy": {
+    "endedResident": 600,
+    "endedExitLagMedDataDays": 112,
+    "endedStillInAfter4Versions": 0.97,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.021,
+    "longExitsPerHabit": 0.412
+   }
+  },
+  "train / e=0.15 g=0.9 silence=0.5 no corrections": {
+   "sparse": {
+    "endedResident": 560,
+    "endedExitLagMedDataDays": 18,
+    "endedStillInAfter4Versions": 0.064,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.975,
+    "longOutAfterFirstIn": 0.036,
+    "longExitsPerHabit": 0.134
+   },
+   "normal": {
+    "endedResident": 595,
+    "endedExitLagMedDataDays": 18,
+    "endedStillInAfter4Versions": 0.215,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.028,
+    "longExitsPerHabit": 0.307
+   },
+   "heavy": {
+    "endedResident": 599,
+    "endedExitLagMedDataDays": 22,
+    "endedStillInAfter4Versions": 0.301,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.025,
+    "longExitsPerHabit": 0.475
+   }
+  },
+  "train / e=0.15 g=1 silence=0.5 no corrections": {
+   "sparse": {
+    "endedResident": 555,
+    "endedExitLagMedDataDays": 17,
+    "endedStillInAfter4Versions": 0.007,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.974,
+    "longOutAfterFirstIn": 0.04,
+    "longExitsPerHabit": 0.143
+   },
+   "normal": {
+    "endedResident": 598,
+    "endedExitLagMedDataDays": 17,
+    "endedStillInAfter4Versions": 0.082,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.03,
+    "longExitsPerHabit": 0.335
+   },
+   "heavy": {
+    "endedResident": 600,
+    "endedExitLagMedDataDays": 18,
+    "endedStillInAfter4Versions": 0.002,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.025,
+    "longExitsPerHabit": 0.461
+   }
+  },
+  "train / e=0.3 g=0 silence=0.5 no corrections": {
+   "sparse": {
+    "endedResident": 570,
+    "endedExitLagMedDataDays": 32,
+    "endedStillInAfter4Versions": 0.33,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.969,
+    "longOutAfterFirstIn": 0.022,
+    "longExitsPerHabit": 0.08
+   },
+   "normal": {
+    "endedResident": 600,
+    "endedExitLagMedDataDays": 70,
+    "endedStillInAfter4Versions": 0.928,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.019,
+    "longExitsPerHabit": 0.21
+   },
+   "heavy": {
+    "endedResident": 600,
+    "endedExitLagMedDataDays": 116,
+    "endedStillInAfter4Versions": 0.997,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.022,
+    "longExitsPerHabit": 0.378
+   }
+  },
+  "train / e=0.3 g=0.9 silence=0.5 no corrections": {
+   "sparse": {
+    "endedResident": 553,
+    "endedExitLagMedDataDays": 19,
+    "endedStillInAfter4Versions": 0.076,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.976,
+    "longOutAfterFirstIn": 0.034,
+    "longExitsPerHabit": 0.125
+   },
+   "normal": {
+    "endedResident": 595,
+    "endedExitLagMedDataDays": 20,
+    "endedStillInAfter4Versions": 0.303,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.026,
+    "longExitsPerHabit": 0.296
+   },
+   "heavy": {
+    "endedResident": 599,
+    "endedExitLagMedDataDays": 34,
+    "endedStillInAfter4Versions": 0.497,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.025,
+    "longExitsPerHabit": 0.46
+   }
+  },
+  "train / e=0.3 g=1 silence=0.5 no corrections": {
+   "sparse": {
+    "endedResident": 555,
+    "endedExitLagMedDataDays": 17,
+    "endedStillInAfter4Versions": 0.007,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.974,
+    "longOutAfterFirstIn": 0.04,
+    "longExitsPerHabit": 0.143
+   },
+   "normal": {
+    "endedResident": 598,
+    "endedExitLagMedDataDays": 17,
+    "endedStillInAfter4Versions": 0.082,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.03,
+    "longExitsPerHabit": 0.335
+   },
+   "heavy": {
+    "endedResident": 600,
+    "endedExitLagMedDataDays": 18,
+    "endedStillInAfter4Versions": 0.002,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.025,
+    "longExitsPerHabit": 0.461
+   }
+  },
+  "train / e=0.3 g=0 silence=0.5 corrections 0.2/0.6": {
+   "sparse": {
+    "endedResident": 411,
+    "endedExitLagMedDataDays": 6,
+    "endedStillInAfter4Versions": 0.002,
+    "endedLeftByCorrection": 0.966,
+    "longEverResident": 0.969,
+    "longOutAfterFirstIn": 0.022,
+    "longExitsPerHabit": 0.08
+   },
+   "normal": {
+    "endedResident": 394,
+    "endedExitLagMedDataDays": 5,
+    "endedStillInAfter4Versions": 0.003,
+    "endedLeftByCorrection": 1,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.019,
+    "longExitsPerHabit": 0.21
+   },
+   "heavy": {
+    "endedResident": 373,
+    "endedExitLagMedDataDays": 4,
+    "endedStillInAfter4Versions": 0,
+    "endedLeftByCorrection": 1,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.022,
+    "longExitsPerHabit": 0.378
+   }
+  },
+  "train / e=0.3 g=0 silence=0.5 corrections 0.05/0.2": {
+   "sparse": {
+    "endedResident": 507,
+    "endedExitLagMedDataDays": 13,
+    "endedStillInAfter4Versions": 0.065,
+    "endedLeftByCorrection": 0.704,
+    "longEverResident": 0.969,
+    "longOutAfterFirstIn": 0.022,
+    "longExitsPerHabit": 0.08
+   },
+   "normal": {
+    "endedResident": 451,
+    "endedExitLagMedDataDays": 9,
+    "endedStillInAfter4Versions": 0.129,
+    "endedLeftByCorrection": 0.949,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.019,
+    "longExitsPerHabit": 0.21
+   },
+   "heavy": {
+    "endedResident": 394,
+    "endedExitLagMedDataDays": 6,
+    "endedStillInAfter4Versions": 0.025,
+    "endedLeftByCorrection": 0.997,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.022,
+    "longExitsPerHabit": 0.378
+   }
+  },
+  "heldout / e=0 g=0 silence=1 no corrections": {
+   "sparse": {
+    "endedResident": 392,
+    "endedExitLagMedDataDays": 16,
+    "endedStillInAfter4Versions": 0,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.747,
+    "longOutAfterFirstIn": 0.008,
+    "longExitsPerHabit": 0.009
+   },
+   "normal": {
+    "endedResident": 582,
+    "endedExitLagMedDataDays": 17,
+    "endedStillInAfter4Versions": 0.029,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.996,
+    "longOutAfterFirstIn": 0.021,
+    "longExitsPerHabit": 0.114
+   },
+   "heavy": {
+    "endedResident": 596,
+    "endedExitLagMedDataDays": 18,
+    "endedStillInAfter4Versions": 0.012,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.017,
+    "longExitsPerHabit": 0.201
+   }
+  },
+  "heldout / e=0.15 g=0 silence=1 no corrections": {
+   "sparse": {
+    "endedResident": 389,
+    "endedExitLagMedDataDays": 18,
+    "endedStillInAfter4Versions": 0.01,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.749,
+    "longOutAfterFirstIn": 0.009,
+    "longExitsPerHabit": 0.011
+   },
+   "normal": {
+    "endedResident": 592,
+    "endedExitLagMedDataDays": 45,
+    "endedStillInAfter4Versions": 0.645,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.995,
+    "longOutAfterFirstIn": 0.018,
+    "longExitsPerHabit": 0.101
+   },
+   "heavy": {
+    "endedResident": 600,
+    "endedExitLagMedDataDays": 78,
+    "endedStillInAfter4Versions": 0.93,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.019,
+    "longExitsPerHabit": 0.21
+   }
+  },
+  "heldout / e=0.15 g=0.9 silence=1 no corrections": {
+   "sparse": {
+    "endedResident": 394,
+    "endedExitLagMedDataDays": 16,
+    "endedStillInAfter4Versions": 0.003,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.75,
+    "longOutAfterFirstIn": 0.01,
+    "longExitsPerHabit": 0.011
+   },
+   "normal": {
+    "endedResident": 587,
+    "endedExitLagMedDataDays": 19,
+    "endedStillInAfter4Versions": 0.141,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.995,
+    "longOutAfterFirstIn": 0.02,
+    "longExitsPerHabit": 0.111
+   },
+   "heavy": {
+    "endedResident": 597,
+    "endedExitLagMedDataDays": 22,
+    "endedStillInAfter4Versions": 0.332,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.999,
+    "longOutAfterFirstIn": 0.019,
+    "longExitsPerHabit": 0.211
+   }
+  },
+  "heldout / e=0.15 g=1 silence=1 no corrections": {
+   "sparse": {
+    "endedResident": 392,
+    "endedExitLagMedDataDays": 16,
+    "endedStillInAfter4Versions": 0,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.747,
+    "longOutAfterFirstIn": 0.008,
+    "longExitsPerHabit": 0.009
+   },
+   "normal": {
+    "endedResident": 582,
+    "endedExitLagMedDataDays": 17,
+    "endedStillInAfter4Versions": 0.029,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.996,
+    "longOutAfterFirstIn": 0.021,
+    "longExitsPerHabit": 0.114
+   },
+   "heavy": {
+    "endedResident": 596,
+    "endedExitLagMedDataDays": 18,
+    "endedStillInAfter4Versions": 0.012,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.017,
+    "longExitsPerHabit": 0.201
+   }
+  },
+  "heldout / e=0.3 g=0 silence=1 no corrections": {
+   "sparse": {
+    "endedResident": 394,
+    "endedExitLagMedDataDays": 19,
+    "endedStillInAfter4Versions": 0.01,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.743,
+    "longOutAfterFirstIn": 0.007,
+    "longExitsPerHabit": 0.008
+   },
+   "normal": {
+    "endedResident": 598,
+    "endedExitLagMedDataDays": 49,
+    "endedStillInAfter4Versions": 0.761,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.996,
+    "longOutAfterFirstIn": 0.02,
+    "longExitsPerHabit": 0.097
+   },
+   "heavy": {
+    "endedResident": 599,
+    "endedExitLagMedDataDays": 81,
+    "endedStillInAfter4Versions": 0.978,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.018,
+    "longExitsPerHabit": 0.19
+   }
+  },
+  "heldout / e=0.3 g=0.9 silence=1 no corrections": {
+   "sparse": {
+    "endedResident": 392,
+    "endedExitLagMedDataDays": 17,
+    "endedStillInAfter4Versions": 0.003,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.75,
+    "longOutAfterFirstIn": 0.011,
+    "longExitsPerHabit": 0.012
+   },
+   "normal": {
+    "endedResident": 584,
+    "endedExitLagMedDataDays": 20,
+    "endedStillInAfter4Versions": 0.243,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.995,
+    "longOutAfterFirstIn": 0.02,
+    "longExitsPerHabit": 0.11
+   },
+   "heavy": {
+    "endedResident": 599,
+    "endedExitLagMedDataDays": 39,
+    "endedStillInAfter4Versions": 0.526,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.018,
+    "longExitsPerHabit": 0.206
+   }
+  },
+  "heldout / e=0.3 g=1 silence=1 no corrections": {
+   "sparse": {
+    "endedResident": 392,
+    "endedExitLagMedDataDays": 16,
+    "endedStillInAfter4Versions": 0,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.747,
+    "longOutAfterFirstIn": 0.008,
+    "longExitsPerHabit": 0.009
+   },
+   "normal": {
+    "endedResident": 582,
+    "endedExitLagMedDataDays": 17,
+    "endedStillInAfter4Versions": 0.029,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.996,
+    "longOutAfterFirstIn": 0.021,
+    "longExitsPerHabit": 0.114
+   },
+   "heavy": {
+    "endedResident": 596,
+    "endedExitLagMedDataDays": 18,
+    "endedStillInAfter4Versions": 0.012,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.017,
+    "longExitsPerHabit": 0.201
+   }
+  },
+  "heldout / e=0 g=0 silence=0.5 no corrections": {
+   "sparse": {
+    "endedResident": 388,
+    "endedExitLagMedDataDays": 15,
+    "endedStillInAfter4Versions": 0,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.749,
+    "longOutAfterFirstIn": 0.026,
+    "longExitsPerHabit": 0.032
+   },
+   "normal": {
+    "endedResident": 582,
+    "endedExitLagMedDataDays": 18,
+    "endedStillInAfter4Versions": 0.065,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.996,
+    "longOutAfterFirstIn": 0.039,
+    "longExitsPerHabit": 0.25
+   },
+   "heavy": {
+    "endedResident": 595,
+    "endedExitLagMedDataDays": 18,
+    "endedStillInAfter4Versions": 0.024,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.999,
+    "longOutAfterFirstIn": 0.031,
+    "longExitsPerHabit": 0.383
+   }
+  },
+  "heldout / e=0.15 g=0 silence=0.5 no corrections": {
+   "sparse": {
+    "endedResident": 392,
+    "endedExitLagMedDataDays": 18,
+    "endedStillInAfter4Versions": 0.01,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.75,
+    "longOutAfterFirstIn": 0.018,
+    "longExitsPerHabit": 0.024
+   },
+   "normal": {
+    "endedResident": 589,
+    "endedExitLagMedDataDays": 45,
+    "endedStillInAfter4Versions": 0.657,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.995,
+    "longOutAfterFirstIn": 0.032,
+    "longExitsPerHabit": 0.201
+   },
+   "heavy": {
+    "endedResident": 599,
+    "endedExitLagMedDataDays": 78,
+    "endedStillInAfter4Versions": 0.933,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.027,
+    "longExitsPerHabit": 0.315
+   }
+  },
+  "heldout / e=0.15 g=0.9 silence=0.5 no corrections": {
+   "sparse": {
+    "endedResident": 389,
+    "endedExitLagMedDataDays": 15,
+    "endedStillInAfter4Versions": 0,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.75,
+    "longOutAfterFirstIn": 0.029,
+    "longExitsPerHabit": 0.036
+   },
+   "normal": {
+    "endedResident": 580,
+    "endedExitLagMedDataDays": 19,
+    "endedStillInAfter4Versions": 0.188,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.994,
+    "longOutAfterFirstIn": 0.04,
+    "longExitsPerHabit": 0.251
+   },
+   "heavy": {
+    "endedResident": 593,
+    "endedExitLagMedDataDays": 23,
+    "endedStillInAfter4Versions": 0.354,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.032,
+    "longExitsPerHabit": 0.378
+   }
+  },
+  "heldout / e=0.15 g=1 silence=0.5 no corrections": {
+   "sparse": {
+    "endedResident": 388,
+    "endedExitLagMedDataDays": 15,
+    "endedStillInAfter4Versions": 0,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.749,
+    "longOutAfterFirstIn": 0.026,
+    "longExitsPerHabit": 0.032
+   },
+   "normal": {
+    "endedResident": 582,
+    "endedExitLagMedDataDays": 18,
+    "endedStillInAfter4Versions": 0.065,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.996,
+    "longOutAfterFirstIn": 0.039,
+    "longExitsPerHabit": 0.25
+   },
+   "heavy": {
+    "endedResident": 595,
+    "endedExitLagMedDataDays": 18,
+    "endedStillInAfter4Versions": 0.024,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.999,
+    "longOutAfterFirstIn": 0.031,
+    "longExitsPerHabit": 0.383
+   }
+  },
+  "heldout / e=0.3 g=0 silence=0.5 no corrections": {
+   "sparse": {
+    "endedResident": 398,
+    "endedExitLagMedDataDays": 19,
+    "endedStillInAfter4Versions": 0.01,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.749,
+    "longOutAfterFirstIn": 0.023,
+    "longExitsPerHabit": 0.026
+   },
+   "normal": {
+    "endedResident": 591,
+    "endedExitLagMedDataDays": 49,
+    "endedStillInAfter4Versions": 0.765,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.995,
+    "longOutAfterFirstIn": 0.027,
+    "longExitsPerHabit": 0.171
+   },
+   "heavy": {
+    "endedResident": 600,
+    "endedExitLagMedDataDays": 81,
+    "endedStillInAfter4Versions": 0.98,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.024,
+    "longExitsPerHabit": 0.299
+   }
+  },
+  "heldout / e=0.3 g=0.9 silence=0.5 no corrections": {
+   "sparse": {
+    "endedResident": 388,
+    "endedExitLagMedDataDays": 16,
+    "endedStillInAfter4Versions": 0.003,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.75,
+    "longOutAfterFirstIn": 0.026,
+    "longExitsPerHabit": 0.033
+   },
+   "normal": {
+    "endedResident": 579,
+    "endedExitLagMedDataDays": 23,
+    "endedStillInAfter4Versions": 0.301,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.996,
+    "longOutAfterFirstIn": 0.039,
+    "longExitsPerHabit": 0.244
+   },
+   "heavy": {
+    "endedResident": 597,
+    "endedExitLagMedDataDays": 45,
+    "endedStillInAfter4Versions": 0.561,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.03,
+    "longExitsPerHabit": 0.379
+   }
+  },
+  "heldout / e=0.3 g=1 silence=0.5 no corrections": {
+   "sparse": {
+    "endedResident": 388,
+    "endedExitLagMedDataDays": 15,
+    "endedStillInAfter4Versions": 0,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.749,
+    "longOutAfterFirstIn": 0.026,
+    "longExitsPerHabit": 0.032
+   },
+   "normal": {
+    "endedResident": 582,
+    "endedExitLagMedDataDays": 18,
+    "endedStillInAfter4Versions": 0.065,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.996,
+    "longOutAfterFirstIn": 0.039,
+    "longExitsPerHabit": 0.25
+   },
+   "heavy": {
+    "endedResident": 595,
+    "endedExitLagMedDataDays": 18,
+    "endedStillInAfter4Versions": 0.024,
+    "endedLeftByCorrection": 0,
+    "longEverResident": 0.999,
+    "longOutAfterFirstIn": 0.031,
+    "longExitsPerHabit": 0.383
+   }
+  },
+  "heldout / e=0.3 g=0 silence=0.5 corrections 0.2/0.6": {
+   "sparse": {
+    "endedResident": 338,
+    "endedExitLagMedDataDays": 6,
+    "endedStillInAfter4Versions": 0,
+    "endedLeftByCorrection": 0.864,
+    "longEverResident": 0.749,
+    "longOutAfterFirstIn": 0.023,
+    "longExitsPerHabit": 0.026
+   },
+   "normal": {
+    "endedResident": 400,
+    "endedExitLagMedDataDays": 5,
+    "endedStillInAfter4Versions": 0.005,
+    "endedLeftByCorrection": 0.985,
+    "longEverResident": 0.995,
+    "longOutAfterFirstIn": 0.027,
+    "longExitsPerHabit": 0.171
+   },
+   "heavy": {
+    "endedResident": 372,
+    "endedExitLagMedDataDays": 4,
+    "endedStillInAfter4Versions": 0,
+    "endedLeftByCorrection": 1,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.024,
+    "longExitsPerHabit": 0.299
+   }
+  },
+  "heldout / e=0.3 g=0 silence=0.5 corrections 0.05/0.2": {
+   "sparse": {
+    "endedResident": 371,
+    "endedExitLagMedDataDays": 12,
+    "endedStillInAfter4Versions": 0.003,
+    "endedLeftByCorrection": 0.536,
+    "longEverResident": 0.749,
+    "longOutAfterFirstIn": 0.023,
+    "longExitsPerHabit": 0.026
+   },
+   "normal": {
+    "endedResident": 469,
+    "endedExitLagMedDataDays": 9,
+    "endedStillInAfter4Versions": 0.081,
+    "endedLeftByCorrection": 0.883,
+    "longEverResident": 0.995,
+    "longOutAfterFirstIn": 0.027,
+    "longExitsPerHabit": 0.171
+   },
+   "heavy": {
+    "endedResident": 392,
+    "endedExitLagMedDataDays": 7,
+    "endedStillInAfter4Versions": 0.038,
+    "endedLeftByCorrection": 0.99,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.024,
+    "longExitsPerHabit": 0.299
+   }
+  }
+ },
+ "seconds": 57.264
+}

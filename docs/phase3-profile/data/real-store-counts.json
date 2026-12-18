@@ -1,0 +1,48 @@
+{
+ "about": "Aggregate counts from a private, read-only copy of a real pi store. Only totals are published: no record ids, hashes, text, per-pattern rows or paths. Clustering is the real model output from the phase-3 plan (rev 19). #119's 60-calendar-day expiry does fire here (it is the 2-pattern difference); the final data-day exit cannot fire with 9 data days.",
+ "inputSessions": {
+  "total": 16,
+  "subagentBrief": 10,
+  "own": 6
+ },
+ "withBriefSessions": {
+  "ownSessions": 6,
+  "dataDays": 9,
+  "calendarDaysFirstToLast": 81,
+  "patternsFromRealClustering": 27,
+  "passing119": 4,
+  "passingFinal": 5,
+  "passingFinalNot119": 1,
+  "maxSpanDataDays": 5,
+  "residentBytesFinal": 408,
+  "residentBytes119": 310,
+  "citedRecordsOfPassingFinal": {
+   "summary": 49,
+   "user_statement": 2
+  },
+  "passingWithUserSideEvidenceOnly": 0
+ },
+ "withoutBriefSessions": {
+  "ownSessions": 6,
+  "dataDays": 9,
+  "calendarDaysFirstToLast": 81,
+  "patternsFromRealClustering": 13,
+  "passing119": 5,
+  "passingFinal": 7,
+  "passingFinalNot119": 2,
+  "maxSpanDataDays": 6,
+  "residentBytesFinal": 860,
+  "residentBytes119": 608,
+  "citedRecordsOfPassingFinal": {
+   "summary": 75,
+   "user_statement": 2
+  },
+  "passingWithUserSideEvidenceOnly": 0
+ },
+ "activePreferenceAndDecisionRecords": {
+  "count": 306,
+  "contentBytesMedian": 107,
+  "contentBytesMean": 134,
+  "contentBytesP75": 154
+ }
+}

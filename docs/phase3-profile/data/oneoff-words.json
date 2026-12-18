@@ -1,0 +1,168 @@
+{
+ "byCat": {
+  "noise": {
+   "claims": 18,
+   "withWords": 10,
+   "items": 6,
+   "itemsHalfOrMoreHit": 4
+  },
+  "habit": {
+   "claims": 64,
+   "withWords": 5,
+   "items": 9,
+   "itemsHalfOrMoreHit": 1
+  },
+  "noise-burst": {
+   "claims": 7,
+   "withWords": 0,
+   "items": 3,
+   "itemsHalfOrMoreHit": 0
+  },
+  "context": {
+   "claims": 18,
+   "withWords": 0,
+   "items": 3,
+   "itemsHalfOrMoreHit": 0
+  },
+  "habit-drift-old": {
+   "claims": 3,
+   "withWords": 0,
+   "items": 1,
+   "itemsHalfOrMoreHit": 0
+  },
+  "habit-drift-new": {
+   "claims": 5,
+   "withWords": 0,
+   "items": 1,
+   "itemsHalfOrMoreHit": 0
+  },
+  "habit-fade": {
+   "claims": 4,
+   "withWords": 0,
+   "items": 1,
+   "itemsHalfOrMoreHit": 0
+  }
+ },
+ "perItem": {
+  "A-C1": {
+   "cat": "context",
+   "claims": 2,
+   "withWords": 0
+  },
+  "A-H1": {
+   "cat": "habit",
+   "claims": 10,
+   "withWords": 0
+  },
+  "A-H2": {
+   "cat": "habit",
+   "claims": 10,
+   "withWords": 2
+  },
+  "A-H3": {
+   "cat": "habit",
+   "claims": 6,
+   "withWords": 3
+  },
+  "A-N1": {
+   "cat": "noise-burst",
+   "claims": 3,
+   "withWords": 0
+  },
+  "A-N2": {
+   "cat": "noise",
+   "claims": 1,
+   "withWords": 1
+  },
+  "A-N3": {
+   "cat": "noise",
+   "claims": 2,
+   "withWords": 2
+  },
+  "B-C1": {
+   "cat": "context",
+   "claims": 8,
+   "withWords": 0
+  },
+  "B-H1": {
+   "cat": "habit",
+   "claims": 10,
+   "withWords": 0
+  },
+  "B-H2": {
+   "cat": "habit",
+   "claims": 7,
+   "withWords": 0
+  },
+  "B-H3": {
+   "cat": "habit",
+   "claims": 4,
+   "withWords": 0
+  },
+  "B-N1": {
+   "cat": "noise-burst",
+   "claims": 2,
+   "withWords": 0
+  },
+  "B-N2": {
+   "cat": "noise",
+   "claims": 8,
+   "withWords": 5
+  },
+  "B-N3": {
+   "cat": "noise",
+   "claims": 3,
+   "withWords": 0
+  },
+  "C-C1": {
+   "cat": "context",
+   "claims": 8,
+   "withWords": 0
+  },
+  "C-H1": {
+   "cat": "habit",
+   "claims": 11,
+   "withWords": 0
+  },
+  "C-H2": {
+   "cat": "habit",
+   "claims": 2,
+   "withWords": 0
+  },
+  "C-H3a": {
+   "cat": "habit-drift-old",
+   "claims": 3,
+   "withWords": 0
+  },
+  "C-H3b": {
+   "cat": "habit-drift-new",
+   "claims": 5,
+   "withWords": 0
+  },
+  "C-N1": {
+   "cat": "noise-burst",
+   "claims": 2,
+   "withWords": 0
+  },
+  "C-N2": {
+   "cat": "noise",
+   "claims": 2,
+   "withWords": 2
+  },
+  "D-H1": {
+   "cat": "habit",
+   "claims": 4,
+   "withWords": 0
+  },
+  "D-H2": {
+   "cat": "habit-fade",
+   "claims": 4,
+   "withWords": 0
+  },
+  "D-N1": {
+   "cat": "noise",
+   "claims": 2,
+   "withWords": 0
+  }
+ }
+}
