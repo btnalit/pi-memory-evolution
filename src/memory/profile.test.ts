@@ -831,6 +831,30 @@ test('a pattern whose record the person corrected into their own takes a new key
 	assert.deepEqual(w.get(taken), { ...fixed, seen: [['u1', day(12)], ['u4', day(8)]], revision: 2 }, 'the person\'s own record is never written over');
 });
 
+test('a claim that a pattern whose key the person\'s own record holds replaces an older habit is dropped before the pattern takes a new key (F10)', () => {
+	const w = new World();
+	w.sources.push(...work('/a', ...span(60, 7)));
+	const oldId = w.pattern('old', three(w, 'yarn'));
+	w.run();
+	assert.ok(member(w.get(oldId)), 'fixture: version 1 holds the older habit');
+	// The newer pattern's key is taken by a record the person corrected into their own words, so the
+	// pattern is turned down; said outright in a later session, it comes back under a new key.
+	const taken = habitId('local', 'k1');
+	const fixed = w.add({ ...own('Use pnpm for installs', 'u1', 12), id: taken, seen: [['u1', day(12)], ['u4', day(8)]],
+		evidence: { basis: 'manual_correction', method: 'manual', sourceId: 'manual:x', at: ago(12) } })[0]!;
+	outright(w, 'k1', [fixed]);
+	Object.assign(w.habits.patterns.find((p) => p.key === 'k1')!, { state: 'dismissed', dismissedOn: day(12) });
+	const [plan, ...more] = w.run(true, new Map([['old', { owner: 'local', by: 'k1' }]]));
+	const key = w.habits.patterns.find((p) => p.statement === 'Use pnpm for installs')!.key, id = habitId('local', key);
+	assert.notEqual(key, 'k1', 'fixture: it took a new key');
+	assert.deepEqual([plan!.header.added, plan!.header.removed, more.length], [[id], [], 0], 'it joins; the older habit is not replaced in this run');
+	assert.equal(w.habits.replaced, undefined, 'the claim named a turned-down pattern: dropped, so none is left on the key it left');
+	assert.ok(member(w.get(oldId)), 'the older habit stays until a reply claims the replacement again');
+	const [again] = w.run(true, new Map([['old', { owner: 'local', by: key }]]));
+	assert.deepEqual([again!.header.removed, again!.header.replaced], [[oldId], [oldId]], 'a claim on the new key is carried out like any other');
+	assert.equal(w.get(oldId).supersededBy, id);
+});
+
 test('a new pattern joins at a version only with a category the profile holds; a member without one stays', () => {
 	const w = new World();
 	w.sources.push(...work('/a', ...span(60, 7)));

@@ -371,8 +371,18 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 		// Its record is the person's own now (a correction made it theirs, T4 convention 7): the host never
 		// writes a habit onto it, so the pattern takes a new key and the old one is not used again (convention 1).
 		if (existing && active(existing) && !existing.habit) {
+			const was = id;
 			p.key = newPatternKey(); id = habitId(p.owner, p.key); existing = ctx.byId.get(id);
 			patternOf.set(id, p); counts.set(id, countOf(p));
+			// No claim waits on the key it leaves: the pattern was turned down in step 1, so claims naming it
+			// were dropped above. A claim made before the person's correction does not outlive it; should one
+			// ever be left, it is dropped here too, and said, as that would be a broken invariant (F10).
+			const stale = [...pending].filter(([, newId]) => newId === was).map(([oldId]) => oldId);
+			if (stale.length) {
+				for (const oldId of stale) pending.delete(oldId);
+				if (pending.size) state.replaced = Object.fromEntries(pending); else delete state.replaced;
+				ctx.warn?.(`habits: ${stale.length} replacement claim(s) on a pattern that took a new key dropped`);
+			}
 		}
 		const count = counts.get(id)!;
 		const joined = joining(p, count, existing, { basis: "explicit", applies: count.applies, version: versionOf(p.owner, count.applies), since: at }, ctx, at);

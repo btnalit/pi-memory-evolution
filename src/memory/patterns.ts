@@ -48,6 +48,9 @@ const HABIT_KINDS: ReadonlySet<string> = new Set(["preference", "decision"]);
 /** Records whose evidence is the person's own words or their correction: what a habit said outright
  * rests on (I5, T5 convention 2). */
 const STATED: ReadonlySet<string> = new Set(["user_statement", "manual_correction"]);
+/** A record that is, or was until the person took it back, their own words or their correction. */
+export const stated = (m: DurableMemory): boolean => STATED.has(m.evidence?.basis ?? "");
+export const ownWords = (m: DurableMemory): boolean => !!m.notMine || stated(m);
 /** What a pattern is about (T5 convention 6). Only the first four may join the profile; `other` is
  * anything else, such as a fact about the person or the project. */
 export type Category = "workstyle" | "tools" | "format" | "process" | "other";
