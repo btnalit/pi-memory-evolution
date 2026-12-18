@@ -5,8 +5,8 @@
 //     exactly as the real code built them, then the reply path and the key. Refuses while any truth file
 //     exists: truth labels are never on disk while subagents run (they are made again from the seed to score).
 //   node scripts/eval-model/dispatch.ts collect --dir <run dir> --done <file>
-//     <file> holds one JSON line per subagent that finished: {"key", "done", "model", "tokens"?}, "done" being the
-//     last line the subagent ended with. A reply is taken only if its file exists, is not empty, was written after
+//     <file> holds one JSON line per subagent that finished: {"key", "done", "model", "tokens"?, "tools"?}, "done" being
+//     the last line the subagent ended with and "tools" how many tool calls it made. A reply is taken only if its file exists, is not empty, was written after
 //     the call was handed out, and the subagent ended with "done <key>" for that very key. Anything else is
 //     thrown away and the call stays pending, to be answered again.
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -20,6 +20,7 @@ export const WRAPPER_HASH = sha256(WRAPPER);
 export const requestText = (call: Call, answer: string): string =>
 	`${WRAPPER}\n===== SYSTEM =====\n${call.system}\n===== INPUT =====\n${call.input}\n===== END =====\n\nReply path: ${answer}\nKey: ${call.key}\n`;
 
+export const MAX_LINE = 40_000;
 interface Handed { key: string; at: number; wrapper: string }
 
 export function prepare(dir: string, truth: readonly string[]): { key: string; purpose: string; request: string; answer: string }[] {
@@ -30,13 +31,19 @@ export function prepare(dir: string, truth: readonly string[]): { key: string; p
 	return recorder.pending().map((call) => {
 		const request = resolve(dir, "requests", `${call.key}.md`), answer = resolve(dir, "answers", `${call.key}.txt`);
 		rmSync(answer, { force: true });
-		writeFileSync(request, requestText(call, answer));
+		const text = requestText(call, answer);
+		// The subagent reads the file with a tool that pages by lines: one line must fit in one read.
+		if (text.split("\n").some((line) => line.length > MAX_LINE)) throw new Error(`call ${call.key} has a line over ${MAX_LINE} characters: it cannot be read in parts`);
+		writeFileSync(request, text);
 		writeFileSync(join(dir, "handed", `${call.key}.json`), JSON.stringify({ key: call.key, at: Date.now(), wrapper: WRAPPER_HASH } satisfies Handed));
 		return { key: call.key, purpose: call.purpose, request, answer };
 	});
 }
 
-export function collect(dir: string, done: readonly { key: string; done: string; model: string; tokens?: number }[]): { taken: string[]; voided: { key: string; why: string }[] } {
+/** Reads a subagent may make of its request (it pages long files) plus its one write. */
+export const toolsAllowed = (request: string): number => 1 + Math.max(1, Math.ceil(readFileSync(request, "utf8").length / 50_000));
+
+export function collect(dir: string, done: readonly { key: string; done: string; model: string; tokens?: number; tools?: number }[]): { taken: string[]; voided: { key: string; why: string }[] } {
 	const recorder = new Recorder(dir);
 	const byKey = new Map(recorder.pending().map((c) => [c.key, c]));
 	const taken: string[] = [], voided: { key: string; why: string }[] = [];
@@ -48,6 +55,7 @@ export function collect(dir: string, done: readonly { key: string; done: string;
 		const why = !handed ? "never handed out"
 			: handed.wrapper !== WRAPPER_HASH ? "handed out with another wrapper"
 			: d.done.trim() !== `done ${d.key}` ? `ended with "${d.done.trim().slice(0, 80)}"`
+			: d.tools !== undefined && d.tools > toolsAllowed(join(dir, "requests", `${d.key}.md`)) ? `used ${d.tools} tools, more than reading its request and writing its reply`
 			: !existsSync(answer) ? "no reply file"
 			: statSync(answer).mtimeMs < handed.at ? "reply file older than the hand-out"
 			: !readFileSync(answer, "utf8").trim() ? "empty reply" : undefined;
@@ -69,7 +77,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 	} else if (op === "collect") {
 		const file = arg("done");
 		if (!file) throw new Error("--done is required");
-		const lines = readFileSync(file, "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l) as { key: string; done: string; model: string; tokens?: number });
+		const lines = readFileSync(file, "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l) as { key: string; done: string; model: string; tokens?: number; tools?: number });
 		const result = collect(dir, lines);
 		console.log(`taken ${result.taken.length}, voided ${result.voided.length}`);
 		for (const v of result.voided) console.log(`voided ${v.key}: ${v.why}`);

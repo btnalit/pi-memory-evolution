@@ -33,7 +33,8 @@ export const keyOf = (system: string, input: string): string => sha256(`${system
  * A run that has stalled asks nothing more, so a person never waits on a call that a later reply makes moot.
  */
 export class Recorder {
-	readonly used = new Set<string>();
+	/** Every reply this recorder returned, in order (a key once): the run's calls, for scoring. */
+	readonly used: string[] = [];
 	stalled: Pending | undefined;
 	readonly dir: string;
 	constructor(dir: string) {
@@ -49,7 +50,7 @@ export class Recorder {
 		if (this.stalled) throw this.stalled;
 		const key = keyOf(system, input);
 		const reply = this.reply(key);
-		if (reply) { this.used.add(key); return reply; }
+		if (reply) { if (!this.used.includes(key)) this.used.push(key); return reply; }
 		const path = join(this.dir, "pending", `${key}.json`);
 		if (!existsSync(path)) writeFileSync(path, JSON.stringify({ key, purpose, system, input } satisfies Call));
 		throw (this.stalled = new Pending(key, purpose));

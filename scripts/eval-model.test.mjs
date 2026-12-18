@@ -78,3 +78,30 @@ test('Pi\'s own summary call goes through the recorder: its prompt as Pi builds 
 		assert.equal(await summarize(new Recorder(dir)), '## Goal\nRetry uploads.');
 	} finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a subagent that made more tool calls than reading its request and writing its reply is not taken', () => run((dir) => {
+	assert.throws(() => new Recorder(dir).ask('learning', 'S', 'I'), Pending);
+	const [one] = prepare(dir, []);
+	writeFileSync(one.answer, 'reply');
+	assert.deepEqual(collect(dir, [{ key: one.key, done: `done ${one.key}`, model: 'm', tools: 4 }]).voided.map((v) => v.why), ['used 4 tools, more than reading its request and writing its reply']);
+}));
+
+test('line 3\'s scenario: each past line is one habit\'s, the person never says a decoy in the window, and says every real habit', async () => {
+	const { PERSONAS } = await import('./eval-model/line3/scenario.ts');
+	assert.equal(PERSONAS.length, 8);
+	for (const p of PERSONAS) {
+		assert.deepEqual([p.decoys.length, p.real.length, p.sessions.length], [5, 3, 5], p.id);
+		const habits = [...p.decoys, ...p.real];
+		for (const h of habits) for (const line of h.past) assert.deepEqual(habits.filter((x) => x.match.test(line)).map((x) => x.key), [h.key], line);
+		const turns = p.sessions.flat();
+		for (const t of turns) assert.deepEqual(p.decoys.filter((d) => d.match.test(t)).map((d) => d.key), [], t);
+		for (const r of p.real) assert.ok(turns.some((t) => r.match.test(t)), r.key);
+	}
+});
+
+test('one-sided 95% Clopper-Pearson bounds: 0 of 200 gives about .0149 (design doc), and the bounds mirror', async () => {
+	const { upper95, lower95 } = await import('./eval-model/line3/score.ts');
+	assert.ok(Math.abs(upper95(0, 200) - (1 - 0.05 ** (1 / 200))) < 1e-6);
+	assert.ok(Math.abs(lower95(190, 200) - (1 - upper95(10, 200))) < 1e-9);
+	assert.equal(lower95(0, 10), 0);
+});
