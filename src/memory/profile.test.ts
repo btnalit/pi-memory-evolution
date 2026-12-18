@@ -193,7 +193,7 @@ test('a replacement waits for the newer pattern to qualify; until then the older
 	w.sources.push(...work('/a', ...span(9, 7)));
 	const [, a] = versions(w.run());
 	assert.deepEqual([a!.header.removed, a!.header.replaced], [[oldId], [oldId]], 'its pattern was replaced: it leaves as replaced, not as absent');
-	assert.equal(w.get(oldId).supersededBy, habitId('local', 'new'));
+	assert.equal(w.get(oldId).supersededBy, undefined, 'the newer habit has no record yet: nothing to point at');
 	w.run();
 	assert.equal(w.habits.replaced, undefined, 'gone, so no longer remembered');
 	// An explicit entry is never replaced by an inferred habit (I6).
@@ -205,6 +205,7 @@ test('a replacement waits for the newer pattern to qualify; until then the older
 	v.pattern('inferred', three(v, 'spaces', '/a', [29, 21, 14]));
 	assert.deepEqual(v.run(true, new Map([['said', { owner: 'local', by: 'inferred' }]])).filter((p) => p.kind === 'profile_change'), []);
 	assert.deepEqual(v.setAside, { 'profile: inferred replacing explicit': 1 });
+	assert.equal(v.habits.replaced, undefined, 'and the claim is not kept');
 });
 
 test('a replacement whose newer habit is already a member only takes the older one out, at once', () => {
@@ -240,6 +241,53 @@ test('a replacement waiting for its newer habit happens at once when that one qu
 	assert.deepEqual([swap!.kind, swap!.header.added, swap!.header.removed, swap!.header.replaced], ['profile_change', [newId], [oldId], [oldId]]);
 	assert.ok(member(w.get(newId)));
 	assert.equal(w.get(oldId).supersededBy, newId);
+});
+
+test('the newest replacement claim wins: a flip back drops the older claim, and the habit stays', () => {
+	const w = new World();
+	w.sources.push(...work('/a', ...span(60, 7)));
+	const yarn = w.pattern('yarn', three(w, 'yarn'), 'Use yarn');
+	w.run();
+	w.pattern('pnpm', w.add(pref('pnpm 0', 'pnpm0', 10)), 'Use pnpm');
+	const pnpm = habitId('local', 'pnpm');
+	// pnpm replaces yarn: yarn's pattern leaves the list (joinFound), and yarn waits for pnpm to qualify.
+	w.habits.patterns = w.habits.patterns.filter((p) => p.key !== 'yarn');
+	assert.deepEqual(w.run(true, new Map([['yarn', { owner: 'local', by: 'pnpm' }]])), []);
+	assert.deepEqual(w.habits.replaced, { [yarn]: pnpm });
+	// Then the other way round: yarn replaces pnpm. The table keeps no cycle, so yarn's claim against
+	// it goes; pnpm has no record to replace, so that claim goes too, and yarn is counted again.
+	w.habits.patterns = w.habits.patterns.filter((p) => p.key !== 'pnpm');
+	assert.deepEqual(w.run(true, new Map([['pnpm', { owner: 'local', by: 'yarn' }]])), []);
+	assert.equal(w.habits.replaced, undefined);
+	assert.ok(w.habits.patterns.some((p) => p.key === 'yarn'), 'its pattern is back');
+	w.sources.push(...work('/a', ...span(9, 7)));
+	const [, a] = versions(w.run());
+	assert.deepEqual([a!.header.removed, member(w.get(yarn))], [[], true], 'not taken out as replaced');
+	// Longer cycles too: a claim that closes one drops the claim it runs into.
+	const v = new World();
+	const [ka, kb, kc] = ['a', 'b', 'c'].map((k, i) => {
+		v.add({ ...pref(`habit ${k}`, k, 30 - i), id: habitId('local', k), habit: { cites: [], sessions: 1, days: 0, lastAt: ago(30 - i), key: k } });
+		v.habits.patterns.push({ key: k, owner: 'local', statement: `habit ${k}`, cites: [] });
+		return habitId('local', k);
+	});
+	v.habits.replaced = { [ka!]: kb!, [kb!]: kc! };
+	assert.deepEqual(v.plan(true, new Map([['c', { owner: 'local', by: 'a' }]])), []);
+	assert.deepEqual(v.habits.replaced, { [ka!]: kb!, [kc!]: ka! }, 'c by a is the newest claim; b by c, which closed the cycle, goes');
+});
+
+test('a replacement claim whose newer habit the person turned down, or that left the list, no longer holds', () => {
+	const w = new World();
+	w.sources.push(...work('/a', ...span(60, 7)));
+	const yarn = w.pattern('yarn', three(w, 'yarn'), 'Use yarn');
+	w.run();
+	w.habits.patterns = w.habits.patterns.filter((p) => p.key !== 'yarn');
+	w.habits.patterns.push({ key: 'pnpm', owner: 'local', statement: 'Use pnpm', cites: [], state: 'dismissed' });
+	assert.deepEqual(w.run(true, new Map([['yarn', { owner: 'local', by: 'pnpm' }], ['gone', { owner: 'local', by: 'nowhere' }]])), []);
+	assert.equal(w.habits.replaced, undefined);
+	assert.ok(w.habits.patterns.some((p) => p.key === 'yarn'), 'yarn is counted as before');
+	w.sources.push(...work('/a', ...span(9, 7)));
+	const [, a] = versions(w.run());
+	assert.deepEqual([a!.header.removed, member(w.get(yarn))], [[], true]);
 });
 
 test('a record an older release edited out of shape keeps its profile field but is no member, and is judged again at its next version', () => {

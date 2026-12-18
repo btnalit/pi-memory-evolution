@@ -560,7 +560,10 @@ their records before any model call: they keep their records and are not taken o
 **Between versions.** A newer pattern that replaces a habit in the profile takes its place at once,
 in one `profile_change` event, as soon as the newer one qualifies (if the newer one is already in
 the profile, only the older one leaves); until then the older one stays, and leaves at its next
-version as replaced. A habit with no pattern left that nothing replaced (one an older release wrote)
+version as replaced. Until it is carried out a replacement is only the model's claim, kept in
+dreaming's working state: the newest claim wins (two habits flipping back and forth never both
+leave), and a claim whose newer habit the person turned down, or that has left the list, is dropped
+and the older habit is counted as before. A habit with no pattern left that nothing replaced (one an older release wrote)
 simply leaves, and is not counted as replaced. Something the person said outright is never replaced
 by an inferred habit. A record an older release edited so it can no longer be in the profile (made a
 decision, say) keeps the field and is still read, but is not in the profile until its clock's next

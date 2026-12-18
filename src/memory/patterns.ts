@@ -87,9 +87,10 @@ export interface HabitState {
 	/** A fingerprint of the sessions marked not the person's at the last read; when it changes, every
 	 * record is read again. Missing: none were marked. */
 	disowned?: string;
-	/** Habit records a newer pattern replaced that are still members, by id, with the id of the one
-	 * that replaced them: their pattern left the list (`joinFound`), so they are neither rebuilt
-	 * (`restorePatterns`) nor taken for orphans, and leave as replaced (profile.ts). */
+	/** Replacements the model claimed that are not carried out yet: the id of a habit record still
+	 * live, with the id of the one that replaces it. Its pattern left the list (`joinFound`), so it is
+	 * not rebuilt (`restorePatterns`) and leaves as replaced; profile.ts keeps the table free of cycles
+	 * and drops a claim whose newer pattern was turned down or has left the list. */
 	replaced?: Record<string, string>;
 }
 const str = (v: unknown, max = 4096): v is string => typeof v === "string" && !!v && v.length <= max;
