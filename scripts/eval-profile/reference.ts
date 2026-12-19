@@ -25,12 +25,20 @@ export interface Timeline {
 	blocks?: Block[];
 	/** Acceptance line 2: how many times each pattern went out on probe. */
 	probes?: Map<string, number>;
+	/** F18: how many times a member went out on probe instead of leaving, how many of those were put back
+	 * before their clock's next version, and how many left at it (the rest stayed on what counts). */
+	withdrawals?: { out: number; putBack: number; leftNext: number };
 }
 /** Acceptance line 2 (spec section 7): the resident block, its echo and the probe, run over the same
  * evidence. `probeEvery` 0: the probe off, the control. Put back as the code does it (T8 convention 3): the
  * evidence is known once the dream has read the session, so the member is back from the first session
  * after that day's dream. */
-export interface Dynamic { probeEvery: number; echo: BlockEcho; fidelity: Fidelity; seed: number }
+export interface Dynamic { probeEvery: number; echo: BlockEcho; fidelity: Fidelity; seed: number; f18?: F18 }
+/** F18 (architecture rev 166): a member the block showed that would leave only because F17 set its evidence
+ * aside goes out on probe instead, from the settlement day; with the probe off it leaves as before. What F17 set
+ * aside: the person's own sayings in sessions that showed it with no words found, and the block's echo the
+ * quote check caught that the habit call did not mark as the assistant's (it marks a share `speaker`). */
+export interface F18 { speaker: number }
 /** A version that changed something, for the undo measure: its records and their membership after it. */
 export interface VersionEvent { scope: string; version: number; day: number; changed: Map<string, boolean> }
 
@@ -70,6 +78,12 @@ export function evaluate(o: Observed, rules: Rules, dynamic?: Dynamic): Timeline
 	/** The evidence a pattern is counted on now (F17): in a session that showed it, or what it replaces, only
 	 * what the person's words were found for, member or not. */
 	const counted = (key: string): Evidence[] => (evidence.get(key) ?? []).filter((e) => !e.inBlock || e.found || !e.shown);
+	/** F18: what the pattern would be counted on without F17, the echo F17 caught included. */
+	const hidden = new Map<string, Evidence[]>();
+	const unfiltered = (key: string): Evidence[] => {
+		const own = evidence.get(key) ?? [], sessions = new Set(own.map((e) => e.session));
+		return [...own, ...(hidden.get(key) ?? []).filter((e) => !sessions.has(e.session))].sort((a, b) => a.day - b.day);
+	};
 	/** Coming in on sessions that showed the block takes the person's words found at least once (F17 convention 5). */
 	const vouched = (key: string, today: number): boolean => {
 		const list = counted(key).filter((e) => e.day <= today);
@@ -89,21 +103,21 @@ export function evaluate(o: Observed, rules: Rules, dynamic?: Dynamic): Timeline
 	const snapshots: Snapshot[] = [], versionEvents: VersionEvent[] = [];
 	const versions = new Map<string, number>();
 	const sinceVersion = new Map<string, number>();
-	const appliesOf = (key: string, today: number) => {
-		const scopes = new Set(counted(key).filter((e) => e.day <= today).map((e) => e.scope));
+	const appliesOf = (key: string, today: number, view = counted) => {
+		const scopes = new Set(view(key).filter((e) => e.day <= today).map((e) => e.scope));
 		return scopes.size === 1 ? [...scopes][0]! : "global";
 	};
 	const clockFor = (scope: string, today: number) => scope === "global"
 		? [...new Set([...clocks.values()].flat())].filter((d) => d <= today).sort((a, b) => a - b)
 		: (clocks.get(scope) ?? []).filter((d) => d <= today);
-	const passes = (key: string, today: number): boolean => {
-		const list = counted(key).filter((e) => e.day <= today);
+	const passes = (key: string, today: number, view = counted): boolean => {
+		const list = view(key).filter((e) => e.day <= today);
 		if (list.length < 3) return false;
 		const days = [...new Set(list.map((e) => e.day))];
 		const span = days.at(-1)! - days[0]!;
 		if (rules === "A") return span >= 7 && today - days.at(-1)! <= 60;
 		if (days.length < 3 || span < 7) return false;
-		const clock = clockFor(appliesOf(key, today), today);
+		const clock = clockFor(appliesOf(key, today, view), today);
 		const at = days.map((d) => clock.filter((c) => c <= d).length);
 		const all = at.slice(1).map((p, i) => p - at[i]!), gaps = rules === "Cmax" ? all : all.slice(-5);
 		const line = Math.max(14, 2 * Math.max(0, ...gaps));
@@ -120,6 +134,7 @@ export function evaluate(o: Observed, rules: Rules, dynamic?: Dynamic): Timeline
 	// and each clock's probe as T8 keeps it (`settleProbe`).
 	const placedAt = new Map<string, string>(), probe = new Map<string, { streak: Map<string, number>; probing: Map<string, number> }>();
 	const blocks: Block[] = [], probes = new Map<string, number>();
+	const withdrawals = { out: 0, putBack: 0, leftNext: 0 }, withdrawnOn = new Map<string, number>();
 	const outOnProbe = (key: string, today: number) => { const at = placedAt.get(key) ?? appliesOf(key, today); return probe.get(at)?.probing.has(key) ? at : undefined; };
 	const sessionsOn = new Map<number, typeof o.sessions>();
 	if (dynamic) for (const s of o.sessions) (sessionsOn.get(s.day) ?? sessionsOn.set(s.day, []).get(s.day)!).push(s);
@@ -144,8 +159,11 @@ export function evaluate(o: Observed, rules: Rules, dynamic?: Dynamic): Timeline
 			// `vouched`). An echo the speaker check misses passes as theirs (the quote check's residual).
 			const keep = dynamic.echo.keep ?? 1;
 			mark(s, keys, keep, dynamic.seed);
-			for (const b of blockEchoes(o, dynamic.seed, s, keys, dynamic.fidelity, dynamic.echo))
+			for (const b of blockEchoes(o, dynamic.seed, s, keys, dynamic.fidelity, dynamic.echo)) {
 				if (b.pattern && !b.assistant) addEvidence(b.pattern, { session: s.id, day: today, scope: s.scope, ...(keep < 1 ? { inBlock: true as const, found: true as const } : {}) });
+				else if (b.pattern && dynamic.f18 && keep < 1 && rng(hash(`${dynamic.seed}|${o.person.id}|${s.id}|${b.pattern}|speaker`))() >= dynamic.f18.speaker)
+					(hidden.get(b.pattern) ?? hidden.set(b.pattern, []).get(b.pattern)!).push({ session: s.id, day: today, scope: s.scope, inBlock: true, shown: true });
+			}
 		}
 		for (const key of evidence.keys()) if (!firstPass.has(key) && joins(key, today)) firstPass.set(key, dataDay);
 		// Replacements: carried out once the newer one qualifies (C: at once; A: as it joins).
@@ -172,14 +190,21 @@ export function evaluate(o: Observed, rules: Rules, dynamic?: Dynamic): Timeline
 			sinceVersion.set(scope, 0);
 			const version = (versions.get(scope) ?? 0) + 1;
 			versions.set(scope, version);
-			const changed = new Map<string, boolean>();
+			const changed = new Map<string, boolean>(), withdrawn = new Set<string>();
+			// F18's outcome: one it took out at an earlier version of this clock, still out, either leaves now or stays.
+			const settling = [...withdrawnOn].filter(([k, on]) => on < today && (placedAt.get(k) ?? appliesOf(k, today)) === scope).map(([k]) => k);
 			if (rules !== "A") {
 				for (const key of evidence.keys()) {
 					if (gone.has(key) || appliesOf(key, today) !== scope) continue;
-					const want = (members.has(key) ? passes(key, today) : joins(key, today)) && !(replacedBy.has(key) && newer(key).some((k) => (evidence.get(k) ?? []).some((e) => e.day <= today)));
+					const replaced = replacedBy.has(key) && newer(key).some((k) => (evidence.get(k) ?? []).some((e) => e.day <= today));
+					const want = (members.has(key) ? passes(key, today) : joins(key, today)) && !replaced;
+					// F18: leaving only because F17 set its evidence aside: out on probe instead, if not out already.
+					if (!want && members.has(key) && !replaced && dynamic?.f18 && dynamic.probeEvery && (dynamic.echo.keep ?? 1) < 1
+						&& !outOnProbe(key, today) && passes(key, today, unfiltered)) { withdrawn.add(key); continue; }
 					if (want !== members.has(key)) { changed.set(key, want); if (want) members.add(key); else { members.delete(key); if (replacedBy.has(key) && !want) gone.add(key); } }
 				}
 			}
+			for (const k of settling) { if (!members.has(k)) withdrawals.leftNext++; withdrawnOn.delete(k); }
 			snapshots.push({ scope, version, day: today, members: new Set(members), placed: new Set([...members].map((k) => `${k}@${appliesOf(k, today)}`)) });
 			if (changed.size) versionEvents.push({ scope, version, day: today, changed });
 			if (dynamic) {
@@ -190,6 +215,7 @@ export function evaluate(o: Observed, rules: Rules, dynamic?: Dynamic): Timeline
 				if (dynamic.probeEvery) for (const k of here) {
 					const n = was.streak.get(k);
 					if (was.probing.has(k)) next.probing.set(k, was.probing.get(k)!);
+					else if (withdrawn.has(k)) { next.probing.set(k, today); probes.set(k, (probes.get(k) ?? 0) + 1); withdrawals.out++; withdrawnOn.set(k, today); }
 					else if (n === undefined) next.streak.set(k, 0);
 					else if (n + 1 >= dynamic.probeEvery) { next.probing.set(k, today); probes.set(k, (probes.get(k) ?? 0) + 1); }
 					else next.streak.set(k, n + 1);
@@ -202,9 +228,9 @@ export function evaluate(o: Observed, rules: Rules, dynamic?: Dynamic): Timeline
 		// the one it went out on is back from the next session (T8 convention 3).
 		for (const [scope, p] of probe) for (const [k, since] of [...p.probing]) {
 			if (!members.has(k) || (placedAt.get(k) ?? appliesOf(k, today)) !== scope) continue;
-			if (counted(k).some((e) => e.day > since && e.day <= today)) p.probing.delete(k);
+			if (counted(k).some((e) => e.day > since && e.day <= today)) { p.probing.delete(k); if (withdrawnOn.delete(k)) withdrawals.putBack++; }
 		}
 		for (const snap of snapshots) if (snap.day === today) snap.resident = new Set([...snap.members].filter((k) => !outOnProbe(k, today)));
 	}
-	return { snapshots, versionEvents, firstPass, ...(dynamic ? { blocks, probes } : {}) };
+	return { snapshots, versionEvents, firstPass, ...(dynamic ? { blocks, probes } : {}), ...(dynamic?.f18 ? { withdrawals } : {}) };
 }

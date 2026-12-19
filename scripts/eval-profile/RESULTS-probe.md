@@ -82,6 +82,26 @@ node scripts/eval-profile/run.ts --rules C --probe 4 --echo .34 --speaker .95 --
 node scripts/eval-profile/run.ts --rules real --gates daily --probe 4 --echo .34 --speaker .95 --keep .75 --groups train,heldoutPersonas --bands sparse --users 40 --workers 4 --out real-probe4-e34-g.95-k.75-sparse.json
 ```
 
+## F18：只因 F17 没算才要退出的，改为出去探测
+
+F18 的规则见 `RESULTS.md` 的 F18 节。下表和上一节同样跑（回声 .34，参考 C，3 组 × 3 档 × 1000 人），只加 `--f18 .59`。数据在 `docs/phase3-profile/data/f18/line2/`。探测关时 F18 不起作用，结果和上一节除了 `f18` 字段（撤出次数全是 0）逐字节相同。
+
+| 探测 | k | 残余回声 | 停用 4 版后仍挂着，train ； heldoutSeeds ； heldoutPersonas | 区间上界最高 | 真习惯不在块的有数据日，最高 | 和不加 F18 比 |
+|---|---|---|---|---|---|---|
+| 每 4 版 | .75 | 0 | .001 / .002 / .001 ； .000 / .002 / .002 ； .000 / .002 / .004 | .007 | .045 | 仍挂着最多 +.001 |
+| 每 4 版 | .6 | 0 | .001 / .004 / .001 ； .001 / .003 / .002 ； .000 / .004 / .004 | .008 | .045 | 同上 |
+| 每 4 版 | .5 | 0 | .001 / .008 / .001 ； .001 / .004 / .004 ； .000 / .004 / .004 | .012 | .045 | 同上 |
+| 每 4 版 | .75 | 5% | .002 / .003 / .026 ； .000 / .002 / .021 ； .000 / .004 / .021 | .035 | .045 | 同上 |
+
+- 线 2 没受影响：停用 4 版后仍挂着最多多 .001，真习惯不在块的天数持平或少 .001–.003，每项被探测的次数多 .01–.07，停用到离开常驻块的中位天数不变。
+- 撤出次数比线 1 多得多，多数下一版就退出（train，k = .75、残余 0：撤出 956 / 1696 / 2109，放回 216 / 466 / 696，下一版退出 529 / 1151 / 1332）。这些多是停用的行：显示时 F17 拦下的回声让它按重算还在线内，撤出后不再显示、没有回声，下一版就走了。这一版它不在块里，所以「仍挂着」不受影响。结果文件每档的 `f18` 字段。
+- 真实代码也做 F18（探测开着时总是做）。对照的参考 C 用 `--f18 1`，因为真实代码的驱动里，被拦下的回声全都被习惯调用标成助手说的。k = .75、残余回声 5%、稀疏档各 40 人：逐会话常驻块和参考 C 相同 .988 / 1.000，逐版本常驻集合 .988 / 1.000，线 2 的各量都相等（train 的中位天数仍是 8 对 7）。真实代码这边撤销被挡的次数从 6 次降到 2 次。`real-probe4-e34-g.95-k.75-sparse-f18.json`。
+
+```sh
+node scripts/eval-profile/run.ts --rules C --probe 4 --echo .34 --speaker 1 --keep .75 --groups train,heldoutSeeds,heldoutPersonas --users 1000 --f18 .59 --out ref-C-probe4-e34-g1-k.75-f18.json
+node scripts/eval-profile/run.ts --rules real --gates daily --probe 4 --echo .34 --speaker .95 --keep .75 --groups train,heldoutPersonas --bands sparse --users 40 --workers 4 --f18 1 --out real-probe4-e34-g.95-k.75-sparse-f18.json
+```
+
 ## 表
 
 ### train

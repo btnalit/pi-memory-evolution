@@ -101,6 +101,7 @@ export function settleProbe(current: Clock | undefined, probe: NonNullable<Profi
 	const streak: Record<string, number> = {}, probing: Record<string, string> = {};
 	for (const id of probe.members) {
 		if (out[id]) probing[id] = out[id]!;
+		else if (probe.withdraw?.includes(id)) probing[id] = probe.on;
 		else if (was[id] === undefined) streak[id] = 0;
 		else if (was[id]! + 1 >= probe.every) probing[id] = probe.on;
 		else streak[id] = was[id]! + 1;
@@ -166,6 +167,10 @@ export const HELD_BACK = "profile: sessions with the resident block, not counted
 /** The report's name for a pattern that qualifies but rests on sessions that showed the block with no
  * record of the person's own words (`vouched`, F17 convention 5): it comes in once they say it. */
 export const UNVOUCHED = "profile: joining after the resident block waits for the person's words";
+/** The report's name for an inferred member that would have left only because F17 set aside sessions that
+ * showed it with no words of the person's (F18, F17 convention 12): it goes out on probe instead. Back on what
+ * they say while it is out (T8); if they say nothing, it leaves at its clock's next version. */
+export const WITHDRAWN = "profile: out on probe instead of leaving: its recent evidence is from sessions that showed it, without the person's own words";
 
 /** What undoing a profile event compares and restores (I14): whether the record is live, its kind,
  * its entry in the register and what replaced it. Content, counts, sessions, confirmation and layer
@@ -229,8 +234,9 @@ export interface ProfilePlan {
 	 * written, and stay if it is not (convention 17). */
 	retire?: string[];
 	/** On a version, with the probe on: the clock's inferred members after it, the versions in a row that
-	 * take one out on probe, and the day (`settleProbe`). */
-	probe?: { every: number; members: string[]; on: string };
+	 * take one out on probe, and the day (`settleProbe`). `withdraw`: members that go out on probe at this
+	 * version instead of leaving (F18). */
+	probe?: { every: number; members: string[]; on: string; withdraw?: string[] };
 }
 
 export interface ProfileContext {
@@ -301,11 +307,12 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 	for (const [oldId, newId] of Object.entries(state.replaced ?? {})) claimed(oldId, newId);
 	for (const [older, { owner, by }] of replaced) claimed(habitId(owner, older), habitId(owner, by));
 	const patternOf = new Map<string, Pattern>(), counts = new Map<string, Count>();
-	const countOf = (p: Pattern): Count => {
+	// `blocked` false: counted as if no session had shown the block (F18 asks whether F17 alone takes a member out).
+	const countOf = (p: Pattern, blocked = true): Count => {
 		const existing = ctx.byId.get(habitId(p.owner, p.key));
 		// A member the person kept as it was (an undone exit or move) is counted from then on (convention 15).
 		const held = existing && member(existing) && existing.profile!.heldAt ? { at: existing.profile!.heldAt, applies: existing.profile!.applies } : undefined;
-		const count = countPattern(p, ctx.byId, ctx.notOwn, ctx.book, held, ctx.shown ? { shown: ctx.shown, replaces: replacing.get(habitId(p.owner, p.key)) } : undefined);
+		const count = countPattern(p, ctx.byId, ctx.notOwn, ctx.book, held, ctx.shown && blocked ? { shown: ctx.shown, replaces: replacing.get(habitId(p.owner, p.key)) } : undefined);
 		// The replacements the person undid stay with the record whatever is counted.
 		return existing?.habit?.kept ? { ...count, habit: { ...count.habit, kept: existing.habit.kept } } : count;
 	};
@@ -489,13 +496,14 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 			const clock = clockOf(ctx.book, applies, scopes), prev = ctx.clocks(owner, applies);
 			const fresh = prev ? clock.filter((day) => day > prev.through) : clock;
 			if (fresh.length < SETTLE_DATA_DAYS) continue;
-			plans.push(settle(owner, applies, { version: (prev?.version ?? 0) + 1, through: fresh.at(-1)! }, fresh[0]!));
+			plans.push(settle(owner, applies, { version: (prev?.version ?? 0) + 1, through: fresh.at(-1)! }, fresh[0]!, prev));
 		}
 	}
 
-	function settle(owner: string, applies: Applies, clock: Clock, first: string): ProfilePlan {
+	function settle(owner: string, applies: Applies, clock: Clock, first: string, prev: Clock | undefined): ProfilePlan {
 		const records: [DurableMemory, DurableMemory | undefined][] = [];
-		const added: string[] = [], removed: string[] = [], moved: string[] = [], replacedHere: string[] = [];
+		const added: string[] = [], removed: string[] = [], moved: string[] = [], replacedHere: string[] = [], withdraw: string[] = [];
+		const every = ctx.probeEvery ?? 0, probingNow = probeOf(prev).probing;
 		let updated = 0;
 		const here = new Set<string>();
 		// A move that involves everywhere is settled by the global clock, either way: a project's clock may
@@ -552,6 +560,14 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 			// Replaced by a newer one that has not joined (step 2), and its pattern goes with it; or no
 			// longer qualifying; or an orphan (an older release's record, or one whose pattern could not be
 			// rebuilt), which simply leaves. It points at what replaced it only while that record is there and live.
+			// F18 (F17 convention 12): an inferred member that leaves only because F17 did not count the sessions that
+			// showed it goes out on probe instead. Counted again without that one rule only: what the person disowned,
+			// forgot or turned down, and what the habit call marked as the assistant's, still do not count. Not if it is
+			// out on probe already, by the cadence or by this rule: then it leaves. `every` is the probe as the block
+			// is on (F13's `blockOn`, dream.ts), so with the probe or the block off it leaves as before.
+			if (!by && p && count && every && ctx.shown?.size && member(m) && m.profile!.basis === "inferred" && !probingNow[m.id] && countOf(p, false).pass) {
+				withdraw.push(m.id); aside(WITHDRAWN); continue;
+			}
 			const heir = by ? ctx.byId.get(by) : undefined;
 			records.push([{ ...m, status: "forgotten", revision: m.revision + 1, ...(count ? { habit: count.habit } : {}), ...(heir && active(heir) ? { supersededBy: by } : {}) }, m]);
 			removed.push(m.id);
@@ -559,11 +575,10 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 		}
 		const plan = change({ owner, applies, dataDays: [first, clock.through], added, removed, moved, ...(replacedHere.length ? { replaced: replacedHere } : {}) }, records);
 		// The probe (T8 convention 2): this clock's inferred members as this version leaves them.
-		const every = ctx.probeEvery ?? 0;
 		const members = every ? [...new Set([...ctx.byId.keys(), ...planned.keys()])].map((id) => planned.get(id) ?? ctx.byId.get(id)!)
 			.filter((m) => member(m) && m.profile!.basis === "inferred" && m.profile!.applies === applies && ownerOf(m.scope) === owner).map((m) => m.id).sort() : [];
 		return { ...plan, kind: "profile_version", header: { ...plan.header, version: clock.version }, clock, updated, ...(replacedHere.length ? { retire: replacedHere } : {}),
-			...(every ? { probe: { every, members, on: today } } : {}) };
+			...(every ? { probe: { every, members, on: today, ...(withdraw.length ? { withdraw } : {}) } } : {}) };
 	}
 
 	// Nothing left to rest on and nothing standing: the pattern goes. A dismissed one stays, so the

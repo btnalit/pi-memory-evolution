@@ -8,7 +8,7 @@ import { MAX_TURN_BYTES, MemoryStore, type DurableMemory, type Source } from './
 import { DEFAULT_DREAM_POLICY } from './dream-policy.ts';
 import { runDream } from './dream.ts';
 import { countsIn, HABIT_PROMPT, habitId, judgeHabits, parseHabitState, vouched } from './patterns.ts';
-import { HELD_BACK, UNVOUCHED } from './profile.ts';
+import { HELD_BACK, member, UNVOUCHED, WITHDRAWN } from './profile.ts';
 import { mergeQuotes, MAX_QUOTES, quotesOf, validQuotes, verifyQuote } from './quality.ts';
 import { parseMemoryOutput } from './output.ts';
 import { judgeDream } from './dream-contract.ts';
@@ -71,6 +71,9 @@ test('a quote is the person\'s words found in the session\'s own turns: folded, 
 	assert.equal(verifyQuote('run check', turns), undefined, 'two words could be anywhere');
 	assert.equal(verifyQuote('安装依赖都用 pnpm', turns), '安装依赖都用 pnpm', 'six CJK characters are enough, matched inside a run');
 	assert.equal(verifyQuote('都用 pnpm', turns), undefined, 'two CJK characters and a word are not');
+	// Kana is written without spaces like Han (F17 convention 4): a quote all in kana is matched inside a run too.
+	assert.equal(verifyQuote('テストをかいてからコミット', ['いつもテストをかいてからコミットしてください']), 'テストをかいてからコミット', 'kana only, inside a run');
+	assert.equal(verifyQuote('テストをかいてからプッシュ', ['いつもテストをかいてからコミットしてください']), undefined, 'kana not said');
 	assert.equal(verifyQuote(`always run npm run check ${'x '.repeat(100)}`, [`always run npm run check ${'x '.repeat(100)}`]), undefined, 'at most 200 characters');
 	assert.equal(verifyQuote(42, turns), undefined);
 	assert.equal(verifyQuote('always run npm run check', []), undefined, 'no turns, nothing found');
@@ -390,4 +393,95 @@ test('quotes left on a record that no longer rests on a summary (an older releas
 	assert.ok(s.history().length);
 	s.act(m.id, 'pin');
 	assert.equal(s.readMemories().find((r) => r.id === m.id)!.quotes, undefined);
+}));
+
+// F18 (architecture rev 166): a member that would leave only because F17 did not count the sessions that
+// showed it goes out on probe instead; said again while out, it is back; silent, it leaves at the next version.
+const RESIDENT = { ...HABITS, resident: true };
+/** A member (the check) with no block anywhere; then sessions on `shownOn` days whose block showed it, each
+ * summary saying it again with no words of the person's, and `then` more days of work before the next dream. */
+async function shownUnquoted(s: MemoryStore, policy: typeof HABITS, shownOn: readonly number[], then: [number, number]) {
+	work(s, 140, 7);
+	for (const [session, d] of [['s1', 60], ['s2', 53], ['s3', 46], ['s4', 39]] as const) {
+		s.capture(said(session, d, `Run npm run check before a pull request (${session}).`));
+		learn(s, `compact:${session}:${d}`);
+	}
+	const run = (p: typeof HABITS) => runDream(s, host, AbortSignal.timeout(5000), { policy: p, manual: true, complete: grouping() });
+	await run(policy);
+	const habit = checkHabit(s)!;
+	assert.ok(member(habit), 'fixture: a member, joined with no block anywhere');
+	const key = parseHabitState(s.habitState())!.patterns[0]!.key;
+	for (const [i, d] of shownOn.entries()) {
+		const session = `e${i + 1}`;
+		s.traceResident(session, [{ habit: habit.id, pattern: key }]);
+		s.capture(said(session, d, `Run npm run check before a pull request (${session}).`), { turns: ['thanks'] });
+		learn(s, `compact:${session}:${d}`);
+	}
+	work(s, ...then);
+	return { habit, run, report: await run(policy) };
+}
+const probeOf = (s: MemoryStore) => s.profileState().state.clocks.local?.['/p'];
+const left = (s: MemoryStore, id: string) => s.history().some((e) => e.profile?.removed.includes(id));
+
+test('a member the block showed, past its line only on what counts: out on probe instead of leaving, reported, nothing written', using(async (s) => {
+	const { habit, report } = await shownUnquoted(s, RESIDENT, [30, 28, 26, 24, 22, 20, 18, 16], [14, 7]);
+	const today = new Date().toISOString().slice(0, 10);
+	assert.ok(member(s.readMemories().find((m) => m.id === habit.id)!), 'still a member');
+	assert.equal(left(s, habit.id), false, 'no event takes it out');
+	assert.deepEqual(probeOf(s)?.probing, { [habit.id]: today }, 'out on probe from the day of that version');
+	assert.equal(report.setAside[WITHDRAWN], 1);
+	assert.equal(report.setAside[HELD_BACK], 8, 'the eight sessions that showed it did not count');
+	// Said again in a session of the person's that started after it went out (the block no longer shows it): back.
+	s.capture(said('f1', -1, 'Run npm run check before a pull request (s1).'));
+	learn(s, 'compact:f1:-1');
+	assert.deepEqual(s.endProbe(), [habit.id]);
+	assert.equal(probeOf(s)?.probing, undefined);
+}));
+
+test('out on probe that way and silent: it leaves at its clock\'s next version, not taken out again', using(async (s) => {
+	const { habit, run } = await shownUnquoted(s, RESIDENT, [30, 28, 26, 24, 22, 20, 18, 16], [14, 7]);
+	assert.ok(probeOf(s)?.probing?.[habit.id], 'fixture: out on probe');
+	work(s, -2, 7);
+	const next = await run(RESIDENT);
+	assert.equal(s.readMemories().find((m) => m.id === habit.id)!.status, 'forgotten', 'leaves');
+	assert.ok(left(s, habit.id));
+	assert.equal(next.setAside[WITHDRAWN], undefined);
+}));
+
+test('with the probe off, a member the block showed leaves as before', using(async (s) => {
+	const { habit, report } = await shownUnquoted(s, HABITS, [30, 28, 26, 24, 22, 20, 18, 16], [14, 7]);
+	assert.equal(s.readMemories().find((m) => m.id === habit.id)!.status, 'forgotten', 'resident block off: no probe, it leaves');
+	assert.equal(report.setAside[WITHDRAWN], undefined);
+}));
+
+test('a member the block showed that the person stopped saying long ago leaves with the probe on', using(async (s) => {
+	const { habit, report } = await shownUnquoted(s, RESIDENT, [36, 35], [34, 20]);
+	assert.equal(s.readMemories().find((m) => m.id === habit.id)!.status, 'forgotten', 'past its line counting the sessions that showed it too');
+	assert.equal(report.setAside[WITHDRAWN], undefined);
+	assert.equal(probeOf(s)?.probing, undefined);
+}));
+
+test('sessions the habit call marked as the assistant\'s, or that the person says were not theirs, do not keep a member the block showed: it leaves', using(async (s) => {
+	work(s, 140, 7);
+	for (const [session, d] of [['s1', 60], ['s2', 53], ['s3', 46], ['s4', 39]] as const) {
+		s.capture(said(session, d, `Run npm run check before a pull request (${session}).`));
+		learn(s, `compact:${session}:${d}`);
+	}
+	const run = (assistant?: RegExp) => runDream(s, host, AbortSignal.timeout(5000), { policy: RESIDENT, manual: true, complete: grouping(assistant) });
+	await run();
+	const habit = checkHabit(s)!;
+	const key = parseHabitState(s.habitState())!.patterns[0]!.key;
+	for (const [i, d] of [30, 28, 26, 24, 22, 20, 18, 16].entries()) {
+		const session = `e${i + 1}`;
+		s.traceResident(session, [{ habit: habit.id, pattern: key }]);
+		// Half the sessions: the habit call marks the summary's record as the assistant's; half: the person says the session was not theirs.
+		s.capture(said(session, d, `Run npm run check before a pull request (${i % 2 ? 'mine' : 'assistant'} ${session}).`), { turns: ['thanks'] });
+		learn(s, `compact:${session}:${d}`);
+	}
+	assert.deepEqual(s.disownSessions(['e2', 'e4', 'e6', 'e8']).changed, ['e2', 'e4', 'e6', 'e8']);
+	work(s, 14, 11); // sessions not theirs are not their data days either: past its line on the rest
+	const report = await run(/assistant e\d/u);
+	assert.equal(s.readMemories().find((m) => m.id === habit.id)!.status, 'forgotten', 'it leaves');
+	assert.equal(report.setAside[WITHDRAWN], undefined);
+	assert.equal(probeOf(s)?.probing, undefined);
 }));

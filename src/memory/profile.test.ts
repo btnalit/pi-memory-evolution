@@ -889,6 +889,15 @@ test('the probe as stored: counted at each version with it on, kept for one out 
 	assert.deepEqual(probeAfter({ kind: 'profile_version', probe }, stored), { streak: { a: 2, c: 0 }, probing: { b: '2026-10-01' } });
 });
 
+test('F18: a member taken out on probe instead of leaving is written per key against the probe as stored then: a put-back in between stands (F17 convention 12)', () => {
+	const probe = { every: 4, members: ['x', 'y', 'z'], on: '2026-12-19', withdraw: ['x'] };
+	assert.deepEqual(settleProbe({ version: 3, through: '2026-12-10', streak: { z: 1 } }, probe), { streak: { y: 0, z: 2 }, probing: { x: '2026-12-19' } },
+		'x out from today, no run counted; y, put back by a session start after the plan was made, starts at none');
+	assert.deepEqual(settleProbe({ version: 3, through: '2026-12-10', streak: { z: 1 }, probing: { y: '2026-11-01' } }, probe), { streak: { z: 2 }, probing: { x: '2026-12-19', y: '2026-11-01' } },
+		'y still out at the write keeps its own day');
+	assert.deepEqual(settleProbe({ version: 3, through: '2026-12-10', streak: { x: 2 } }, { ...probe, withdraw: [] }), { streak: { x: 3, y: 0, z: 0 } }, 'without it, x counts on');
+});
+
 test('an inferred member in the block four versions in a row goes out on probe at the fourth; one that joined since starts at none; one said outright is never counted (T8)', () => {
 	const w = new World();
 	w.probeEvery = 4;

@@ -60,6 +60,9 @@ export function quotable(text: string): boolean {
 /** How quotes and turns are compared (F17 convention 4): Unicode compatibility forms (full- and
  * half-width), case, and runs of whitespace and punctuation folded, so a quote copied with its own
  * spacing or quote marks still matches; nothing semantic. */
+/** Scripts written without spaces between words (F17 convention 4): a quote in them is matched anywhere in a
+ * turn, not only between word boundaries. Korean spaces its words, so it is matched like Latin. */
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 export const foldQuote = (text: string): string =>
 	text.normalize("NFKC").toLowerCase().replace(/[\p{P}\p{S}\s]+/gu, " ").trim();
 /** The quote, as found verbatim (after folding) in one of the session's own turns, else nothing. */
@@ -67,7 +70,7 @@ export function verifyQuote(text: unknown, turns: readonly string[]): string | u
 	if (typeof text !== "string" || !quotable(text)) return undefined;
 	const q = foldQuote(text);
 	if (!q) return undefined;
-	return turns.some((turn) => ` ${foldQuote(turn)} `.includes(` ${q} `) || (/\p{Script=Han}/u.test(q) && foldQuote(turn).includes(q))) ? text.trim() : undefined;
+	return turns.some((turn) => ` ${foldQuote(turn)} `.includes(` ${q} `) || (UNSPACED.test(q) && foldQuote(turn).includes(q))) ? text.trim() : undefined;
 }
 /** Quotes put together (a merge, a second source of the same session): one per session, newest kept. */
 export function mergeQuotes(...lists: (readonly Quote[] | undefined)[]): Quote[] | undefined {
