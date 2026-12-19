@@ -770,10 +770,13 @@ longer to join (acceptance line 1 and 2 reruns measure it, [the spec](phase3-pro
 
 What is kept, and for how long: the trace holds ids only, kept like the sources it belongs to. The
 person's turns are kept only with a summary of a session that showed the block, redacted, at most 8 KB
-(the newest that fit), and dropped as soon as that summary is learned from. A quote stays on its record
-as long as the record does, as its content does: forgetting, correcting or undoing the record takes it
-with it, `/memory notmine` takes the record out of what habits are read from, and a session marked not
-yours with `--session` counts for nothing, quote or not. With the block off nothing is kept.
+(the newest that fit), and dropped as soon as that summary is learned from; a summary whose learning keeps
+failing until it is paused, or that is not learned at all (learning off), keeps them until it is. A quote
+stays on its record while the record rests on that summary, and goes as its content does: forgetting the
+record takes it with it. When the person corrects the record or says it themselves, the quote is dropped,
+as the record then counts in every session (undoing the correction gives it back). `/memory notmine` takes
+the record out of what habits are read from, and a session marked not yours with `--session` counts for
+nothing, quote or not. With the block off nothing is kept.
 
 **Not done, by decision.** No always-injected profile layer by default: every injected byte is spent on every
 turn and a wrong note is carried everywhere, and the digest already finds a habit when it is
@@ -790,7 +793,7 @@ No process ancestry or session-file checks to tell programs apart; the speaker r
 | Events with actor `local` or `model` | Existing values |
 | Evidence `{basis, model}` on merged records | Existing combinations only |
 | Tables `dream_runs` and `dream_seen`; metadata `dream`, `dream_lease`, `dream_habits` | Ignored |
-| Table `resident_shown`, a trigger dropping a learned source's `turns`, record field `quotes`, source field `turns` (F17) | Ignored; an older release learning a source that still holds turns sends them with it, and the trigger drops them once it is learned |
+| Table `resident_shown`, a trigger dropping a learned source's `turns`, record field `quotes`, source field `turns` (F17) | Ignored; an older release learning a source that still holds turns sends them with it, and the trigger drops them once it is learned. An older release's correction carries a record's `quotes` through: read here, not counted, dropped at the next write of that record |
 | `dream.json` | Not read before 0.8.0; the `habits` key is rejected before 0.13.0, which turns dreaming off there |
 | Schema | Unchanged (7) |
 

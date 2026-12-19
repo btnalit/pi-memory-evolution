@@ -565,6 +565,13 @@ export class MemoryStore {
 			const { notMine: _theirs, ...rest } = memory;
 			return rest;
 		});
+		// The person's words found for a summary's record (F17) go with the summary: a correction or the person's own
+		// statement counts in every session already, and says what the quote no longer has to.
+		after = after.map((memory) => {
+			if (memory.quotes === undefined || memory.evidence?.basis === "summary") return memory;
+			const { quotes: _gone, ...rest } = memory;
+			return rest;
+		});
 		// Where a record was said is kept like the confirmation stamp: whatever writes it, from whatever snapshot, the
 		// sessions it already had stay, and a source that takes it over (a reaffirmation, a newer
 		// version of a summary's draft) adds its own. A replacement is a new record and starts afresh.
@@ -2346,7 +2353,7 @@ function isMemory(value: unknown): value is DurableMemory {
 		&& validSeen(m.seen) && validHabit(m.habit)
 		&& validProfile(m.profile)
 		&& (m.notMine === undefined || (typeof m.notMine === "string" && Number.isFinite(Date.parse(m.notMine))))
-		&& (m.quotes === undefined || (m.evidence?.basis === "summary" && validQuotes(m.quotes)))
+		&& (m.quotes === undefined || validQuotes(m.quotes))
 		&& Number.isInteger(m.revision) && m.revision > 0 && ["durable", "pinned"].includes(m.layer)
 		&& ["provisional", "confirmed", "forgotten", "conflicted"].includes(m.status);
 }

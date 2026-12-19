@@ -9,7 +9,7 @@ import { DEFAULT_DREAM_POLICY } from './dream-policy.ts';
 import { runDream } from './dream.ts';
 import { countsIn, HABIT_PROMPT, habitId, judgeHabits, parseHabitState, vouched } from './patterns.ts';
 import { HELD_BACK, UNVOUCHED } from './profile.ts';
-import { mergeQuotes, MAX_QUOTES, validQuotes, verifyQuote } from './quality.ts';
+import { mergeQuotes, MAX_QUOTES, quotesOf, validQuotes, verifyQuote } from './quality.ts';
 import { parseMemoryOutput } from './output.ts';
 import { judgeDream } from './dream-contract.ts';
 import { fingerprint } from './privacy.ts';
@@ -332,3 +332,62 @@ test('a dream merge keeps the person\'s words of every record it merges', () => 
 	const survivor = plans[0]!.changes.find((m) => m.status === 'provisional')!;
 	assert.deepEqual(survivor.quotes, [{ session: 's1', text: 'run npm run check first' }, { session: 's2', text: 'npm run check before the PR' }]);
 });
+
+/** A summary's record in a session that showed the block, carrying the person's words found in its turns. */
+const QUOTED = 'The user wants npm run check run before pull requests.';
+function quotedRecord(s: MemoryStore): DurableMemory {
+	s.traceResident('s1', [{ habit: 'h1', pattern: 'k1' }]);
+	s.capture(said('s1', 3, 'Always run npm run check before opening a pull request.'), { turns: ['please run npm run check before every pull request'] });
+	s.finishEvolution(s.beginEvolution('compact:s1:3')!, [{ kind: 'preference', content: QUOTED, quote: 'run npm run check before every pull request' }], 'model');
+	const m = s.readMemories().find((r) => r.content === QUOTED)!;
+	assert.deepEqual(m.quotes, [{ session: 's1', text: 'run npm run check before every pull request' }]);
+	return m;
+}
+
+test('the person\'s words go with the summary: correcting the record drops them, and undoing the correction gives them back', using((s) => {
+	const m = quotedRecord(s);
+	const event = s.act(m.id, 'correct', 'The user wants npm test run before pull requests.');
+	const corrected = s.readMemories().find((r) => r.id === m.id)!;
+	assert.equal(corrected.evidence?.basis, 'manual_correction');
+	assert.equal(corrected.quotes, undefined);
+	s.undo(event);
+	assert.deepEqual(s.readMemories().find((r) => r.id === m.id)!.quotes, m.quotes);
+}));
+
+test('the person saying it themselves takes the record over without its quotes: restated as it is, or another record replaced with its words', using((s) => {
+	const m = quotedRecord(s);
+	s.capture({ id: 'user:s2:1:x', scope: '/p', kind: 'user', content: 'Yes, always run npm run check before a PR.', createdAt: ago(1) });
+	s.finishEvolution(s.beginEvolution('user:s2:1:x')!, [{ kind: 'preference', content: QUOTED, replaces: m.id }], 'model');
+	const restated = s.readMemories().find((r) => r.content === QUOTED && r.status !== 'forgotten')!;
+	assert.equal(restated.evidence?.basis, 'user_statement');
+	assert.equal(restated.quotes, undefined);
+}));
+
+test('another record replaced with the quoted record\'s words, by the person: one write, the quotes dropped', using((s) => {
+	const m = quotedRecord(s);
+	s.capture({ id: 'user:s0:9:x', scope: '/p', kind: 'user', content: 'run the tests before PRs', createdAt: ago(9) });
+	s.finishEvolution(s.beginEvolution('user:s0:9:x')!, [{ kind: 'preference', content: 'The user wants tests run before pull requests.' }], 'model');
+	const other = s.readMemories().find((r) => r.content === 'The user wants tests run before pull requests.')!;
+	s.capture({ id: 'user:s2:1:x', scope: '/p', kind: 'user', content: 'no: npm run check before pull requests', createdAt: ago(1) });
+	s.finishEvolution(s.beginEvolution('user:s2:1:x')!, [{ kind: 'preference', content: QUOTED, replaces: other.id }], 'model');
+	const now = s.readMemories().find((r) => r.id === m.id)!;
+	assert.equal(now.evidence?.basis, 'user_statement');
+	assert.equal(now.quotes, undefined);
+}));
+
+test('quotes left on a record that no longer rests on a summary (an older release corrected it) are read, never used, and dropped at the next write', using((s) => {
+	const m = quotedRecord(s);
+	const db = (s as unknown as { db: { prepare(q: string): { run(...a: unknown[]): unknown; get(...a: unknown[]): Record<string, unknown> } } }).db;
+	const data = JSON.parse(String(db.prepare('SELECT data FROM memories WHERE id=?').get(m.id).data)) as DurableMemory;
+	const older: DurableMemory = { ...data, content: 'The user wants npm test run before pull requests.', status: 'confirmed', revision: data.revision + 1,
+		evidence: { basis: 'manual_correction', method: 'manual', sourceId: 'manual:x', at: new Date().toISOString() } };
+	db.prepare('UPDATE memories SET data=?, hash=? WHERE id=?').run(JSON.stringify(older), fingerprint(older.content), m.id);
+	(s as unknown as { cache: Map<string, unknown> }).cache.clear();
+	const read = s.readMemories().find((r) => r.id === m.id)!;
+	assert.deepEqual(read.quotes, m.quotes);
+	assert.equal(quotesOf(read), undefined);
+	assert.equal(quotesOf(m), m.quotes);
+	assert.ok(s.history().length);
+	s.act(m.id, 'pin');
+	assert.equal(s.readMemories().find((r) => r.id === m.id)!.quotes, undefined);
+}));

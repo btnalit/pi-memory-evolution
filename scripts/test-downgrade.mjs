@@ -14,6 +14,8 @@ import { MemoryStore } from '../src/memory/memory-store.ts';
 import { DEFAULT_DREAM_POLICY } from '../src/memory/dream-policy.ts';
 import { runDream } from '../src/memory/dream.ts';
 import { HABIT_PROMPT, parseHabitState } from '../src/memory/patterns.ts';
+import { quotesOf } from '../src/memory/quality.ts';
+import { recall } from '../src/memory/recall-tool.ts';
 
 const OLD = process.env.DOWNGRADE_VERSION ?? '0.12.2';
 assert.match(OLD, /^\d+\.\d+\.\d+$/u, 'DOWNGRADE_VERSION must be an exact version');
@@ -52,6 +54,11 @@ try {
 		s.capture(said('s7', 2, 'Keep each commit to one change (s7).'), { turns: ['please keep each commit to one change'] });
 		const run = s.beginEvolution('compact:s7:2');
 		s.finishEvolution(run, [], 'model', {}, undefined, [], run.candidates.filter((m) => m.sourceEntryId === 'compact:s7:2').map((m) => ({ id: m.id, text: 'keep each commit to one change' })));
+		// And another, with the person's words, that the old release will correct.
+		s.traceResident('s9', [{ habit: 'h', pattern: 'k' }]);
+		s.capture(said('s9', 2, 'Squash fixups before merging (s9).'), { turns: ['always squash the fixups before merging'] });
+		const run9 = s.beginEvolution('compact:s9:2');
+		s.finishEvolution(run9, [], 'model', {}, undefined, [], run9.candidates.filter((m) => m.sourceEntryId === 'compact:s9:2').map((m) => ({ id: m.id, text: 'squash the fixups before merging' })));
 		s.traceResident('s8', [{ habit: 'h', pattern: 'k' }]);
 		s.capture(said('s8', 1, 'Keep each commit to one change (s8).'), { turns: ['keep each commit to one change, again'] });
 		const complete = async (_ctx, system, input) => {
@@ -80,9 +87,11 @@ try {
 		const repeated = all.find((m) => m.content === 'Run the check before a PR (s1).');
 		assert.equal(repeated.seen?.length, 2, 'fixture: a record said in two sessions');
 		const plain = all.find((m) => m.content === 'Run the check before a PR (s2).');
-		const quoted = all.find((m) => m.quotes?.length);
+		const quoted = all.find((m) => m.quotes?.some((q) => q.session === 's7'));
+		const toCorrect = all.find((m) => m.quotes?.some((q) => q.session === 's9'));
+		assert.ok(toCorrect, 'fixture: another record with the person\'s words');
 		assert.deepEqual(quoted?.quotes, [{ session: 's7', text: 'keep each commit to one change' }], 'fixture: a record with the person\'s words');
-		ids = { habit: habit.id, repeated: repeated.id, plain: plain.id, brief: brief.id, quoted: quoted.id, count: all.length };
+		ids = { habit: habit.id, repeated: repeated.id, plain: plain.id, brief: brief.id, quoted: quoted.id, corrected: toCorrect.id, count: all.length };
 	} finally { s.close(); }
 
 	// The old release opens it, reads it and its history, and edits it: a pin on a record with sessions,
@@ -100,6 +109,8 @@ try {
 		assert.deepEqual(oldRun.source.turns, ['keep each commit to one change, again'], `${OLD} reads a source that keeps the person's turns`);
 		old.failEvolution(oldRun, 'cancelled');
 		old.act(ids.plain, 'correct', 'Run the full test suite before a PR.');
+		// It corrects a record that carries the person's words: it does not know them, and carries them through.
+		old.act(ids.corrected, 'correct', 'Squash fixups into their commits before merging.');
 		old.capture(said('s6', 0, 'Keep pull requests small.'));
 	} finally { old.close(); }
 
@@ -120,6 +131,16 @@ try {
 		assert.equal(s.history().filter((e) => e.kind === 'profile_undo' && e.undoes).length, 2, 'and so do the undo and its taking back');
 		assert.deepEqual(byId.get(ids.quoted).quotes, [{ session: 's7', text: 'keep each commit to one change' }], 'the person\'s words survive the old release\'s edit');
 		assert.equal(s.traced('s7'), true, 'and so does the trace');
+		// The record the old release corrected with the person's words still on it: read, recalled and in the
+		// history; the words no longer count (it rests on the correction), and the next write here drops them.
+		const corrected = byId.get(ids.corrected);
+		assert.equal(corrected.content, 'Squash fixups into their commits before merging.', 'the old release\'s correction of a record with the person\'s words reads');
+		assert.equal(corrected.evidence?.basis, 'manual_correction');
+		assert.equal(quotesOf(corrected), undefined, 'its quotes no longer count');
+		assert.ok(s.history().some((e) => e.after.some((m) => m.id === ids.corrected && m.evidence?.basis === 'manual_correction')), 'its correction is in the history');
+		assert.ok(recall(() => s.readMemories(), 'squash fixups before merging').selected.some((m) => m.id === ids.corrected), 'and recall finds it');
+		s.act(ids.corrected, 'pin');
+		assert.equal(s.readMemories().find((m) => m.id === ids.corrected).quotes, undefined, 'the next write here drops the quotes');
 		assert.deepEqual(s.beginEvolution('compact:s8:1').source.turns, ['keep each commit to one change, again'], 'and the turns of a source not learned yet');
 		s.act(ids.habit, 'forget');
 		assert.ok(byId.get(ids.brief).notMine, 'the notmine stamp survives');

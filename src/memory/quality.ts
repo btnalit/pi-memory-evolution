@@ -34,6 +34,10 @@ export function validEvidence(value: unknown): value is Evidence | undefined {
 		&& (e.basis === "manual_correction" ? e.method === "manual"
 			: e.basis === "summary" ? e.method !== "manual" : e.method === "model");
 }
+/** The person's words a record carries that count (F17): only a record resting on a summary is held to them.
+ * A record whose evidence an older release changed (a correction) may still hold some; they are read, never
+ * used, and the next write drops them (`MemoryStore.record`). */
+export const quotesOf = (m: DurableMemory): readonly Quote[] | undefined => m.evidence?.basis === "summary" ? m.quotes : undefined;
 export function validQuotes(value: unknown): value is Quote[] {
 	if (!Array.isArray(value) || !value.length || value.length > MAX_QUOTES) return false;
 	const sessions = new Set<string>();

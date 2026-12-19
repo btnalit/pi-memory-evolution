@@ -8,7 +8,7 @@ import { jsonValue, salvageable } from "./output.ts";
 import { criticalTokens, identifiers, heuristicDraft, statesId, statesToken, statusTag } from "./versions.ts";
 import { active, earlierVersion, isProtected, negates, priority, survivorOrder, type DreamContext, type DreamGroup } from "./dream-select.ts";
 import { mergeSeen, seenOf, withSeen, type SeenPair } from "./seen.ts";
-import { mergeQuotes } from "./quality.ts";
+import { mergeQuotes, quotesOf } from "./quality.ts";
 
 export const MAX_DREAM_OPERATIONS = 24;
 export const MAX_MERGE_RECORDS = 8;
@@ -176,7 +176,7 @@ function judgeGroup(label: string, group: DreamGroup, ops: DreamOperation[], byI
 				mergedFrom: [...(survivor!.mergedFrom ?? []), ...rest.map((m) => m.id)].slice(-MAX_MERGE_RECORDS),
 				// And with the person's own words found in each of those sessions (F17): one record's quote would
 				// otherwise stop counting the session it was found in.
-				...quotesOf(records) }, records.reduce((pairs, m) => mergeSeen(pairs, seenOf(m)), [] as SeenPair[])));
+				...mergedQuotes(records, basis) }, records.reduce((pairs, m) => mergeSeen(pairs, seenOf(m)), [] as SeenPair[])));
 			for (const m of rest) { stage(m, { ...m, status: "forgotten", revision: m.revision + 1, supersededBy: survivor!.id }); removed.add(m.id); }
 			plan.merged++; plan.mergedAway += rest.length;
 		} else if (op.op === "rewrite") {
@@ -254,9 +254,9 @@ function supported(text: unknown, inputs: DurableMemory[], members: DurableMemor
 }
 
 /** The quotes of records merged into one, oldest first so the newest is kept for a session; none unless
- * they rest on a summary (only such a record carries them). */
-function quotesOf(records: readonly DurableMemory[]): { quotes?: NonNullable<DurableMemory["quotes"]> } {
-	if (records[0]?.evidence?.basis !== "summary") return {};
-	const quotes = mergeQuotes(...[...records].sort((a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt)).map((m) => m.quotes));
+ * they rest on a summary (only such a record is held to them, `quotesOf`). */
+function mergedQuotes(records: readonly DurableMemory[], basis: string | undefined): { quotes?: NonNullable<DurableMemory["quotes"]> } {
+	if (basis !== "summary") return {};
+	const quotes = mergeQuotes(...[...records].sort((a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt)).map(quotesOf));
 	return quotes ? { quotes } : {};
 }

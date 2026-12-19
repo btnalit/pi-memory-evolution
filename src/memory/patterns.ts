@@ -7,6 +7,7 @@ import { jsonValue } from "./output.ts";
 import { MAX_HABIT_CITES, mergeSeen, seenOf, sessionOfSource, type Habit, type SeenPair } from "./seen.ts";
 import { appliesOf, clockOf, GLOBAL, ownSession, standing, type Applies, type DayBook, type Standing } from "./data-days.ts";
 import { disowned } from "./dream-select.ts";
+import { quotesOf } from "./quality.ts";
 
 /**
  * Habits: what a person keeps asking for, found from their own records and counted by the host.
@@ -420,7 +421,7 @@ export interface ShownFor { shown: Shown; key: string; owner: string; replaces?:
  * would replace. Whether a pattern may come in on such evidence is `vouched`'s question. */
 export function countsIn(m: DurableMemory, session: string, f: ShownFor): boolean {
 	const block = f.shown.get(session);
-	if (!block?.size || stated(m) || m.quotes?.some((q) => q.session === session)) return true;
+	if (!block?.size || stated(m) || quotesOf(m)?.some((q) => q.session === session)) return true;
 	return ![f.key, habitId(f.owner, f.key), ...f.replaces ?? []].some((k) => block.has(k));
 }
 /** Whether a pattern that counts a session which showed the block may come into the profile on what it
@@ -431,7 +432,7 @@ export function countsIn(m: DurableMemory, session: string, f: ShownFor): boolea
  * be the rule the spec turned down (only the person's words, section 7). */
 export function vouched(counted: readonly (readonly [DurableMemory, readonly SeenPair[]])[], shown: Shown): boolean {
 	if (!counted.some(([, pairs]) => pairs.some(([s]) => shown.get(s)?.size))) return true;
-	return counted.some(([m, pairs]) => pairs.length > 0 && (stated(m) || !!m.quotes?.some((q) => pairs.some(([s]) => s === q.session))));
+	return counted.some(([m, pairs]) => pairs.length > 0 && (stated(m) || !!quotesOf(m)?.some((q) => pairs.some(([s]) => s === q.session))));
 }
 /** The person's own sessions a record was said in; a correction only from the day it was made. */
 function saidIn(m: DurableMemory, notOwn: ReadonlySet<string>): SeenPair[] {

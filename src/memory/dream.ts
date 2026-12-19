@@ -14,6 +14,7 @@ import { packGroups, planHygiene, reverted, selectGroups, type HygieneRule } fro
 import { DREAM_PROMPT, dreamPayload, judgeDream } from "./dream-contract.ts";
 import { emptyHabitState, habitId, HABIT_INPUT_BYTES, habitInput, habitMaterial, HABIT_PROMPT, joinFound, judgeHabits, listOrder, ownerOf, parseHabitState, restorePatterns } from "./patterns.ts";
 import { member, onProbe, planProfile, recoverClock, type ProfilePlan } from "./profile.ts";
+import { quotesOf } from "./quality.ts";
 import { seenOf } from "./seen.ts";
 import { dayBook } from "./data-days.ts";
 import { blockOn } from "./resident.ts";
@@ -266,7 +267,7 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 			const reply = await routedCall(store, ctx, primary, HABIT_PROMPT, call.input, signal, options, report, true);
 			if (reply && reply !== "stop") {
 				try {
-					const judged = judgeHabits(reply.text, { ...call, quoted: new Set(fresh.filter((m) => m.quotes?.length).map((m) => m.id)) });
+					const judged = judgeHabits(reply.text, { ...call, quoted: new Set(fresh.filter((m) => quotesOf(m)?.length).map((m) => m.id)) });
 					for (const [why, n] of Object.entries(judged.setAside)) report.setAside[`habits: ${why}`] = (report.setAside[`habits: ${why}`] ?? 0) + n;
 					if (judged.notCompared) report.habits.notCompared = (report.habits.notCompared ?? 0) + judged.notCompared;
 					for (const [older, by] of joinFound(state, owner, judged.found, lasting)) replaced.set(older, { owner, by });
