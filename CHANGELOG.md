@@ -2,6 +2,67 @@
 
 All notable changes to pi-memory-evolution are documented here.
 
+## [0.13.0](https://github.com/btnalit/pi-memory-evolution/compare/v0.12.2...v0.13.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **recall:** a dormant project state answers a direct question about it (behaviour change) ([#108](https://github.com/btnalit/pi-memory-evolution/issues/108))
+
+### Features
+
+* **dream:** habits are timed by data days: first-day sessions, per-project clocks, exit line ([#121](https://github.com/btnalit/pi-memory-evolution/issues/121)) ([aba69e2](https://github.com/btnalit/pi-memory-evolution/commit/aba69e222f92e2e98596fa414c398de91875b151))
+* **dream:** Phase 3 foundation: where records were said, habits off by default ([#119](https://github.com/btnalit/pi-memory-evolution/issues/119)) ([8b99b2f](https://github.com/btnalit/pi-memory-evolution/commit/8b99b2fa0cf2c78a18c48d4b42fc2df9b1249d4e))
+* **dream:** the person's profile: habits join and leave at versions settled every 7 data days ([#122](https://github.com/btnalit/pi-memory-evolution/issues/122)) ([0db52cd](https://github.com/btnalit/pi-memory-evolution/commit/0db52cd631462b6ef51db9903a99835ee4c42ced))
+* **dream:** undo a version of the profile, record by record, as an anchor (T6) ([#123](https://github.com/btnalit/pi-memory-evolution/issues/123)) ([09b84ed](https://github.com/btnalit/pi-memory-evolution/commit/09b84ed62407438169cb886b46fc544fc2f5ddb6))
+* host digest delivery and host filter ([#94](https://github.com/btnalit/pi-memory-evolution/issues/94)) ([0fe5b2a](https://github.com/btnalit/pi-memory-evolution/commit/0fe5b2a83b115c76b0812331a22b1ef61936032e))
+* host embedding options (store directory, host-set policy) ([#93](https://github.com/btnalit/pi-memory-evolution/issues/93)) ([aed49ec](https://github.com/btnalit/pi-memory-evolution/commit/aed49ecebf2b69fee2a0ee12161f4d580a759bd4))
+* host request headers for background model calls ([#96](https://github.com/btnalit/pi-memory-evolution/issues/96)) ([908656f](https://github.com/btnalit/pi-memory-evolution/commit/908656fa8565c54676ca7e24d81afe5e7664aea7))
+* **learning:** only a person's own words are user statements; mark sessions nobody typed in ([#118](https://github.com/btnalit/pi-memory-evolution/issues/118)) ([9221d4d](https://github.com/btnalit/pi-memory-evolution/commit/9221d4d67b57e6d3b25c83c2be3d8bed97f6154a))
+* **memory:** /memory notmine for records filed as your words that you did not write ([#120](https://github.com/btnalit/pi-memory-evolution/issues/120)) ([2633b42](https://github.com/btnalit/pi-memory-evolution/commit/2633b42197d2470aa8ffb840bfddfa83d8901485))
+* **profile:** F17, the person's own words checked before a summary counts where the resident block was shown ([#132](https://github.com/btnalit/pi-memory-evolution/issues/132)) ([3906cbf](https://github.com/btnalit/pi-memory-evolution/commit/3906cbf15b3fe9517ad48798b58979e853dc8513))
+* **profile:** F18, a member that would leave only because F17 set its sessions aside goes out on probe instead ([#133](https://github.com/btnalit/pi-memory-evolution/issues/133)) ([f6902c2](https://github.com/btnalit/pi-memory-evolution/commit/f6902c26903f8e2672d408d99abf21894e9ca967))
+* **profile:** habits the person says outright join at once (T5, F9) ([#126](https://github.com/btnalit/pi-memory-evolution/issues/126)) ([c2b7a6f](https://github.com/btnalit/pi-memory-evolution/commit/c2b7a6f928b8e552a138ff020850177ba5856ece))
+* **profile:** PR-8, one test for the resident block, a failed probe check still fixes it, version notice and acceptance line 2 (F13, F14, F15, T9, T11) ([#130](https://github.com/btnalit/pi-memory-evolution/issues/130)) ([f1db74a](https://github.com/btnalit/pi-memory-evolution/commit/f1db74a40db135f90e76cba4b933ebce1c5cb72f))
+* **profile:** the probe takes a long-shown inferred line out of the resident block until the person says it again (T8, F11, F12) ([#129](https://github.com/btnalit/pi-memory-evolution/issues/129)) ([1de264f](https://github.com/btnalit/pi-memory-evolution/commit/1de264ff71b0801ae7761bfd347d8dd67272e175))
+* **profile:** the resident block puts the profile into the system prompt, off by default (T7, F10) ([#128](https://github.com/btnalit/pi-memory-evolution/issues/128)) ([9ea8398](https://github.com/btnalit/pi-memory-evolution/commit/9ea8398502d417c9be65d145732d5e997dcf58a2))
+* **recall:** a dormant project state answers a direct question about it (behaviour change) ([#108](https://github.com/btnalit/pi-memory-evolution/issues/108)) ([1018b5b](https://github.com/btnalit/pi-memory-evolution/commit/1018b5b465420bdd0d27c0127afc998f5d3075d3))
+* structured admin interface for hosts ([#95](https://github.com/btnalit/pi-memory-evolution/issues/95)) ([f1f1608](https://github.com/btnalit/pi-memory-evolution/commit/f1f1608e322aa67a467a4bbc606b8095fc916622))
+
+
+### Bug Fixes
+
+* **digest:** standalone installs keep the 0.12 evidence labels ([#110](https://github.com/btnalit/pi-memory-evolution/issues/110)) ([52c1748](https://github.com/btnalit/pi-memory-evolution/commit/52c17486ef9f17b69eedc8c951ef4dd943c4fb4b))
+* document that undo and resolve no longer leave words blocked without reason ([#113](https://github.com/btnalit/pi-memory-evolution/issues/113)) ([e3c4421](https://github.com/btnalit/pi-memory-evolution/commit/e3c4421eb902864fc990a7d0f071ddfdec989069))
+* **dream:** a carried-out replacement retires the older pattern only once it is written (review F6) ([#124](https://github.com/btnalit/pi-memory-evolution/issues/124)) ([5d5b37b](https://github.com/btnalit/pi-memory-evolution/commit/5d5b37b76998e85dd71f32def9f993d9c2cf68b8))
+* **dream:** a rewrite keeps its record's ids; an all-rejected reply is an answer ([#106](https://github.com/btnalit/pi-memory-evolution/issues/106)) ([54e7300](https://github.com/btnalit/pi-memory-evolution/commit/54e73003f0cef4f5493f8242aa977be39cbc55c7))
+* **dream:** don't resend a group already judged tidy when one record joins it ([#107](https://github.com/btnalit/pi-memory-evolution/issues/107)) ([89cf135](https://github.com/btnalit/pi-memory-evolution/commit/89cf135dee061c84b7f533839c478852354535e2))
+* **dream:** reject a merge that drops a number or id one of its records stated ([#103](https://github.com/btnalit/pi-memory-evolution/issues/103)) ([25ba5bb](https://github.com/btnalit/pi-memory-evolution/commit/25ba5bb8a9d1b5bf6e62470f7c96639743d8fe29))
+* **evolve:** wait for learning this process already started ([#104](https://github.com/btnalit/pi-memory-evolution/issues/104)) ([89da9b6](https://github.com/btnalit/pi-memory-evolution/commit/89da9b62b670c72451e507a803ac98ebabc1ca2e))
+* keep a versioned file name as one critical token ([#112](https://github.com/btnalit/pi-memory-evolution/issues/112)) ([0f5d1af](https://github.com/btnalit/pi-memory-evolution/commit/0f5d1af802cd820a6e374a19055a0f8507f81311))
+* keep the newest state of what a revived answer names in view ([#115](https://github.com/btnalit/pi-memory-evolution/issues/115)) ([f290c5d](https://github.com/btnalit/pi-memory-evolution/commit/f290c5d4b34c6077cf680b0bed645a0a622f8a2a))
+* lead with the newest of records a question cannot tell apart, and stop a weaker source confirming what it disputed ([#116](https://github.com/btnalit/pi-memory-evolution/issues/116)) ([4ed132f](https://github.com/btnalit/pi-memory-evolution/commit/4ed132f9194214778187acc903c207ae9f19e064))
+* **learning:** ask every project state for the status tag dreaming reads ([#117](https://github.com/btnalit/pi-memory-evolution/issues/117)) ([1a9f053](https://github.com/btnalit/pi-memory-evolution/commit/1a9f053725fafa016a0d68b3f75fe70cb59cf526))
+* list revived project states newest first ([#111](https://github.com/btnalit/pi-memory-evolution/issues/111)) ([4512952](https://github.com/btnalit/pi-memory-evolution/commit/451295218b34f52d75e7da3e67f16b711e21b955))
+* **memory:** compare numbers, not surrounding CJK prose, in critical-token checks ([#102](https://github.com/btnalit/pi-memory-evolution/issues/102)) ([2a9e901](https://github.com/btnalit/pi-memory-evolution/commit/2a9e9019f57c216b780a1ea6fa5fc81c242e0bf4))
+* **profile:** a habit said in several projects keeps every place when its cites are cut; agreement compares where each habit applies (F8) ([#127](https://github.com/btnalit/pi-memory-evolution/issues/127)) ([5915b9d](https://github.com/btnalit/pi-memory-evolution/commit/5915b9d7629f62bc7fef343b6631a26b573c0012))
+* **tokens:** single digits, signs, thousands separators and id spellings ([#105](https://github.com/btnalit/pi-memory-evolution/issues/105)) ([51ec97a](https://github.com/btnalit/pi-memory-evolution/commit/51ec97a125e58967802f43f61a970685f9aa3011))
+
+
+### Automation
+
+* bump googleapis/release-please-action from 5.0.0 to 5.0.2 in the actions-minor-patch group ([#100](https://github.com/btnalit/pi-memory-evolution/issues/100)) ([017da87](https://github.com/btnalit/pi-memory-evolution/commit/017da872f050ba7073f6305b69d5c7a356947413))
+
+
+### Documentation
+
+* open the admin without scope when each user has their own store ([#114](https://github.com/btnalit/pi-memory-evolution/issues/114)) ([85ce43b](https://github.com/btnalit/pi-memory-evolution/commit/85ce43beee6d7fd7aa0b8b70c8601cfcc838c335))
+
+
+### Maintenance
+
+* **deps-dev:** bump the development-minor-patch group with 3 updates ([#101](https://github.com/btnalit/pi-memory-evolution/issues/101)) ([9303f49](https://github.com/btnalit/pi-memory-evolution/commit/9303f495744eb91c53317ca3554f61953b13ac3e))
+
 ## [0.12.2](https://github.com/btnalit/pi-memory-evolution/compare/v0.12.1...v0.12.2) (2026-12-13)
 
 
