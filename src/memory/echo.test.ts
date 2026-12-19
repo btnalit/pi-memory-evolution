@@ -6,10 +6,10 @@ import { join } from 'node:path';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { MAX_TURN_BYTES, MemoryStore, type DurableMemory, type Source } from './memory-store.ts';
 import { DEFAULT_DREAM_POLICY } from './dream-policy.ts';
-import { runDream } from './dream.ts';
+import { runDream, summarize } from './dream.ts';
 import { countsIn, HABIT_PROMPT, habitId, judgeHabits, parseHabitState, vouched } from './patterns.ts';
-import { HELD_BACK, member, UNVOUCHED, WITHDRAWN } from './profile.ts';
-import { mergeQuotes, MAX_QUOTES, quotesOf, validQuotes, verifyQuote } from './quality.ts';
+import { HELD_BACK, member, PROBE_WHY, UNVOUCHED } from './profile.ts';
+import { mergeQuotes, MAX_QUOTES, quotable, quotesOf, validQuotes, verifyQuote } from './quality.ts';
 import { parseMemoryOutput } from './output.ts';
 import { judgeDream } from './dream-contract.ts';
 import { fingerprint } from './privacy.ts';
@@ -74,6 +74,12 @@ test('a quote is the person\'s words found in the session\'s own turns: folded, 
 	// Kana is written without spaces like Han (F17 convention 4): a quote all in kana is matched inside a run too.
 	assert.equal(verifyQuote('テストをかいてからコミット', ['いつもテストをかいてからコミットしてください']), 'テストをかいてからコミット', 'kana only, inside a run');
 	assert.equal(verifyQuote('テストをかいてからプッシュ', ['いつもテストをかいてからコミットしてください']), undefined, 'kana not said');
+	// Korean spaces its words: counted by words like Latin, never by characters, and matched between word boundaries (rev 179).
+	const korean = ['커밋하기 전에 항상 테스트를 실행하세요'];
+	assert.equal(quotable('항상 테스트를'), false, 'two Korean words are not enough, however many syllables');
+	assert.equal(verifyQuote('항상 테스트를', korean), undefined);
+	assert.equal(verifyQuote('항상 테스트를 실행하세요', korean), '항상 테스트를 실행하세요', 'three words are');
+	assert.equal(verifyQuote('상 테스트를 실행하세요', korean), undefined, 'a cut word is not the person\'s word');
 	assert.equal(verifyQuote(`always run npm run check ${'x '.repeat(100)}`, [`always run npm run check ${'x '.repeat(100)}`]), undefined, 'at most 200 characters');
 	assert.equal(verifyQuote(42, turns), undefined);
 	assert.equal(verifyQuote('always run npm run check', []), undefined, 'no turns, nothing found');
@@ -429,7 +435,12 @@ test('a member the block showed, past its line only on what counts: out on probe
 	assert.ok(member(s.readMemories().find((m) => m.id === habit.id)!), 'still a member');
 	assert.equal(left(s, habit.id), false, 'no event takes it out');
 	assert.deepEqual(probeOf(s)?.probing, { [habit.id]: today }, 'out on probe from the day of that version');
-	assert.equal(report.setAside[WITHDRAWN], 1);
+	// Named in the run's report, kept with the run and listed in its summary (F17 convention 12 ②, rev 179).
+	const version = probeOf(s)!.version;
+	assert.deepEqual(report.outOnProbe, [{ id: habit.id, owner: 'local', applies: '/p', version, why: 'set aside' }]);
+	assert.deepEqual(s.dreamRuns(1)[0]!.data.outOnProbe, report.outOnProbe, 'kept with the run');
+	assert.ok(summarize(report).endsWith(`; out on probe ${PROBE_WHY['set aside']}: ${habit.id} (/p, version ${version})`), summarize(report));
+	assert.deepEqual(report.failures, [], 'not a failure');
 	assert.equal(report.setAside[HELD_BACK], 8, 'the eight sessions that showed it did not count');
 	// Said again in a session of the person's that started after it went out (the block no longer shows it): back.
 	s.capture(said('f1', -1, 'Run npm run check before a pull request (s1).'));
@@ -445,19 +456,19 @@ test('out on probe that way and silent: it leaves at its clock\'s next version, 
 	const next = await run(RESIDENT);
 	assert.equal(s.readMemories().find((m) => m.id === habit.id)!.status, 'forgotten', 'leaves');
 	assert.ok(left(s, habit.id));
-	assert.equal(next.setAside[WITHDRAWN], undefined);
+	assert.equal(next.outOnProbe, undefined);
 }));
 
 test('with the probe off, a member the block showed leaves as before', using(async (s) => {
 	const { habit, report } = await shownUnquoted(s, HABITS, [30, 28, 26, 24, 22, 20, 18, 16], [14, 7]);
 	assert.equal(s.readMemories().find((m) => m.id === habit.id)!.status, 'forgotten', 'resident block off: no probe, it leaves');
-	assert.equal(report.setAside[WITHDRAWN], undefined);
+	assert.equal(report.outOnProbe, undefined);
 }));
 
 test('a member the block showed that the person stopped saying long ago leaves with the probe on', using(async (s) => {
 	const { habit, report } = await shownUnquoted(s, RESIDENT, [36, 35], [34, 20]);
 	assert.equal(s.readMemories().find((m) => m.id === habit.id)!.status, 'forgotten', 'past its line counting the sessions that showed it too');
-	assert.equal(report.setAside[WITHDRAWN], undefined);
+	assert.equal(report.outOnProbe, undefined);
 	assert.equal(probeOf(s)?.probing, undefined);
 }));
 
@@ -482,6 +493,6 @@ test('sessions the habit call marked as the assistant\'s, or that the person say
 	work(s, 14, 11); // sessions not theirs are not their data days either: past its line on the rest
 	const report = await run(/assistant e\d/u);
 	assert.equal(s.readMemories().find((m) => m.id === habit.id)!.status, 'forgotten', 'it leaves');
-	assert.equal(report.setAside[WITHDRAWN], undefined);
+	assert.equal(report.outOnProbe, undefined);
 	assert.equal(probeOf(s)?.probing, undefined);
 }));

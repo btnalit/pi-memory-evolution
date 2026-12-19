@@ -771,8 +771,10 @@ So that it does not leave early for that alone (F18): with the probe on, an infe
 line on what counts, but not past it counting the sessions that showed it too, goes out on probe instead
 of leaving, from the day of that version, unless it is out on probe already. Out of the block, what the
 person says counts again: said in a session of theirs that starts after that day, it is back at once; said
-nothing, it leaves at its clock's next version. Nothing is written for it but the probe state, and the
-dream report counts it under `set aside`, saying why: its recent evidence is from sessions that showed it,
+nothing, it leaves at its clock's next version. Nothing is written for it but the probe state. The dream
+report names every member a run took out on probe (`outOnProbe`, kept with the run like the rest of the
+report and listed in its summary): its id, its clock and version, and why, either its run of versions in
+the block (the probe) or instead of leaving, its recent evidence being from sessions that showed it
 without the person's own words. What the person disowned, forgot or turned down, and what the habit call
 marked as the assistant's, never keep it. With the probe off it leaves as before.
 

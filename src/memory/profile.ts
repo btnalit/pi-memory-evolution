@@ -117,6 +117,19 @@ export function probeAfter(plan: Pick<ProfilePlan, "kind" | "probe">, current: C
 	const { streak, probing } = plan.probe ? { streak: {}, probing: {}, ...settleProbe(current, plan.probe) } : plan.kind === "profile_version" ? { streak: {}, probing: {} } : probeOf(current);
 	return { ...(Object.keys(streak).length ? { streak } : {}), ...(Object.keys(probing).length ? { probing } : {}) };
 }
+/** Why a member went out on probe at a version: `cadence`, in the resident block its run of versions (T8);
+ * `set aside`, it would have left only because F17 set aside the sessions that showed it (F18). */
+export type ProbeWhy = "cadence" | "set aside";
+/** One member a version's write took out on probe, as the dream report names it (F17 convention 12 ②, rev 179). */
+export interface ProbeOut { id: string; owner: string; applies: Applies; version: number; why: ProbeWhy }
+/** The members `plan`'s write took out on probe: out after it (`after`, `probeAfter`) and not before (`before`,
+ * the clock as stored then). Only a version with the probe on takes one out. */
+export function wentOut(plan: Pick<ProfilePlan, "header" | "probe">, before: Clock | undefined, after: Pick<Clock, "probing">): ProbeOut[] {
+	if (!plan.probe) return [];
+	const { probing: was } = probeOf(before), { owner, applies, version } = plan.header;
+	return Object.keys(after.probing ?? {}).filter((id) => !was[id]).sort()
+		.map((id) => ({ id, owner, applies, version, why: plan.probe!.withdraw?.includes(id) ? "set aside" : "cadence" }));
+}
 /** The members out on probe: each clock's `probing` entries that are an inferred member of that clock
  * now (T8 convention 1: any other entry is ignored, and the clock's next settlement drops it). */
 export function onProbe(state: ProfileState, get: (id: string) => DurableMemory | undefined): Map<string, { owner: string; applies: Applies; since: string }> {
@@ -167,10 +180,13 @@ export const HELD_BACK = "profile: sessions with the resident block, not counted
 /** The report's name for a pattern that qualifies but rests on sessions that showed the block with no
  * record of the person's own words (`vouched`, F17 convention 5): it comes in once they say it. */
 export const UNVOUCHED = "profile: joining after the resident block waits for the person's words";
-/** The report's name for an inferred member that would have left only because F17 set aside sessions that
- * showed it with no words of the person's (F18, F17 convention 12): it goes out on probe instead. Back on what
- * they say while it is out (T8); if they say nothing, it leaves at its clock's next version. */
-export const WITHDRAWN = "profile: out on probe instead of leaving: its recent evidence is from sessions that showed it, without the person's own words";
+/** What the report says of a member out on probe, by why it went out (`ProbeOut`). One that would have left
+ * only because F17 set aside sessions that showed it with no words of the person's (F18, F17 convention 12) is
+ * back on what they say while it is out (T8); if they say nothing, it leaves at its clock's next version. */
+export const PROBE_WHY: Record<ProbeWhy, string> = {
+	cadence: "after its run of versions in the resident block",
+	"set aside": "instead of leaving, its recent evidence being from sessions that showed it without the person's own words",
+};
 
 /** What undoing a profile event compares and restores (I14): whether the record is live, its kind,
  * its entry in the register and what replaced it. Content, counts, sessions, confirmation and layer
@@ -564,9 +580,10 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 			// showed it goes out on probe instead. Counted again without that one rule only: what the person disowned,
 			// forgot or turned down, and what the habit call marked as the assistant's, still do not count. Not if it is
 			// out on probe already, by the cadence or by this rule: then it leaves. `every` is the probe as the block
-			// is on (F13's `blockOn`, dream.ts), so with the probe or the block off it leaves as before.
+			// is on (F13's `blockOn`, dream.ts), so with the probe or the block off it leaves as before. The run's
+			// report names it once written (`wentOut`).
 			if (!by && p && count && every && ctx.shown?.size && member(m) && m.profile!.basis === "inferred" && !probingNow[m.id] && countOf(p, false).pass) {
-				withdraw.push(m.id); aside(WITHDRAWN); continue;
+				withdraw.push(m.id); continue;
 			}
 			const heir = by ? ctx.byId.get(by) : undefined;
 			records.push([{ ...m, status: "forgotten", revision: m.revision + 1, ...(count ? { habit: count.habit } : {}), ...(heir && active(heir) ? { supersededBy: by } : {}) }, m]);

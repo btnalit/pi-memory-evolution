@@ -13,7 +13,7 @@ import { callTimeoutMs } from "./locality.ts";
 import { packGroups, planHygiene, reverted, selectGroups, type HygieneRule } from "./dream-select.ts";
 import { DREAM_PROMPT, dreamPayload, judgeDream } from "./dream-contract.ts";
 import { emptyHabitState, habitId, HABIT_INPUT_BYTES, habitInput, habitMaterial, HABIT_PROMPT, joinFound, judgeHabits, listOrder, ownerOf, parseHabitState, restorePatterns } from "./patterns.ts";
-import { member, onProbe, planProfile, recoverClock, type ProfilePlan } from "./profile.ts";
+import { member, onProbe, planProfile, PROBE_WHY, recoverClock, type ProbeOut, type ProfilePlan } from "./profile.ts";
 import { quotesOf } from "./quality.ts";
 import { seenOf } from "./seen.ts";
 import { dayBook } from "./data-days.ts";
@@ -46,6 +46,9 @@ export interface DreamReport {
 	/** Habits (patterns.ts): records read, patterns known after the run, habit records written.
 	 * `notCompared`: statements kept unchecked, as no record they cite shares a script with them. */
 	habits: { read: number; patterns: number; added: number; updated: number; retired: number; versions: number; notCompared?: number };
+	/** Each member the run's versions took out on probe, and why (F17 convention 12 ②, rev 179): no event says
+	 * so, so this is where it is told. Present only when one went out. */
+	outOnProbe?: ProbeOut[];
 }
 const emptyReport = (runId: string, manual: boolean): DreamReport => ({ runId, manual, hygiene: { duplicates: 0, contained: 0, fragments: 0, conflicts: 0 },
 	groups: 0, merged: 0, mergedAway: 0, retired: 0, rewritten: 0, calls: 0, usd: 0, waiting: 0, models: [], failures: [], events: 0, setAside: {},
@@ -60,7 +63,17 @@ export function summarize(r: DreamReport): string {
 			? `habits: read ${r.habits.read}, ${r.habits.patterns} pattern(s), added ${r.habits.added}, updated ${r.habits.updated}, retired ${r.habits.retired}`
 				+ `${r.habits.versions ? `, ${r.habits.versions} profile version(s)` : ""}${r.habits.notCompared ? `, ${r.habits.notCompared} statement(s) not compared` : ""}; ` : "")
 		+ `${r.calls} call(s)${r.usd ? `, $${r.usd.toFixed(2)} reported` : ""}${r.failures.length ? `; failed: ${r.failures.join(", ")}` : ""}`
-		+ (Object.keys(r.setAside ?? {}).length ? `; set aside: ${Object.entries(r.setAside).map(([k, n]) => `${n}× ${k}`).join(", ")}` : "");
+		+ (Object.keys(r.setAside ?? {}).length ? `; set aside: ${Object.entries(r.setAside).map(([k, n]) => `${n}× ${k}`).join(", ")}` : "")
+		+ outOnProbe(r);
+}
+/** The members a run took out on probe, each by id, its clock and version, grouped by why. Read wide: a stored
+ * report from an older release has none, and an entry out of shape is left out. */
+function outOnProbe(r: DreamReport): string {
+	const out = Array.isArray(r.outOnProbe) ? r.outOnProbe.filter((o) => !!o && typeof o.id === "string" && typeof o.applies === "string"
+		&& Number.isSafeInteger(o.version) && Object.hasOwn(PROBE_WHY, o.why)) : [];
+	return (Object.keys(PROBE_WHY) as (keyof typeof PROBE_WHY)[]).map((why) => out.filter((o) => o.why === why))
+		.filter((list) => list.length).map((list) => `; out on probe ${PROBE_WHY[list[0]!.why]}: `
+			+ list.map((o) => `${o.id} (${o.applies === "global" ? "everywhere" : o.applies}, version ${o.version})`).join(", ")).join("");
 }
 
 const QUIET_WEEK_MS = 7 * 86_400_000;
@@ -291,10 +304,10 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 		warn: (line) => report.failures.push(line), lasting, probeEvery, shown: store.residentShown() }, report.setAside);
 	for (const plan of plans) {
 		const what = plan.kind === "profile_version" ? `version ${plan.header.version} of ${plan.header.applies}` : "change";
-		let events: string[] | undefined;
+		let events: string[] | undefined, out: ProbeOut[] = [];
 		// Each plan is written all or nothing, and one that cannot be written never stops the others or
 		// the run: it is reported, and a version is tried again next run.
-		try { events = store.applyProfileChange(plan, `Dream ${report.runId} ${profileReason(plan)}`); }
+		try { events = store.applyProfileChange(plan, `Dream ${report.runId} ${profileReason(plan)}`, (members) => { out = members; }); }
 		catch (error) {
 			report.failures.push(`profile: ${what} not written (${error instanceof Error ? error.message : String(error)})`);
 			continue;
@@ -305,6 +318,7 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 			continue;
 		}
 		report.events += events.length;
+		if (out.length) (report.outOnProbe ??= []).push(...out);
 		// A replacement carried out: the older pattern leaves the list now that it is written (convention 17).
 		if (plan.retire?.length) { const gone = new Set(plan.retire); state.patterns = state.patterns.filter((p) => !gone.has(habitId(p.owner, p.key))); }
 		if (plan.kind === "profile_version") report.habits.versions++;
