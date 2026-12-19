@@ -35,7 +35,11 @@ export interface Dynamic { probeEvery: number; echo: BlockEcho; fidelity: Fideli
 export interface VersionEvent { scope: string; version: number; day: number; changed: Map<string, boolean> }
 
 const SETTLE = 7;
-interface Evidence { session: string; day: number; scope: string }
+/** F17, as `countsIn` and `vouched` rule in the code. `inBlock`: the session showed the block; `found`: the
+ * person's own words for it were found there (a quote); `shown`: that block showed this line, or the line it
+ * replaces. Such evidence counts only when found; a pattern with any `inBlock` evidence comes in only when
+ * some of it was found. */
+interface Evidence { session: string; day: number; scope: string; inBlock?: true; found?: true; shown?: true }
 
 export function evaluate(o: Observed, rules: Rules, dynamic?: Dynamic): Timeline {
 	// What each pattern rests on, day by day: records it was cited for and not marked the assistant's.
@@ -61,18 +65,39 @@ export function evaluate(o: Observed, rules: Rules, dynamic?: Dynamic): Timeline
 	for (const [next, old] of o.replaces) for (const key of o.statements.keys()) if (o.itemOf.get(key) === old) replacedBy.set(key, next);
 
 	const members = new Set<string>(), gone = new Set<string>();
+	const replaces = new Map<string, string[]>();
+	for (const [old, next] of replacedBy) for (const key of o.statements.keys()) if (o.itemOf.get(key) === next) (replaces.get(key) ?? replaces.set(key, []).get(key)!).push(old);
+	/** The evidence a pattern is counted on now (F17): in a session that showed it, or what it replaces, only
+	 * what the person's words were found for, member or not. */
+	const counted = (key: string): Evidence[] => (evidence.get(key) ?? []).filter((e) => !e.inBlock || e.found || !e.shown);
+	/** Coming in on sessions that showed the block takes the person's words found at least once (F17 convention 5). */
+	const vouched = (key: string, today: number): boolean => {
+		const list = counted(key).filter((e) => e.day <= today);
+		return !list.some((e) => e.inBlock) || list.some((e) => e.inBlock && e.found);
+	};
+	/** In a session with a block of `keys`: each pattern said there has the person's words found with chance `keep`. */
+	const mark = (s: { id: string }, keys: ReadonlySet<string>, keep: number, seed: number) => {
+		if (keep >= 1 || !keys.size) return;
+		for (const [key, list] of evidence) {
+			const e = list.find((x) => x.session === s.id);
+			if (!e) continue;
+			e.inBlock = true;
+			if (rng(hash(`${seed}|${o.person.id}|${s.id}|${key}|keep`))() < keep) e.found = true;
+			if (keys.has(key) || (replaces.get(key) ?? []).some((k) => keys.has(k))) e.shown = true;
+		}
+	};
 	const snapshots: Snapshot[] = [], versionEvents: VersionEvent[] = [];
 	const versions = new Map<string, number>();
 	const sinceVersion = new Map<string, number>();
 	const appliesOf = (key: string, today: number) => {
-		const scopes = new Set((evidence.get(key) ?? []).filter((e) => e.day <= today).map((e) => e.scope));
+		const scopes = new Set(counted(key).filter((e) => e.day <= today).map((e) => e.scope));
 		return scopes.size === 1 ? [...scopes][0]! : "global";
 	};
 	const clockFor = (scope: string, today: number) => scope === "global"
 		? [...new Set([...clocks.values()].flat())].filter((d) => d <= today).sort((a, b) => a - b)
 		: (clocks.get(scope) ?? []).filter((d) => d <= today);
 	const passes = (key: string, today: number): boolean => {
-		const list = (evidence.get(key) ?? []).filter((e) => e.day <= today);
+		const list = counted(key).filter((e) => e.day <= today);
 		if (list.length < 3) return false;
 		const days = [...new Set(list.map((e) => e.day))];
 		const span = days.at(-1)! - days[0]!;
@@ -84,6 +109,8 @@ export function evaluate(o: Observed, rules: Rules, dynamic?: Dynamic): Timeline
 		const line = Math.max(14, 2 * Math.max(0, ...gaps));
 		return clock.length - at.at(-1)! <= line;
 	};
+	/** A pattern not in the profile coming in: it qualifies, on evidence the person vouched for (F17). */
+	const joins = (key: string, today: number): boolean => passes(key, today) && vouched(key, today);
 	const newer = (key: string) => {
 		const next = replacedBy.get(key);
 		return next ? [...o.statements.keys()].filter((k) => o.itemOf.get(k) === next) : [];
@@ -113,29 +140,27 @@ export function evaluate(o: Observed, rules: Rules, dynamic?: Dynamic): Timeline
 				if (outOnProbe(key, today)) probing.add(key); else keys.add(key);
 			}
 			blocks.push({ session: s.id, day: today, scope: s.scope, keys, probing });
-			// F17's price: the person's own words for a line in this session's block count only with chance `keep`.
+			// F17's price: in a session with a block, the person's own words are found with chance `keep` (`counted`,
+			// `vouched`). An echo the speaker check misses passes as theirs (the quote check's residual).
 			const keep = dynamic.echo.keep ?? 1;
-			if (keep < 1) for (const key of keys) {
-				const list = evidence.get(key), at = list?.findIndex((e) => e.session === s.id) ?? -1;
-				if (at >= 0 && rng(hash(`${dynamic.seed}|${o.person.id}|${s.id}|${key}|keep`))() >= keep) list!.splice(at, 1);
-			}
+			mark(s, keys, keep, dynamic.seed);
 			for (const b of blockEchoes(o, dynamic.seed, s, keys, dynamic.fidelity, dynamic.echo))
-				if (b.pattern && !b.assistant) addEvidence(b.pattern, { session: s.id, day: today, scope: s.scope });
+				if (b.pattern && !b.assistant) addEvidence(b.pattern, { session: s.id, day: today, scope: s.scope, ...(keep < 1 ? { inBlock: true as const, found: true as const } : {}) });
 		}
-		for (const key of evidence.keys()) if (!firstPass.has(key) && passes(key, today)) firstPass.set(key, dataDay);
+		for (const key of evidence.keys()) if (!firstPass.has(key) && joins(key, today)) firstPass.set(key, dataDay);
 		// Replacements: carried out once the newer one qualifies (C: at once; A: as it joins).
 		for (const key of [...members]) {
 			const by = newer(key).filter((k) => (evidence.get(k) ?? []).some((e) => e.day <= today));
 			if (!by.length) continue;
-			if (by.some((k) => members.has(k) || passes(k, today))) {
+			if (by.some((k) => members.has(k) || joins(k, today))) {
 				members.delete(key); gone.add(key);
-				for (const k of by) if (passes(k, today)) members.add(k);
+				for (const k of by) if (joins(k, today)) members.add(k);
 			}
 		}
 		if (rules === "A") {
 			for (const key of evidence.keys()) {
 				if (gone.has(key)) continue;
-				if (passes(key, today)) members.add(key); else members.delete(key);
+				if (members.has(key) ? passes(key, today) : joins(key, today)) members.add(key); else members.delete(key);
 			}
 		}
 		// Versions: every 7 data days of a clock (projects, and everywhere as their union).
@@ -151,7 +176,7 @@ export function evaluate(o: Observed, rules: Rules, dynamic?: Dynamic): Timeline
 			if (rules !== "A") {
 				for (const key of evidence.keys()) {
 					if (gone.has(key) || appliesOf(key, today) !== scope) continue;
-					const want = passes(key, today) && !(replacedBy.has(key) && newer(key).some((k) => (evidence.get(k) ?? []).some((e) => e.day <= today)));
+					const want = (members.has(key) ? passes(key, today) : joins(key, today)) && !(replacedBy.has(key) && newer(key).some((k) => (evidence.get(k) ?? []).some((e) => e.day <= today)));
 					if (want !== members.has(key)) { changed.set(key, want); if (want) members.add(key); else { members.delete(key); if (replacedBy.has(key) && !want) gone.add(key); } }
 				}
 			}
@@ -177,7 +202,7 @@ export function evaluate(o: Observed, rules: Rules, dynamic?: Dynamic): Timeline
 		// the one it went out on is back from the next session (T8 convention 3).
 		for (const [scope, p] of probe) for (const [k, since] of [...p.probing]) {
 			if (!members.has(k) || (placedAt.get(k) ?? appliesOf(k, today)) !== scope) continue;
-			if ((evidence.get(k) ?? []).some((e) => e.day > since && e.day <= today)) p.probing.delete(k);
+			if (counted(k).some((e) => e.day > since && e.day <= today)) p.probing.delete(k);
 		}
 		for (const snap of snapshots) if (snap.day === today) snap.resident = new Set([...snap.members].filter((k) => !outOnProbe(k, today)));
 	}

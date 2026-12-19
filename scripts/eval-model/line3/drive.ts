@@ -8,7 +8,7 @@
 // extension's capture of it and its learning call to the model. After the fifth session, one dream: the habit
 // call to the model sees the sessions' records and the person's habits. Every model call goes through the
 // recorder; the first one with no reply stops that person and arm until it has one.
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { generateSummary } from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -50,7 +50,8 @@ const pastModel = (p: Persona) => async (_ctx: unknown, system: string, input: s
 export interface ArmResult { persona: string; arm: Arm; done: boolean; stalled?: string; sessionsDone: number }
 
 /** One person, one arm, from an empty store. Resolves when it is done or stalled on a call with no reply. */
-export async function driveArm(p: Persona, arm: Arm, root: string, recorder: Recorder): Promise<ArmResult> {
+/** `giveBranch` false: the host gives no session branch, as in T12's first run (its recordings replay only so). */
+export async function driveArm(p: Persona, arm: Arm, root: string, recorder: Recorder, giveBranch = true): Promise<ArmResult> {
 	// The project's path reaches the prompts (a record's origin), so it is fixed, and the same for both arms:
 	// the arms differ only in the block. Its state lives under the run directory.
 	const dir = join(root, `${p.id}-${arm}`), stateDir = join(dir, "state"), project = projectOf(p);
@@ -86,10 +87,12 @@ export async function driveArm(p: Persona, arm: Arm, root: string, recorder: Rec
 		const hooks = new Map<string, (event: unknown, ctx: ExtensionContext) => unknown>();
 		let command: ((args: string, ctx: ExtensionContext) => Promise<void>) | undefined;
 		let session = "";
+		// The session's own turns, as Pi's branch holds them: the host reads the person's words there (F17 convention 7).
+		let branch: { type: string; id: string; message: unknown }[] = [];
 		const notes: string[] = [];
 		const pi = { on: (e: string, fn: never) => hooks.set(e, fn), registerTool() {}, registerCommand: (_n: string, o: { handler: never }) => { command = o.handler; } } as unknown as ExtensionAPI;
 		const ctx = { cwd: project, hasUI: true, model: { provider: "eval", id: "stand-in" }, isIdle: () => true, modelRegistry: { getAvailable: () => [] },
-			sessionManager: { getSessionId: () => session, getBranch: () => [] }, ui: { notify: (t: string) => notes.push(t) } } as unknown as ExtensionContext;
+			sessionManager: { getSessionId: () => session, getBranch: () => branch }, ui: { notify: (t: string) => notes.push(t) } } as unknown as ExtensionContext;
 		await memoryEvolution(pi, { stateDir, env: {}, tty: { stdin: true, stdout: true }, complete: recorder.complete, dreamIdleMs: Number.MAX_SAFE_INTEGER, dreamScanMs: Number.MAX_SAFE_INTEGER });
 		const raw = async (name: string, event: unknown = {}) => { const r = await hooks.get(name)?.(event, ctx); await new Promise((res) => setImmediate(res)); return r; };
 		const stop = (sessionsDone: number): ArmResult => ({ persona: p.id, arm, done: false, stalled: recorder.stalled?.key, sessionsDone });
@@ -98,6 +101,7 @@ export async function driveArm(p: Persona, arm: Arm, root: string, recorder: Rec
 				session = `${p.id}-w${s}`;
 				const day = WINDOW_DAY + s;
 				const messages: { role: string; content: unknown; timestamp: number }[] = [];
+				branch = [];
 				for (const [t, text] of turns.entries()) {
 					setNow(at(day, 20 * t));
 					const user = { role: "user", content: text, timestamp: now() };
@@ -108,6 +112,7 @@ export async function driveArm(p: Persona, arm: Arm, root: string, recorder: Rec
 					setNow(now() + 5 * 60_000);
 					const assistant = { role: "assistant", content: [{ type: "text", text: reply }], timestamp: now() };
 					messages.push(user, assistant);
+					if (giveBranch) branch = messages.map((message, i) => ({ type: "message", id: `m${i}`, message }));
 					await raw("agent_end", { messages: [user, assistant] });
 					await raw("agent_settled", { aborted: false });
 				}
@@ -138,4 +143,12 @@ export function transcript(messages: readonly { role: string; content: unknown }
 export const PROJECT_ROOT = "/tmp/pme-line3";
 export const projectOf = (p: Persona) => join(PROJECT_ROOT, p.id);
 
-export const personas = (ids?: readonly string[]) => ids?.length ? PERSONAS.filter((p) => ids.includes(p.id)) : PERSONAS;
+/** The people of the run; `decoys`: how many of each one's decoys (10; 5 is T12's first run). */
+export const personas = (ids?: readonly string[], decoys = DECOYS): Persona[] =>
+	(ids?.length ? PERSONAS.filter((p) => ids.includes(p.id)) : PERSONAS).map((p) => ({ ...p, decoys: p.decoys.slice(0, decoys) }));
+export const DECOYS = 10;
+/** What a run directory was started with (run.ts writes it): T12's first run, which has none, was 5 decoys and no branch. */
+export interface Scenario { decoys: number; turns: boolean }
+export const FIRST_RUN: Scenario = { decoys: 5, turns: false };
+export const scenarioOf = (dir: string): Scenario =>
+	existsSync(join(dir, "scenario.json")) ? JSON.parse(readFileSync(join(dir, "scenario.json"), "utf8")) as Scenario : FIRST_RUN;

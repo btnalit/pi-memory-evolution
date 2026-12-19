@@ -69,6 +69,7 @@ async function load(dream: Partial<typeof DEFAULT_DREAM_POLICY> | undefined, opt
 	const store = <T>(fn: (s: MemoryStore) => Promise<T> | T) => { const s = new MemoryStore(stateDir); return Promise.resolve(fn(s)).finally(() => s.close()); };
 	const compact = (summary: string) => hooks.get('session_compact')({ compactionEntry: { id: `c${Date.now()}`, summary, timestamp: new Date().toISOString() } }, ctx);
 	return { prompt, habit, project, store, notes, ctx, compact, run: (args: string) => command(args, ctx), newSession: (id: string) => { session = id; },
+		hook: (name: string, event: object) => hooks.get(name)?.(event, ctx),
 		close: async () => { await hooks.get('session_shutdown')?.({}, ctx); rmSync(dir, { recursive: true, force: true }); } };
 }
 const dreamWith = dream;
@@ -275,4 +276,61 @@ test('when the probe check fails at a session\'s first prompt, the block is fixe
 		f.newSession('s-next');
 		assert.match((await f.prompt('hello'))!, /Run the full check/u, 'the next session checks again and has it back');
 	} finally { MemoryStore.prototype.endProbe = endProbe; await f.close(); }
+});
+
+// F17 (design doc "F17 实现约定" 1, 5, 7): the block is written down for its session before it is shown, and a
+// summary of that session keeps the person's own turns until it is learned from.
+const branchOf = (ctx: ExtensionContext, entries: object[] | undefined) => {
+	(ctx.sessionManager as unknown as { getBranch?: () => object[] }).getBranch = entries ? () => entries : undefined;
+};
+test('F17: the block is written down for its session before it is shown; one that cannot be written is not shown', async () => {
+	const f = await load({ habits: true, resident: true });
+	try {
+		assert.ok((await f.prompt('hello'))!.includes(BLOCK_LINE));
+		await f.store((s) => {
+			assert.ok(s.traced('s-main'));
+			const lines = s.residentShown().get('s-main')!;
+			assert.ok(lines.has(f.habit), 'the habit record');
+			assert.ok([...lines].some((l) => l !== f.habit && s.memory(f.habit)!.habit!.key === l), 'and its pattern key');
+			(s as unknown as { db: { exec(q: string): void } }).db.exec("CREATE TRIGGER no_trace BEFORE INSERT ON resident_shown BEGIN SELECT RAISE(ABORT, 'disk full'); END;");
+		});
+		f.newSession('s-fail');
+		const out = await f.prompt('hello');
+		assert.ok(!out?.includes(RESIDENT_HEADER.split('\n')[0]!), 'not traced, not shown');
+		assert.equal(await f.prompt('and again'), out, 'and not put together again later in the session (F14)');
+		await f.store((s) => assert.equal(s.traced('s-fail'), false));
+	} finally { await f.close(); }
+});
+
+test('F17: a host that cannot give the session\'s own turns gets no block, and /memory status says why', async () => {
+	const f = await load({ habits: true, resident: true });
+	try {
+		branchOf(f.ctx, undefined);
+		const out = await f.prompt('hello');
+		assert.ok(!out?.includes(RESIDENT_HEADER.split('\n')[0]!));
+		await f.run('status');
+		assert.match(f.notes.join('\n'), /resident block off \(the host does not give the session's own turns/u);
+		await f.store((s) => assert.equal(s.traced('s-main'), false));
+	} finally { await f.close(); }
+});
+
+test('F17: a compaction in a session that showed the block keeps what the person typed, not what another extension sent or a command', async () => {
+	const f = await load({ habits: true, resident: true });
+	try {
+		branchOf(f.ctx, [
+			{ type: 'message', id: 'm1', message: { role: 'user', content: 'Please always run the check before a PR.', timestamp: 1000 } },
+			{ type: 'message', id: 'm2', message: { role: 'user', content: 'Summarize the open review threads for me.', timestamp: 2000 } },
+			{ type: 'message', id: 'm3', message: { role: 'assistant', content: [{ type: 'text', text: 'I will run the check before the PR.' }], timestamp: 2500 } },
+			{ type: 'message', id: 'm4', message: { role: 'user', content: '/memory status', timestamp: 3000 } },
+		]);
+		await f.hook('input', { type: 'input', text: 'Summarize the open review threads for me.', source: 'extension' });
+		await f.hook('input', { type: 'input', text: 'Please always run the check before a PR.', source: 'interactive' });
+		await f.prompt('Please always run the check before a PR.');
+		await f.compact('## Constraints & Preferences\n- Run the check before a PR.');
+		await f.store((s) => {
+			const row = (s as unknown as { db: { prepare(q: string): { get(): Record<string, unknown> } } }).db
+				.prepare("SELECT data FROM sources WHERE id LIKE 'compact:s-main:%'").get();
+			assert.deepEqual(JSON.parse(String(row.data)).turns, ['Please always run the check before a PR.']);
+		});
+	} finally { await f.close(); }
 });

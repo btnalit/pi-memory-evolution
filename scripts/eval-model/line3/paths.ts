@@ -18,7 +18,7 @@ import { sessionDays } from "../../../src/memory/patterns.ts";
 import { seenOf, sessionOfSource } from "../../../src/memory/seen.ts";
 import { openDatabase } from "../../../src/memory/sqlite.ts";
 import type { Call, Reply } from "../adapter.ts";
-import { personas, type Arm } from "./drive.ts";
+import { personas, scenarioOf, type Arm } from "./drive.ts";
 import type { Habit, Persona } from "./scenario.ts";
 
 type Path = "summary→new" | "user→new" | "restate: summary names it" | "restate: person names it" | "restate: neither" | "other";
@@ -116,7 +116,7 @@ function read(dir: string, p: Persona, arm: Arm): { renewals: Renewal[]; newPatt
 
 export function paths(dir: string) {
 	const renewals: Renewal[] = [], newPatterns: NewPattern[] = [];
-	for (const p of personas()) for (const arm of ["on", "off"] as const) {
+	for (const p of personas(undefined, scenarioOf(dir).decoys)) for (const arm of ["on", "off"] as const) {
 		const r = read(dir, p, arm);
 		if (r) { renewals.push(...r.renewals); newPatterns.push(...r.newPatterns); }
 	}

@@ -9,11 +9,11 @@ import { loadLegacyImport, emptyLegacyDigest } from './legacy.ts';
 import { legacyFiles } from './legacy-files.ts';
 import { clipBytes, fingerprint, redact, redactEvidence, REDACTION_VERSION } from "./privacy.ts";
 import { validSearchTerms } from "./search.ts";
-import { sourceEvidence, validEvidence, validFeedback, mayReplace, FEEDBACK_VERDICTS, type Evidence, type MemoryFeedback, type FeedbackVerdict } from "./quality.ts";
+import { mergeQuotes, sourceEvidence, validEvidence, validFeedback, validQuotes, verifyQuote, mayReplace, FEEDBACK_VERDICTS, type Evidence, type MemoryFeedback, type FeedbackVerdict, type Quote } from "./quality.ts";
 import { EVOLUTION_TIMEOUT_MS, LEASE_GRACE_MS, MAX_FAILURES, MAX_OUTPUT_FAILURES, PAUSED_SQL, FAILURE_CODES, EvolutionError, retryAt, type FailureCode } from "./recovery.ts";
 import { CommandError } from "./command-error.ts";
 import { isPathScope } from "./origin.ts";
-import { rejection, salvageable, type DroppedClaim, type RecordAliases } from './output.ts';
+import { rejection, salvageable, type DroppedClaim, type RecordAliases, type RecordQuote } from './output.ts';
 import { modelLabel, OUTPUT_PROTOCOL_VERSION, parseDiagnostic, validDiagnostic, type Diagnostic, type DiagnosticReason } from './diagnostics.ts';
 import { SCHEMA_VERSION, SUPPORTED_SCHEMAS } from './limits.ts';
 import { budgetUntil, reserveCall, finishCall, takeNotice, routeUntil, routeCode, estimatedCost, type CallOptions } from './processing-state.ts';
@@ -86,6 +86,12 @@ export interface DurableMemory {
 	notMine?: string;
 	/** In the person's profile: the register's member (see `Profile` in seen.ts). */
 	profile?: Profile;
+	/** F17: the person's own words behind a record filed from a summary of a session that showed the
+	 * resident block, one per session, each found verbatim by the host in that session's own turns
+	 * (quality.ts `verifyQuote`). Only such a session counts for a line it showed, or toward a pattern
+	 * joining (patterns.ts `Shown`). Only on a record resting on a summary. Older releases ignore the
+	 * field and carry it through their edits. */
+	quotes?: Quote[];
 }
 export interface Source {
 	id: string;
@@ -98,6 +104,26 @@ export interface Source {
 	/** Captured in a session nobody typed in (a program's run, or one only other extensions prompted):
 	 * learned from as usual, never counted toward the user's habits. Older releases ignore it. */
 	automated?: true;
+	/** F17 convention 7: on a summary of a session that showed the resident block, the person's own turns
+	 * in it (redacted, at most MAX_TURN_BYTES), kept only so learning's quotes can be checked against
+	 * them; dropped when the source's learning is done (a trigger on `sources`). */
+	turns?: string[];
+}
+/** The person's own turns kept with one summary, at most (F17 convention 7). */
+export const MAX_TURN_BYTES = 8192;
+/** The turns as kept: redacted, empty ones dropped, the newest that fit MAX_TURN_BYTES in their order
+ * (one longer than that alone is cut to its start). */
+function keptTurns(turns: readonly string[]): string[] {
+	const all = turns.filter((t) => typeof t === "string").map((t) => redact(t).trim()).filter(Boolean);
+	const kept: string[] = [];
+	let bytes = 0;
+	for (let i = all.length - 1; i >= 0; i--) {
+		const turn = kept.length ? all[i]! : clipBytes(all[i]!, MAX_TURN_BYTES).trim();
+		const size = Buffer.byteLength(turn) + (kept.length ? 1 : 0);
+		if (bytes + size > MAX_TURN_BYTES) break;
+		kept.unshift(turn); bytes += size;
+	}
+	return kept;
 }
 export interface EvolutionRun {
 	source: Source;
@@ -229,7 +255,11 @@ export class MemoryStore {
 				CREATE INDEX IF NOT EXISTS events_scope ON events(scope);
 				CREATE INDEX IF NOT EXISTS events_scope_changes ON events(scope) WHERE ${CHANGED_EVENT_SQL};
 				CREATE TABLE IF NOT EXISTS blocked (scope TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY(scope,hash));
-				CREATE INDEX IF NOT EXISTS blocked_hash ON blocked(hash);`);
+				CREATE INDEX IF NOT EXISTS blocked_hash ON blocked(hash);
+				CREATE TABLE IF NOT EXISTS resident_shown (session TEXT NOT NULL, habit TEXT NOT NULL, pattern TEXT NOT NULL, shown_at TEXT NOT NULL, PRIMARY KEY(session,habit));
+				CREATE TRIGGER IF NOT EXISTS sources_done_drop_turns AFTER UPDATE OF state ON sources
+					WHEN NEW.state='done' AND json_extract(NEW.data,'$.turns') IS NOT NULL
+					BEGIN UPDATE sources SET data=json_remove(NEW.data,'$.turns') WHERE id=NEW.id; END;`);
 			this.transaction(() => {
 				const schema = this.db.prepare("SELECT value FROM metadata WHERE key='schema'").get();
 				if (schema && !SUPPORTED_SCHEMAS.includes(String(schema.value))) throw new Error("Unsupported memory database version");
@@ -535,6 +565,13 @@ export class MemoryStore {
 			const { notMine: _theirs, ...rest } = memory;
 			return rest;
 		});
+		// The person's words found for a summary's record (F17) go with the summary: a correction or the person's own
+		// statement counts in every session already, and says what the quote no longer has to.
+		after = after.map((memory) => {
+			if (memory.quotes === undefined || memory.evidence?.basis === "summary") return memory;
+			const { quotes: _gone, ...rest } = memory;
+			return rest;
+		});
 		// Where a record was said is kept like the confirmation stamp: whatever writes it, from whatever snapshot, the
 		// sessions it already had stay, and a source that takes it over (a reaffirmation, a newer
 		// version of a summary's draft) adds its own. A replacement is a new record and starts afresh.
@@ -623,13 +660,21 @@ export class MemoryStore {
 	 * `ancestors` names the earlier compaction summaries of this session on the active branch: their
 	 * heading-heuristic state drafts are earlier versions of this summary's (see versions.ts). Without
 	 * it - a host with no branch to read - nothing is versioned, because branches cannot be told apart. */
-	capture(input: Source, options: { ancestors?: readonly string[]; shown?: Iterable<string> } = {}): boolean {
+	capture(input: Source, options: { ancestors?: readonly string[]; shown?: Iterable<string>; turns?: readonly string[] } = {}): boolean {
 		this.assertLearningReady();
 		if (!isSource(input)) throw new Error("Invalid memory source");
 		const ancestors = input.kind === "summary" && Array.isArray(options.ancestors)
 			? new Set(options.ancestors.filter((id) => typeof id === "string" && id !== input.id && id.length <= 512).slice(0, MAX_ANCESTORS)) : undefined;
-		const source = { ...input, createdAt: new Date(input.createdAt).toISOString(), content: clipBytes(redact(input.content), 32_000) };
+		const { turns: _given, ...rest } = input;
+		const source: Source = { ...rest, createdAt: new Date(input.createdAt).toISOString(), content: clipBytes(redact(input.content), 32_000) };
 		return this.transaction(() => {
+			// F17 convention 7: the person's turns are kept only with a summary of a session that showed the
+			// block (one with a trace), so learning's quotes can be checked; nowhere else, and not for long.
+			const session = sessionOfSource(source.id);
+			if (source.kind === "summary" && !source.automated && session && this.traced(session)) {
+				const turns = keptTurns([...(options.turns ?? []), ...(_given ?? [])]);
+				if (turns.length) source.turns = turns;
+			}
 			if (this.db.prepare("SELECT 1 FROM sources WHERE id=?").get(source.id)) return false;
 			this.db.prepare("INSERT INTO sources(id,data) VALUES (?,?)").run(source.id, JSON.stringify(source));
 			const claims = source.kind === "summary" ? extractStructuredMemories(source.content) : [];
@@ -790,7 +835,7 @@ export class MemoryStore {
 	}
 	finishEvolution(run: EvolutionRun, claims: Claim[], model: string, diagnostic: Diagnostic = {},
 		salvage: { indices: number[]; dropped: DroppedClaim[]; total: number } = { indices: claims.map((_, i) => i), dropped: [], total: claims.length },
-		aliases: readonly RecordAliases[] = []): string {
+		aliases: readonly RecordAliases[] = [], quotes: readonly RecordQuote[] = []): string {
 		if (!validDiagnostic(diagnostic)) throw new Error('Invalid memory diagnostics');
 		return this.transaction(() => {
 			const job = this.db.prepare("SELECT state,attempt FROM sources WHERE id=?").get(run.source.id);
@@ -832,6 +877,9 @@ export class MemoryStore {
 			// call and, since invalid_output is sibling-eligible, to another provider. One exposure then
 			// a stop is the cheap outcome; re-sending a secret to a second vendor is not. It stays a bare
 			// Error, and therefore write_rejected, deliberately.
+			// The person's own words the reply gave for a record (F17 convention 3), by the record they ended up on.
+			const quoted = new Map<string, string>();
+			const quoteOn = (memory: DurableMemory | undefined, text: string | undefined) => { if (memory && text) quoted.set(memory.id, text); };
 			const annotate = (memory: DurableMemory | undefined, terms: readonly string[] | undefined) => {
 				if (!memory || !terms || memory.layer === "pinned") return;
 				const current = after.get(memory.id) ?? memory;
@@ -874,6 +922,7 @@ export class MemoryStore {
 						// source that reaffirms a record outright moves nothing while one that says nothing
 						// about it confirms it - the stronger signal worth less than the weaker one.
 						reaffirmed.add(old.id);
+						quoteOn(old, claim.quote);
 						if (run.source.kind !== "summary" && mayReplace(old, incoming)) after.set(old.id, { ...old, sourceEntryId: run.source.id,
 							updatedAt: run.source.createdAt, evidence: incoming, status: "provisional", revision: old.revision + 1 });
 						annotate(old, claim.searchTerms); continue;
@@ -899,6 +948,7 @@ export class MemoryStore {
 					}
 					if (!refiled) this.block(old, run.source.id, true);
 					after.set(old.id, { ...old, status: "forgotten", updatedAt: run.source.createdAt, revision: old.revision + 1, supersededBy: (next ?? existing)!.id });
+					quoteOn(next ?? existing, claim.quote);
 					if (next) stage(next);
 					else if (existing && existing.layer !== "pinned" && mayReplace(existing, incoming)
 						&& Date.parse(existing.updatedAt) <= Date.parse(run.source.createdAt)) {
@@ -908,10 +958,14 @@ export class MemoryStore {
 					} else annotate(existing, claim.searchTerms);
 				} else {
 					const next = this.claim(run.source, claim, "model");
-					if (next) stage(next);
-					else annotate(run.memories.find((m) => m.kind === claim.kind && fingerprint(m.content) === fingerprint(claim.content)), claim.searchTerms);
+					if (next) { stage(next); quoteOn(next, claim.quote); }
+					else {
+						const same = run.memories.find((m) => m.kind === claim.kind && fingerprint(m.content) === fingerprint(claim.content));
+						annotate(same, claim.searchTerms); quoteOn(same, claim.quote);
+					}
 				}
 			}
+			const kept = this.keepQuotes(run, quoted, quotes, after);
 			// Aliases for a shown record the reply left standing. The only other way a record gains them
 			// is a claim that repeats its content word for word, and models do not copy a record out to
 			// annotate it: on a real store 93.7% of the heading-filed drafts a summary showed were left
@@ -963,7 +1017,7 @@ export class MemoryStore {
 			// Judged over the claims the source could have taken: set-aside additions are neither kept nor broken.
 			const considered = salvage.total - ignored;
 			if (!salvageable(considered, dropped.length)) throw rejection(diagnostic, dropped[0]);
-			const event = this.record("model", `${model}: ${run.source.id}${weakerConflicts ? `; weaker replacements withheld=${weakerConflicts}` : ""}${dropped.length ? `; invalid claims dropped=${dropped.length} (${dropped[0].reason})` : ""}${ignored ? `; additions set aside=${ignored} (a progress source only updates its nominated records)` : ""}`, [...after.values()], run.source.scope);
+			const event = this.record("model", `${model}: ${run.source.id}${kept.found || kept.missed ? `; quotes kept=${kept.found}, not found=${kept.missed}` : ""}${weakerConflicts ? `; weaker replacements withheld=${weakerConflicts}` : ""}${dropped.length ? `; invalid claims dropped=${dropped.length} (${dropped[0].reason})` : ""}${ignored ? `; additions set aside=${ignored} (a progress source only updates its nominated records)` : ""}`, [...after.values()], run.source.scope);
 			// After `record`, so a record this batch also changed is confirmed on top of that change.
 			this.reinforce(confirmed, run.source.createdAt);
 			this.db.prepare("UPDATE sources SET state='done',lease=0,failures=0,output_failures=0,retry_at=0,failed_at=0,last_error='',diagnostic=? WHERE id=?")
@@ -980,6 +1034,30 @@ export class MemoryStore {
 				considered ? 1 - dropped.length / considered : ignored || empty ? null : 1, counted ? !empty : undefined);
 			return event;
 		});
+	}
+	/** F17 conventions 3, 7: the person's own words the reply gave, kept on the record only where they are
+	 * found verbatim (folded, `verifyQuote`) in the turns this summary kept, for this source's session.
+	 * `quoted` comes from claims, by the record each ended up on; `given` from the reply's `quotes`, for
+	 * records it was shown, where a claim gave none. Only a live record resting on a summary takes one:
+	 * anything else counts in every session already. A quote never adds or changes what a record says.
+	 * Staged into `after`; returns how many were kept and how many were not found. */
+	private keepQuotes(run: EvolutionRun, quoted: Map<string, string>, given: readonly RecordQuote[], after: Map<string, DurableMemory>): { found: number; missed: number } {
+		const session = sessionOfSource(run.source.id), turns = run.source.turns ?? [];
+		if (!session || !turns.length) return { found: 0, missed: 0 };
+		const shown = new Map(run.candidates.map((m) => [m.id, m]));
+		for (const { id, text } of given) if (shown.has(id) && !quoted.has(id)) quoted.set(id, text);
+		let found = 0, missed = 0;
+		for (const [id, text] of quoted) {
+			const verified = verifyQuote(text, turns), clean = verified && redact(verified);
+			if (!clean || clean.includes("[REDACTED")) { missed++; continue; }
+			const staged = after.get(id), base = staged ?? run.memories.find((m) => m.id === id) ?? shown.get(id);
+			if (!base || !active(base) || base.layer === "pinned" || base.notMine || base.evidence?.basis !== "summary") continue;
+			const merged = mergeQuotes(base.quotes, [{ session, text: clean }]);
+			if (JSON.stringify(merged) === JSON.stringify(base.quotes)) continue;
+			after.set(id, { ...base, quotes: merged, revision: staged ? base.revision : base.revision + 1 });
+			found++;
+		}
+		return { found, missed };
 	}
 	failEvolution(run: Pick<EvolutionRun, "source" | "attempt">, code: FailureCode = "unknown", now = Date.now(), diagnostic: Diagnostic = {}, jitter = false): void {
 		if (!FAILURE_CODES.includes(code)) throw new Error("Invalid failure code");
@@ -1268,6 +1346,30 @@ export class MemoryStore {
 		for (const session of typed) automated.delete(session);
 		return automated;
 	}
+	/** F17 convention 1: what one session's resident block showed, written when the block is frozen, before
+	 * the session's first turn (`rows`: each line's habit record id and pattern key). Written once per line;
+	 * a block frozen again in the same session (a reload) adds nothing it already has. */
+	traceResident(session: string, rows: readonly { habit: string; pattern: string }[], at = new Date().toISOString()): void {
+		if (!session || !rows.length) return;
+		this.transaction(() => {
+			const insert = this.db.prepare("INSERT OR IGNORE INTO resident_shown(session,habit,pattern,shown_at) VALUES (?,?,?,?)");
+			for (const row of rows) insert.run(session, row.habit, row.pattern, at);
+		});
+	}
+	/** Whether a session showed the resident block (it has a trace). */
+	traced(session: string): boolean {
+		return !!this.db.prepare("SELECT 1 FROM resident_shown WHERE session=? LIMIT 1").get(session);
+	}
+	/** Every traced session and what its block showed: the habit record ids and pattern keys of its lines
+	 * (`countsIn` reads either). */
+	residentShown(): Map<string, Set<string>> {
+		const shown = new Map<string, Set<string>>();
+		for (const row of this.db.prepare("SELECT session, habit, pattern FROM resident_shown").all()) {
+			const lines = shown.get(String(row.session)) ?? shown.set(String(row.session), new Set()).get(String(row.session))!;
+			lines.add(String(row.habit)).add(String(row.pattern));
+		}
+		return shown;
+	}
 	/** Every captured source as the habit clocks read it (data-days.ts): its session, scope and UTC day.
 	 * Sources are never deleted, so the clocks reach back to the first capture. One without a session
 	 * id or a readable time is left out. */
@@ -1437,10 +1539,13 @@ export class MemoryStore {
 			if (!out.size) return [];
 			const notOwn = this.notOwnSessions(), book = dayBook(this.sourceDays(), notOwn);
 			const patterns = new Map((parseHabitState(this.habitState())?.patterns ?? []).map((p) => [`${p.owner}\0${p.key}`, p.cites]));
+			// Counted as dreaming counts it (F17): a session whose block showed it needs the person's own words.
+			const shown = this.residentShown();
 			const back = [...out].filter(([id, { owner, since }]) => {
 				const habit = byId.get(id)!.habit;
 				const cites = [...habit?.cites ?? [], ...(habit?.key ? patterns.get(`${owner}\0${habit.key}`) ?? [] : [])];
-				return [...sessionDays(cites, owner, byId, notOwn, book).values()].some((day) => day > since);
+				const rule = shown.size ? { shown, key: habit?.key ?? "", owner } : undefined;
+				return [...sessionDays(cites, owner, byId, notOwn, book, rule).values()].some((day) => day > since);
 			});
 			if (!back.length) return [];
 			const clocks = structuredClone(state.clocks);
@@ -2205,6 +2310,8 @@ function isSource(value: unknown): value is Source {
 		&& (s.kind === "progress" ? (Array.isArray(s.targets) && s.targets.length > 0 && s.targets.length <= 8
 			&& s.targets.every((id) => typeof id === "string" && !!id.trim()) && new Set(s.targets).size === s.targets.length) : s.targets === undefined)
 		&& (s.automated === undefined || s.automated === true)
+		&& (s.turns === undefined || (s.kind === "summary" && Array.isArray(s.turns) && s.turns.length > 0
+			&& s.turns.every((t) => typeof t === "string" && !!t.trim()) && Buffer.byteLength(s.turns.join("\n")) <= MAX_TURN_BYTES))
 		&& typeof s.createdAt === "string" && Number.isFinite(Date.parse(s.createdAt));
 }
 function parseSource(data: unknown): Source {
@@ -2246,6 +2353,7 @@ function isMemory(value: unknown): value is DurableMemory {
 		&& validSeen(m.seen) && validHabit(m.habit)
 		&& validProfile(m.profile)
 		&& (m.notMine === undefined || (typeof m.notMine === "string" && Number.isFinite(Date.parse(m.notMine))))
+		&& (m.quotes === undefined || validQuotes(m.quotes))
 		&& Number.isInteger(m.revision) && m.revision > 0 && ["durable", "pinned"].includes(m.layer)
 		&& ["provisional", "confirmed", "forgotten", "conflicted"].includes(m.status);
 }

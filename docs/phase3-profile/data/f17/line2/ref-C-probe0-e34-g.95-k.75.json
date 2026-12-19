@@ -7,18 +7,18 @@
   "keep": 0.75
  },
  "users": 1000,
- "seconds": 97,
+ "seconds": 177,
  "results": {
   "train": {
    "sparse": {
     "users": 1000,
-    "endedResident": 1909,
+    "endedResident": 1904,
     "endedStillInAfter4Versions": 0.061,
     "endedStillInCI": [
      0.051,
      0.072
     ],
-    "endedStillInMeasurable": 0.119,
+    "endedStillInMeasurable": 0.118,
     "endedExitLagMedDataDays": 8,
     "longEverResident": 0.998,
     "longOutAfterFirstIn": 0.002,
@@ -77,13 +77,13 @@
   "heldoutSeeds": {
    "sparse": {
     "users": 1000,
-    "endedResident": 1919,
+    "endedResident": 1913,
     "endedStillInAfter4Versions": 0.05,
     "endedStillInCI": [
      0.04,
      0.06
     ],
-    "endedStillInMeasurable": 0.103,
+    "endedStillInMeasurable": 0.104,
     "endedExitLagMedDataDays": 8,
     "longEverResident": 1,
     "longOutAfterFirstIn": 0.001,
@@ -142,7 +142,7 @@
   "heldoutPersonas": {
    "sparse": {
     "users": 1000,
-    "endedResident": 1355,
+    "endedResident": 1345,
     "endedStillInAfter4Versions": 0.007,
     "endedStillInCI": [
      0.003,
@@ -150,7 +150,7 @@
     ],
     "endedStillInMeasurable": 0.12,
     "endedExitLagMedDataDays": 7,
-    "longEverResident": 0.921,
+    "longEverResident": 0.916,
     "longOutAfterFirstIn": 0.002,
     "longExitsPerHabit": 0.004,
     "probesPerItem": 0,
@@ -163,24 +163,24 @@
    },
    "normal": {
     "users": 1000,
-    "endedResident": 1897,
+    "endedResident": 1894,
     "endedStillInAfter4Versions": 0.158,
     "endedStillInCI": [
      0.142,
      0.174
     ],
-    "endedStillInMeasurable": 0.215,
+    "endedStillInMeasurable": 0.214,
     "endedExitLagMedDataDays": 16,
     "longEverResident": 0.987,
-    "longOutAfterFirstIn": 0.002,
-    "longExitsPerHabit": 0.015,
+    "longOutAfterFirstIn": 0.001,
+    "longExitsPerHabit": 0.014,
     "probesPerItem": 0,
-    "longDaysOut": 0.002,
+    "longDaysOut": 0.001,
     "longDaysOutCI": [
      0.001,
      0.002
     ],
-    "longDaysOutSameDay": 0.002
+    "longDaysOutSameDay": 0.001
    },
    "heavy": {
     "users": 1000,

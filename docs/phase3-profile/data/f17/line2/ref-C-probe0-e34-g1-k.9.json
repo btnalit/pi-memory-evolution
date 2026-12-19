@@ -7,12 +7,12 @@
   "keep": 0.9
  },
  "users": 1000,
- "seconds": 129,
+ "seconds": 160,
  "results": {
   "train": {
    "sparse": {
     "users": 1000,
-    "endedResident": 1910,
+    "endedResident": 1907,
     "endedStillInAfter4Versions": 0.006,
     "endedStillInCI": [
      0.003,
@@ -77,7 +77,7 @@
   "heldoutSeeds": {
    "sparse": {
     "users": 1000,
-    "endedResident": 1921,
+    "endedResident": 1917,
     "endedStillInAfter4Versions": 0.003,
     "endedStillInCI": [
      0.001,
@@ -142,7 +142,7 @@
   "heldoutPersonas": {
    "sparse": {
     "users": 1000,
-    "endedResident": 1356,
+    "endedResident": 1350,
     "endedStillInAfter4Versions": 0,
     "endedStillInCI": [
      0,
@@ -163,7 +163,7 @@
    },
    "normal": {
     "users": 1000,
-    "endedResident": 1895,
+    "endedResident": 1894,
     "endedStillInAfter4Versions": 0.015,
     "endedStillInCI": [
      0.01,

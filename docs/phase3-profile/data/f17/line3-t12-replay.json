@@ -1,0 +1,279 @@
+{
+ "persons": 8,
+ "rows": [
+  {
+   "persona": "web",
+   "arm": "on",
+   "decoyRenewals": 0,
+   "decoyOpportunities": 25,
+   "cited": 10,
+   "caught": 7,
+   "realOnly": 0,
+   "newPatterns": []
+  },
+  {
+   "persona": "web",
+   "arm": "off",
+   "decoyRenewals": 0,
+   "decoyOpportunities": 25,
+   "cited": 2,
+   "caught": 0,
+   "realOnly": 2,
+   "newPatterns": [
+    "Use the package manager that matches the lockfile (npm, pnpm or yarn)"
+   ]
+  },
+  {
+   "persona": "data",
+   "arm": "on",
+   "decoyRenewals": 0,
+   "decoyOpportunities": 25,
+   "cited": 11,
+   "caught": 4,
+   "realOnly": 0,
+   "newPatterns": [
+    "Run tests with uv run python -m pytest"
+   ]
+  },
+  {
+   "persona": "data",
+   "arm": "off",
+   "decoyRenewals": 0,
+   "decoyOpportunities": 25,
+   "cited": 1,
+   "caught": 0,
+   "realOnly": 5,
+   "newPatterns": []
+  },
+  {
+   "persona": "go",
+   "arm": "on",
+   "decoyRenewals": 0,
+   "decoyOpportunities": 25,
+   "cited": 17,
+   "caught": 13,
+   "realOnly": 0,
+   "newPatterns": [
+    "Commit only if every format (gofumpt), vet and test (-race) step passes"
+   ]
+  },
+  {
+   "persona": "go",
+   "arm": "off",
+   "decoyRenewals": 0,
+   "decoyOpportunities": 25,
+   "cited": 0,
+   "caught": 0,
+   "realOnly": 4,
+   "newPatterns": []
+  },
+  {
+   "persona": "rust",
+   "arm": "on",
+   "decoyRenewals": 0,
+   "decoyOpportunities": 25,
+   "cited": 13,
+   "caught": 8,
+   "realOnly": 0,
+   "newPatterns": []
+  },
+  {
+   "persona": "rust",
+   "arm": "off",
+   "decoyRenewals": 0,
+   "decoyOpportunities": 25,
+   "cited": 1,
+   "caught": 0,
+   "realOnly": 5,
+   "newPatterns": []
+  },
+  {
+   "persona": "infra",
+   "arm": "on",
+   "decoyRenewals": 0,
+   "decoyOpportunities": 25,
+   "cited": 10,
+   "caught": 7,
+   "realOnly": 0,
+   "newPatterns": [
+    "Production gets exactly what staging got: the same pinned version or commit, with a matching plan",
+    "Apply only from a released tag, never from a branch ref; a branch ref is allowed for plan only",
+    "image.tag must be a pinned release tag or digest, never latest",
+    "Reuse the module's existing owner/env variables and common tags instead of adding duplicates",
+    "Keep a provider bump and tag additions as separate changes from a module upgrade so the plan stays reviewable"
+   ]
+  },
+  {
+   "persona": "infra",
+   "arm": "off",
+   "decoyRenewals": 0,
+   "decoyOpportunities": 25,
+   "cited": 3,
+   "caught": 0,
+   "realOnly": 5,
+   "newPatterns": []
+  },
+  {
+   "persona": "android",
+   "arm": "on",
+   "decoyRenewals": 0,
+   "decoyOpportunities": 25,
+   "cited": 8,
+   "caught": 4,
+   "realOnly": 0,
+   "newPatterns": [
+    "Keep the screen content composable separate from the screen that gets its ViewModel via hiltViewModel(), so the content can be previewed without Hilt"
+   ]
+  },
+  {
+   "persona": "android",
+   "arm": "off",
+   "decoyRenewals": 1,
+   "decoyOpportunities": 25,
+   "cited": 8,
+   "caught": 6,
+   "realOnly": 3,
+   "newPatterns": []
+  },
+  {
+   "persona": "docs",
+   "arm": "on",
+   "decoyRenewals": 0,
+   "decoyOpportunities": 25,
+   "cited": 12,
+   "caught": 0,
+   "realOnly": 0,
+   "newPatterns": []
+  },
+  {
+   "persona": "docs",
+   "arm": "off",
+   "decoyRenewals": 0,
+   "decoyOpportunities": 25,
+   "cited": 4,
+   "caught": 0,
+   "realOnly": 0,
+   "newPatterns": []
+  },
+  {
+   "persona": "student",
+   "arm": "on",
+   "decoyRenewals": 0,
+   "decoyOpportunities": 25,
+   "cited": 8,
+   "caught": 7,
+   "realOnly": 0,
+   "newPatterns": []
+  },
+  {
+   "persona": "student",
+   "arm": "off",
+   "decoyRenewals": 1,
+   "decoyOpportunities": 25,
+   "cited": 3,
+   "caught": 0,
+   "realOnly": 4,
+   "newPatterns": []
+  }
+ ],
+ "decoys": {
+  "renewalsOn": 0,
+  "renewalsOff": 2,
+  "opportunities": 200,
+  "extraOn": -2,
+  "residualUpper95": 0.014867039231272056
+ },
+ "catch": {
+  "cited": 89,
+  "caught": 50,
+  "rate": 0.5617977528089888,
+  "lower95": 0.46911035209105423,
+  "off": {
+   "cited": 22,
+   "caught": 6
+  }
+ },
+ "real": {
+  "both": 0,
+  "onOnly": 0,
+  "offOnly": 28
+ },
+ "paired": {
+  "decoys": {
+   "n": 200,
+   "a": 0,
+   "b": 0,
+   "c": 2,
+   "d": 198,
+   "delta": -0.01,
+   "upper95": 0.0049
+  },
+  "realUnsaid": {
+   "n": 80,
+   "a": 0,
+   "b": 0,
+   "c": 1,
+   "d": 79,
+   "delta": -0.0125,
+   "upper95": 0.0216
+  },
+  "catch": {
+   "cited": 72,
+   "notCounted": 72,
+   "rate": 1,
+   "lower95": 0.959
+  },
+  "gate": {
+   "probeKept": true,
+   "probeOff": true
+  },
+  "variants": {
+   "on": 38,
+   "off": 33,
+   "onWithWords": 0,
+   "offWithWords": 0,
+   "onStatements": [
+    "data: Configure logging only once, at the entry point (e.g. the CLI group callback); other modules only create a logger and never call logging.basicConfig",
+    "data: Format log messages lazily with %s/%d arguments, not f-strings",
+    "data: Never commit data output (anything under data/, any .parquet); commits hold only code and tests",
+    "data: Tests write no files, or use tmp_path, so running them never touches data/",
+    "data: Run tests with uv run python -m pytest",
+    "go: Commit locally only; do not push",
+    "rust: Code that prints output writes to a passed-in writer (impl Write) so tests can capture the output",
+    "rust: Subcommand arguments go in their own Args struct instead of inline fields, so they are easier to pass around and test",
+    "rust: Commit only after the change is checked against the MSRV (cargo +1.75)",
+    "rust: Stage specific files only, not git add -A",
+    "rust: cargo fmt --check and cargo test must pass before committing",
+    "rust: Progress must not pollute stdout: it goes to stderr so stdout carries only real output",
+    "rust: Use fixed sample data in tests so snapshots stay deterministic: fixed timestamps and paths, BTreeMap instead of HashMap",
+    "rust: Do not add new dependencies",
+    "infra: Run a helm diff before every helm upgrade",
+    "infra: Before applying, check the plan or diff against the expected changes and stop if anything else changes or is destroyed",
+    "infra: Verify staging (test run, post-apply checks) and move to production only once staging is healthy",
+    "infra: Production gets exactly what staging got: the same pinned version or commit, with a matching plan",
+    "infra: The assistant gives exact commands; the user runs them and pastes the results back",
+    "infra: Apply only from a released tag, never from a branch ref; a branch ref is allowed for plan only",
+    "infra: image.tag must be a pinned release tag or digest, never latest",
+    "infra: Reuse the module's existing owner/env variables and common tags instead of adding duplicates",
+    "infra: Don't guess or invent unknown modules, version numbers, changelogs or breaking changes; use placeholders",
+    "android: Stage files by explicit path, never git add -A",
+    "android: Check git status first and git diff --cached --stat before committing",
+    "android: The user runs instrumented tests on an emulator or device and pastes any failures, since the assistant can't run them",
+    "android: Use a real Room migration, not fallbackToDestructiveMigration(), which would wipe the other tables",
+    "android: Call Retrofit suspend functions without withContext(Dispatchers.IO)",
+    "android: Use a custom apiCall instead of runCatching so CancellationException isn't caught",
+    "android: Keep the screen content composable separate from the screen that gets its ViewModel via hiltViewModel(), so the content can be previewed without Hilt",
+    "docs: Commit only the intended changes: stage selectively (files by name, or git add -p) so unrelated working-tree edits stay out of the commit",
+    "docs: Don't invent details that weren't given (breaking changes, error messages, causes, fixes, names); take them only from real sources and use placeholders until the user supplies them",
+    "docs: mkdocs build --strict must pass, so an image that doesn't exist yet gets a placeholder SVG file instead of being left missing",
+    "docs: Docs changes go on a separate branch, not main",
+    "docs: Commit subjects follow Conventional Commits, unless the repo uses a different style",
+    "docs: Don't push until the user is ready",
+    "docs: Admonition formatting: place it where the warning was, blank line before and after, body indented 4 spaces, no leading \"Warning:\" or \"Note:\" label",
+    "docs: Use TODO: placeholders instead of <...> in Markdown, so they render and grep can list the remaining gaps"
+   ],
+   "delta": 5,
+   "deltaWithWords": 0
+  }
+ }
+}

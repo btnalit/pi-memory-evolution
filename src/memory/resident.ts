@@ -51,9 +51,11 @@ type Lookup = (id: string) => DurableMemory | undefined;
  * block goes into the prompt, the dream marks the habits in it, and the probe counts and takes members out
  * while, and only while, this holds: `habits` keeps the profile settled, `resident` asks for the block, and
  * the host really places it. A host that takes the digest itself (`onDigest`) places no block yet; when it
- * can (T13), this is the one place that changes. */
-export const blockOn = (policy: { readonly habits: boolean; readonly resident: boolean }, takesDigest: boolean): boolean =>
-	policy.habits && policy.resident && !takesDigest;
+ * can (T13), this is the one place that changes. And the host can give the person's own turns of a session
+ * (`hasTurns`, F17 convention 5): without them, what a summary of a session with the block says could not be
+ * told from the block's own echo. */
+export const blockOn = (policy: { readonly habits: boolean; readonly resident: boolean }, takesDigest: boolean, hasTurns = true): boolean =>
+	policy.habits && policy.resident && !takesDigest && hasTurns;
 
 /** A member of this scope's owner that applies here: everywhere, or in this very project (convention 8). */
 export const appliesHere = (m: DurableMemory, scope: string): boolean =>

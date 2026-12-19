@@ -7,6 +7,16 @@ export interface Evidence {
 	sourceId: string;
 	at: string;
 }
+/** F17 (design doc "F17 实现约定" 4, 7): the person's own words in one session, as the host found them
+ * verbatim in that session's own turns. A record filed from a summary of a session that showed the
+ * resident block carries them (`DurableMemory.quotes`, one per session, at most MAX_QUOTES): only such
+ * evidence counts for a line that session showed, or toward a pattern joining. */
+export interface Quote { session: string; text: string }
+/** As many as the sessions a record keeps (seen.ts MAX_SEEN): each session it was said in may need its own. */
+export const MAX_QUOTES = 24;
+/** A quote is at most this long, and at least MIN_QUOTE_WORDS words or MIN_QUOTE_CJK CJK characters:
+ * "yes" or "好的" match anywhere (F17 convention 4). */
+export const MAX_QUOTE_CHARS = 200, MIN_QUOTE_WORDS = 3, MIN_QUOTE_CJK = 6;
 export type FeedbackVerdict = "useful" | "unhelpful" | "accurate" | "incorrect";
 export interface FeedbackSignal { verdict: FeedbackVerdict; at: string; sourceId: string }
 export interface MemoryFeedback { utility?: FeedbackSignal; accuracy?: FeedbackSignal }
@@ -23,6 +33,48 @@ export function validEvidence(value: unknown): value is Evidence | undefined {
 		&& ["local", "model", "manual"].includes(e.method) && identifier(e.sourceId) && date(e.at)
 		&& (e.basis === "manual_correction" ? e.method === "manual"
 			: e.basis === "summary" ? e.method !== "manual" : e.method === "model");
+}
+/** The person's words a record carries that count (F17): only a record resting on a summary is held to them.
+ * A record whose evidence an older release changed (a correction) may still hold some; they are read, never
+ * used, and the next write drops them (`MemoryStore.record`). */
+export const quotesOf = (m: DurableMemory): readonly Quote[] | undefined => m.evidence?.basis === "summary" ? m.quotes : undefined;
+export function validQuotes(value: unknown): value is Quote[] {
+	if (!Array.isArray(value) || !value.length || value.length > MAX_QUOTES) return false;
+	const sessions = new Set<string>();
+	return value.every((q) => {
+		if (!q || typeof q !== "object" || Array.isArray(q) || !Object.keys(q).every((k) => k === "session" || k === "text")) return false;
+		const { session, text } = q as Quote;
+		if (!identifier(session) || sessions.has(session)) return false;
+		sessions.add(session);
+		return typeof text === "string" && quotable(text);
+	});
+}
+/** Long enough to tell something, short enough to be one statement (F17 convention 4). */
+export function quotable(text: string): boolean {
+	const t = text.trim();
+	if (!t || t.length > MAX_QUOTE_CHARS) return false;
+	const cjk = (t.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu) ?? []).length;
+	const words = t.replace(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu, " ").split(/[^\p{L}\p{N}]+/u).filter(Boolean).length;
+	return words >= MIN_QUOTE_WORDS || cjk >= MIN_QUOTE_CJK;
+}
+/** How quotes and turns are compared (F17 convention 4): Unicode compatibility forms (full- and
+ * half-width), case, and runs of whitespace and punctuation folded, so a quote copied with its own
+ * spacing or quote marks still matches; nothing semantic. */
+export const foldQuote = (text: string): string =>
+	text.normalize("NFKC").toLowerCase().replace(/[\p{P}\p{S}\s]+/gu, " ").trim();
+/** The quote, as found verbatim (after folding) in one of the session's own turns, else nothing. */
+export function verifyQuote(text: unknown, turns: readonly string[]): string | undefined {
+	if (typeof text !== "string" || !quotable(text)) return undefined;
+	const q = foldQuote(text);
+	if (!q) return undefined;
+	return turns.some((turn) => ` ${foldQuote(turn)} `.includes(` ${q} `) || (/\p{Script=Han}/u.test(q) && foldQuote(turn).includes(q))) ? text.trim() : undefined;
+}
+/** Quotes put together (a merge, a second source of the same session): one per session, newest kept. */
+export function mergeQuotes(...lists: (readonly Quote[] | undefined)[]): Quote[] | undefined {
+	const by = new Map<string, Quote>();
+	for (const list of lists) for (const q of list ?? []) { by.delete(q.session); by.set(q.session, q); }
+	const all = [...by.values()].slice(-MAX_QUOTES);
+	return all.length ? all : undefined;
 }
 export function validFeedback(value: unknown): value is MemoryFeedback | undefined {
 	if (value === undefined) return true;

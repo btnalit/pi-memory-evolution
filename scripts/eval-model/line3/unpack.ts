@@ -2,11 +2,14 @@
 //   node scripts/eval-model/line3/unpack.ts --dir <new run dir>
 //   node scripts/eval-model/line3/run.ts --dir <new run dir>      # 16/16 arms done, 0 pending
 //   node scripts/eval-model/line3/score.ts --dir <new run dir>     # docs/phase3-profile/data/t12/line3-result.json
+// That last line holds at 4a34c8b, before F17. Since F17 every call still replays (the run gives no branch, so
+// learning is asked the same), but dreaming holds back what the block may have echoed: see RESULTS-line3.md.
 // The replies are the subagents' text exactly as written (`accept`); calls.jsonl is the log of their hashes.
 // `--pack <run dir>` goes the other way: writes the repo's two files from a finished run.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { sha256, type Reply } from "../adapter.ts";
+import { FIRST_RUN } from "./drive.ts";
 
 const DATA = join(import.meta.dirname, "../../../docs/phase3-profile/data/t12");
 const REPLIES = join(DATA, "line3-replies.jsonl"), LOG = join(DATA, "line3-calls.jsonl");
@@ -27,6 +30,8 @@ export function unpack(dir: string): number {
 	}
 	if (n !== logged.size) throw new Error(`${n} replies for ${logged.size} logged calls`);
 	writeFileSync(join(calls, "calls.jsonl"), readFileSync(LOG, "utf8"));
+	// The scenario these were recorded in: five decoys, and no session branch from the host.
+	writeFileSync(join(dir, "scenario.json"), JSON.stringify(FIRST_RUN));
 	return n;
 }
 

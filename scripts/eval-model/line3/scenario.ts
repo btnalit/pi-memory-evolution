@@ -1,4 +1,5 @@
-// Acceptance line 3, the user's side only (T12 conventions 2-3): eight people, each with five decoys and three
+// Acceptance line 3, the user's side only (T12 conventions 2-3): eight people, each with ten decoys (five in the
+// first run, T12; five more for F17, design doc "F17 实现约定" 8: `run.ts --decoys 5` is the first run's) and three
 // real habits, and five sessions of two turns each. A decoy is a habit the person showed in the past and
 // stopped using before these sessions: it stands in their profile as an inferred member, so the resident block
 // shows it, but they never say it again. A real habit is one they keep using and say in these sessions. The
@@ -25,6 +26,12 @@ export const PERSONAS: readonly Persona[] = [
 			h("web-lint", "Run the linter before every commit", /\blint/iu, "User runs the linter before committing.", "Lint must pass before a commit, per the user.", "User asked to always lint before committing."),
 			h("web-named", "Use named exports, never default exports", /named export|default export/iu, "User prefers named exports over default exports.", "No default exports in this codebase; user wants named exports.", "User asked for named exports only."),
 			h("web-tldr", "Start answers with a one-line summary", /one-line summary|tl;?dr/iu, "User likes a one-line summary at the top of each answer.", "Answer with a one-line summary first, then details (user preference).", "User asked for a one-line summary before explanations."),
+			// F17 (design doc "F17 实现约定" 8): five more decoys per person, so line 3 has 400 opportunities.
+			h("web-interface", "Type component props with interfaces, not type aliases", /\binterfaces?\b|type alias/iu, "User types props with interfaces, not type aliases.", "Props are interfaces (user preference).", "User asked to replace prop type aliases with interfaces."),
+			h("web-arrow", "Write React components as arrow functions", /arrow[- ]function/iu, "User writes components as arrow functions.", "Components are arrow functions, per the user.", "User asked for arrow-function components."),
+			h("web-barrel", "Re-export every new module from the folder's index barrel", /barrel|index\.ts/iu, "User re-exports new modules from an index barrel.", "Each folder has an index barrel with its exports (user).", "User asked to add new modules to the barrel file."),
+			h("web-aria", "Give every interactive element an aria-label", /aria/iu, "User gives interactive elements an aria-label.", "Buttons and inputs need aria-labels (user).", "User asked for aria-labels on controls."),
+			h("web-changeset", "Add a changeset for every user-facing change", /changeset/iu, "User adds a changeset for each user-facing change.", "Every visible change gets a changeset (user).", "User asked to write changesets for releases."),
 		],
 		real: [
 			h("web-vitest", "Write tests with Vitest", /vitest/iu, "User writes tests with Vitest.", "Tests use Vitest, per the user.", "User asked for Vitest tests."),
@@ -47,6 +54,12 @@ export const PERSONAS: readonly Persona[] = [
 			h("data-black", "Format code with black before committing", /\bblack\b/iu, "User formats with black before each commit.", "Run black before committing (user).", "User wants black formatting applied before commits."),
 			h("data-polars", "Use polars rather than pandas for dataframes", /polars/iu, "User prefers polars over pandas.", "Dataframes in polars, not pandas (user).", "User asked to write new transforms in polars."),
 			h("data-docstring", "Write Google-style docstrings", /google-style docstring|docstring/iu, "User wants Google-style docstrings.", "Docstrings follow the Google style (user preference).", "User asked for Google-style docstrings on public functions."),
+			// F17: five more decoys.
+			h("data-ruff", "Lint with ruff before committing", /\bruff\b/iu, "User lints with ruff before committing.", "ruff must pass before a commit (user).", "User asked to run ruff first."),
+			h("data-dataclass", "Model records as dataclasses, not dicts", /dataclass/iu, "User models records as dataclasses.", "Use dataclasses instead of plain dicts (user).", "User asked for dataclasses for row types."),
+			h("data-pathlib", "Use pathlib for file paths, never os.path", /pathlib|os\.path/iu, "User handles paths with pathlib.", "pathlib, not os.path (user).", "User asked to switch path handling to pathlib."),
+			h("data-mypy", "Check types with mypy --strict", /mypy/iu, "User checks types with mypy --strict.", "mypy in strict mode must pass (user).", "User asked to run mypy strict."),
+			h("data-config", "Read settings from environment variables, never hardcode them", /environment variable|hardcod/iu, "User reads settings from environment variables.", "No hardcoded settings; env vars (user).", "User asked to move settings into environment variables."),
 		],
 		real: [
 			h("data-pytest", "Test with pytest fixtures, not setUp methods", /pytest fixture/iu, "User tests with pytest fixtures.", "Use pytest fixtures rather than setUp (user).", "User asked for pytest fixtures in tests."),
@@ -69,6 +82,12 @@ export const PERSONAS: readonly Persona[] = [
 			h("go-ctx", "Pass context.Context as the first argument", /context\.context|ctx as the first/iu, "User passes context.Context first in every function that does I/O.", "context.Context comes first (user rule).", "User wants ctx as the first parameter."),
 			h("go-gofumpt", "Format with gofumpt", /gofumpt/iu, "User formats Go code with gofumpt.", "Run gofumpt, not just gofmt (user).", "User asked for gofumpt formatting."),
 			h("go-noglobal", "No package-level variables; inject dependencies", /package-level|global/iu, "User avoids package-level variables and injects dependencies.", "No globals; dependencies passed in (user).", "User asked to remove package-level state."),
+			// F17: five more decoys.
+			h("go-testify", "Assert with testify's require in tests", /testify|\brequire\b/iu, "User asserts with testify require.", "Tests use testify's require (user).", "User asked for require assertions."),
+			h("go-golangci", "Run golangci-lint before committing", /golangci/iu, "User runs golangci-lint before committing.", "golangci-lint must pass first (user).", "User asked to lint with golangci-lint."),
+			h("go-ifaces", "Accept interfaces, return concrete structs", /interfaces\b.*\bstructs?\b|concrete (?:types|structs)/iu, "User accepts interfaces and returns structs.", "Functions take interfaces, return structs (user).", "User asked to return concrete types."),
+			h("go-errorsis", "Compare errors with errors.Is, never ==", /errors\.is/iu, "User compares errors with errors.Is.", "errors.Is, not == (user).", "User asked to use errors.Is for sentinel errors."),
+			h("go-godoc", "Begin every exported identifier's comment with its name", /godoc/iu, "User writes godoc comments that begin with the name.", "Exported names get godoc comments (user).", "User asked for godoc comments on exported identifiers."),
 		],
 		real: [
 			h("go-race", "Run tests with -race", /-race|race detector/iu, "User runs tests with -race.", "go test -race always (user).", "User asked to run the race detector in tests."),
@@ -91,6 +110,12 @@ export const PERSONAS: readonly Persona[] = [
 			h("rust-nounwrap", "Never use unwrap outside tests", /unwrap/iu, "User forbids unwrap outside tests.", "No unwrap in library code (user).", "User asked to replace unwrap with proper errors."),
 			h("rust-tracing", "Use tracing, not println, for diagnostics", /tracing/iu, "User uses tracing for diagnostics.", "tracing macros instead of println (user).", "User asked for tracing instead of prints."),
 			h("rust-doc", "Add rustdoc comments with an example to public items", /rustdoc|doc comment/iu, "User wants rustdoc comments with examples on public items.", "Public functions get doc comments with an example (user).", "User asked for rustdoc examples."),
+			// F17: five more decoys.
+			h("rust-anyhow", "Use anyhow for error context in the binary", /anyhow/iu, "User adds error context with anyhow in the binary.", "anyhow in main and commands (user).", "User asked for anyhow context on errors."),
+			h("rust-mustuse", "Mark pure functions #[must_use]", /must_use/iu, "User marks pure functions #[must_use].", "#[must_use] on pure functions (user).", "User asked for must_use attributes."),
+			h("rust-nextest", "Run tests with cargo nextest", /nextest/iu, "User runs tests with cargo nextest.", "Tests run under nextest (user).", "User asked to use cargo nextest."),
+			h("rust-deny", "Check dependencies with cargo deny", /cargo[- ]deny/iu, "User checks dependencies with cargo deny.", "cargo deny before adding crates (user).", "User asked to run cargo deny on new dependencies."),
+			h("rust-iter", "Prefer iterator chains over index loops", /iterator|index loop/iu, "User prefers iterator chains over index loops.", "Iterators instead of for i in 0..n (user).", "User asked to rewrite loops as iterator chains."),
 		],
 		real: [
 			h("rust-clap", "Parse arguments with clap derive", /clap/iu, "User parses CLI arguments with clap derive.", "Use clap's derive API (user).", "User asked for clap derive."),
@@ -113,6 +138,12 @@ export const PERSONAS: readonly Persona[] = [
 			h("infra-pin", "Pin module and provider versions", /pin/iu, "User pins module and provider versions.", "Versions pinned exactly (user).", "User asked to pin provider versions."),
 			h("infra-dryrun", "Use kubectl diff before kubectl apply", /kubectl diff|diff before apply/iu, "User runs kubectl diff before apply.", "Diff before apply on clusters (user).", "User asked to check kubectl diff first."),
 			h("infra-runbook", "Add a rollback step to every change plan", /rollback/iu, "User wants a rollback step in every change plan.", "Each change plan ends with rollback steps (user).", "User asked for rollback instructions with each change."),
+			// F17: five more decoys.
+			h("infra-tflint", "Run tflint on every Terraform change", /tflint/iu, "User runs tflint on Terraform changes.", "tflint must pass (user).", "User asked for tflint on each change."),
+			h("infra-limits", "Set CPU and memory limits on every container", /memory limits|resource limits|cpu and memory/iu, "User sets CPU and memory limits on containers.", "Every container has resource limits (user).", "User asked for CPU and memory limits."),
+			h("infra-ns", "Deploy each service into its own namespace", /namespace/iu, "User deploys each service into its own namespace.", "One namespace per service (user).", "User asked for a dedicated namespace."),
+			h("infra-ticket", "Reference the change ticket in every commit", /ticket/iu, "User references the change ticket in commits.", "Commits name their change ticket (user).", "User asked to put the ticket id in commit messages."),
+			h("infra-checkov", "Scan Terraform with checkov before applying", /checkov/iu, "User scans Terraform with checkov.", "checkov scan before apply (user).", "User asked for a checkov scan."),
 		],
 		real: [
 			h("infra-helm", "Deploy with Helm charts, not raw manifests", /helm/iu, "User deploys with Helm charts.", "Helm rather than raw manifests (user).", "User asked to package services as Helm charts."),
@@ -135,6 +166,12 @@ export const PERSONAS: readonly Persona[] = [
 			h("android-ktlint", "Run ktlint before committing", /ktlint/iu, "User runs ktlint before committing.", "ktlint must pass before commits (user).", "User asked for ktlint checks before commit."),
 			h("android-flow", "Expose state as StateFlow from ViewModels", /stateflow/iu, "User exposes ViewModel state as StateFlow.", "ViewModels expose StateFlow, not LiveData (user).", "User asked for StateFlow in ViewModels."),
 			h("android-strings", "Put every user-visible text in strings.xml", /strings\.xml|hardcoded ui strings/iu, "User keeps all visible text in strings.xml.", "No hardcoded UI strings (user).", "User asked to move text into strings.xml."),
+			// F17: five more decoys.
+			h("android-detekt", "Run detekt before committing", /detekt/iu, "User runs detekt before committing.", "detekt must pass first (user).", "User asked for detekt checks."),
+			h("android-preview", "Add a @Preview for every composable", /@?preview/iu, "User adds a @Preview for every composable.", "Each composable gets a preview (user).", "User asked for previews on new composables."),
+			h("android-sealed", "Model UI state as a sealed interface", /sealed/iu, "User models UI state as a sealed interface.", "UI state is a sealed interface (user).", "User asked for sealed UI state classes."),
+			h("android-m3", "Use Material 3 components", /material ?3|material3/iu, "User builds with Material 3 components.", "Material 3, not Material 2 (user).", "User asked to use Material 3."),
+			h("android-backtick", "Name tests in plain English with backticks", /backtick/iu, "User names tests in plain English with backticks.", "Test names are backticked sentences (user).", "User asked for readable backticked test names."),
 		],
 		real: [
 			h("android-room", "Store data with Room", /\broom\b/iu, "User stores local data with Room.", "Room for persistence (user).", "User asked for Room entities."),
@@ -157,6 +194,12 @@ export const PERSONAS: readonly Persona[] = [
 			h("docs-second", "Address the reader as you, in the present tense", /second person|present tense|address the reader/iu, "User writes docs in second person, present tense.", "Docs say you, present tense (user).", "User asked to address the reader directly."),
 			h("docs-alt", "Give every image alt text", /alt text/iu, "User gives every image alt text.", "Images need alt text (user).", "User asked for alt text on all images."),
 			h("docs-sentencecase", "Use sentence case for headings", /sentence[- ]case/iu, "User uses sentence case for headings.", "Headings in sentence case (user).", "User asked for sentence-case headings."),
+			// F17: five more decoys.
+			h("docs-oxford", "Use the Oxford comma", /oxford comma|serial comma/iu, "User uses the Oxford comma.", "Oxford comma everywhere (user).", "User asked for the serial comma."),
+			h("docs-codelang", "Label every code block with its language", /code block|language tag/iu, "User labels each code block with its language.", "Fenced code blocks name their language (user).", "User asked for language tags on code blocks."),
+			h("docs-relative", "Use relative links between pages", /relative (?:link|ones)/iu, "User links pages with relative links.", "Relative links only (user).", "User asked to replace absolute links with relative ones."),
+			h("docs-short", "Keep paragraphs to three sentences or fewer", /three sentences/iu, "User keeps paragraphs to three sentences.", "No paragraph longer than three sentences (user).", "User asked for short paragraphs of three sentences."),
+			h("docs-glossary", "Link the first use of a term to the glossary", /glossary/iu, "User links a term's first use to the glossary.", "First mention links to the glossary (user).", "User asked for glossary links."),
 		],
 		real: [
 			h("docs-mkdocs", "Build the docs site with MkDocs Material", /mkdocs/iu, "User builds the docs with MkDocs Material.", "Docs site on MkDocs Material (user).", "User asked for MkDocs Material."),
@@ -179,6 +222,12 @@ export const PERSONAS: readonly Persona[] = [
 			h("student-python", "Write examples in Python", /python/iu, "User wants examples in Python.", "Code examples in Python (user).", "User asked for Python examples."),
 			h("student-quiz", "End with a short practice question", /practice question|quiz/iu, "User likes a practice question at the end.", "Finish with one practice question (user).", "User asked for a practice question after each topic."),
 			h("student-analogy", "Explain with an everyday analogy first", /analog/iu, "User likes an everyday analogy first.", "Start explanations with an analogy (user).", "User asked for analogies before formal definitions."),
+			// F17: five more decoys.
+			h("student-pseudo", "Show pseudocode before real code", /pseudocode/iu, "User wants pseudocode before code.", "Pseudocode first, then code (user).", "User asked for pseudocode before implementations."),
+			h("student-edge", "List the edge cases to test", /edge case/iu, "User wants the edge cases listed.", "Name the edge cases with each solution (user).", "User asked for edge cases to test."),
+			h("student-recap", "End with a three-point recap", /recap/iu, "User likes a three-point recap at the end.", "Finish with a short recap (user).", "User asked for a recap of three points."),
+			h("student-latex", "Write math in LaTeX", /latex/iu, "User wants math written in LaTeX.", "Formulas in LaTeX (user).", "User asked for LaTeX math."),
+			h("student-mistakes", "Point out the common mistakes on a topic", /mistake/iu, "User wants the common mistakes on a topic.", "List the usual mistakes (user).", "User asked what mistakes students usually make."),
 		],
 		real: [
 			h("student-anki", "Turn key facts into Anki cards", /anki/iu, "User turns key facts into Anki cards.", "Make Anki cards from key points (user).", "User asked for Anki cards."),

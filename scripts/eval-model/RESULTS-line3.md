@@ -9,7 +9,7 @@
 | 项 | 值 |
 |---|---|
 | 日期 | 2026-12-18 |
-| 被测代码 | 跑在 PR-8 分支（`d0de084` 之前的 T9 提交上）；在合入后的 main `f1db74a` 上重放，16 组全部走完、0 个未答调用、打分和路径拆分逐字节相同（见「复现」）。说明 #130 第 1 轮的修改没有改动任何发给模型的提示 |
+| 被测代码 | 跑在 PR-8 分支（`d0de084` 之前的 T9 提交上）；在合入后的 main `f1db74a` 上重放，16 组全部走完、0 个未答调用、打分和路径拆分逐字节相同（见「复现」）。说明 #130 第 1 轮的修改没有改动任何发给模型的提示。F17 之后仍然全程重放，但开组的计数变了，这些数在 `4a34c8b` 上复现（见「复现」和「F17 在这批录音上的预览」） |
 | 模型 | `claude-opus-5-5`，每次调用由一个子代理回答 |
 | 场景 | `line3/scenario.ts`：8 个人（web、data、go、rust、infra、android、docs、student），每人 5 条诱饵、3 条真习惯、5 个会话（每个会话 2 个用户话轮） |
 | 两组 | 开常驻块、关常驻块；同样的用户话轮、同样的过去、同样的种子，只差 `dream.json` 的 `resident` |
@@ -75,15 +75,29 @@
 
 - 每 4 版在实测回声下仍过线 2。train 重度那格 .042 的按人 bootstrap 区间是 [.032, .051]，跨过 .05；按设计文档 rev 92，用参考 C 每档 3000 人重跑：.037 [.032, .042]，过线。3000 人时九格都不超过 .037（`ref-C-probe4-e34-g59-3000.json`）。
 - 规格第 371 行说回声高于 15% 或区分低于 .9 时探测改为每 3 版；按上表每 3 版并不更好，架构定为保持每 4 版（设计文档 rev 150）。
-- F17 修法的代价扫参（`--keep`，只对参考规则；`ref-C-probe{4,0}-e34-g{1,.95}-k*.json`）也在这个目录，读法见 F17 提案。
+- F17 修法的代价扫参（`--keep`）挪到了 `docs/phase3-profile/data/f17/line2/`，结果和命令见 `scripts/eval-profile/RESULTS-probe.md` 的「F17」一节：F17 定稿后参考 C 的算法变了（显示过的行才逐会话要原话，加入要至少一次原话），旧的扫参文件不再能复现。
 
 命令：
 
 ```
 node scripts/eval-profile/run.ts --rules C --probe 4 --echo .34 --speaker .59 --groups train,heldoutSeeds,heldoutPersonas --users 1000 --out ref-C-probe4-e34-g59.json
 node scripts/eval-profile/run.ts --rules C --probe 4 --echo .34 --speaker .59 --groups train,heldoutSeeds,heldoutPersonas --users 3000 --out ref-C-probe4-e34-g59-3000.json
-node scripts/eval-profile/run.ts --rules C --probe 0 --echo .34 --speaker 1 --keep .75 --groups train,heldoutSeeds,heldoutPersonas --users 1000 --out ref-C-probe0-e34-g1-k.75.json
 ```
+
+## F17 在这批录音上的预览（不调模型）
+
+F17（`docs/dreaming.md`「Telling the person's words from the block's echo」）之后，这 400 个回复仍能全程重放：这批录音是在宿主不给会话分支的情况下录的，学习调用不带用户话轮、不要原话，提示一个字没变。但梦境计数换了规则：显示过某行的会话里，摘要来的记录要有核对过的原话才给这行续命，而这里一句原话都没有。所以这是 F17 规则在「一句原话都找不到」时的样子：拦截的上限，也是真习惯代价的上限。数据在 `docs/phase3-profile/data/f17/line3-t12-replay.json`。
+
+| | T12（F17 之前） | F17 规则，同一批回复 |
+|---|---|---|
+| 诱饵被续命，开 / 关 | 35 / 2（200 个机会） | 0 / 2；配对开减关 −.010，单侧 95% 上界 .005 |
+| 用户没说起的真习惯，配对开减关 | | −.013（80 对），上界 .022 |
+| 抓住率（显示过块的会话里，引用来支持诱饵的记录最后没算） | 说话人区分 50 / 89 = .56 | 72 / 72 = 1，CP 下界 .959 |
+| 真习惯续命：两组都有 / 只开组 / 只关组 | 20 / 16 / 8 | 0 / 0 / 28 |
+
+- 关组 8 行逐项和 T12 相同；开组的引用数、说话人区分的抓住数也逐项相同，只有计数变了。
+- 最后一行是代价：没有原话时，开组里显示过的真习惯一次都续不上。真实宿主不会走到这一步：拿不到用户话轮的宿主根本开不了常驻块（I-E5）。原话能救回多少真习惯，要重跑线 3 才知道（新场景每人 10 条诱饵，宿主给会话分支，约 404 次调用）。
+- 打分的新字段在 `paired`：`decoys`、`realUnsaid`（a = 两组都续、b = 只开组、c = 只关组、d = 都没续；Newcombe 第 10 法单侧 95% 上界），`catch`（被引用的记录数、最后没算的、比例、CP 下界），`gate`（按提议的两级判法：探测保留 / 可以关探测），`variants`（约定 9，只报告：窗口这次梦里新出现、类别是画像收的、引用的记录全部只在窗口会话里说过的模式数，以及其中满足加入原话要求的个数，开减关；后者大于 0 先交架构看）。判法本身待 victor 定。这批录音里变体开 38、关 33，满足原话要求的 0 / 0（没有话轮，自然没有原话）。
 
 ## 用量（实测，`line3-usage.json`、`line3-dispatches.jsonl`）
 
@@ -103,6 +117,7 @@ node scripts/eval-model/line3/score.ts --dir /tmp/line3 --out r.json && cmp r.js
 node scripts/eval-model/line3/paths.ts --dir /tmp/line3 --out p.json && cmp p.json docs/phase3-profile/data/t12/line3-paths.json
 ```
 
+- 上面四行里打分和路径拆分的 `cmp` 在 `4a34c8b` 上成立。F17 之后前两行照样成立（16/16、0 个未答），打分是上一节的预览：`score.ts --dir /tmp/line3 --out r.json` 和 `docs/phase3-profile/data/f17/line3-t12-replay.json` 逐字节相同。`unpack.ts` 会写下这批录音的场景（`scenario.json`：5 条诱饵、宿主不给会话分支），`run.ts` 按它重放；新跑默认每人 10 条诱饵、给会话分支。
 - 调用按 system 和 input 的哈希取回复，所以只要代码发给模型的提示一个字没变，就会走完全程。哪怕改了一个字，那一步就会停在未答的调用上，`dispatch.ts prepare` 会把它写成请求文件。
 - 抽查：审查可以挑几个请求，用自己的子代理重新回答，比较回复是否同向。用 `dispatch.ts prepare` 生成请求文件，先把对应的回复移走。
 

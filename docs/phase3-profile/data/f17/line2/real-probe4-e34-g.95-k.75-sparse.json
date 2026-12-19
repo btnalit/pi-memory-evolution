@@ -1,0 +1,112 @@
+{
+ "rules": "real",
+ "gates": "daily",
+ "probe": {
+  "every": 4,
+  "e": 0.34,
+  "g": 0.95,
+  "keep": 0.75
+ },
+ "users": 40,
+ "seconds": 54,
+ "results": {
+  "train": {
+   "sparse": {
+    "users": 40,
+    "endedResident": 65,
+    "endedStillInAfter4Versions": 0,
+    "endedStillInCI": [
+     0,
+     0
+    ],
+    "endedStillInMeasurable": 0,
+    "endedExitLagMedDataDays": 8,
+    "longEverResident": 0.992,
+    "longOutAfterFirstIn": 0.154,
+    "longExitsPerHabit": 1.158,
+    "probesPerItem": 1.283,
+    "longDaysOut": 0.049,
+    "longDaysOutCI": [
+     0.043,
+     0.055
+    ],
+    "longDaysOutSameDay": 0.027,
+    "blockAgreement": 0.99,
+    "residentAgreement": 0.988,
+    "dreamRunsPerUser": 61.1,
+    "failures": {
+     "undo /p vN: Nothing undone: N record(s) changed since by a later change": 6
+    },
+    "referenceC": {
+     "users": 40,
+     "endedResident": 65,
+     "endedStillInAfter4Versions": 0,
+     "endedStillInCI": [
+      0,
+      0
+     ],
+     "endedStillInMeasurable": 0,
+     "endedExitLagMedDataDays": 7,
+     "longEverResident": 0.992,
+     "longOutAfterFirstIn": 0.154,
+     "longExitsPerHabit": 1.158,
+     "probesPerItem": 1.283,
+     "longDaysOut": 0.049,
+     "longDaysOutCI": [
+      0.043,
+      0.055
+     ],
+     "longDaysOutSameDay": 0.027
+    }
+   }
+  },
+  "heldoutPersonas": {
+   "sparse": {
+    "users": 40,
+    "endedResident": 47,
+    "endedStillInAfter4Versions": 0,
+    "endedStillInCI": [
+     0,
+     0
+    ],
+    "endedStillInMeasurable": null,
+    "endedExitLagMedDataDays": 8,
+    "longEverResident": 0.892,
+    "longOutAfterFirstIn": 0.037,
+    "longExitsPerHabit": 0.058,
+    "probesPerItem": 0.1,
+    "longDaysOut": 0.004,
+    "longDaysOutCI": [
+     0,
+     0.009
+    ],
+    "longDaysOutSameDay": 0.001,
+    "blockAgreement": 1,
+    "residentAgreement": 1,
+    "dreamRunsPerUser": 25,
+    "failures": {},
+    "referenceC": {
+     "users": 40,
+     "endedResident": 47,
+     "endedStillInAfter4Versions": 0,
+     "endedStillInCI": [
+      0,
+      0
+     ],
+     "endedStillInMeasurable": null,
+     "endedExitLagMedDataDays": 8,
+     "longEverResident": 0.892,
+     "longOutAfterFirstIn": 0.037,
+     "longExitsPerHabit": 0.058,
+     "probesPerItem": 0.1,
+     "longDaysOut": 0.004,
+     "longDaysOutCI": [
+      0,
+      0.009
+     ],
+     "longDaysOutSameDay": 0.001
+    }
+   }
+  }
+ }
+}
