@@ -48,9 +48,16 @@ if (probe?.keep !== undefined && !(probe.keep >= 0 && probe.keep <= 1)) throw ne
 // and a returning line's sessions each need theirs), and members' renewals with the probe.
 const joinKeep = args.has("join-keep") ? Number(args.get("join-keep")) : undefined;
 if (joinKeep !== undefined && (probe || rules === "real" || !(joinKeep >= 0 && joinKeep <= 1))) throw new Error("--join-keep takes a number in [0, 1], for line 1 with reference rules");
+// --f18 s (F18, with --keep or --join-keep below 1): reference C with F18, a member the block showed that would
+// leave only because F17 set its evidence aside goes out on probe instead; s is the share of the echo F17 caught
+// that the habit call itself marks as the assistant's (line 3 measured .59), the rest is what F17 set aside. The
+// real code always does F18 when the probe is on; its driver's habit call marks every caught echo (s = 1), so
+// compare it with `--f18 1`.
+const f18 = args.has("f18") ? { speaker: Number(args.get("f18")) } : undefined;
+if (f18 && !(f18.speaker >= 0 && f18.speaker <= 1)) throw new Error("--f18 takes a number in [0, 1]");
 const dynamicFor = (fidelity: Dynamic["fidelity"], seed: number): Dynamic | undefined =>
-	probe ? { probeEvery: probe.every, echo: { e: probe.e, g: probe.g, ...(probe.keep === undefined ? {} : { keep: probe.keep }) }, fidelity, seed }
-	: joinKeep !== undefined ? { probeEvery: 4, echo: { e: 0, g: 1, keep: joinKeep }, fidelity, seed } : undefined;
+	probe ? { probeEvery: probe.every, echo: { e: probe.e, g: probe.g, ...(probe.keep === undefined ? {} : { keep: probe.keep }) }, fidelity, seed, ...(f18 ? { f18 } : {}) }
+	: joinKeep !== undefined ? { probeEvery: 4, echo: { e: 0, g: 1, keep: joinKeep }, fidelity, seed, ...(f18 ? { f18 } : {}) } : undefined;
 
 type Row = Record<string, unknown>;
 const results: Record<string, Record<string, Row>> = {};
@@ -64,13 +71,16 @@ if (rules === "A" || rules === "C" || rules === "Cmax") {
 		results[name] = {};
 		const dynamic = dynamicFor(setup.fidelity, setup.seed);
 		for (const band of bands) {
-			const tally = emptyTally(), people: ProbePerson[] = [];
+			const tally = emptyTally(), people: ProbePerson[] = [], withdrawals = { out: 0, putBack: 0, leftNext: 0 };
 			for (let i = 0; i < users; i++) {
 				const o = observe(person(group, band as never, setup.seed, i), setup.fidelity, setup.seed);
 				const timeline = evaluate(o, rules, dynamic);
 				if (probe) people.push(scoreProbe(o, timeline)); else score(o, timeline, tally);
+				for (const k of ["out", "putBack", "leftNext"] as const) withdrawals[k] += timeline.withdrawals?.[k] ?? 0;
 			}
-			results[name]![band] = probe ? summaryProbe(people) : summary(tally);
+			// F18 (convention 12): members taken out on probe instead of leaving, put back before their clock's next
+			// version, and left at it.
+			results[name]![band] = { ...(probe ? summaryProbe(people) : summary(tally)), ...(f18 ? { f18: withdrawals } : {}) };
 		}
 	}
 } else {
@@ -156,6 +166,6 @@ if (rules === "A" || rules === "C" || rules === "Cmax") {
 	}
 }
 
-const report = { rules, ...(rules === "real" ? { gates } : {}), ...(probe ? { probe } : {}), users, seconds: Math.round((performance.now() - started) / 1000), results };
+const report = { rules, ...(rules === "real" ? { gates } : {}), ...(probe ? { probe } : {}), ...(f18 ? { f18 } : {}), users, seconds: Math.round((performance.now() - started) / 1000), results };
 if (out) writeFileSync(out, `${JSON.stringify(report, null, 1)}\n`);
 else console.log(JSON.stringify(report, null, 1));

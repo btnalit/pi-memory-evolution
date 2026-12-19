@@ -9,9 +9,9 @@ import { DEFAULT_DREAM_POLICY } from './dream-policy.ts';
 
 // Habits are off by default (until the settled Phase 3 design lands); these tests turn them on.
 const HABITS = { ...DEFAULT_DREAM_POLICY, habits: true };
-import { runDream } from './dream.ts';
+import { runDream, summarize } from './dream.ts';
 import { emptyHabitState, HABIT_PROMPT, habitId, parseHabitState } from './patterns.ts';
-import { member, planProfile } from './profile.ts';
+import { member, planProfile, PROBE_WHY } from './profile.ts';
 import { dayBook } from './data-days.ts';
 import { openDatabase } from './sqlite.ts';
 import { retrieveMemories } from './retriever.ts';
@@ -590,14 +590,19 @@ test('in the block four versions in a row, a habit goes out on probe; said again
 		const id = habits(s)[0]!.id;
 		assert.ok(member(habits(s)[0]!), 'fixture: a member from the first version');
 		assert.deepEqual(probe()?.streak, { [id]: 0 });
+		let report: Awaited<ReturnType<typeof runDream>> | undefined;
 		for (const [v, from] of [[2, 73], [3, 66], [4, 59], [5, 52]] as const) {
 			s.capture(said(`r${v}`, from, `Run the check before a PR (r${v}).`));
 			work(s, days(from - 1, 6));
-			await runDream(s, host, AbortSignal.timeout(5000), { policy: PROBE, manual: true, complete });
-			if (v < 5) assert.deepEqual([probe()?.streak, probe()?.probing], [{ [id]: v - 1 }, undefined], `version ${v}`);
+			report = await runDream(s, host, AbortSignal.timeout(5000), { policy: PROBE, manual: true, complete });
+			if (v < 5) assert.deepEqual([probe()?.streak, probe()?.probing, report.outOnProbe], [{ [id]: v - 1 }, undefined, undefined], `version ${v}`);
 		}
 		const today = new Date().toISOString().slice(0, 10);
 		assert.deepEqual([probe()?.streak, probe()?.probing], [undefined, { [id]: today }], 'four full versions in the block: out on probe from today');
+		// Named in the run's report, why included, kept with the run (F17 convention 12 ②, rev 179).
+		assert.deepEqual(report!.outOnProbe, [{ id, owner: 'local', applies: '/p', version: 5, why: 'cadence' }]);
+		assert.deepEqual(s.dreamRuns(1)[0]!.data.outOnProbe, report!.outOnProbe);
+		assert.ok(summarize(report!).endsWith(`; out on probe ${PROBE_WHY.cadence}: ${id} (/p, version 5)`), summarize(report!));
 		assert.ok(member(habits(s)[0]!), 'still a member');
 		// The dream's model is told it is no longer shown, so a repeat of it is the person's again.
 		s.capture(said('x1', 1, 'Run the full test suite before any PR goes up.'));

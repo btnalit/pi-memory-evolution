@@ -274,6 +274,19 @@
    ],
    "delta": 5,
    "deltaWithWords": 0
+  },
+  "k": {
+   "quotable": {
+    "quoted": 0,
+    "of": 288,
+    "rate": 0,
+    "lower95": 0
+   },
+   "all": {
+    "quoted": 0,
+    "of": 489,
+    "rate": 0
+   }
   }
  }
 }

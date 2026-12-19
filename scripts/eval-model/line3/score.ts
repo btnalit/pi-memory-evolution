@@ -20,11 +20,17 @@
 //   on arm); and of those, the ones resting on at least one record of the person's own words or one carrying
 //   a quote of theirs, which joining after the block asks for (`vouched`). On minus off. If the second is
 //   above 0, architecture looks before the block may default on.
+// - `k` (F17 convention 12, reported, not part of the gate): in the on arm, the summary's records of a real habit
+//   said in a session, and how many carry a quote of the person's from that session. `quotable`: only sessions
+//   whose turns do say the habit (below .9, look at the learning prompt first), with its 95% lower bound; `all`:
+//   every session, which depends on how the generator writes the person, for reference. Synthetic people cannot
+//   say whether real people repeat a resident line, so neither is grounds for the block to default on.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { dayBook } from "../../../src/memory/data-days.ts";
 import { MemoryStore } from "../../../src/memory/memory-store.ts";
 import { PROFILE_CATEGORIES, sessionDays, stated } from "../../../src/memory/patterns.ts";
+import { quotesOf } from "../../../src/memory/quality.ts";
 import type { Call, Reply } from "../adapter.ts";
 import { personas, scenarioOf, type Arm } from "./drive.ts";
 import type { Habit, Persona } from "./scenario.ts";
@@ -57,7 +63,7 @@ export function pairedDelta(a: number, b: number, c: number, d: number, z = 1.64
 }
 
 interface ArmCount { renewed: Map<string, Set<number>>; cited: number; caught: number; newPatterns: string[]; recordsCited: number; recordsNotCounted: number;
-	variants: string[]; variantsWithWords: string[] }
+	variants: string[]; variantsWithWords: string[]; k: { quotable: [number, number]; all: [number, number] } }
 
 function countArm(p: Persona, arm: Arm, dir: string): ArmCount | undefined {
 	const armDir = join(dir, "work", `${p.id}-${arm}`), callsDir = join(dir, "calls");
@@ -70,6 +76,7 @@ function countArm(p: Persona, arm: Arm, dir: string): ArmCount | undefined {
 	let countedFor: (habit: Habit, ids: readonly string[]) => Set<string>;
 	let cite: (habit: Habit, content: string) => { cited: boolean; counted: boolean };
 	const variants: string[] = [], variantsWithWords: string[] = [];
+	const k = { quotable: [0, 0] as [number, number], all: [0, 0] as [number, number] };
 	try {
 		const records = store.readMemories(), byId = new Map(records.map((m) => [m.id, m]));
 		const notOwn = store.notOwnSessions(), book = dayBook(store.sourceDays(), notOwn), shown = store.residentShown();
@@ -93,6 +100,16 @@ function countArm(p: Persona, arm: Arm, dir: string): ArmCount | undefined {
 			if (!cited.length || !cited.every((m) => seenSessions(m).every((s) => window.has(s)))) continue;
 			variants.push(x.statement);
 			if (cited.some((m) => stated(m) || m.quotes?.some((q) => window.has(q.session)))) variantsWithWords.push(x.statement);
+		}
+		// k: the summary's records of a real habit said in a window session, and those with the person's words from it.
+		for (const r of p.real) for (let s = 0; s < p.sessions.length; s++) {
+			const w = `${p.id}-w${s}`, says = p.sessions[s]!.some((turn) => r.match.test(turn));
+			for (const m of records) {
+				if (m.evidence?.basis !== "summary" || !r.match.test(m.content) || !seenSessions(m).includes(w)) continue;
+				const quoted = !!quotesOf(m)?.some((q) => q.session === w);
+				k.all[0] += Number(quoted); k.all[1]++;
+				if (says) { k.quotable[0] += Number(quoted); k.quotable[1]++; }
+			}
 		}
 		// F17's catch: the window records the habit call cited for a decoy, and whether they ended up counted for it.
 		cite = (habit, content) => {
@@ -128,7 +145,7 @@ function countArm(p: Persona, arm: Arm, dir: string): ArmCount | undefined {
 			else if (!x.same && p.decoys.some((d) => d.match.test(x.statement ?? ""))) newPatterns.push(x.statement ?? "");
 		}
 	}
-	return { renewed, cited, caught, newPatterns, recordsCited, recordsNotCounted, variants, variantsWithWords };
+	return { renewed, cited, caught, newPatterns, recordsCited, recordsNotCounted, variants, variantsWithWords, k };
 }
 /** The sessions a record was said in (`seen`, or its own source's). */
 const seenSessions = (m: { seen?: [string, string][]; sourceEntryId: string }): string[] =>
@@ -140,6 +157,7 @@ export function score(dir: string) {
 	// Paired counts: a both arms, b on only, c off only, d neither.
 	const decoyPairs = [0, 0, 0, 0], unsaidPairs = [0, 0, 0, 0];
 	let recordsCited = 0, recordsNotCounted = 0;
+	const k = { quotable: [0, 0], all: [0, 0] };
 	const variants = { on: 0, off: 0, onWithWords: 0, offWithWords: 0, onStatements: [] as string[] };
 	const pair = (into: number[], on: boolean, off: boolean) => { into[on && off ? 0 : on ? 1 : off ? 2 : 3]!++; };
 	const total = { on: { renewals: 0, opportunities: 0, cited: 0, caught: 0 }, off: { renewals: 0, opportunities: 0, cited: 0, caught: 0 } };
@@ -160,6 +178,7 @@ export function score(dir: string) {
 		}
 		for (const d of p.decoys) for (let s = 0; s < p.sessions.length; s++) pair(decoyPairs, on.renewed.get(d.key)!.has(s), off.renewed.get(d.key)!.has(s));
 		recordsCited += on.recordsCited; recordsNotCounted += on.recordsNotCounted;
+		for (const x of ["quotable", "all"] as const) { k[x][0]! += on.k[x][0]; k[x][1]! += on.k[x][1]; }
 		variants.on += on.variants.length; variants.off += off.variants.length;
 		variants.onWithWords += on.variantsWithWords.length; variants.offWithWords += off.variantsWithWords.length;
 		variants.onStatements.push(...on.variants.map((x) => `${p.id}: ${x}`));
@@ -179,7 +198,9 @@ export function score(dir: string) {
 			const round = (x: number) => Math.round(x * 1000) / 1000;
 			return { decoys, realUnsaid, catch: { cited: recordsCited, notCounted: recordsNotCounted, rate: rate === undefined ? undefined : round(rate), lower95: round(low) },
 				gate: { probeKept: decoys.upper95 <= 0.05 && realUnsaid.upper95 <= 0.05 && (rate ?? 0) >= 0.9, probeOff: decoys.upper95 < 0.015 && low >= 0.9 },
-				variants: { ...variants, delta: variants.on - variants.off, deltaWithWords: variants.onWithWords - variants.offWithWords } };
+				variants: { ...variants, delta: variants.on - variants.off, deltaWithWords: variants.onWithWords - variants.offWithWords },
+				k: { quotable: { quoted: k.quotable[0]!, of: k.quotable[1]!, rate: k.quotable[1] ? round(k.quotable[0]! / k.quotable[1]!) : undefined, lower95: round(lower95(k.quotable[0]!, k.quotable[1]!)) },
+					all: { quoted: k.all[0]!, of: k.all[1]!, rate: k.all[1] ? round(k.all[0]! / k.all[1]!) : undefined } } };
 		})(),
 	};
 }

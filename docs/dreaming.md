@@ -765,8 +765,18 @@ block off), and a member's evidence from a session whose block did not show it. 
 counted in the dream report under `set aside`. A host that cannot give a session's own turns gets no
 block (`/memory status` says why). A pattern that qualifies but waits for the person's words is counted
 in the dream report under `set aside` too. The price is evidence the person did give but that no quote
-was found for: an inferred line takes longer to be renewed, so it can leave earlier, and a pattern takes
-longer to join (acceptance line 1 and 2 reruns measure it, [the spec](phase3-profile/phase3-profile-spec.md)).
+was found for: an inferred line takes longer to be renewed, and a pattern takes longer to join
+(acceptance line 1 and 2 reruns measure it, [the spec](phase3-profile/phase3-profile-spec.md)).
+So that it does not leave early for that alone (F18): with the probe on, an inferred member past its exit
+line on what counts, but not past it counting the sessions that showed it too, goes out on probe instead
+of leaving, from the day of that version, unless it is out on probe already. Out of the block, what the
+person says counts again: said in a session of theirs that starts after that day, it is back at once; said
+nothing, it leaves at its clock's next version. Nothing is written for it but the probe state. The dream
+report names every member a run took out on probe (`outOnProbe`, kept with the run like the rest of the
+report and listed in its summary): its id, its clock and version, and why, either its run of versions in
+the block (the probe) or instead of leaving, its recent evidence being from sessions that showed it
+without the person's own words. What the person disowned, forgot or turned down, and what the habit call
+marked as the assistant's, never keep it. With the probe off it leaves as before.
 
 What is kept, and for how long: the trace holds ids only, kept like the sources it belongs to. The
 person's turns are kept only with a summary of a session that showed the block, redacted, at most 8 KB

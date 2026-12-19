@@ -4,7 +4,8 @@ import type { DurableMemory } from './memory-store.ts';
 import { fingerprint } from './privacy.ts';
 import { appliesOf, dayBook, EXIT_FLOOR_DAYS, type SourceDay } from './data-days.ts';
 import { countPattern, emptyHabitState, habitId, MAX_BASIS_KEPT, restorePatterns, sessionDays, type HabitState } from './patterns.ts';
-import { checkProfilePlan, member, onProbe, planProfile, probeAfter, probeOf, recoverClock, SETTLE_DATA_DAYS, settleProbe, undoHeader, type Clock, type ProfileContext, type ProfilePlan } from './profile.ts';
+import { checkProfilePlan, member, onProbe, planProfile, PROBE_WHY, probeAfter, probeOf, recoverClock, SETTLE_DATA_DAYS, settleProbe, undoHeader, wentOut, type Clock, type ProfileContext, type ProfilePlan } from './profile.ts';
+import { summarize, type DreamReport } from './dream.ts';
 import { MAX_HABIT_CITES } from './seen.ts';
 import { seenOf } from './seen.ts';
 
@@ -887,6 +888,34 @@ test('the probe as stored: counted at each version with it on, kept for one out 
 	assert.deepEqual(probeAfter({ kind: 'profile_change' }, stored), { streak: { a: 1 }, probing: { b: '2026-10-01' } }, 'a change between versions leaves it');
 	assert.deepEqual(probeAfter({ kind: 'profile_version' }, stored), {}, 'a version with the probe off: no run in the block goes on, nothing is out');
 	assert.deepEqual(probeAfter({ kind: 'profile_version', probe }, stored), { streak: { a: 2, c: 0 }, probing: { b: '2026-10-01' } });
+});
+
+test('F18: a member taken out on probe instead of leaving is written per key against the probe as stored then: a put-back in between stands (F17 convention 12)', () => {
+	const probe = { every: 4, members: ['x', 'y', 'z'], on: '2026-12-19', withdraw: ['x'] };
+	assert.deepEqual(settleProbe({ version: 3, through: '2026-12-10', streak: { z: 1 } }, probe), { streak: { y: 0, z: 2 }, probing: { x: '2026-12-19' } },
+		'x out from today, no run counted; y, put back by a session start after the plan was made, starts at none');
+	assert.deepEqual(settleProbe({ version: 3, through: '2026-12-10', streak: { z: 1 }, probing: { y: '2026-11-01' } }, probe), { streak: { z: 2 }, probing: { x: '2026-12-19', y: '2026-11-01' } },
+		'y still out at the write keeps its own day');
+	assert.deepEqual(settleProbe({ version: 3, through: '2026-12-10', streak: { x: 2 } }, { ...probe, withdraw: [] }), { streak: { x: 3, y: 0, z: 0 } }, 'without it, x counts on');
+});
+
+test('the dream report names each member a version took out on probe, by id, clock and why: its run in the block, or instead of leaving (F17 convention 12 ②, rev 179)', () => {
+	const probe = { every: 4, members: ['w', 'x', 'y', 'z'], on: '2026-12-19', withdraw: ['x'] };
+	const plan = { header: { owner: 'local', applies: 'global', version: 7, added: [], removed: [], moved: [] }, probe };
+	const before: Clock = { version: 6, through: '2026-12-10', streak: { y: 3, z: 1 }, probing: { w: '2026-11-01' } };
+	const after = { version: 7, through: '2026-12-18', ...probeAfter({ kind: 'profile_version', probe }, before) };
+	const out = wentOut(plan, before, after);
+	assert.deepEqual(out, [
+		{ id: 'x', owner: 'local', applies: 'global', version: 7, why: 'set aside' },
+		{ id: 'y', owner: 'local', applies: 'global', version: 7, why: 'cadence' },
+	], 'w was out already, z counts on: neither is named');
+	assert.deepEqual(wentOut({ header: plan.header }, before, after), [], 'only a version with the probe on takes one out');
+	const report = { runId: 'r', manual: true, hygiene: { duplicates: 0, contained: 0, fragments: 0, conflicts: 0 }, groups: 0, merged: 0, mergedAway: 0, retired: 0,
+		rewritten: 0, calls: 0, usd: 0, waiting: 0, models: [], failures: [], events: 0, setAside: {}, habits: { read: 0, patterns: 0, added: 0, updated: 0, retired: 0, versions: 1 } } as DreamReport;
+	const line = summarize({ ...report, outOnProbe: [...out, { ...out[1]!, id: 'v', applies: '/p', version: 2 }] });
+	assert.ok(line.endsWith(`; out on probe ${PROBE_WHY.cadence}: y (everywhere, version 7), v (/p, version 2); out on probe ${PROBE_WHY['set aside']}: x (everywhere, version 7)`), line);
+	assert.equal(summarize(report).includes('out on probe'), false, 'none out, nothing said; an older release\'s report has no field');
+	assert.ok(summarize({ ...report, outOnProbe: [{ id: 'q', why: 'other' }, null, ...out.slice(0, 1)] as never }).endsWith(`: x (everywhere, version 7)`), 'read wide: an entry out of shape is left out');
 });
 
 test('an inferred member in the block four versions in a row goes out on probe at the fourth; one that joined since starts at none; one said outright is never counted (T8)', () => {

@@ -22,7 +22,7 @@ import { loadRoutingPolicy, type RoutingPolicy } from './routing-policy.ts';
 import { MAX_ANCESTORS, versionDrafts } from './versions.ts';
 import { CONFLICT_EXPIRY_MS, DREAM_REVERTED, disowned, type DreamContext } from './dream-select.ts';
 import { MAX_KEPT, mergeSeen, seenOf, sessionOfSource, validHabit, validProfile, validSeen, withSeen, type Habit, type Profile, type SeenPair } from './seen.ts';
-import { checkProfilePlan, groupHeader, member, onProbe, parseProfileState, probeAfter, probeOf, PROFILE_EVENT_KINDS, recoverClock, restoreStanding, standingOf, undoHeader, undoUnits, validHeader, type ProfileEventKind, type ProfileHeader, type ProfilePlan, type ProfileState, type Clock } from './profile.ts';
+import { checkProfilePlan, groupHeader, member, onProbe, parseProfileState, probeAfter, probeOf, PROFILE_EVENT_KINDS, recoverClock, restoreStanding, standingOf, undoHeader, undoUnits, validHeader, wentOut, type ProbeOut, type ProfileEventKind, type ProfileHeader, type ProfilePlan, type ProfileState, type Clock } from './profile.ts';
 import { habitId, ownerOf, parseHabitState, sessionDays } from './patterns.ts';
 import { mergeNotice, NOTICE_LINES, parseNoticeMarks, saysSomething, TURNED_DOWN_VERSIONS, type NoticeClock, type NoticeEvent, type NoticeMarks } from './profile-notice.ts';
 import { dayBook, type SourceDay } from './data-days.ts';
@@ -1499,8 +1499,9 @@ export class MemoryStore {
 	 * each carrying the plan's kind and what it did, and on a version its clock moved on, all in one
 	 * transaction. Nothing is written, and undefined returned, when a record it names changed since the
 	 * plan was made; a plan that breaks the register's rules throws. A version with no member change
-	 * moves its clock and writes no event. */
-	applyProfileChange(plan: ProfilePlan, reason: string): string[] | undefined {
+	 * moves its clock and writes no event. `tookOut`: told the members the write took out on probe, before
+	 * it commits (so the caller keeps them only once this returns events). */
+	applyProfileChange(plan: ProfilePlan, reason: string, tookOut?: (members: ProbeOut[]) => void): string[] | undefined {
 		return this.transaction(() => {
 			checkProfilePlan(plan, (id) => this.get(id));
 			const nominated = this.dreamContext().pendingTargets;
@@ -1516,7 +1517,9 @@ export class MemoryStore {
 			if (plan.clock) {
 				const { state } = this.profileState();
 				// The probe as stored now, not as the plan read it: a probe may have ended since (T8 convention 1).
-				const clock: Clock = { version: plan.clock.version, through: plan.clock.through, ...probeAfter(plan, state.clocks[plan.header.owner]?.[plan.header.applies]) };
+				const before = state.clocks[plan.header.owner]?.[plan.header.applies];
+				const clock: Clock = { version: plan.clock.version, through: plan.clock.through, ...probeAfter(plan, before) };
+				tookOut?.(wentOut(plan, before, clock));
 				this.writeProfileState({ version: 1, clocks: { ...state.clocks, [plan.header.owner]: { ...state.clocks[plan.header.owner], [plan.header.applies]: clock } } });
 			}
 			return events;

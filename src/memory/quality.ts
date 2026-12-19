@@ -49,12 +49,17 @@ export function validQuotes(value: unknown): value is Quote[] {
 		return typeof text === "string" && quotable(text);
 	});
 }
+/** Scripts written without spaces between words (F17 convention 4, rev 173 and 179), the "CJK" of the quote
+ * rules: in them a quote is counted by characters and matched anywhere in a turn, not only between word
+ * boundaries. Korean spaces its words, so it is counted by words and matched like Latin. */
+const UNSPACED_SCRIPTS = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}";
+const UNSPACED = new RegExp(`[${UNSPACED_SCRIPTS}]`, "u"), UNSPACED_ALL = new RegExp(`[${UNSPACED_SCRIPTS}]`, "gu");
 /** Long enough to tell something, short enough to be one statement (F17 convention 4). */
 export function quotable(text: string): boolean {
 	const t = text.trim();
 	if (!t || t.length > MAX_QUOTE_CHARS) return false;
-	const cjk = (t.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu) ?? []).length;
-	const words = t.replace(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu, " ").split(/[^\p{L}\p{N}]+/u).filter(Boolean).length;
+	const cjk = (t.match(UNSPACED_ALL) ?? []).length;
+	const words = t.replace(UNSPACED_ALL, " ").split(/[^\p{L}\p{N}]+/u).filter(Boolean).length;
 	return words >= MIN_QUOTE_WORDS || cjk >= MIN_QUOTE_CJK;
 }
 /** How quotes and turns are compared (F17 convention 4): Unicode compatibility forms (full- and
@@ -67,7 +72,7 @@ export function verifyQuote(text: unknown, turns: readonly string[]): string | u
 	if (typeof text !== "string" || !quotable(text)) return undefined;
 	const q = foldQuote(text);
 	if (!q) return undefined;
-	return turns.some((turn) => ` ${foldQuote(turn)} `.includes(` ${q} `) || (/\p{Script=Han}/u.test(q) && foldQuote(turn).includes(q))) ? text.trim() : undefined;
+	return turns.some((turn) => ` ${foldQuote(turn)} `.includes(` ${q} `) || (UNSPACED.test(q) && foldQuote(turn).includes(q))) ? text.trim() : undefined;
 }
 /** Quotes put together (a merge, a second source of the same session): one per session, newest kept. */
 export function mergeQuotes(...lists: (readonly Quote[] | undefined)[]): Quote[] | undefined {
