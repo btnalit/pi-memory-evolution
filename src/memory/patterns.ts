@@ -20,7 +20,7 @@ import { quotesOf } from "./quality.ts";
  * different days or more, HABIT_SPAN_DAYS calendar days or more from first to last, is written as one
  * ordinary preference record (`habit` set) and reaches the agent the way every record does, through
  * the digest and recall, under the host's filter. It leaves when it has been absent longer than its
- * exit line, max(14, 2 × the longest of its last 6 gaps), counted in data days of where it applies,
+ * exit line, max(14, 2 × the longest of its last 5 gaps), counted in data days of where it applies,
  * and at once when a newer pattern replaces it.
  *
  * The model groups; it never counts. One record restated in five sessions, or one session that said

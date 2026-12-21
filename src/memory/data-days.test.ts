@@ -38,17 +38,16 @@ test('applies: one project gives that project; several, a host member or legacy 
 	assert.equal(appliesOf([]), GLOBAL);
 });
 
-test('exit line: max(14, 2 × the longest of the last 6 gaps), in data days', () => {
+test('exit line: max(14, 2 × the longest of the last 5 gaps), in data days', () => {
 	const clock = days(200);
 	assert.deepEqual(standing([day(1)], clock.slice(0, 15)), { absent: 14, exitLine: EXIT_FLOOR_DAYS, gone: false }, 'one evidence day: no gap, the floor');
 	assert.deepEqual(standing([day(1)], clock.slice(0, 16)), { absent: 15, exitLine: EXIT_FLOOR_DAYS, gone: true });
 	assert.equal(standing([], clock.slice(0, 3)).exitLine, EXIT_FLOOR_DAYS, 'no evidence day: the floor');
 	// One unusually long break (30 data days), then short gaps of 2.
-	const long = [day(1), day(31), day(33), day(35), day(37), day(39), day(41)];
-	assert.equal(long.length - 1, EXIT_RECENT_GAPS);
-	assert.equal(standing(long, clock.slice(0, 42)).exitLine, 60, `the long gap is among the last ${EXIT_RECENT_GAPS}`);
-	const pushed = [...long, day(43)];
-	assert.equal(standing(pushed, clock.slice(0, 44)).exitLine, EXIT_FLOOR_DAYS, `${EXIT_RECENT_GAPS} later gaps push it out`);
+	const long = [day(1), day(31), day(33), day(35), day(37), day(39)];
+	assert.equal(standing(long, clock.slice(0, 40)).exitLine, 60, `the long gap is among the last ${EXIT_RECENT_GAPS}`);
+	const pushed = [...long, day(41)];
+	assert.equal(standing(pushed, clock.slice(0, 42)).exitLine, EXIT_FLOOR_DAYS, `${EXIT_RECENT_GAPS} later gaps push it out`);
 	// Gaps and absence skip days nobody worked.
 	const sparse = [day(1), day(5), day(30), day(31), day(60)];
 	assert.deepEqual(standing([day(1), day(30)], sparse), { absent: 2, exitLine: EXIT_FLOOR_DAYS, gone: false }, '29 calendar days, 2 data days');

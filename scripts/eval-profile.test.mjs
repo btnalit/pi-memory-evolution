@@ -56,7 +56,7 @@ test('the exit ruler looks at as many gaps in the code as in the reference rules
 	const o = one('sparse', 36), versions = (snapshots) => snapshots.filter((s) => (s.scope ?? 'global') === 'global').map((s) => [...s.members].sort());
 	const real = await drive(o, { gates: 'daily', root: tmpdir() });
 	assert.deepEqual(versions(real.snapshots), versions(evaluate(o, 'C').snapshots));
-	assert.notDeepEqual(versions(real.snapshots), versions(evaluate(o, 'C', undefined, RECENT_GAPS - 1).snapshots), 'fixture: one gap fewer would tell');
+	assert.notDeepEqual(versions(real.snapshots), versions(evaluate(o, 'C', undefined, RECENT_GAPS === 6 ? 5 : 6).snapshots), 'fixture: 5 and 6 gaps differ on this person');
 });
 
 test('the judged table reads a cell from the run with the most people, and says which cells do not hold their line', () => {

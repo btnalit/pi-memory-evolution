@@ -14,10 +14,8 @@ export type Applies = "global" | string;
 export const GLOBAL: Applies = "global";
 /** The exit line never drops below this many data days. */
 export const EXIT_FLOOR_DAYS = 14;
-/** The exit line follows the longest of this many most recent gaps between evidence days. Fewer, and a
- * habit said now and then leaves and comes back by itself more often; more, and one unusual break keeps
- * a stopped habit longer (spec §3, acceptance line 1). */
-export const EXIT_RECENT_GAPS = 6;
+/** The exit line follows the longest of this many most recent gaps between evidence days. */
+export const EXIT_RECENT_GAPS = 5;
 
 /** Whether a session is the person's own: typed in by them (not #118's automated sessions) and not
  * one they said is not theirs (`/memory notmine --session`). `notOwn` is `MemoryStore.notOwnSessions()`.
@@ -70,8 +68,8 @@ const position = (clock: readonly string[], day: string): number => {
 };
 
 /** A habit's place on its clock. `evidence` is the sorted distinct first days of the own sessions that
- * said it. The exit line is max(14, 2 × the longest of the last 6 gaps between evidence days), in data
- * days, so one unusually long break is forgotten once six newer gaps follow it; with fewer than two
+ * said it. The exit line is max(14, 2 × the longest of the last 5 gaps between evidence days), in data
+ * days, so one unusually long break is forgotten once five newer gaps follow it; with fewer than two
  * evidence days there is no gap and the line is 14. `absent` is how many data days passed since the
  * last evidence day; the habit leaves once `absent` exceeds the line. With an `anchor` (the day the
  * person undid dreaming's change to it) absence counts from whichever is later. */
