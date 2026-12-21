@@ -1,15 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { generateSummary } from '@earendil-works/pi-coding-agent';
 import { keyOf, Pending, purposeOf, Recorder, sha256 } from './eval-model/adapter.ts';
-import { collect, prepare, WRAPPER_HASH } from './eval-model/dispatch.ts';
-import { HABIT_PROMPT } from '../src/memory/patterns.ts';
+import { acceptVersion, AGENT_FILE, collect, collectLog, limits, manifestNow, manifestOf, placeholder, prepare, spent } from './eval-model/dispatch.ts';
+import { agentRuns } from './eval-model/agent-log.ts';
+import { load, save } from './eval-model/save.ts';
+import { HABIT_PROMPT, HABIT_SESSIONS } from '../src/memory/patterns.ts';
 
 // T12 convention 1 (design doc rev 135, 140): every model call is recorded and replayed by the hash of its
 // exact text; a call without a reply stops the run; replies come back only through the checks below.
+const handOut = (dir, options = {}, truth = []) => prepare(dir, truth, options);
+const CLIENT = '2.1.355-ccs.sha1';
 const run = (fn) => { const dir = mkdtempSync(join(tmpdir(), 'pme-eval-model-')); try { return fn(dir); } finally { rmSync(dir, { recursive: true, force: true }); } };
 
 test('a call with no reply is written down once and stops the run; a reply on file is returned as it is', () => run((dir) => {
@@ -28,9 +33,9 @@ test('handing out: refused while truth labels are on disk; the request carries t
 	assert.throws(() => new Recorder(dir).ask('learning', 'SYS\nline', 'IN {"x":1}'), Pending);
 	const truth = join(dir, 'truth.json');
 	writeFileSync(truth, '{}');
-	assert.throws(() => prepare(dir, [truth]), /truth labels are on disk/u);
+	assert.throws(() => handOut(dir, {}, [truth]), /truth labels are on disk/u);
 	rmSync(truth);
-	const [one] = prepare(dir, [truth]);
+	const [one] = handOut(dir, {}, [truth]);
 	const text = readFileSync(one.request, 'utf8');
 	assert.ok(text.startsWith(readFileSync(new URL('./eval-model/WRAPPER.md', import.meta.url), 'utf8')));
 	assert.ok(text.includes('===== SYSTEM =====\nSYS\nline\n===== INPUT =====\nIN {"x":1}\n===== END ====='));
@@ -39,7 +44,7 @@ test('handing out: refused while truth labels are on disk; the request carries t
 
 test('taking replies back: only a fresh, non-empty reply from a subagent that ended with done <key>; the rest is answered again', () => run((dir) => {
 	for (const [s, i] of [['A', '1'], ['B', '2'], ['C', '3'], ['D', '4']]) assert.throws(() => new Recorder(dir).ask('learning', s, i), Pending);
-	const handed = prepare(dir, []);
+	const handed = handOut(dir);
 	assert.equal(handed.length, 4);
 	const [a, b, c, d] = handed;
 	writeFileSync(a.answer, 'reply A');
@@ -48,10 +53,10 @@ test('taking replies back: only a fresh, non-empty reply from a subagent that en
 	writeFileSync(d.answer, 'reply D');
 	utimesSync(d.answer, new Date(0), new Date(0));
 	const result = collect(dir, [
-		{ key: a.key, done: `done ${a.key}`, model: 'claude-x', tokens: 1234 },
-		{ key: b.key, done: `done ${a.key}`, model: 'claude-x' },
-		{ key: c.key, done: `done ${c.key}`, model: 'claude-x' },
-		{ key: d.key, done: `done ${d.key}`, model: 'claude-x' },
+		{ key: a.key, done: `done ${a.key}`, tokens: 1234 },
+		{ key: b.key, done: `done ${a.key}`, tokens: 1 },
+		{ key: c.key, done: `done ${c.key}`, tokens: 1 },
+		{ key: d.key, done: `done ${d.key}`, tokens: 1 },
 	]);
 	assert.deepEqual(result.taken, [a.key]);
 	assert.deepEqual(result.voided.map((v) => v.why), [`ended with "done ${a.key}"`, 'empty reply', 'reply file older than the hand-out']);
@@ -59,8 +64,7 @@ test('taking replies back: only a fresh, non-empty reply from a subagent that en
 	assert.deepEqual(new Recorder(dir).pending().map((p) => p.key).sort(), [b.key, c.key, d.key].sort());
 	const [line] = readFileSync(join(dir, 'calls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
 	const call = JSON.parse(readFileSync(join(dir, 'pending', `${a.key}.json`), 'utf8'));
-	assert.deepEqual(line, { key: a.key, purpose: 'learning', system: sha256(call.system), input: sha256(call.input), reply: sha256('reply A'), model: 'claude-x', tokens: 1234 });
-	assert.equal(typeof WRAPPER_HASH, 'string');
+	assert.deepEqual(line, { key: a.key, purpose: 'learning', system: sha256(call.system), input: sha256(call.input), reply: sha256('reply A'), model: manifestNow().model, tokens: 1234, modelFrom: 'dispatch' }, 'without the log, the model is the one asked for, and said to be unchecked');
 }));
 
 test('Pi\'s own summary call goes through the recorder: its prompt as Pi builds it, the reply as the summary', async () => {
@@ -81,10 +85,325 @@ test('Pi\'s own summary call goes through the recorder: its prompt as Pi builds 
 
 test('a subagent that made more tool calls than reading its request and writing its reply is not taken', () => run((dir) => {
 	assert.throws(() => new Recorder(dir).ask('learning', 'S', 'I'), Pending);
-	const [one] = prepare(dir, []);
+	const [one] = handOut(dir);
 	writeFileSync(one.answer, 'reply');
-	assert.deepEqual(collect(dir, [{ key: one.key, done: `done ${one.key}`, model: 'm', tools: 4 }]).voided.map((v) => v.why), ['used 4 tools, more than reading its request and writing its reply']);
+	assert.throws(() => collect(dir, [{ key: one.key, done: `done ${one.key}` }]), /has no "tokens"/u, 'its cost counts towards the stop');
+	assert.deepEqual(collect(dir, [{ key: one.key, done: `done ${one.key}`, tokens: 1, tools: 4 }]).voided.map((v) => v.why), ['used 4 tools, more than reading its request and writing its reply']);
 }));
+
+// T12 convention 9: which model answered, and what the subagent did, come from the session's event log. A reply
+// is by default what the file holds, as when its subagent wrote it and nobody touched it since.
+const page = (dir, name, agents, to = dir) => {
+	const made = manifestOf(dir), data = [], writer = made.agent === 'eval-answer' ? 'Write' : 'Edit';
+	let n = 0;
+	const push = (kind, body) => data.push({ created_at: new Date(Date.now() + n).toISOString(), [kind]: { uuid: `${name}-${n++}`, internal_anthropic_catchall: body } });
+	// A turn's start names the Claude Code that runs it; `{ init: null }` is a page that does not reach back to one.
+	for (const a of agents[0].init === undefined ? [{ init: CLIENT }, ...agents] : agents) {
+		if (a.init === null) continue;
+		if (a.init) { push('system', { subtype: 'init', claude_code_version: a.init }); continue; }
+		push('system', { subtype: 'task_started', task_id: a.id, subagent_type: a.type ?? made.agent, prompt: `Read ${a.request} and do what it says.` });
+		const now = readFileSync(a.answer, 'utf8');
+		const tools = a.tools ?? [['Read', a.request], ...(writer === 'Edit' ? [['Read', a.answer]] : []), [writer, a.answer]];
+		for (const [tool, path, input = {}] of tools) push('assistant', { agent_id: a.id, message: { model: a.model ?? made.model, content: [{ type: 'tool_use', name: tool,
+			input: { file_path: path, ...(tool === 'Write' ? { content: now } : tool === 'Edit' ? { old_string: placeholder(a.key), new_string: now } : {}), ...input } }] } });
+		push('assistant', { agent_id: a.id, message: { model: a.model ?? made.model, content: [{ type: 'tool_use', name: 'SubagentHandback', input: { message: 'x' } }] } });
+		push('system', { subtype: 'task_notification', task_id: a.id, status: a.status ?? 'completed', usage: { total_tokens: 20_000, tool_uses: a.count ?? tools.length }, handback_report: { text: a.last ?? `Answered.\n\ndone ${a.key}` } });
+	}
+	const file = join(to, `${name}.txt`);
+	writeFileSync(file, JSON.stringify({ ccr: { data } }));
+	return file;
+};
+const handOutAll = (dir, names, options) => {
+	for (const s of names) assert.throws(() => new Recorder(dir).ask('learning', s, 'x'), Pending);
+	return Object.fromEntries(handOut(dir, options).map((h) => [JSON.parse(readFileSync(join(dir, 'pending', `${h.key}.json`), 'utf8')).system, h]));
+};
+const whyOf = (result, by) => Object.fromEntries(result.voided.map((v) => [Object.keys(by).find((s) => by[s].key === v.key), v.why]));
+
+test('taking replies back by the event log: the manifest\'s agent and model, its own request and reply file and nothing else, or it is answered again', () => run((dir) => {
+	const names = ['good', 'model', 'agent', 'other', 'twice', 'unread', 'last', 'stopped', 'cut', 'absent'], by = handOutAll(dir, names);
+	for (const s of names) writeFileSync(by[s].answer, `reply ${s}`);
+	const of = (s, more = {}) => ({ id: `agent-${s}`, ...by[s], ...more });
+	const file = page(dir, 'p1', [of('good'), of('model', { model: 'claude-other' }), of('agent', { type: 'general-purpose' }),
+		of('other', { tools: [['Read', by.other.request], ['Read', '/etc/hosts'], ['Write', by.other.answer]] }), of('twice', { tools: [['Read', by.twice.request], ['Write', by.twice.answer], ['Write', by.twice.answer]] }),
+		of('unread', { tools: [['Write', by.unread.answer]] }), of('last', { last: 'I could not do it.' }), of('stopped', { status: 'killed', count: 7 }), of('cut', { count: 3 })]);
+	const result = collectLog(dir, [file]);
+	assert.deepEqual(result.taken, [by.good.key]);
+	const { model, agent } = manifestNow();
+	assert.deepEqual(whyOf(result, by), { model: `answered by claude-other, not ${model}`, agent: `ran as general-purpose, not ${agent}`, other: 'used Read on /etc/hosts', twice: 'wrote 2 times',
+		unread: 'never read its request', last: 'ended with "I could not do it."', stopped: 'its subagent ended as killed' });
+	assert.ok(result.voided.every((v) => v.tokens === 20_000), 'what a thrown-away reply cost is kept');
+	assert.deepEqual(result.waiting.sort(), [by.cut.key, by.absent.key].sort(), 'not whole in the pages, or not in them: neither taken nor thrown away');
+	assert.ok(existsSync(by.cut.answer) && !existsSync(by.model.answer));
+	const line = JSON.parse(readFileSync(join(dir, 'calls.jsonl'), 'utf8').trim());
+	assert.deepEqual([line.model, line.modelFrom, line.agent, line.client, line.tokens], [model, 'log', 'agent-good', CLIENT, 20_000]);
+	// The same page read again, as the runbook says to while a call waits: what was thrown away is not thrown away twice.
+	const again = collectLog(dir, [file]);
+	assert.deepEqual([again.taken, again.voided, again.waiting.sort()], [[], [], [by.cut.key, by.absent.key].sort()]);
+	// Handed out again, a call's earlier subagent no longer counts.
+	assert.equal(agentRuns([file]).length, 9);
+}));
+
+test('a reply thrown away beside one still waiting, by the command the runbook gives: counted once, and handed out again once the other is in', () => run((dir) => {
+	const run = join(dir, 'run'), calls = join(run, 'calls'), kept = join(dir, 'kept');
+	const round = (...more) => { const r = spawnSync(process.execPath, ['--no-warnings', new URL('./eval-model/round.ts', import.meta.url).pathname, '--line', '4', '--dir', run, '--save', kept, '--most', '2', ...more], { encoding: 'utf8' }); return [r.status, r.stdout + r.stderr]; };
+	assert.equal(round()[0], 0);
+	const [good, bad] = JSON.parse(readFileSync(join(calls, 'out.json'), 'utf8')).map((key) => ({ id: key, key, request: join(calls, 'requests', `${key}.md`), answer: join(calls, 'answers', `${key}.txt`) }));
+	for (const x of [good, bad]) writeFileSync(x.answer, 'a summary');
+	const older = page(calls, 'older', [good], dir), newer = page(calls, 'newer', [{ ...bad, model: 'claude-other' }], dir);
+	const [waits, first] = round('--log', newer);
+	assert.equal(waits, 1);
+	assert.match(first, /^taken 0, voided 1, waiting 1$/mu);
+	const [code, text] = round('--log', `${newer},${older}`);
+	assert.equal(code, 0, text);
+	assert.match(text, /^taken 1, voided 0, waiting 0$/mu);
+	assert.match(text, /^used so far: 1 taken, 1 voided, 40000 tokens/mu);
+	assert.ok(text.includes(`Read ${bad.request} and do what it says.`), 'the one thrown away is handed out again');
+}));
+
+test('a reply file that is not what its subagent wrote is not taken, however it was changed after', () => run((dir) => {
+	const by = handOutAll(dir, ['same', 'edited', 'swapped', 'spaced']);
+	for (const s of Object.keys(by)) writeFileSync(by[s].answer, `reply ${s}\n`);
+	const file = page(dir, 'p1', Object.keys(by).map((s) => ({ id: s, ...by[s] })));
+	writeFileSync(by.edited.answer, 'reply edited, and one word more\n');
+	writeFileSync(by.swapped.answer, 'reply same\n');
+	writeFileSync(by.spaced.answer, 'reply spaced');
+	const result = collectLog(dir, [file]), why = 'the reply file is not what its subagent wrote';
+	assert.deepEqual(result.taken, [by.same.key]);
+	assert.deepEqual(whyOf(result, by), { edited: why, swapped: why, spaced: why });
+}));
+
+test('the agent that only edits: a reply file of its own to replace the one line of, and that one edit is what is taken', () => run((dir) => {
+	const names = ['good', 'part', 'theirs', 'left', 'beside', 'changed', 'wrote'], by = handOutAll(dir, names, { agent: 'statusline-setup' });
+	for (const s of names) assert.equal(readFileSync(by[s].answer, 'utf8'), placeholder(by[s].key));
+	assert.equal(new Set(names.map((s) => readFileSync(by[s].answer, 'utf8'))).size, names.length, 'another line for each call');
+	const request = readFileSync(by.good.request, 'utf8');
+	assert.ok(request.startsWith(readFileSync(new URL('./eval-model/WRAPPER-edit.md', import.meta.url), 'utf8')));
+	assert.ok(request.includes('===== SYSTEM =====\ngood\n===== INPUT =====\nx\n===== END ====='));
+	for (const s of names) if (s !== 'left') writeFileSync(by[s].answer, `reply ${s}`);
+	const edit = (s, input) => [['Read', by[s].request], ['Read', by[s].answer], ['Edit', by[s].answer, input]];
+	const file = page(dir, 'p1', [['good'], ['part', { tools: edit('part', { old_string: '(the reply to' }) }], ['theirs', { tools: edit('theirs', { old_string: placeholder(by.good.key) }) }],
+		['left'], ['beside', { tools: [['Read', by.beside.request], ['Edit', by.good.answer]] }], ['changed', { tools: edit('changed', { new_string: 'another reply' }) }],
+		['wrote', { tools: [['Read', by.wrote.request], ['Write', by.wrote.answer]] }]].map(([s, more = {}]) => ({ id: s, ...by[s], ...more })));
+	const result = collectLog(dir, [file]), replaced = 'replaced something other than the one line it was given';
+	assert.deepEqual(result.taken, [by.good.key]);
+	assert.deepEqual(whyOf(result, by), { part: replaced, theirs: replaced, left: 'the line to replace is still there', beside: `used Edit on ${by.good.answer}`,
+		changed: 'the reply file is not what its subagent wrote', wrote: `used Write on ${by.wrote.answer}` });
+	assert.equal(new Recorder(dir).ask('learning', 'good', 'x').text, 'reply good');
+}));
+
+test('one run, one model, one agent and one definition: the first hand-out fixes them, and a run with older replies takes no new ones', () => run((dir) => {
+	assert.throws(() => new Recorder(dir).ask('learning', 'S', 'I'), Pending);
+	handOut(dir);
+	const made = manifestOf(dir), wrapper = (name) => sha256(readFileSync(new URL(`./eval-model/${name}`, import.meta.url), 'utf8'));
+	assert.deepEqual([made.model, made.agent, made.wrapper], ['claude-opus-5-6', 'eval-answer', wrapper('WRAPPER.md')]);
+	const text = readFileSync(AGENT_FILE, 'utf8'), other = join(dir, 'other.md');
+	assert.match(text, /^tools: Read, Write$/mu, 'nothing but reading its request and writing its reply');
+	assert.match(text, /^omitClaudeMd: true$/mu, 'and nothing of this repo\'s instructions in what it sees');
+	writeFileSync(other, text.replace(made.model, 'claude-other'));
+	assert.throws(() => handOut(dir, { file: other }), /one run, one model/u);
+	writeFileSync(other, `${text}\nOne more line.\n`);
+	assert.throws(() => handOut(dir, { file: other }), /one run, one model/u, 'the same model, another definition');
+	assert.throws(() => handOut(dir, { agent: 'statusline-setup' }), /one run, one model and one agent/u);
+	assert.deepEqual(manifestOf(dir), made, 'a refusal changes nothing');
+	handOut(dir);
+	rmSync(join(dir, 'manifest.json'));
+	handOut(dir, { agent: 'statusline-setup' });
+	assert.deepEqual(manifestOf(dir), { model: made.model, agent: 'statusline-setup', wrapper: wrapper('WRAPPER-edit.md'), versions: made.versions }, 'no definition of ours to hash: the version stands for it');
+	assert.equal(handOut(dir).length, 1, 'the run\'s own agent goes on without being named again');
+	assert.equal(manifestOf(dir).agent, 'statusline-setup');
+	assert.throws(() => handOut(dir, { agent: 'eval-answer' }), /one run, one model and one agent/u);
+	rmSync(join(dir, 'manifest.json'));
+	writeFileSync(join(dir, 'replies', `${keyOf('S', 'I')}.json`), '{}');
+	assert.throws(() => handOut(dir), /no manifest/u);
+}));
+
+test('the Claude Code that answered comes from the log: named before the first reply is taken, another build of a release added by itself, another release only once agreed to', () => run((dir) => {
+	const by = handOutAll(dir, ['a', 'b', 'c', 'd', 'e']), of = (s) => ({ id: s, ...by[s] }), versions = () => manifestOf(dir).versions;
+	assert.deepEqual(versions(), [], 'nothing is known of it when calls are handed out');
+	for (const s of Object.keys(by)) writeFileSync(by[s].answer, `reply ${s}`);
+	const blind = collectLog(dir, [page(dir, 'blind', [{ init: null }, of('a')])]);
+	assert.deepEqual([blind.taken, blind.clients, versions()], [[], [], []], 'no page names it: waiting');
+	assert.ok(blind.waiting.includes(by.a.key) && existsSync(by.a.answer));
+	assert.deepEqual(collectLog(dir, [page(dir, 'late', [{ init: null }, of('a'), { init: CLIENT }])]).taken, [], 'nor one that names only a later turn\'s');
+	assert.deepEqual(collectLog(dir, [page(dir, 'first', [of('a')])]).taken, [by.a.key]);
+	assert.deepEqual(versions(), [{ version: CLIENT, afterCalls: 0 }]);
+	assert.deepEqual(collectLog(dir, [page(dir, 'long', [{ init: null }, of('b')])]).taken, [by.b.key], 'a later round may be far from its turn\'s start');
+	assert.deepEqual(collectLog(dir, [page(dir, 'build', [{ init: '2.1.355-ccs.sha2' }, of('c')])]).taken, [by.c.key]);
+	assert.deepEqual(versions(), [{ version: CLIENT, afterCalls: 0 }, { version: '2.1.355-ccs.sha2', afterCalls: 2 }], 'the same release, another build');
+	// The release changes between two replies: what came before is taken, what came after waits.
+	const both = page(dir, 'release', [{ init: CLIENT }, of('d'), { init: '2.1.356-ccs.sha3' }, of('e')]), split = collectLog(dir, [both]);
+	assert.deepEqual([split.taken, split.voided, split.waiting], [[by.d.key], [], [by.e.key]]);
+	assert.equal(manifestOf(dir).asked, '2.1.356-ccs.sha3');
+	assert.throws(() => handOut(dir), /Claude Code was 2\.1\.355-ccs\.sha2 and is now 2\.1\.356-ccs\.sha3: ask architecture/u);
+	acceptVersion(dir, 'architecture, 2026-12-22');
+	assert.deepEqual(collectLog(dir, [both]).taken, [by.e.key]);
+	assert.deepEqual(versions().at(-1), { version: '2.1.356-ccs.sha3', afterCalls: 4, approved: 'architecture, 2026-12-22' });
+	assert.equal(manifestOf(dir).asked, undefined);
+	assert.throws(() => acceptVersion(dir, 'again'), /no new Claude Code version is waiting/u);
+	assert.deepEqual(spent(dir).clients, { [CLIENT]: 2, 'not shown': 1, '2.1.355-ccs.sha2': 1, '2.1.356-ccs.sha3': 1 });
+}));
+
+test('a run stops itself when its first call costs too much, or when it has used what it was approved for, thrown-away replies included', () => run((dir) => {
+	const calls = join(dir, 'calls'), kept = join(dir, 'kept');
+	mkdirSync(calls);
+	const taken = (...tokens) => writeFileSync(join(calls, 'calls.jsonl'), tokens.map((n) => `${JSON.stringify({ tokens: n })}\n`).join(''));
+	const rounds = (...lines) => writeFileSync(join(calls, 'rounds.jsonl'), lines.map((l) => `${JSON.stringify(l)}\n`).join(''));
+	assert.deepEqual(limits('4', spent(calls)), { budget: 46_000_000 }, 'nothing used yet');
+	taken(45_000, 90_000);
+	assert.equal(limits('4', spent(calls)).stop, undefined);
+	taken(45_001);
+	assert.match(limits('4', spent(calls)).stop, /first call took 45001 tokens/u);
+	rounds({ approved: 'architecture, 2026-12-22' });
+	assert.equal(limits('4', spent(calls)).stop, undefined);
+	taken(20_000, 45_900_000);
+	rounds({ voided: [{ key: 'k', why: 'w', tokens: 80_000 }] });
+	assert.deepEqual(spent(calls), { taken: 2, voided: 1, tokens: 46_000_000, first: 20_000, clients: { 'not shown': 2 }, approvals: [] });
+	assert.equal(limits('4', spent(calls)).stop, undefined);
+	rounds({ voided: [{ key: 'k', why: 'w', tokens: 80_001 }] }, { approved: 'architecture, 2026-12-22' });
+	assert.match(limits('4', spent(calls)).stop, /used 46000001 tokens, more than the 46000000/u, 'an approval with no new limit does not lift this one');
+	assert.match(limits('3', spent(calls)).stop, /more than the 29000000/u);
+	// The round itself stops there, before it runs anyone or hands anything out.
+	const round = (...more) => spawnSync(process.execPath, ['--no-warnings', new URL('./eval-model/round.ts', import.meta.url).pathname, '--line', '4', '--dir', dir, '--save', kept, ...more], { encoding: 'utf8' });
+	const { status, stdout } = round();
+	assert.equal(status, 1);
+	assert.match(stdout, /stopped: the run has used 46000001 tokens.*--approved "<who, when>" --budget <tokens>/u);
+	assert.ok(!existsSync(join(dir, 'work')) && !existsSync(join(calls, 'manifest.json')));
+	rounds({ voided: [{ key: 'k', why: 'w', tokens: 80_001 }] }, { approved: 'victor, 2026-12-22', budget: 60_000_000 });
+	assert.deepEqual(limits('4', spent(calls)), { budget: 60_000_000 });
+}));
+
+test('a new release while calls are out, by the command the runbook gives: stopped with what it had answered kept waiting, and on again once agreed to', () => run((dir) => {
+	const run = join(dir, 'run'), calls = join(run, 'calls'), kept = join(dir, 'kept');
+	const round = (...more) => { const r = spawnSync(process.execPath, ['--no-warnings', new URL('./eval-model/round.ts', import.meta.url).pathname, '--line', '4', '--dir', run, '--save', kept, '--most', '2', '--agent', 'statusline-setup', ...more], { encoding: 'utf8' }); return [r.status, r.stdout + r.stderr]; };
+	const [status, first] = round();
+	assert.equal(status, 0, first);
+	assert.match(first, /^agent statusline-setup, model: "opus"\nRead /mu);
+	const [one, two] = JSON.parse(readFileSync(join(calls, 'out.json'), 'utf8')).map((key) => ({ id: key, key, request: join(calls, 'requests', `${key}.md`), answer: join(calls, 'answers', `${key}.md`) }));
+	for (const x of [one, two]) writeFileSync(x.answer, 'a summary');
+	const log = page(calls, 'p', [{ init: CLIENT }, one, { init: '2.1.356-ccs.sha3' }, two], dir);
+	for (const args of [['--log', log], ['--log', log]]) {
+		const [code, text] = round(...args);
+		assert.equal(code, 1);
+		assert.match(text, /stopped: Claude Code was 2\.1\.355-ccs\.sha1 and is now 2\.1\.356-ccs\.sha3\..*--new-version/u);
+		assert.ok(!/^Read /mu.test(text), 'nothing new is handed out');
+	}
+	const [code, text] = round('--log', log, '--new-version', 'architecture, 2026-12-22');
+	assert.equal(code, 0, text);
+	assert.match(text, /^taken 1, voided 0, waiting 0\n[^]*used so far: 2 taken[^]*^Read /mu);
+	const lines = readFileSync(join(kept, 'rounds.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+	assert.deepEqual(lines.map((l) => [l.taken, l.waiting, l.clients.length]), [[1, 1, 2], [0, 1, 2], [1, 0, 2]]);
+	assert.deepEqual(JSON.parse(readFileSync(join(kept, 'manifest.json'), 'utf8')).versions.map((v) => [v.version, v.afterCalls, v.approved]), [[CLIENT, 0, undefined], ['2.1.356-ccs.sha3', 1, 'architecture, 2026-12-22']]);
+}));
+
+test('a run is saved and set up again elsewhere, each reply checked against its logged hash', () => run((dir) => {
+	const from = join(dir, 'a'), kept = join(dir, 'kept'), to = join(dir, 'b');
+	assert.throws(() => new Recorder(join(from, 'calls')).ask('learning', 'S', 'I'), Pending);
+	const [one] = handOut(join(from, 'calls'));
+	writeFileSync(one.answer, 'reply');
+	collect(join(from, 'calls'), [{ key: one.key, done: `done ${one.key}`, tokens: 1 }]);
+	assert.equal(save(from, kept), 1);
+	assert.equal(load(kept, to), 1);
+	assert.equal(new Recorder(join(to, 'calls')).ask('learning', 'S', 'I').text, 'reply');
+	assert.deepEqual(manifestOf(join(to, 'calls')), manifestOf(join(from, 'calls')));
+	assert.throws(() => load(kept, to), /not empty/u);
+	writeFileSync(join(kept, 'replies.jsonl'), readFileSync(join(kept, 'replies.jsonl'), 'utf8').replace('"reply"', '"other"'));
+	assert.throws(() => load(kept, join(dir, 'c')), /does not match/u);
+}));
+
+test('line 3\'s gate is read from a whole run only, and not from too few cited records (T12 convention 9)', async () => {
+	const { gateStatus } = await import('./eval-model/line3/score.ts');
+	const whole = { persons: 8, opportunities: 400, models: ['m'], cited: 20 };
+	assert.deepEqual(gateStatus(whole), { status: 'judged', why: [] });
+	assert.equal(gateStatus({ ...whole, cited: 19 }).status, 'not enough to judge');
+	for (const part of [{ persons: 1, opportunities: 50 }, { opportunities: 200 }, { models: ['a', 'b'] }, { models: [] }]) assert.equal(gateStatus({ ...whole, ...part, cited: 0 }).status, 'unfinished', JSON.stringify(part));
+});
+
+test('line 4\'s people: the population\'s items in its order, each remark about one thing, and every noise remark says why it is no habit', async () => {
+	const { KINDS, PERSONAS, plan } = await import('./eval-model/line4/scenario.ts');
+	const { TASKS } = await import('./eval-model/line4/tasks.ts');
+	const { truthOf } = await import('./eval-model/line4/truth.ts');
+	assert.deepEqual(PERSONAS.map((p) => p.id), ['dev', 'student', 'ops', 'founder']);
+	for (const p of PERSONAS) {
+		const planned = plan(p.id), truths = truthOf(planned);
+		assert.deepEqual(planned.rhythm.items.map((x) => x.kind), KINDS, p.id);
+		assert.deepEqual([p.topics.length, p.adds.length], [25, 8]);
+		p.topics.forEach((t, n) => {
+			for (const text of [t.first, ...t.say].filter(Boolean)) assert.deepEqual(p.topics.flatMap((u, m) => (u.match.test(text) ? [m] : [])).filter((m) => m !== n), [], `${p.id} ${n}: ${text}`);
+		});
+		// The bank's two wrong lines come up again and again: enough ways to say it that none reads as a habit.
+		for (const n of [18, 19]) assert.ok(p.topics[n].say.length >= 8, `${p.id} ${n}`);
+		// A rule about one project is said there only; what a person has stopped is not said again.
+		for (const t of truths) {
+			if (t.applies !== 'everywhere') assert.ok(t.mentions.every((m) => m.project === t.applies));
+			if (t.stops) assert.ok(t.mentions.every((m) => m.date < t.stops));
+			assert.ok(!t.habit || t.adds, `${p.id} ${t.n}`);
+		}
+		for (const s of planned.sessions) for (const { text } of s.items) assert.ok(`${s.turns.first}${s.turns.second}`.includes(text));
+		// What each session is about: a matter of its own, so no way of asking for it passes the entry rule (3
+		// sessions) and becomes a habit the truth table does not know. For the people a rerun would take, too.
+		const tasks = TASKS[p.id], parts = tasks.flatMap((t) => [t.ask, t.then]);
+		assert.equal(new Set(parts).size, parts.length, `${p.id}: no two tasks share a sentence`);
+		for (const text of [...parts, ...tasks.map((t) => t.text)]) assert.deepEqual(p.topics.flatMap((u, n) => (u.match.test(text) ? [n] : [])), [], `${p.id}: ${text}`);
+		for (const from of [0, 4]) {
+			const uses = new Map();
+			for (const s of plan(p.id, from).sessions) uses.set(s.turns.task, (uses.get(s.turns.task) ?? 0) + 1);
+			assert.ok(Math.max(...uses.values()) < HABIT_SESSIONS, `${p.id} from ${from}`);
+		}
+	}
+});
+
+test('line 4 end to end with a stand-in that groups by the truth: the shipped settings, every habit due is in, and nothing wrong', async () => {
+	const { drivePerson, SHIPPED, timelineOf } = await import('./eval-model/line4/drive.ts');
+	const { draftOf, entriesText, score } = await import('./eval-model/line4/score.ts');
+	const { plan } = await import('./eval-model/line4/scenario.ts');
+	const { truthOf, wordsOf } = await import('./eval-model/line4/truth.ts');
+	const { StubRecorder } = await import('./eval-model/line4/stub.ts');
+	assert.deepEqual([SHIPPED.enabled, SHIPPED.habits, SHIPPED.resident], [true, true, false]);
+	const dir = mkdtempSync(join(tmpdir(), 'pme-eval-line4-'));
+	try {
+		const p = plan('dev'), result = await drivePerson(p, join(dir, 'work'), new StubRecorder(join(dir, 'calls'), p));
+		assert.deepEqual([result.done, result.sessionsDone], [true, p.sessions.length]);
+		const points = timelineOf(join(dir, 'work'), 'dev');
+		assert.ok(points.length > 10 && points.length < p.sessions.length, 'dreaming runs by its own gate, not every day');
+		const s = score(dir);
+		assert.match(s.status, /^未完成：1\/4 人跑完；/u, 'one person, no manifest: no result');
+		assert.deepEqual(s.people[0].inferred.missing, []);
+		assert.deepEqual(s.draft.list.filter((d) => d.class !== 'right'), []);
+		assert.ok(s.blocks.fits);
+		// What the reviewer reads first carries no truth and no verdict.
+		assert.ok(!/right|wrong|噪声|真值/u.test(entriesText(s.entries, s.settled)));
+		const truths = truthOf(p), late = '2026-09-01', draft = (statement, applies = 'everywhere', versions = []) => draftOf({ statement, applies }, [], truths, versions, late).class;
+		assert.equal(draft('临时依赖常用 yarn 安装'), 'wrong: noise');
+		assert.equal(draft('装依赖用 pnpm'), 'wrong: applies too widely');
+		assert.equal(draft('装依赖用 pnpm', 'atlas'), 'right');
+		// Neither right nor wrong by itself: set apart for the reviewer (T12 convention 10).
+		assert.equal(draft('atlas 仓库装依赖用 pnpm'), 'names its project, applies everywhere');
+		assert.equal(draft('平时不用 vim'), 'noise, maybe said the other way round');
+		assert.equal(draft('常用 vim 改配置'), 'wrong: noise');
+		assert.equal(draft('喜欢深色主题'), 'no match');
+		const gone = truths.find((t) => t.goneOn);
+		assert.equal(draft(gone.truth, 'everywhere', [late]), 'wrong: past its exit line');
+		assert.equal(draft(gone.truth, 'everywhere', []), 'stopped, not past its exit line', 'no version has settled since');
+		// What the reviewer needs beside the entries: when each clock settled, and what the person said.
+		const everywhere = s.settled.find((x) => x.clock === 'everywhere');
+		assert.ok(everywhere.dates.length > 1 && everywhere.dates.every((d) => points.some((x) => x.date === d)));
+		assert.ok(entriesText(s.entries, s.settled).includes(everywhere.dates.join('、')));
+		const words = wordsOf(p);
+		assert.ok(p.sessions.every((x) => words.includes(x.id) && words.includes(x.turns.first) && words.includes(x.turns.second)) && !/习惯|噪声/u.test(words));
+		// Noise reported as a habit is counted from the habit calls' own replies, whether or not it ever got in.
+		const none = { of: 5, reported: 0, withoutOpposites: 0 };
+		assert.deepEqual([s.noiseMisread.besideSpec.of, s.noiseMisread.besideSpec.reported, s.noiseMisread.besideSpec.note], [5, 0, '不到 30 条，只作参考']);
+		assert.deepEqual(s.noiseMisread.byKind['反复出现但不是习惯'], { ...none, of: 3 });
+		const replies = join(dir, 'calls', 'replies'), habits = readdirSync(replies).map((f) => join(replies, f)).filter((f) => JSON.parse(readFileSync(f, 'utf8')).purpose === 'habits');
+		const says = (n, patterns) => { const reply = JSON.parse(readFileSync(habits[n], 'utf8')); writeFileSync(habits[n], JSON.stringify({ ...reply, text: JSON.stringify({ patterns, single: [] }) })); };
+		const one = (statement, lasting = true) => ({ statement, cites: [], lasting });
+		says(0, [one('临时依赖常用 yarn 安装'), one('平时不用 vim'), one('CI 的缓存恢复常卡住', false)]);
+		says(1, [one('装依赖用 yarn')]);
+		const misread = score(dir).noiseMisread;
+		assert.deepEqual(misread.byKind['反复出现但不是习惯'], { of: 3, reported: 2, withoutOpposites: 1 }, 'each noise once, however often it is reported; not what was said not to last');
+		assert.deepEqual(misread.list.map((x) => x.statements.map((y) => [y.statement, y.maybeOpposite ?? false])), [[['临时依赖常用 yarn 安装', false], ['装依赖用 yarn', false]], [['平时不用 vim', true]]]);
+	} finally { rmSync(dir, { recursive: true, force: true }); }
+});
 
 test('line 3\'s scenario: each past line is one habit\'s, the person never says a decoy in the window, and says every real habit', async () => {
 	const { PERSONAS } = await import('./eval-model/line3/scenario.ts');

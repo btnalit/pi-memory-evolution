@@ -20,6 +20,9 @@ export class Pending extends Error {
 
 export interface Call { key: string; purpose: Purpose; system: string; input: string }
 export interface Reply { key: string; purpose: Purpose; model: string; text: string; tokens?: number }
+/** Where a reply's model name comes from: "log", the session's event log named it; "dispatch", the log could
+ * not be read and this is the model the agent definition asks for, not checked. */
+export type ModelFrom = "log" | "dispatch";
 
 export const sha256 = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
 /** A call is named by its exact text: the same prompt always gets the same reply. */
@@ -90,10 +93,10 @@ const PURPOSES: [RegExp, Purpose][] = [
 export const purposeOf = (system: string): Purpose => PURPOSES.find(([re]) => re.test(system))?.[1] ?? "learning";
 
 /** Takes a subagent's reply file into the run: the text exactly as written, and one line in calls.jsonl. */
-export function accept(dir: string, call: Call, text: string, model: string, tokens?: number): Reply {
+export function accept(dir: string, call: Call, text: string, model: string, tokens?: number, from: { modelFrom?: ModelFrom; agent?: string; client?: string } = {}): Reply {
 	const reply: Reply = { key: call.key, purpose: call.purpose, model, text, ...(tokens === undefined ? {} : { tokens }) };
 	writeFileSync(join(dir, "replies", `${call.key}.json`), JSON.stringify(reply));
 	appendFileSync(join(dir, "calls.jsonl"), `${JSON.stringify({ key: call.key, purpose: call.purpose, system: sha256(call.system), input: sha256(call.input),
-		reply: sha256(text), model, ...(tokens === undefined ? {} : { tokens }) })}\n`);
+		reply: sha256(text), model, ...(tokens === undefined ? {} : { tokens }), ...from })}\n`);
 	return reply;
 }
