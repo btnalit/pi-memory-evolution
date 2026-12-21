@@ -62,6 +62,9 @@ export function truthOf(p: Planned): Truth[] {
 	});
 }
 
+/** The person's words alone, session by session, with nothing about which are habits. */
+export const wordsOf = (p: Planned): string => [`# ${p.persona.id}：${p.sessions.length} 个会话里本人的原话`, "", ...p.sessions.map((s) => `- ${s.id} ${dateOf(s.day)}（${s.project}）：${s.turns.first} ／ ${s.turns.second}`), ""].join("\n");
+
 /** For reading: the sessions as the model will see them, and the truth beside them. */
 export function readable(id: string, from = 0): { sessions: string; truth: string } {
 	const p = plan(id, from), truths = truthOf(p);

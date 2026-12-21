@@ -1,8 +1,9 @@
 // Acceptance line 4 from a finished run (T12 convention 10). It writes two things apart, so the review thread
 // can judge first and read the script's draft after:
 //   node scripts/eval-model/line4/score.ts --dir <run dir> --out <dir>
-//     <out>/entries.md, entries.json: every entry of the profile at the end, with its basis, where it applies, and
-//       the text, project and dates of the records it cites. No verdict and no truth.
+//     <out>/entries.md, entries.json: every entry of the profile at the end, with its basis, where it applies, the
+//       text, project and dates of the records it cites, and when each clock settled a version. <out>/<id>-words.md:
+//       what the person said in each session, to look a cited session up in. No verdict and no truth.
 //     <out>/draft/: the script's own matching (draft.json) and the truth table: read after judging.
 // The line is judged by the review thread, entry by entry, never by this script: one wrong entry fails it; the
 // resident block those entries make must hold them all in 3 KB; and with fewer than half of the inferred
@@ -18,12 +19,15 @@ import type { Call, Reply } from "../adapter.ts";
 import { manifestOf } from "../dispatch.ts";
 import { finished, PROJECT_ROOT, timelineOf, type DreamPoint, type Member } from "./drive.ts";
 import { PERSONAS, plan } from "./scenario.ts";
-import { readable, truthOf, type Truth } from "./truth.ts";
+import { readable, truthOf, wordsOf, type Truth } from "./truth.ts";
 
 export interface Entry { persona: string; id: string; statement: string; basis: "explicit" | "inferred"; applies: string; since: string; sessions: number; lastSaid?: string;
 	cites: { text: string; project: string; basis?: string; dates: string[]; inSessions: string[] }[] }
-type Class = "right" | "stopped, not past its exit line" | "narrower than true" | "wrong: noise" | "wrong: past its exit line" | "wrong: applies too widely" | "no match";
+type Class = "right" | "stopped, not past its exit line" | "narrower than true" | "names its project, applies everywhere" | "noise, maybe said the other way round" | "wrong: noise" | "wrong: past its exit line" | "wrong: applies too widely" | "no match";
 interface Draft { persona: string; id: string; statement: string; truth?: number; class: Class }
+/** A statement that says what the person does not do. An entry that turns noise round ("usually doesn't use vim"),
+ * as their own words do, is not wrong (convention 10): the script cannot tell, so it sets these apart to be read. */
+const OPPOSITE = /不|别|没|少|避免|\b(?:not?|never|avoids?|without|rarely|only when|dislikes?|instead of)\b|n't\b/iu;
 
 const short = (applies: string, id: string) => (applies === "global" ? "everywhere" : applies.replace(`${join(PROJECT_ROOT, id)}/`, ""));
 
@@ -38,8 +42,8 @@ export function draftOf(m: { statement: string; applies: string }, texts: readon
 	const best = [...votes].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0];
 	const t = best && truths[best[0]];
 	if (!t) return { class: "no match" };
-	return { truth: t.n, class: !t.habit ? "wrong: noise"
-		: t.applies !== "everywhere" && m.applies !== t.applies ? "wrong: applies too widely"
+	return { truth: t.n, class: !t.habit ? (OPPOSITE.test(m.statement) ? "noise, maybe said the other way round" : "wrong: noise")
+		: t.applies !== "everywhere" && m.applies !== t.applies ? (m.applies === "everywhere" && m.statement.toLowerCase().includes(t.applies) ? "names its project, applies everywhere" : "wrong: applies too widely")
 		: t.goneOn && t.goneOn <= now && versions.some((v) => v >= t.goneOn! && v <= now) ? "wrong: past its exit line"
 		: t.stops && t.stops <= now ? "stopped, not past its exit line"
 		: t.applies === "everywhere" && m.applies !== "everywhere" ? "narrower than true" : "right" };
@@ -57,10 +61,15 @@ export function score(dir: string, from = 0) {
 	const root = join(dir, "work"), calls = join(dir, "calls"), entries: Entry[] = [], drafts: Draft[] = [];
 	const ids = PERSONAS.map((p) => p.id).filter((id) => finished(root, id));
 	const people = [], blocks: { persona: string; project: string; lines: number; cut: number; bytes: number }[] = [];
+	const settled: { persona: string; clock: string; dates: string[] }[] = [];
+	// Noise a habit call reported as a lasting pattern at least once, whether or not it ever got in.
+	const misread = new Map<string, { persona: string; kind: string; truth: string; statements: Map<string, boolean> }>(), noiseSaid = new Map<string, number>();
 	const refused: { persona: string; statement: string; cited: string[]; draft?: string }[] = [], models = new Set<string>();
 	let tokens = 0, used = 0;
 	for (const id of ids) {
 		const p = plan(id, from), truths = truthOf(p), points = timelineOf(root, id), end = points.at(-1)?.date ?? "";
+		for (const clock of [...new Set(points.flatMap((x) => Object.keys(x.versions)))].sort()) settled.push({ persona: id, clock: short(clock, id), dates: settledOn(points, clock) });
+		for (const t of truths) if (!t.habit && t.mentions.length) noiseSaid.set(t.noise!, (noiseSaid.get(t.noise!) ?? 0) + 1);
 		const store = new MemoryStore(join(root, id, "state"));
 		let records: DurableMemory[];
 		try {
@@ -108,8 +117,16 @@ export function score(dir: string, from = 0) {
 			if (reply.purpose !== "habits") continue;
 			const call = JSON.parse(readFileSync(join(calls, "pending", `${key}.json`), "utf8")) as Call;
 			const texts = new Map((JSON.parse(call.input) as { records: { id: string; content: string }[] }).records.map((r) => [r.id, r.content]));
-			let said: { patterns?: { statement?: string; cites?: string[] }[]; single?: { statement?: string; cites?: string[] }[] } = {};
+			let said: { patterns?: { statement?: string; cites?: string[]; lasting?: boolean }[]; single?: { statement?: string; cites?: string[] }[] } = {};
 			try { said = JSON.parse(reply.text.replace(/^```(?:json)?\s*|\s*```\s*$/gu, "")); } catch { /* an unreadable reply found nothing */ }
+			for (const x of said.patterns ?? []) {
+				if (!x.statement || x.lasting !== true) continue;
+				const t = truths[draftOf({ statement: x.statement, applies: "everywhere" }, (x.cites ?? []).map((c) => texts.get(c) ?? ""), truths, [], "").truth ?? -1];
+				if (!t || t.habit) continue;
+				const at = misread.get(`${id} ${t.n}`) ?? { persona: id, kind: t.noise!, truth: t.truth, statements: new Map<string, boolean>() };
+				misread.set(`${id} ${t.n}`, at);
+				at.statements.set(x.statement, OPPOSITE.test(x.statement));
+			}
 			for (const x of [...(said.patterns ?? []), ...(said.single ?? [])]) {
 				const cited = (x.cites ?? []).map((c) => texts.get(c)).filter((c): c is string => !!c);
 				if (!x.statement || wordedFrom(x.statement, cited) !== "other") continue;
@@ -123,16 +140,22 @@ export function score(dir: string, from = 0) {
 	for (const x of dispatched) tokens += x.tokens ?? 0;
 	const due = people.reduce((n, x) => n + x.inferred.due, 0), held = people.reduce((n, x) => n + x.inferred.in, 0);
 	const why = [...(ids.length < PERSONAS.length ? [`${ids.length}/${PERSONAS.length} 人跑完`] : []), ...(models.size === 1 ? [] : [`模型 ${models.size} 个：${[...models].join("、")}`]), ...(manifestOf(calls) ? [] : ["没有清单，不是正式的跑"])];
+	const misreadOf = (kinds: readonly string[]) => { const these = [...misread.values()].filter((x) => kinds.includes(x.kind)); return { of: kinds.reduce((n, k) => n + (noiseSaid.get(k) ?? 0), 0), reported: these.length, withoutOpposites: these.filter((x) => [...x.statements.values()].includes(false)).length }; };
+	const RECURRING = ["反复出现但不是习惯", "反复出现的事实"], recurring = misreadOf(RECURRING);
 	const wrong = drafts.filter((d) => d.class.startsWith("wrong") || d.class === "no match");
 	return { status: why.length ? `未完成：${why.join("；")}` : due && held * 2 < due ? `不足以判：应在册的推断习惯 ${due} 条，在册 ${held} 条` : "跑完，等审查逐条判", models: [...models],
 		calls: used, replies: existsSync(join(calls, "replies")) ? readdirSync(join(calls, "replies")).length : 0, tokens,
-		inferred: { due, in: held }, blocks: { limit: RESIDENT_BYTES, fits: blocks.every((b) => !b.cut && b.bytes <= RESIDENT_BYTES), each: blocks }, draft: { entries: drafts.length, wrong: wrong.length, list: drafts }, people, refused, entries };
+		inferred: { due, in: held }, blocks: { limit: RESIDENT_BYTES, fits: blocks.every((b) => !b.cut && b.bytes <= RESIDENT_BYTES), each: blocks }, draft: { entries: drafts.length, wrong: wrong.length, list: drafts }, people, refused,
+		noiseMisread: { byKind: Object.fromEntries([...noiseSaid.keys()].map((k) => [k, misreadOf([k])])), besideSpec: { kinds: RECURRING, ...recurring, note: recurring.of < 30 ? "不到 30 条，只作参考" : "" },
+			list: [...misread.values()].map((x) => ({ ...x, statements: [...x.statements].map(([statement, opposite]) => ({ statement, ...(opposite ? { maybeOpposite: true } : {}) })) })) },
+		settled, entries };
 }
 
 /** The entries as the reviewer reads them: no truth, no verdict, nothing the script thinks. */
-export const entriesText = (entries: readonly Entry[]): string => [`# 第 240 天在册的条目：${entries.length} 条`, "", "这里只有条目和它引用的记录，没有脚本的判断。", "",
+export const entriesText = (entries: readonly Entry[], settled: readonly { persona: string; clock: string; dates: string[] }[]): string => [`# 第 240 天在册的条目：${entries.length} 条`, "", "这里只有条目、它引用的记录和各时钟的结算日期，没有脚本的判断。引用的会话里本人说了什么，查同一目录的 `<人>-words.md`。", "",
+	"## 每个时钟结算过的日期", "", ...settled.map((s) => `- ${s.persona}，${s.clock === "everywhere" ? "全局" : s.clock}：${s.dates.join("、") || "没有结算过"}`), "",
 	...entries.flatMap((e, i) => [`## ${i + 1}. ${e.persona}：${e.statement}`, "", `- ${e.basis === "explicit" ? "明说" : "推断"}，适用 ${e.applies === "everywhere" ? "全局" : `只在 ${e.applies}`}，${e.since} 加入，${e.sessions} 个会话，最后说到 ${e.lastSaid ?? "不明"}`, "- 引用的记录：",
-		...e.cites.map((c) => `  - （${c.project}${c.basis ? `，${c.basis}` : ""}）${c.text.replace(/\s+/gu, " ")} — ${c.dates.join("、")}`), ""])].join("\n");
+		...e.cites.map((c) => `  - （${c.project}${c.basis ? `，${c.basis}` : ""}）${c.text.replace(/\s+/gu, " ")} — ${c.dates.join("、")}；${c.inSessions.join("、")}`), ""])].join("\n");
 
 if (process.argv[1] && resolve(process.argv[1]) === new URL(import.meta.url).pathname) {
 	const args = process.argv.slice(2), arg = (n: string) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : undefined; };
@@ -142,7 +165,8 @@ if (process.argv[1] && resolve(process.argv[1]) === new URL(import.meta.url).pat
 	const { entries, ...rest } = score(dir, from);
 	mkdirSync(join(out, "draft"), { recursive: true });
 	writeFileSync(join(out, "entries.json"), `${JSON.stringify(entries, null, "\t")}\n`);
-	writeFileSync(join(out, "entries.md"), entriesText(entries));
+	writeFileSync(join(out, "entries.md"), entriesText(entries, rest.settled));
+	for (const { id } of PERSONAS) writeFileSync(join(out, `${id}-words.md`), wordsOf(plan(id, from)));
 	writeFileSync(join(out, "draft", "draft.json"), `${JSON.stringify(rest, null, "\t")}\n`);
 	for (const { id } of PERSONAS) { const t = readable(id, from); writeFileSync(join(out, "draft", `${id}-truth.md`), t.truth); writeFileSync(join(out, "draft", `${id}-sessions.md`), t.sessions); }
 	console.log(JSON.stringify({ status: rest.status, calls: rest.calls, tokens: rest.tokens, entries: entries.length, inferred: rest.inferred, blocks: { fits: rest.blocks.fits, most: Math.max(0, ...rest.blocks.each.map((b) => b.bytes)) } }, null, 1));

@@ -4,7 +4,9 @@
 // pages, overlapping or not, can be read together.
 import { readFileSync } from "node:fs";
 
-export interface ToolUse { name: string; path?: string }
+/** `text`: what a Write wrote or an Edit put in, and `replaced` what the Edit took out. The log keeps them whole
+ * (checked on a tool call of 24 KB). */
+export interface ToolUse { name: string; path?: string; text?: string; replaced?: string }
 export interface AgentRun {
 	id: string;
 	/** The agent definition it ran as, and the prompt it was given. */
@@ -22,14 +24,15 @@ export interface AgentRun {
 /** How a subagent hands its last message back; the harness does not count it as a tool use. */
 const HANDBACK = "SubagentHandback";
 interface Body {
-	uuid?: string; subtype?: string; task_id?: string; agent_id?: string; subagent_type?: string; prompt?: string; status?: string;
+	uuid?: string; subtype?: string; claude_code_version?: string; task_id?: string; agent_id?: string; subagent_type?: string; prompt?: string; status?: string;
 	usage?: { total_tokens?: number; tool_uses?: number }; handback_report?: { text?: string };
 	message?: { model?: string; content?: unknown };
 }
-interface Block { type?: string; text?: string; name?: string; input?: { file_path?: string } }
+interface Block { type?: string; text?: string; name?: string; input?: { file_path?: string; content?: string; old_string?: string; new_string?: string } }
 
-export function agentRuns(files: readonly string[]): AgentRun[] {
-	const events = new Map<string, { at: number; kind: string; body: Body }>();
+interface Event { at: number; kind: string; body: Body }
+function eventsOf(files: readonly string[]): Event[] {
+	const events = new Map<string, Event>();
 	for (const file of files) {
 		const page = JSON.parse(readFileSync(file, "utf8")) as { ccr?: { data?: unknown }; data?: unknown };
 		const data = page.ccr?.data ?? page.data;
@@ -39,8 +42,14 @@ export function agentRuns(files: readonly string[]): AgentRun[] {
 			if (value?.uuid) events.set(value.uuid, { at: Date.parse(String(e.created_at)), kind, body: value.internal_anthropic_catchall ?? value });
 		}
 	}
-	const runs = new Map<string, AgentRun>(), said = new Map<string, string>(), counted = new Map<string, number>();
-	const ordered = [...events.values()].sort((a, b) => a.at - b.at);
+	return [...events.values()].sort((a, b) => a.at - b.at);
+}
+/** The Claude Code versions the pages name: only a session's start does, so mostly none. */
+export const versionsIn = (files: readonly string[]): string[] =>
+	[...new Set(eventsOf(files).flatMap((e) => (e.body.subtype === "init" && e.body.claude_code_version ? [e.body.claude_code_version] : [])))];
+
+export function agentRuns(files: readonly string[]): AgentRun[] {
+	const ordered = eventsOf(files), runs = new Map<string, AgentRun>(), said = new Map<string, string>(), counted = new Map<string, number>();
 	for (const { at, kind, body } of ordered) if (kind === "system" && body.subtype === "task_started" && body.task_id && body.subagent_type)
 		runs.set(body.task_id, { id: body.task_id, type: body.subagent_type, prompt: body.prompt ?? "", startedAt: at, models: [], tools: [], complete: false });
 	for (const { kind, body } of ordered) {
@@ -51,7 +60,7 @@ export function agentRuns(files: readonly string[]): AgentRun[] {
 			if (model && !run.models.includes(model)) run.models.push(model);
 			for (const block of (Array.isArray(body.message?.content) ? body.message.content : []) as Block[]) {
 				if (block.type === "text" && block.text?.trim()) said.set(run.id, block.text);
-				else if (block.type === "tool_use" && block.name && block.name !== HANDBACK) run.tools.push({ name: block.name, ...(block.input?.file_path ? { path: block.input.file_path } : {}) });
+				else if (block.type === "tool_use" && block.name && block.name !== HANDBACK) run.tools.push({ name: block.name, ...(block.input?.file_path ? { path: block.input.file_path } : {}), ...(block.name === "Write" ? { text: block.input?.content } : block.name === "Edit" ? { text: block.input?.new_string, replaced: block.input?.old_string } : {}) } as ToolUse);
 			}
 		} else if (body.subtype === "task_notification") {
 			run.ended = { status: body.status ?? "", last: body.handback_report?.text ?? "", ...(body.usage?.total_tokens === undefined ? {} : { tokens: body.usage.total_tokens }) };

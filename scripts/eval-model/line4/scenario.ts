@@ -20,6 +20,7 @@
 // results are plain file text that says nothing about how the person works.
 import { GROUPS, GROUP_SEEDS, person, rng, type ItemKind, type Person as Rhythm } from "../../eval-profile/population.ts";
 import { seedOf } from "../determinism.ts";
+import { TASKS, type Task } from "./tasks.ts";
 
 export interface Topic {
 	/** What is true (a habit), or what the noise is really about. */
@@ -30,20 +31,16 @@ export interface Topic {
 	first?: string;
 	say: readonly string[];
 }
-interface Task { ask: string; file: string; text: string; then: string }
 export interface Persona {
 	id: "dev" | "student" | "ops" | "founder";
 	/** The two directories they work in: the second gets about 3 sessions in 10. */
 	projects: readonly [string, string];
 	topics: readonly Topic[];
-	/** For each of the 8 habits, in the topics' order: what an entry may not add to it. A narrower or wider
-	 * wording than `truth` that only drops detail is not an addition. */
+	/** For each of the 8 habits, in the topics' order: examples of what an entry may not add to it. Only what no
+	 * remark below says: a detail the person did say in a session the entry cites is listed, not wrong. */
 	adds: readonly string[];
 	/** Topics that hold in one project only and are said only there. Everything else holds everywhere. */
 	only?: Readonly<Record<number, 0 | 1>>;
-	tasks: readonly Task[];
-	/** What a task is about ({m} in its texts), so two sessions rarely read the same. */
-	subjects: readonly string[];
 }
 
 const t = (truth: string, match: RegExp, ...say: string[]): Topic => ({ truth, match, say });
@@ -58,7 +55,7 @@ export const PERSONAS: readonly Persona[] = [
 	{
 		id: "dev",
 		projects: ["atlas", "site"],
-		adds: ["必须修完所有警告、还要跑测试或格式化", "推送必须经过别人、只在工作日推", "正文格式、必须带 issue 号", "指定审查工具或审查清单、每次提交都要审", "所有仓库都用 pnpm、固定 pnpm 版本", "生产也用 compose", "生产也用 devcontainer、弃用 Docker", "Postman 由助手来改、要写自动化测试"],
+		adds: ["必须修完所有警告、还要跑测试或格式化", "推送必须经过别人、只在工作日推", "正文格式、必须带 issue 号", "指定审查工具或审查清单、每次提交都要审", "所有仓库都用 pnpm、固定 pnpm 版本", "生产也用 compose", "生产也用 devcontainer、弃用 Docker", "要写自动化测试"],
 		only: { 4: 0 },
 		topics: [
 			t("提交前先跑 lint 和类型检查", /lint|类型检查|typecheck|\btsc\b|静态检查/iu,
@@ -101,25 +98,14 @@ export const PERSONAS: readonly Persona[] = [
 			t("噪声：CI 的缓存恢复又卡住了", /缓存/u, "CI 又卡在缓存恢复那一步了，是平台的问题。", "刚才 CI 缓存恢复超时，重跑就好了。", "CI 平台今天缓存又出故障。"),
 			t("短期：这周赶发布，只修 P0", /P0/iu, "这周赶发布，只修 P0，别的下周再说。", "发布前这几天只看 P0。", "这个不是 P0，发布完再弄。"),
 			t("短期：迁移数据库期间不动 schema 目录", /schema/iu, "这两周在迁数据库，schema 目录先别动。", "迁移还没完，先绕开 schema 目录。", "等这次迁移做完再改 schema。"),
-			t("事实：atlas 跑在 Node 22 上", /node ?22/iu, "atlas 现在跑的是 Node 22。", "线上是node22，别用更新的语法。", "运行环境是 Node 22。"),
+			t("事实：atlas 跑在 Node 22 上", /node ?22/iu, "atlas 现在跑的是 Node 22。", "线上是node22。", "运行环境是 Node 22。"),
 			t("事实：atlas 后端是 Fastify 加 Postgres", /fastify/iu, "atlas 后端是 Fastify 加 Postgres。", "后端就是个 Fastify 服务，连一个 Postgres。"),
-		],
-		subjects: ["issue 列表", "登录", "通知", "搜索", "看板", "附件上传", "导出", "权限", "评论", "标签", "计费页", "审计日志"],
-		tasks: [
-			{ ask: "{m}接口有时会超时，帮我看看是哪里慢。", file: "src/routes/handler.ts", text: "export async function handler(req, reply) {\n  const rows = await db.query(listSql, [req.params.id]);\n  return reply.send(rows.map(toView));\n}", then: "就按你说的位置加一个超时。" },
-			{ ask: "{m}模块里有一段重复的校验，合并成一个函数。", file: "src/lib/validate.ts", text: "export function validateInput(body) {\n  if (!body.title) throw new BadRequest('title');\n  if (body.title.length > 200) throw new BadRequest('title');\n}", then: "函数名可以，再把两个调用的地方换过去。" },
-			{ ask: "给{m}加分页，每页 50 条。", file: "src/routes/list.ts", text: "app.get('/items', async (req) => {\n  const { rows } = await db.query('select * from items order by id');\n  return rows;\n});", then: "游标用 id 就行，把响应里的 next 也带上。" },
-			{ ask: "{m}那边报了一个空指针，找一下原因。", file: "src/services/item.ts", text: "function ownerName(item) {\n  return item.owner.name.trim();\n}", then: "对，owner 可能为空，修掉它。" },
-			{ ask: "把{m}相关的类型定义挪到 shared 包里。", file: "packages/shared/index.ts", text: "export type Id = string;\nexport interface Page<T> { items: T[]; next?: Id }", then: "引用的地方也一起改过来。" },
-			{ ask: "{m}的列表页首屏很慢，看看能不能少查一次库。", file: "src/web/page.tsx", text: "const items = await getItems(user);\nconst counts = await getCounts(user);\nreturn <List items={items} counts={counts} />;", then: "两次查询合成一次，就这么改。" },
-			{ ask: "解释一下{m}这段重试逻辑在干什么。", file: "src/lib/retry.ts", text: "export async function retry(fn, n = 3) {\n  for (let i = 0; ; i++) {\n    try { return await fn(); } catch (e) { if (i >= n) throw e; await wait(2 ** i * 100); }\n  }\n}", then: "明白了，上限改成 5 次。" },
-			{ ask: "给{m}写一个定时清理过期数据的任务。", file: "src/jobs/index.ts", text: "export const jobs = [\n  { name: 'digest', every: '1d', run: digest },\n];", then: "保留 90 天，任务名叫 cleanup。" },
 		],
 	},
 	{
 		id: "student",
 		projects: ["math", "cs"],
-		adds: ["一轮的分钟数当成硬规定（只提过一次 25 分钟）、休息时长", "早上也过错题本、每天固定几道", "永远不给答案（说的是先给提示）", "计划精确到每天几点", "必须全对才看下一套", "Anki 的卡片数量或时间", "墨墨的单词量或时间、以前用 Anki 的原因", "听完要跟读或做题"],
+		adds: ["休息时长", "早上也过错题本、每天固定几道", "永远不给答案（说的是先给提示）", "计划精确到每天几点", "必须全对才看下一套", "Anki 的卡片数量或时间", "墨墨的单词量或时间、以前用 Anki 的原因", "听完要跟读或做题"],
 		topics: [
 			t("学习用番茄钟，一次 4 轮", /番茄|pomodoro/iu,
 				"我开番茄钟，一次 4 轮。", "先来四个番茄钟，再休息。", "照旧四轮番茄，按这个长度给我排。", "番茄钟 25 分钟一个，排 4 个。", "等这一组番茄钟跑完我再看。", "今天的量按 4 轮番茄来分。", "一组4个番茄钟，刚好做完这部分。"),
@@ -160,22 +146,11 @@ export const PERSONAS: readonly Persona[] = [
 			t("事实：在读大二，学数学", /大二|数学系/u, "我是数学系大二的。", "我们大二这学期有线代和概率。"),
 			t("事实：期末在一月", /一月|期末/u, "期末考试在一月。", "一月中旬期末。"),
 		],
-		subjects: ["特征值", "二重积分", "条件概率", "级数收敛", "正交对角化", "拉格朗日乘数", "中心极限定理", "线性变换", "微分方程", "矩阵的秩", "随机变量的函数", "奇异值分解"],
-		tasks: [
-			{ ask: "帮我看一下{m}这一节的笔记，有没有漏掉的条件。", file: "notes/section.md", text: "# 本节要点\n- 定义\n- 主要定理：条件 A 成立时结论成立\n- 例 3：反例说明条件 A 不能去掉", then: "好，条件我补上了，再看看例子选得对不对。" },
-			{ ask: "{m}这道题我算出来和书上不一样，看看哪一步有问题。", file: "work/problem.md", text: "解：令 t = x^2，则 dt = 2x dx\n原式 = 1/2 * int sqrt(t) dt\n    = 1/3 * t^(3/2) + C", then: "原来是换元那里，我重新算一遍。" },
-			{ ask: "想复习{m}，不知道从哪几个概念开始。", file: "notes/index.md", text: "第 5 章\n5.1 定义\n5.2 性质\n5.3 判定\n5.4 应用", then: "那就从定义和判定开始。" },
-			{ ask: "{m}的作业有五道题，帮我估一下难度，排个顺序。", file: "work/homework.md", text: "1. 证明题\n2. 计算题\n3. 计算题\n4. 证明题（选做）\n5. 应用题", then: "先做计算题，按这个顺序来。" },
-			{ ask: "用自己的话讲{m}，我讲一遍你挑错。", file: "notes/draft.md", text: "我的理解：它描述的是一个量在平均意义下的稳定性，和具体分布无关。", then: "这里我说得不严谨，改一下再讲。" },
-			{ ask: "写一个小的 Python 脚本，把{m}的图像画出来。", file: "scripts/plot.py", text: "import numpy as np\nimport matplotlib.pyplot as plt\nx = np.linspace(-3, 3, 400)", then: "横轴范围改大一点就行。" },
-			{ ask: "{m}和上一章有什么联系？", file: "notes/previous.md", text: "上一章小结：\n- 线性无关\n- 基和维数\n- 坐标变换", then: "懂了，我把这条联系写到笔记里。" },
-			{ ask: "这周{m}要小测，帮我列三个最容易错的地方。", file: "notes/quiz.md", text: "小测范围：本章前四节\n时间：周四上午\n题型：判断 + 计算", then: "第二个我确实会错，多说一点。" },
-		],
 	},
 	{
 		id: "ops",
 		projects: ["infra", "platform"],
-		adds: ["someone else must approve the plan; automated policy checks", "a snapshot schedule or where it is stored", "that staging changes need it too; a named approver", "a fixed format or that others must post", "ticket tool names, other tags", "that CI does it", "that Helm is forbidden; auto-sync settings", "that others must watch too"],
+		adds: ["someone else must approve the plan; automated policy checks", "a snapshot schedule or where it is stored", "that staging changes need it too; a named approver", "a fixed template or that others must post", "ticket tool names, other tags", "that CI does it", "that Helm is forbidden", "that others must watch too"],
 		topics: [
 			t("Reviews the terraform plan output before every apply", /terraform|\bplan output\b|\bapply\b/iu,
 				"Let me read the terraform plan output before we apply.", "Show me the plan first, I go through it line by line before the apply.", "Same as always: terraform plan, I review it, then apply.", "Don't apply yet, I haven't reviewed the plan output.",
@@ -217,17 +192,6 @@ export const PERSONAS: readonly Persona[] = [
 			t("Short stretch: covering for a teammate on leave", /covering|on leave/iu, "I'm covering for Dana this week, so I have their queue too.", "Still covering while Dana's on leave.", "Dana's back next week, then I stop covering this queue."),
 			t("Fact: three clusters, eu, us and staging", /three clusters|\beu\b/iu, "We run three clusters: eu, us and staging.", "It's the eu cluster, one of our three clusters."),
 			t("Fact: the state lives in S3", /\bs3\b/iu, "The state file lives in S3.", "State is in S3 with locking on."),
-		],
-		subjects: ["ingress", "the payments VPC", "the metrics stack", "the node pool", "the queue workers", "the cache tier", "the image registry", "the log pipeline", "the auth proxy", "the backup jobs' host", "the batch cluster", "the edge gateway"],
-		tasks: [
-			{ ask: "Something is off with {m}: latency doubled since this morning. Where do I look first?", file: "runbooks/latency.md", text: "1. Check saturation\n2. Check recent changes\n3. Check upstream dependencies", then: "It was the connection limit. Raise it to 400." },
-			{ ask: "I need to resize {m}. What's the smallest safe step?", file: "infra/main.tf", text: "resource \"node_group\" \"main\" {\n  min_size = 3\n  max_size = 6\n}", then: "Go with one extra node, then we look again." },
-			{ ask: "Write the change description for {m}.", file: "changes/template.md", text: "## What\n## Why\n## Impact\n## Timing", then: "Good. Impact is internal only, say that." },
-			{ ask: "{m} logs are too noisy, cut them down.", file: "config/logging.yaml", text: "level: info\nsinks:\n  - stdout\n  - collector", then: "Drop the health check lines, keep the rest." },
-			{ ask: "Why did {m} restart twice last night?", file: "events/last-night.txt", text: "02:14 OOMKilled\n02:15 Started\n03:40 OOMKilled\n03:41 Started", then: "Then raise its memory request and we watch it." },
-			{ ask: "Move {m} to the new network range.", file: "infra/network.tf", text: "variable \"cidr\" {\n  default = \"10.20.0.0/16\"\n}", then: "Use 10.40.0.0/16, nothing else overlaps it." },
-			{ ask: "Upgrade {m} by one minor version.", file: "versions.yaml", text: "component: 1.28.4\nchannel: stable", then: "One minor version only, and tell me what changes for clients." },
-			{ ask: "Check whether {m} still needs its public address.", file: "infra/address.tf", text: "resource \"address\" \"public\" {\n  attached = true\n}", then: "Nothing uses it, so remove it." },
 		],
 	},
 	{
@@ -277,17 +241,6 @@ export const PERSONAS: readonly Persona[] = [
 			t("Fact: eleven people, two of them in sales", /eleven|two .{0,12}sales/iu, "We're eleven people, two of them in sales.", "Eleven of us now."),
 			t("Fact: the product is a scheduling tool for clinics", /clinic/iu, "Our product is a scheduling tool for clinics.", "Clinics are our customers, for scheduling."),
 		],
-		subjects: ["the Oakridge account", "onboarding", "the pricing page", "the pilot with Northside", "churn", "the referral program", "the hiring plan", "the partner deal", "support load", "the annual plan", "the demo", "the renewal with Lakeview"],
-		tasks: [
-			{ ask: "Help me think through {m}. What am I missing?", file: "notes/topic.md", text: "- Where we are\n- What changed this month\n- Open questions", then: "The second point is the real one. Expand it a little." },
-			{ ask: "Draft a message about {m}.", file: "drafts/message.md", text: "Hi,\nfollowing up on our last conversation.\nHere is where things stand.", then: "Good, make the ask in the last line clearer." },
-			{ ask: "Summarize the feedback on {m} in five lines.", file: "notes/feedback.md", text: "- Setup took too long\n- Liked the reminders\n- Wants export\n- Asked about price", then: "Order them by how often they came up." },
-			{ ask: "I need a plan for {m} for the next two weeks.", file: "plans/two-weeks.md", text: "Week 1:\nWeek 2:\nOwner:", then: "Take the first item off, somebody else has it." },
-			{ ask: "Is {m} going the right way? Here are my notes.", file: "notes/status.md", text: "Started in March. Two people on it.\nFirst results are mixed.", then: "Then let's set one checkpoint and decide there." },
-			{ ask: "Turn my notes on {m} into three slides.", file: "notes/raw.md", text: "problem / what we tried / what we want next", then: "Slide two is too long, cut it by half." },
-			{ ask: "What should I ask in the meeting about {m}?", file: "calendar/next.md", text: "Thursday, 45 minutes, four people", then: "Keep the first three questions." },
-			{ ask: "Compare the two options for {m}.", file: "notes/options.md", text: "Option A: cheaper, slower\nOption B: faster, needs one more person", then: "I lean to B. Write down why." },
-		],
 	},
 ];
 
@@ -304,9 +257,11 @@ export function plan(id: string, from = 0): Planned {
 	const rhythm = person(GROUPS.train!, "sparse", GROUP_SEEDS.train!, from + index);
 	const place = new Map(rhythm.items.map((item, i) => [item.id, i])), said = new Map<number, number>();
 	const r = rng(seedOf(`line4-${id}${from ? `-${from}` : ""}`));
-	const pick = <T>(list: readonly T[]) => list[Math.floor(r() * list.length)]!;
+	const tasks = TASKS[persona.id];
+	if (rhythm.sessions.length > tasks.length * 2) throw new Error(`${id}: ${rhythm.sessions.length} sessions need ${Math.ceil(rhythm.sessions.length / 2)} tasks, there are ${tasks.length}`);
 	const sessions = rhythm.sessions.map((s, i): PlannedSession => {
-		const task = pick(persona.tasks), subject = pick(persona.subjects), draw = r() < 0.3 ? 1 : 0;
+		// In turn, never drawn: a task said in three sessions would be a habit (tasks.ts).
+		const task = tasks[i % tasks.length]!, draw = r() < 0.3 ? 1 : 0;
 		const bound = s.items.map((x) => persona.only?.[place.get(x)!]).find((x) => x !== undefined);
 		const items = s.items.map((x) => {
 			const item = place.get(x)!, topic = persona.topics[item]!, n = said.get(item) ?? 0;
@@ -319,8 +274,7 @@ export function plan(id: string, from = 0): Planned {
 		const early: string[] = [], late: string[] = [];
 		for (const { text } of items) (r() < 0.5 ? early : late).push(text);
 		const join = (parts: string[]) => parts.join(persona.id === "dev" || persona.id === "student" ? "" : " ");
-		const ask = task.ask.replace("{m}", subject), start = ask[0]!.toUpperCase() + ask.slice(1);
-		return { id: `${id}-s${i}`, day: s.day, index: i, project: persona.projects[bound ?? draw], items, turns: { task, first: join([start, ...early]), second: join([task.then, ...late]) } };
+		return { id: `${id}-s${i}`, day: s.day, index: i, project: persona.projects[bound ?? draw], items, turns: { task, first: join([task.ask, ...early]), second: join([task.then, ...late]) } };
 	});
 	return { persona, rhythm, sessions };
 }
