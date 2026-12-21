@@ -189,7 +189,12 @@ export function collectLog(dir: string, pages: readonly string[]): Collected {
 		const client = seen.filter((c) => c.at <= its[0]!.startedAt).at(-1)?.version;
 		if (client ? !admit(client) : !made.versions.length) { out.waiting.push(call.key); continue; }
 		const run = its[0]!, why = its.length > 1 ? `${its.length} subagents answered it` : wrongRun(run, made, call.key, request, answer) ?? wrongFile(dir, call.key, lastLine(run.ended!.last), made) ?? changed(run, made, answer);
-		if (why) { out.voided.push({ key: call.key, why, tokens: its.reduce((n, r) => n + (r.ended!.tokens ?? 0), 0) }); rmSync(answer, { force: true }); continue; }
+		if (why) {
+			out.voided.push({ key: call.key, why, tokens: its.reduce((n, r) => n + (r.ended!.tokens ?? 0), 0) });
+			// Its hand-out goes with the reply: read again before it is handed out anew, the same page must not count it twice.
+			for (const file of [answer, path]) rmSync(file, { force: true });
+			continue;
+		}
 		accept(dir, call, readFileSync(answer, "utf8"), run.models[0]!, run.ended!.tokens, { modelFrom: "log", agent: run.id, ...(client ? { client } : {}) });
 		out.taken.push(call.key);
 	}

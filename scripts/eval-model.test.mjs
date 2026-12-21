@@ -136,8 +136,28 @@ test('taking replies back by the event log: the manifest\'s agent and model, its
 	assert.ok(existsSync(by.cut.answer) && !existsSync(by.model.answer));
 	const line = JSON.parse(readFileSync(join(dir, 'calls.jsonl'), 'utf8').trim());
 	assert.deepEqual([line.model, line.modelFrom, line.agent, line.client, line.tokens], [model, 'log', 'agent-good', CLIENT, 20_000]);
+	// The same page read again, as the runbook says to while a call waits: what was thrown away is not thrown away twice.
+	const again = collectLog(dir, [file]);
+	assert.deepEqual([again.taken, again.voided, again.waiting.sort()], [[], [], [by.cut.key, by.absent.key].sort()]);
 	// Handed out again, a call's earlier subagent no longer counts.
 	assert.equal(agentRuns([file]).length, 9);
+}));
+
+test('a reply thrown away beside one still waiting, by the command the runbook gives: counted once, and handed out again once the other is in', () => run((dir) => {
+	const run = join(dir, 'run'), calls = join(run, 'calls'), kept = join(dir, 'kept');
+	const round = (...more) => { const r = spawnSync(process.execPath, ['--no-warnings', new URL('./eval-model/round.ts', import.meta.url).pathname, '--line', '4', '--dir', run, '--save', kept, '--most', '2', ...more], { encoding: 'utf8' }); return [r.status, r.stdout + r.stderr]; };
+	assert.equal(round()[0], 0);
+	const [good, bad] = JSON.parse(readFileSync(join(calls, 'out.json'), 'utf8')).map((key) => ({ id: key, key, request: join(calls, 'requests', `${key}.md`), answer: join(calls, 'answers', `${key}.txt`) }));
+	for (const x of [good, bad]) writeFileSync(x.answer, 'a summary');
+	const older = page(calls, 'older', [good], dir), newer = page(calls, 'newer', [{ ...bad, model: 'claude-other' }], dir);
+	const [waits, first] = round('--log', newer);
+	assert.equal(waits, 1);
+	assert.match(first, /^taken 0, voided 1, waiting 1$/mu);
+	const [code, text] = round('--log', `${newer},${older}`);
+	assert.equal(code, 0, text);
+	assert.match(text, /^taken 1, voided 0, waiting 0$/mu);
+	assert.match(text, /^used so far: 1 taken, 1 voided, 40000 tokens/mu);
+	assert.ok(text.includes(`Read ${bad.request} and do what it says.`), 'the one thrown away is handed out again');
 }));
 
 test('a reply file that is not what its subagent wrote is not taken, however it was changed after', () => run((dir) => {
