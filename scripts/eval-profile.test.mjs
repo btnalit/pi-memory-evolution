@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { GROUPS, GROUP_SEEDS, person } from './eval-profile/population.ts';
 import { blockEchoes, FIDELITY, observe } from './eval-profile/model.ts';
 import { evaluate, RECENT_GAPS } from './eval-profile/reference.ts';
-import { emptyTally, everySevenDataDays, intervals, score, summary } from './eval-profile/metrics.ts';
+import { emptyTally, everySevenDataDays, intervals, lastingOut, score, summary } from './eval-profile/metrics.ts';
 import { scoreProbe, summaryProbe } from './eval-profile/metrics-probe.ts';
 import { interval } from './eval-profile/bootstrap.ts';
 import { drive } from './eval-profile/drive.ts';
@@ -123,6 +123,14 @@ test('line 1: intervals are drawn over people, and the version-counted measures 
 	assert.deepEqual([...read[2].members].sort(), [...all[1].members].sort(), 'on the 21st data day, what the 14th left');
 	assert.deepEqual(interval([1, 1, 1], (x) => x, () => 2), [0.5, 0.5], 'people who agree leave no doubt');
 	assert.equal(interval([], () => 0, () => 0), null);
+});
+
+test('a lasting habit is missing in the versions it is out of after it had been in, however it comes back', () => {
+	const o = one('normal', 0), key = (kind) => { const item = o.person.items.find((x) => x.kind === kind); return [...o.itemOf].find(([, id]) => id === item.id)[0]; };
+	const [daily, weekly, stopped] = ['long', 'weekly', 'stopping'].map(key), of = (...versions) => lastingOut(o, { snapshots: versions.map((members, i) => ({ scope: 'global', version: i + 1, day: i, members: new Set(members) })), versionEvents: [] });
+	assert.deepEqual(of([], [daily], [daily]), { out: 0, exits: 0 }, 'not in yet is not missing');
+	assert.deepEqual(of([daily, weekly], [weekly], [], [daily], []), { out: 6, exits: 3 }, 'the first is out of versions 2, 3 and 5, the second of 3 to 5');
+	assert.deepEqual(of([stopped], []), { out: 0, exits: 0 }, 'a habit that stopped is meant to go');
 });
 
 test('the real code\'s run goes on from the people already done', () => {

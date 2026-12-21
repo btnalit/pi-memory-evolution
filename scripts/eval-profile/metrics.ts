@@ -64,6 +64,22 @@ export function everySevenDataDays(o: Observed, timeline: Timeline): Timeline {
 	return { snapshots, versionEvents: [], undo: [0, 0], ...(timeline.firstPass ? { firstPass: timeline.firstPass } : {}) };
 }
 
+/** How often a lasting habit is missing: the versions of the person's clock in which one that had been in the profile is
+ * out of it, summed over the habits, and how many times one left. */
+export function lastingOut(o: Observed, timeline: Timeline): { out: number; exits: number } {
+	const been = new Set<string>(), lasting = o.person.items.filter((item) => LASTING.has(item.kind)).map((item) => item.id);
+	let out = 0, exits = 0, before = new Set<string>();
+	for (const snapshot of timeline.snapshots.filter((s) => s.scope === "global")) {
+		const now = holds(o, snapshot.members);
+		for (const id of lasting) {
+			if (now.has(id)) been.add(id);
+			else if (been.has(id)) { out++; if (before.has(id)) exits++; }
+		}
+		before = now;
+	}
+	return { out, exits };
+}
+
 export function score(o: Observed, timeline: Timeline, into: Tally): void {
 	const person: Person = o.person;
 	// The profile as published: every scope's members after each version of the global clock.

@@ -13,19 +13,31 @@ const linesOf = (path: string): string[] => (existsSync(path) ? readFileSync(pat
 const read = <T>(path: string): T => JSON.parse(readFileSync(path, "utf8")) as T;
 
 export interface Hit { key: string; purpose: Purpose; words: string[] }
-/** `own`: how many replies have one of the words because their request has it too. */
-export function wordHits(dir: string, words: readonly string[]): { replies: number; hits: Hit[]; own: number } {
-	const calls = join(dir, "calls"), files = readdirSync(join(calls, "replies")).filter((f) => f.endsWith(".json")).sort(), hits: Hit[] = [];
+export interface Hits {
+	/** Replies looked at, and those with a word their request has not. */
+	replies: number; hits: Hit[];
+	/** How many have one of the words because their request has it too. */
+	own: number;
+	/** Replies left out: this run asks for none of them. A run set up again on other code keeps the replies to the
+	 * prompts that changed. Until everybody is done, some of these may only not have been asked for yet. */
+	unused: number;
+	done: boolean;
+}
+export function wordHits(dir: string, words: readonly string[]): Hits {
+	const calls = join(dir, "calls"), work = join(dir, "work"), names = (sub: string) => readdirSync(join(calls, sub)).filter((f) => f.endsWith(".json")).sort();
+	const people = existsSync(work) ? readdirSync(work, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => join(work, e.name, "calls.json")) : [];
+	const used = new Set(people.filter((path) => existsSync(path)).flatMap((path) => read<string[]>(path))), files = names("replies"), asked = new Set(names("pending"));
+	// Everybody who was started has finished, and no call waits for its reply.
+	const done = people.length > 0 && people.every((path) => existsSync(path)) && [...asked].every((file) => files.includes(file));
+	const hits: Hit[] = [], seen = files.filter((file) => used.has(file.slice(0, -5)) || (!done && asked.has(file)));
 	let own = 0;
-	for (const file of files) {
+	for (const file of seen) {
 		const reply = read<Reply>(join(calls, "replies", file)), text = reply.text.toLowerCase(), has = words.filter((w) => text.includes(w.toLowerCase()));
 		if (!has.length) continue;
-		// A run set up again from its recordings writes its calls down as it replays them.
-		if (!existsSync(join(calls, "pending", file))) throw new Error(`the call of ${reply.key} is not on disk: run a round first, it writes them down again`);
-		const { system, input } = read<Call>(join(calls, "pending", file)), asked = `${system}\n${input}`.toLowerCase(), alone = has.filter((w) => !asked.includes(w.toLowerCase()));
+		const { system, input } = read<Call>(join(calls, "pending", file)), request = `${system}\n${input}`.toLowerCase(), alone = has.filter((w) => !request.includes(w.toLowerCase()));
 		if (alone.length) hits.push({ key: reply.key, purpose: reply.purpose, words: alone }); else own++;
 	}
-	return { replies: files.length, hits, own };
+	return { replies: seen.length, hits, own, unused: files.length - seen.length, done };
 }
 
 /** Takes replies out of a run that has none handed out: their text and log line go to discarded.jsonl, what they cost
@@ -54,7 +66,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 	const args = process.argv.slice(2), arg = (n: string) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : undefined; };
 	const words = (arg("words") ?? "").split(",").map((w) => w.trim()).filter(Boolean);
 	if (!arg("dir") || !words.length) throw new Error("usage: tainted.ts --dir <run dir> --words <word>[,<word>...]");
-	const { replies, hits, own } = wordHits(resolve(arg("dir")!), words);
+	const { replies, hits, own, unused, done } = wordHits(resolve(arg("dir")!), words);
 	for (const h of hits) console.log(`hit ${h.key} (${h.purpose}): ${h.words.join(", ")}`);
 	console.log(`${hits.length} of ${replies} replies have a word their request has not; ${own} more have only words that are in their request`);
+	if (unused) console.log(`${unused} more replies were not looked at: ${done ? "they answer prompts this run does not ask" : "no call has asked for them so far"}`);
+	if (!done) { console.log("the run is not done: go on until it is, then look again"); process.exitCode = 1; }
 }

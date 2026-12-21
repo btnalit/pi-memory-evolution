@@ -309,7 +309,7 @@ test('words a subagent was given beside its request are looked for in the replie
 	// A word the request has as well says nothing.
 	assert.ok(/user/iu.test(readFileSync(join(calls, 'pending', `${clean.key}.json`), 'utf8')) && !/reset/iu.test(readFileSync(join(calls, 'pending', `${tainted.key}.json`), 'utf8')), 'fixture');
 	assert.equal(round('--log', log)[0], 0);
-	assert.deepEqual(wordHits(run, ['user', 'reset']), { replies: 2, hits: [{ key: tainted.key, purpose: 'summary', words: ['reset'] }], own: 1 });
+	assert.deepEqual(wordHits(run, ['user', 'reset']), { replies: 2, hits: [{ key: tainted.key, purpose: 'summary', words: ['reset'] }], own: 1, unused: 0, done: false });
 	// Two finished people, one of whom used it: that one runs again.
 	for (const [who, used] of [['x', [clean.key]], ['y', [clean.key, tainted.key]]]) { mkdirSync(join(run, 'work', who), { recursive: true }); writeFileSync(join(run, 'work', who, 'calls.json'), JSON.stringify(used)); }
 	const next = out();
@@ -332,6 +332,33 @@ test('words a subagent was given beside its request are looked for in the replie
 	discard(run, [clean.key], 'a second one');
 	writeFileSync(join(calls, 'pending', `${clean.key}.json`), JSON.stringify({ key: clean.key, purpose: 'summary', system: '', input: '' }));
 	assert.ok(!collectLog(calls, [log]).taken.includes(clean.key));
+}));
+
+test('words are looked for in the replies a finished run uses: those to a prompt that has changed since are counted apart', () => run((dir) => {
+	const calls = join(dir, 'calls'), kept = [];
+	const answer = (system, text) => { const key = keyOf(system, 'I'); writeFileSync(join(calls, 'replies', `${key}.json`), JSON.stringify({ key, purpose: 'habits', model: 'm', text })); return key; };
+	const walk = (...asked) => { const r = new Recorder(calls); for (const system of asked) r.ask('habits', system, 'I'); return r.used; };
+	const finish = (who, used) => { mkdirSync(join(dir, 'work', who), { recursive: true }); writeFileSync(join(dir, 'work', who, 'calls.json'), JSON.stringify(used)); };
+	const look = () => { const r = spawnSync(process.execPath, ['--no-warnings', new URL('./eval-model/tainted.ts', import.meta.url).pathname, '--dir', dir, '--words', 'reset'], { encoding: 'utf8' }); return [r.status, r.stdout + r.stderr]; };
+	new Recorder(calls);
+	// Set up from recordings on other code, before its first round: nobody has asked for anything, and it says so.
+	for (const [system, text] of [['same', 'fine'], ['old prompt', 'after the reset'], ['same too', 'the reset']]) kept.push(answer(system, text));
+	assert.deepEqual(wordHits(dir, ['reset']), { replies: 0, hits: [], own: 0, unused: 3, done: false });
+	assert.match(look()[1], /3 more replies were not looked at: no call has asked for them so far\nthe run is not done/u);
+	// One person is done, the other waits on the prompt that changed.
+	finish('x', walk('same'));
+	mkdirSync(join(dir, 'work', 'y'));
+	assert.throws(() => walk('same', 'new prompt'), Pending);
+	assert.deepEqual(wordHits(dir, ['reset']), { replies: 1, hits: [], own: 0, unused: 2, done: false });
+	assert.equal(look()[0], 1);
+	answer('new prompt', 'fine');
+	assert.equal(wordHits(dir, ['reset']).done, false, 'answered, but not walked to the end yet');
+	finish('y', walk('same', 'new prompt', 'same too'));
+	assert.deepEqual(wordHits(dir, ['reset']), { replies: 3, hits: [{ key: kept[2], purpose: 'habits', words: ['reset'] }], own: 0, unused: 1, done: true });
+	assert.deepEqual(look(), [0, `hit ${kept[2]} (habits): reset\n1 of 3 replies have a word their request has not; 0 more have only words that are in their request\n1 more replies were not looked at: they answer prompts this run does not ask\n`]);
+	// A call that was asked and is not any more, as after a reply before it was taken out: not in use, not judged.
+	assert.equal(walk('old prompt').length, 1);
+	assert.deepEqual([wordHits(dir, ['reset']).hits.length, wordHits(dir, ['reset']).unused], [1, 1]);
 }));
 
 test('a run is saved and set up again elsewhere, each reply checked against its logged hash', () => run((dir) => {

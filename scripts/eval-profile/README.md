@@ -24,6 +24,7 @@ Nothing here ships: `scripts/` is not in the package, and the results live in `d
 | `lines.ts` | The thresholds of both lines, once. |
 | `run.ts` | The runner: reference rules in-process, the real code in worker processes (`worker.ts`). |
 | `final.ts` | The tables the lines are judged on, each cell with its interval. |
+| `windows.ts` | Two windows of the exit line over the same people: how often a habit still in use is missing, how long a stopped one stays. Reported, not judged. |
 | `compare.ts`, `compare-probe.ts` | Spec, reference and real code side by side, against the line. |
 
 The stub model answers each habit call from the decisions drawn in `model.ts`, by the record's text: each
@@ -83,7 +84,8 @@ against reference C, with the block and the probe too.
   reported for the reference rules too).
 - **Unusual gap.** As in the spec's data, a habit whose person has no 4 more versions after it stopped
   counts as gone (`pausefadeStillInAfter4Versions`); the share among the ones that do is
-  `pausefadeMeasurable`.
+  `pausefadeMeasurable`. For normal people this cell needs 11,000 of them: the first 1000 read .110 where 11,000
+  read .138, and the line is .15. Whoever changes a rule for joining or leaving checks it again on as many.
 - **Undo.** The real code undoes the whole version with `/memory profile undo N`'s own call; success is
   nothing left over (no record skipped). The reference rules count a version whole when every record it
   moved still stands where the version put it one version later, as the spec's `batchOk_membershipOnly`.
@@ -91,7 +93,7 @@ against reference C, with the block and the probe too.
 - **Intervals** (design doc rev 92). The point estimate decides. A cell whose 95% interval crosses its line is run
   again with 3000 people or more, and that run then decides; both are in the tables.
 - **The verdict** is reference C's on 1000 people a band: the real code holds the same members as
-  reference C version by version, on far fewer people (a heavy person takes about two minutes), so
+  reference C in about 99% of the versions, on far fewer people (a heavy person takes about two minutes), so
   reference C is its number with less sampling noise.
 
 `RESULTS.md` has the latest run: notes by hand, then the tables as `compare.ts` printed them. The JSON

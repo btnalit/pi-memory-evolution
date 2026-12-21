@@ -123,6 +123,8 @@ node scripts/eval-model/tainted.ts --dir /home/user/eval-runs/line4-final --word
 ```
 
 - `0 of … replies have a word their request has not`：去打分。
+- 另有一行 `… more replies were not looked at: they answer prompts this run does not ask`：重放时提示变了，那些是旧提示的回答，这一跑没用到，不用管。
+- `the run is not done`：还没跑完，照「每一轮」跑到 `the run is done` 再查。
 - 列出 `hit <key> (<用途>): <词>`：先不打分，把这些行发给架构线程。确认是背景说明带进去的，那次回答作废重答，不算被测代码的错。架构线程同意之后，用平常那条命令（不带 `--log`）加 `--discard <key>[,<key>] --why "<谁，哪天，为什么>"` 跑一轮，再照「每一轮」接着跑到 `the run is done`，然后重做这一步。
 
 作废的原文和理由存在 `discarded.jsonl`，它们用掉的 token 照样算在累计里。每一轮都从头重放，所以后面因此变了提示的调用会自动重新派；提示没变的，原来的回复照用。
