@@ -6,15 +6,15 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { generateSummary } from '@earendil-works/pi-coding-agent';
 import { keyOf, Pending, purposeOf, Recorder, sha256 } from './eval-model/adapter.ts';
-import { AGENT_FILE, clientVersion, collect, collectLog, limits, manifestNow, manifestOf, placeholder, prepare, spent } from './eval-model/dispatch.ts';
+import { acceptVersion, AGENT_FILE, collect, collectLog, limits, manifestNow, manifestOf, placeholder, prepare, spent } from './eval-model/dispatch.ts';
 import { agentRuns } from './eval-model/agent-log.ts';
 import { load, save } from './eval-model/save.ts';
 import { HABIT_PROMPT, HABIT_SESSIONS } from '../src/memory/patterns.ts';
 
 // T12 convention 1 (design doc rev 135, 140): every model call is recorded and replayed by the hash of its
 // exact text; a call without a reply stops the run; replies come back only through the checks below.
-// The version is given: these tests also run where Claude Code did not start them.
-const handOut = (dir, options = {}, truth = []) => prepare(dir, truth, { version: '2.1.354', ...options });
+const handOut = (dir, options = {}, truth = []) => prepare(dir, truth, options);
+const CLIENT = '2.1.355-ccs.sha1';
 const run = (fn) => { const dir = mkdtempSync(join(tmpdir(), 'pme-eval-model-')); try { return fn(dir); } finally { rmSync(dir, { recursive: true, force: true }); } };
 
 test('a call with no reply is written down once and stops the run; a reply on file is returned as it is', () => run((dir) => {
@@ -54,9 +54,9 @@ test('taking replies back: only a fresh, non-empty reply from a subagent that en
 	utimesSync(d.answer, new Date(0), new Date(0));
 	const result = collect(dir, [
 		{ key: a.key, done: `done ${a.key}`, tokens: 1234 },
-		{ key: b.key, done: `done ${a.key}` },
-		{ key: c.key, done: `done ${c.key}` },
-		{ key: d.key, done: `done ${d.key}` },
+		{ key: b.key, done: `done ${a.key}`, tokens: 1 },
+		{ key: c.key, done: `done ${c.key}`, tokens: 1 },
+		{ key: d.key, done: `done ${d.key}`, tokens: 1 },
 	]);
 	assert.deepEqual(result.taken, [a.key]);
 	assert.deepEqual(result.voided.map((v) => v.why), [`ended with "done ${a.key}"`, 'empty reply', 'reply file older than the hand-out']);
@@ -87,16 +87,19 @@ test('a subagent that made more tool calls than reading its request and writing 
 	assert.throws(() => new Recorder(dir).ask('learning', 'S', 'I'), Pending);
 	const [one] = handOut(dir);
 	writeFileSync(one.answer, 'reply');
-	assert.deepEqual(collect(dir, [{ key: one.key, done: `done ${one.key}`, tools: 4 }]).voided.map((v) => v.why), ['used 4 tools, more than reading its request and writing its reply']);
+	assert.throws(() => collect(dir, [{ key: one.key, done: `done ${one.key}` }]), /has no "tokens"/u, 'its cost counts towards the stop');
+	assert.deepEqual(collect(dir, [{ key: one.key, done: `done ${one.key}`, tokens: 1, tools: 4 }]).voided.map((v) => v.why), ['used 4 tools, more than reading its request and writing its reply']);
 }));
 
 // T12 convention 9: which model answered, and what the subagent did, come from the session's event log. A reply
 // is by default what the file holds, as when its subagent wrote it and nobody touched it since.
-const page = (dir, name, agents) => {
+const page = (dir, name, agents, to = dir) => {
 	const made = manifestOf(dir), data = [], writer = made.agent === 'eval-answer' ? 'Write' : 'Edit';
 	let n = 0;
 	const push = (kind, body) => data.push({ created_at: new Date(Date.now() + n).toISOString(), [kind]: { uuid: `${name}-${n++}`, internal_anthropic_catchall: body } });
-	for (const a of agents) {
+	// A turn's start names the Claude Code that runs it; `{ init: null }` is a page that does not reach back to one.
+	for (const a of agents[0].init === undefined ? [{ init: CLIENT }, ...agents] : agents) {
+		if (a.init === null) continue;
 		if (a.init) { push('system', { subtype: 'init', claude_code_version: a.init }); continue; }
 		push('system', { subtype: 'task_started', task_id: a.id, subagent_type: a.type ?? made.agent, prompt: `Read ${a.request} and do what it says.` });
 		const now = readFileSync(a.answer, 'utf8');
@@ -106,7 +109,7 @@ const page = (dir, name, agents) => {
 		push('assistant', { agent_id: a.id, message: { model: a.model ?? made.model, content: [{ type: 'tool_use', name: 'SubagentHandback', input: { message: 'x' } }] } });
 		push('system', { subtype: 'task_notification', task_id: a.id, status: a.status ?? 'completed', usage: { total_tokens: 20_000, tool_uses: a.count ?? tools.length }, handback_report: { text: a.last ?? `Answered.\n\ndone ${a.key}` } });
 	}
-	const file = join(dir, `${name}.txt`);
+	const file = join(to, `${name}.txt`);
 	writeFileSync(file, JSON.stringify({ ccr: { data } }));
 	return file;
 };
@@ -132,7 +135,7 @@ test('taking replies back by the event log: the manifest\'s agent and model, its
 	assert.deepEqual(result.waiting.sort(), [by.cut.key, by.absent.key].sort(), 'not whole in the pages, or not in them: neither taken nor thrown away');
 	assert.ok(existsSync(by.cut.answer) && !existsSync(by.model.answer));
 	const line = JSON.parse(readFileSync(join(dir, 'calls.jsonl'), 'utf8').trim());
-	assert.deepEqual([line.model, line.modelFrom, line.agent, line.tokens], [model, 'log', 'agent-good', 20_000]);
+	assert.deepEqual([line.model, line.modelFrom, line.agent, line.client, line.tokens], [model, 'log', 'agent-good', CLIENT, 20_000]);
 	// Handed out again, a call's earlier subagent no longer counts.
 	assert.equal(agentRuns([file]).length, 9);
 }));
@@ -194,27 +197,30 @@ test('one run, one model, one agent and one definition: the first hand-out fixes
 	assert.throws(() => handOut(dir), /no manifest/u);
 }));
 
-test('the Claude Code version is part of a run: unknown or changed, nothing is handed out or taken until someone agrees to go on', () => run((dir) => {
-	const by = handOutAll(dir, ['a', 'b']);
-	assert.deepEqual(manifestOf(dir).versions, [{ version: '2.1.354', afterCalls: 0 }]);
-	for (const s of ['a', 'b']) writeFileSync(by[s].answer, `reply ${s}`);
-	assert.throws(() => collectLog(dir, [page(dir, 'later', [{ init: '2.1.355' }, { id: 'a', ...by.a }])]), /shows Claude Code 2\.1\.355.*ask architecture/u);
-	assert.deepEqual(collectLog(dir, [page(dir, 'same', [{ init: '2.1.354' }, { id: 'a', ...by.a }])]).taken, [by.a.key]);
-	assert.throws(() => handOut(dir, { version: '2.1.355' }), /was 2\.1\.354 and is now 2\.1\.355/u);
-	assert.equal(manifestOf(dir).versions.length, 1);
-	assert.equal(handOut(dir, { version: '2.1.355', newVersion: 'architecture, 2026-12-22' }).length, 1);
-	assert.deepEqual(manifestOf(dir).versions, [{ version: '2.1.354', afterCalls: 0 }, { version: '2.1.355', afterCalls: 1, approved: 'architecture, 2026-12-22' }]);
-	handOut(dir, { version: '2.1.355' });
-	assert.equal(manifestOf(dir).versions.length, 2, 'agreed to once');
-	assert.throws(() => handOut(dir), /was 2\.1\.355 and is now 2\.1\.354/u, 'going back is a change too');
-	const was = process.env.AI_AGENT;
-	try {
-		process.env.AI_AGENT = 'claude-code_2-1-355_agent';
-		assert.equal(clientVersion(), '2.1.355');
-		assert.equal(prepare(dir, []).length, 1, 'read from the session when it is not given');
-		delete process.env.AI_AGENT;
-		assert.throws(() => prepare(dir, []), /version is not known/u);
-	} finally { if (was === undefined) delete process.env.AI_AGENT; else process.env.AI_AGENT = was; }
+test('the Claude Code that answered comes from the log: named before the first reply is taken, another build of a release added by itself, another release only once agreed to', () => run((dir) => {
+	const by = handOutAll(dir, ['a', 'b', 'c', 'd', 'e']), of = (s) => ({ id: s, ...by[s] }), versions = () => manifestOf(dir).versions;
+	assert.deepEqual(versions(), [], 'nothing is known of it when calls are handed out');
+	for (const s of Object.keys(by)) writeFileSync(by[s].answer, `reply ${s}`);
+	const blind = collectLog(dir, [page(dir, 'blind', [{ init: null }, of('a')])]);
+	assert.deepEqual([blind.taken, blind.clients, versions()], [[], [], []], 'no page names it: waiting');
+	assert.ok(blind.waiting.includes(by.a.key) && existsSync(by.a.answer));
+	assert.deepEqual(collectLog(dir, [page(dir, 'late', [{ init: null }, of('a'), { init: CLIENT }])]).taken, [], 'nor one that names only a later turn\'s');
+	assert.deepEqual(collectLog(dir, [page(dir, 'first', [of('a')])]).taken, [by.a.key]);
+	assert.deepEqual(versions(), [{ version: CLIENT, afterCalls: 0 }]);
+	assert.deepEqual(collectLog(dir, [page(dir, 'long', [{ init: null }, of('b')])]).taken, [by.b.key], 'a later round may be far from its turn\'s start');
+	assert.deepEqual(collectLog(dir, [page(dir, 'build', [{ init: '2.1.355-ccs.sha2' }, of('c')])]).taken, [by.c.key]);
+	assert.deepEqual(versions(), [{ version: CLIENT, afterCalls: 0 }, { version: '2.1.355-ccs.sha2', afterCalls: 2 }], 'the same release, another build');
+	// The release changes between two replies: what came before is taken, what came after waits.
+	const both = page(dir, 'release', [{ init: CLIENT }, of('d'), { init: '2.1.356-ccs.sha3' }, of('e')]), split = collectLog(dir, [both]);
+	assert.deepEqual([split.taken, split.voided, split.waiting], [[by.d.key], [], [by.e.key]]);
+	assert.equal(manifestOf(dir).asked, '2.1.356-ccs.sha3');
+	assert.throws(() => handOut(dir), /Claude Code was 2\.1\.355-ccs\.sha2 and is now 2\.1\.356-ccs\.sha3: ask architecture/u);
+	acceptVersion(dir, 'architecture, 2026-12-22');
+	assert.deepEqual(collectLog(dir, [both]).taken, [by.e.key]);
+	assert.deepEqual(versions().at(-1), { version: '2.1.356-ccs.sha3', afterCalls: 4, approved: 'architecture, 2026-12-22' });
+	assert.equal(manifestOf(dir).asked, undefined);
+	assert.throws(() => acceptVersion(dir, 'again'), /no new Claude Code version is waiting/u);
+	assert.deepEqual(spent(dir).clients, { [CLIENT]: 2, 'not shown': 1, '2.1.355-ccs.sha2': 1, '2.1.356-ccs.sha3': 1 });
 }));
 
 test('a run stops itself when its first call costs too much, or when it has used what it was approved for, thrown-away replies included', () => run((dir) => {
@@ -231,7 +237,7 @@ test('a run stops itself when its first call costs too much, or when it has used
 	assert.equal(limits('4', spent(calls)).stop, undefined);
 	taken(20_000, 45_900_000);
 	rounds({ voided: [{ key: 'k', why: 'w', tokens: 80_000 }] });
-	assert.deepEqual(spent(calls), { taken: 2, voided: 1, tokens: 46_000_000, first: 20_000, approvals: [] });
+	assert.deepEqual(spent(calls), { taken: 2, voided: 1, tokens: 46_000_000, first: 20_000, clients: { 'not shown': 2 }, approvals: [] });
 	assert.equal(limits('4', spent(calls)).stop, undefined);
 	rounds({ voided: [{ key: 'k', why: 'w', tokens: 80_001 }] }, { approved: 'architecture, 2026-12-22' });
 	assert.match(limits('4', spent(calls)).stop, /used 46000001 tokens, more than the 46000000/u, 'an approval with no new limit does not lift this one');
@@ -246,12 +252,35 @@ test('a run stops itself when its first call costs too much, or when it has used
 	assert.deepEqual(limits('4', spent(calls)), { budget: 60_000_000 });
 }));
 
+test('a new release while calls are out, by the command the runbook gives: stopped with what it had answered kept waiting, and on again once agreed to', () => run((dir) => {
+	const run = join(dir, 'run'), calls = join(run, 'calls'), kept = join(dir, 'kept');
+	const round = (...more) => { const r = spawnSync(process.execPath, ['--no-warnings', new URL('./eval-model/round.ts', import.meta.url).pathname, '--line', '4', '--dir', run, '--save', kept, '--most', '2', '--agent', 'statusline-setup', ...more], { encoding: 'utf8' }); return [r.status, r.stdout + r.stderr]; };
+	const [status, first] = round();
+	assert.equal(status, 0, first);
+	assert.match(first, /^agent statusline-setup, model: "opus"\nRead /mu);
+	const [one, two] = JSON.parse(readFileSync(join(calls, 'out.json'), 'utf8')).map((key) => ({ id: key, key, request: join(calls, 'requests', `${key}.md`), answer: join(calls, 'answers', `${key}.md`) }));
+	for (const x of [one, two]) writeFileSync(x.answer, 'a summary');
+	const log = page(calls, 'p', [{ init: CLIENT }, one, { init: '2.1.356-ccs.sha3' }, two], dir);
+	for (const args of [['--log', log], ['--log', log]]) {
+		const [code, text] = round(...args);
+		assert.equal(code, 1);
+		assert.match(text, /stopped: Claude Code was 2\.1\.355-ccs\.sha1 and is now 2\.1\.356-ccs\.sha3\..*--new-version/u);
+		assert.ok(!/^Read /mu.test(text), 'nothing new is handed out');
+	}
+	const [code, text] = round('--log', log, '--new-version', 'architecture, 2026-12-22');
+	assert.equal(code, 0, text);
+	assert.match(text, /^taken 1, voided 0, waiting 0\n[^]*used so far: 2 taken[^]*^Read /mu);
+	const lines = readFileSync(join(kept, 'rounds.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+	assert.deepEqual(lines.map((l) => [l.taken, l.waiting, l.clients.length]), [[1, 1, 2], [0, 1, 2], [1, 0, 2]]);
+	assert.deepEqual(JSON.parse(readFileSync(join(kept, 'manifest.json'), 'utf8')).versions.map((v) => [v.version, v.afterCalls, v.approved]), [[CLIENT, 0, undefined], ['2.1.356-ccs.sha3', 1, 'architecture, 2026-12-22']]);
+}));
+
 test('a run is saved and set up again elsewhere, each reply checked against its logged hash', () => run((dir) => {
 	const from = join(dir, 'a'), kept = join(dir, 'kept'), to = join(dir, 'b');
 	assert.throws(() => new Recorder(join(from, 'calls')).ask('learning', 'S', 'I'), Pending);
 	const [one] = handOut(join(from, 'calls'));
 	writeFileSync(one.answer, 'reply');
-	collect(join(from, 'calls'), [{ key: one.key, done: `done ${one.key}` }]);
+	collect(join(from, 'calls'), [{ key: one.key, done: `done ${one.key}`, tokens: 1 }]);
 	assert.equal(save(from, kept), 1);
 	assert.equal(load(kept, to), 1);
 	assert.equal(new Recorder(join(to, 'calls')).ask('learning', 'S', 'I').text, 'reply');

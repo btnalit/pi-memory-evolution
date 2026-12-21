@@ -4,9 +4,8 @@
 //     writes requests/<key>.md for every pending call: the wrapper, then the call's system prompt and input
 //     exactly as the real code built them, then the reply path and the key. Refuses while any truth file
 //     exists: truth labels are never on disk while subagents run (they are made again from the seed to score).
-//     The first time, it also writes manifest.json: the model, the agent and its definition, the wrapper and the
-//     Claude Code version this run is made with. With any of them different later, it refuses. Only a new
-//     version can be gone on with, once architecture agrees: --new-version "<who, when>".
+//     The first time, it also writes manifest.json: the model, the agent and its definition, and the wrapper this
+//     run is made with. With any of them different later, it refuses.
 //   node scripts/eval-model/dispatch.ts collect --dir <calls dir> --log <page>[,<page>...]
 //     <page>: the session's event log, as list_events saved it (agent-log.ts). A reply is taken only when the log
 //     shows it came from a subagent of the manifest's agent and model, that read its own request file and
@@ -14,20 +13,25 @@
 //     written after the call was handed out and holds, letter for letter, what the log shows it wrote. Anything
 //     else is thrown away and the call stays pending, to be answered again. A call whose subagent the pages do
 //     not show whole is left as it is ("waiting"): give the older page too.
+//     The pages also name the Claude Code that ran each subagent, which goes into the manifest: the first replies
+//     are taken only with the page that names it. Another build of the same release is added by itself; another
+//     release takes nothing it answered, and nothing more is handed out, until architecture agrees: --new-version
+//     "<who, when>".
 //   node scripts/eval-model/dispatch.ts collect --dir <calls dir> --done <file>
 //     only for when the event log cannot be read. <file> holds one JSON line per subagent that finished:
-//     {"key", "done", "tokens"?, "tools"?}, "done" being the last line it ended with and "tools" how many tool
-//     calls it made. The model is then the one asked for, recorded as not checked.
+//     {"key", "done", "tokens", "tools"?}, "done" being the last line it ended with and "tools" how many tool
+//     calls it made. The model is then the one asked for, recorded as not checked. Without "tokens" the file is
+//     refused: the run's stop at its approved cost counts them.
 //
 // Two agents can answer. `eval-answer` (.claude/agents) has Read and Write alone and is the one to use wherever
 // a session lists it. Where it is not listed, the built-in `statusline-setup` with `model: "opus"` has Read
 // and Edit alone: its reply file is made beforehand with one line that names the key, which it replaces. A
 // built-in agent has no file to hash: the Claude Code version stands for its definition.
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { accept, Recorder, sha256, type Call } from "./adapter.ts";
-import { agentRuns, versionsIn, type AgentRun } from "./agent-log.ts";
+import { agentRuns, clientsIn, type AgentRun } from "./agent-log.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 /** The definition the runs prefer; it also names the model under test. */
@@ -37,13 +41,13 @@ export type AgentName = keyof typeof WRITERS;
 const isAgent = (name: string): name is AgentName => Object.hasOwn(WRITERS, name);
 const wrapperText = (agent: AgentName) => readFileSync(join(HERE, WRITERS[agent].wrapper), "utf8");
 
-/** What a run is made with, fixed by its first hand-out. `versions`: the Claude Code it began with, and any it
- * was allowed to go on with, each from which hand-out on. */
-export interface Manifest { model: string; agent: AgentName; agentHash?: string; wrapper: string; versions: { version: string; afterCalls: number; approved?: string }[] }
-/** The Claude Code this process was started by, as it names itself to the programs it runs. */
-export const clientVersion = (): string | undefined => /^claude-code_(\d+)-(\d+)-(\d+)/u.exec(process.env.AI_AGENT ?? "")?.slice(1).join(".");
-/** What a run started now would be made with, but for the version. */
-export function manifestNow(agent: AgentName = "eval-answer", file = AGENT_FILE): Omit<Manifest, "versions"> {
+/** What a run is made with, fixed by its first hand-out. `versions`: each Claude Code that answered it, in the order
+ * the log showed them, from which reply on, and who agreed to it when it was another release. `asked`: a release
+ * nobody has agreed to yet; nothing is handed out while it stands. */
+export interface Manifest { model: string; agent: AgentName; agentHash?: string; wrapper: string; versions: { version: string; afterCalls: number; approved?: string }[]; asked?: string }
+const release = (version: string): string => /^\d+\.\d+\.\d+/u.exec(version)?.[0] ?? version;
+/** What a run started now would be made with. */
+export function manifestNow(agent: AgentName = "eval-answer", file = AGENT_FILE): Omit<Manifest, "versions" | "asked"> {
 	const text = readFileSync(file, "utf8"), field = (name: string) => new RegExp(`^${name}:\\s*(\\S+)\\s*$`, "mu").exec(text)?.[1];
 	const model = field("model");
 	if (field("name") !== "eval-answer" || !model) throw new Error(`${file} is not eval-answer, or names no model`);
@@ -51,6 +55,15 @@ export function manifestNow(agent: AgentName = "eval-answer", file = AGENT_FILE)
 }
 export const manifestOf = (dir: string): Manifest | undefined =>
 	existsSync(join(dir, "manifest.json")) ? JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as Manifest : undefined;
+const saveManifest = (dir: string, m: Manifest) => writeFileSync(join(dir, "manifest.json"), JSON.stringify(m));
+const answeredIn = (dir: string) => readdirSync(join(dir, "replies")).length;
+/** Architecture agreed to go on with the release that was asked about. */
+export function acceptVersion(dir: string, who: string): void {
+	const { asked, ...made } = manifestOf(dir) ?? {} as Manifest;
+	if (!asked) throw new Error("no new Claude Code version is waiting for an answer");
+	saveManifest(dir, { ...made, versions: [...made.versions, { version: asked, afterCalls: answeredIn(dir), approved: who }] });
+}
+export const askedText = (m: Manifest): string => `Claude Code was ${m.versions.at(-1)?.version} and is now ${m.asked}`;
 
 export const requestText = (call: Call, answer: string, agent: AgentName = "eval-answer"): string =>
 	`${wrapperText(agent)}\n===== SYSTEM =====\n${call.system}\n===== INPUT =====\n${call.input}\n===== END =====\n\nReply path: ${answer}\nKey: ${call.key}\n`;
@@ -67,25 +80,19 @@ const requestOf = (dir: string, key: string) => resolve(dir, "requests", `${key}
 // Markdown for an Edit agent: the tool trims line ends in other files, and the reply is kept as it was written.
 const answerOf = (dir: string, key: string, agent: AgentName) => resolve(dir, "answers", `${key}.${WRITERS[agent].tool === "Edit" ? "md" : "txt"}`);
 
-export interface PrepareOptions { agent?: AgentName; most?: number; version?: string; newVersion?: string; file?: string }
+export interface PrepareOptions { agent?: AgentName; most?: number; file?: string }
 export function prepare(dir: string, truth: readonly string[], options: PrepareOptions = {}): { key: string; purpose: string; request: string; answer: string }[] {
 	const found = truth.filter((p) => existsSync(p));
 	if (found.length) throw new Error(`truth labels are on disk (${found.join(", ")}): remove them before handing calls out`);
 	const recorder = new Recorder(dir), started = manifestOf(dir), agent = options.agent ?? started?.agent ?? "eval-answer";
-	const now = manifestNow(agent, options.file), version = options.version ?? clientVersion();
-	if (!version) throw new Error("the Claude Code version is not known here: hand calls out from the session that answers them, or give --cc-version");
-	const answered = readdirSync(join(dir, "replies")).length;
-	const save = (m: Manifest) => writeFileSync(join(dir, "manifest.json"), JSON.stringify(m));
+	const now = manifestNow(agent, options.file);
 	if (started) {
-		const { versions, ...made } = started;
+		const { versions: _, asked, ...made } = started;
 		if (JSON.stringify(made) !== JSON.stringify(now)) throw new Error(`this run was started with ${JSON.stringify(made)}, and it is now ${JSON.stringify(now)}: one run, one model and one agent; use a new run directory`);
-		if (versions.at(-1)!.version !== version) {
-			if (!options.newVersion) throw new Error(`Claude Code was ${versions.at(-1)!.version} and is now ${version}: ask architecture; to go on, --new-version "<who, when>"`);
-			save({ ...made, versions: [...versions, { version, afterCalls: answered, approved: options.newVersion }] });
-		}
+		if (asked) throw new Error(`${askedText(started)}: ask architecture; to go on, --new-version "<who, when>"`);
 	} else {
-		if (answered) throw new Error(`${dir} holds replies from a run with no manifest: use a new run directory`);
-		save({ ...now, versions: [{ version, afterCalls: 0 }] });
+		if (answeredIn(dir)) throw new Error(`${dir} holds replies from a run with no manifest: use a new run directory`);
+		saveManifest(dir, { ...now, versions: [] });
 	}
 	for (const sub of ["requests", "answers", "handed"]) mkdirSync(join(dir, sub), { recursive: true });
 	return recorder.pending().slice(0, options.most ?? Infinity).map((call) => {
@@ -103,7 +110,8 @@ export function prepare(dir: string, truth: readonly string[], options: PrepareO
 /** Reads a subagent may make of its request (it pages long files), of its reply file if it edits, plus its one write. */
 export const toolsAllowed = (request: string, agent: AgentName = "eval-answer"): number => (WRITERS[agent].tool === "Edit" ? 2 : 1) + Math.max(1, Math.ceil(readFileSync(request, "utf8").length / 50_000));
 
-export interface Collected { taken: string[]; voided: { key: string; why: string; tokens?: number }[]; waiting: string[] }
+/** `clients`: the Claude Code versions the pages named. */
+export interface Collected { taken: string[]; voided: { key: string; why: string; tokens?: number }[]; waiting: string[]; clients: string[] }
 const lastLine = (text: string): string => text.trim().split("\n").at(-1)?.trim() ?? "";
 
 /** The checks both ways share: the hand-out, the last line and the reply file. */
@@ -135,13 +143,15 @@ const changed = (run: AgentRun, made: Manifest, answer: string): string | undefi
 	readFileSync(answer, "utf8") === run.tools.find((t) => t.name === WRITERS[made.agent].tool)!.text ? undefined : "the reply file is not what its subagent wrote";
 
 /** What a run has used so far, thrown-away replies included: a subagent that was voided cost its tokens too. */
-export interface Spent { taken: number; voided: number; tokens: number; first?: number; approvals: { approved: string; budget?: number }[] }
+/** `clients`: how many replies each Claude Code answered; "not shown" where no page given named it. */
+export interface Spent { taken: number; voided: number; tokens: number; first?: number; clients: Record<string, number>; approvals: { approved: string; budget?: number }[] }
 export function spent(dir: string): Spent {
 	const lines = (name: string) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as unknown) : []);
-	const taken = lines("calls.jsonl") as { tokens?: number }[], rounds = lines("rounds.jsonl") as { voided?: { tokens?: number }[]; approved?: string; budget?: number }[];
+	const taken = lines("calls.jsonl") as { tokens?: number; client?: string }[], rounds = lines("rounds.jsonl") as { voided?: { tokens?: number }[]; approved?: string; budget?: number }[];
 	const voided = rounds.flatMap((r) => r.voided ?? []);
-	const first = (taken[0] ?? voided[0])?.tokens;
-	return { taken: taken.length, voided: voided.length, tokens: [...taken, ...voided].reduce((n, x) => n + (x.tokens ?? 0), 0), ...(first === undefined ? {} : { first }),
+	const first = (taken[0] ?? voided[0])?.tokens, clients: Record<string, number> = {};
+	for (const { client = "not shown" } of taken) clients[client] = (clients[client] ?? 0) + 1;
+	return { taken: taken.length, voided: voided.length, tokens: [...taken, ...voided].reduce((n, x) => n + (x.tokens ?? 0), 0), ...(first === undefined ? {} : { first }), clients,
 		approvals: rounds.flatMap((r) => (r.approved ? [{ approved: r.approved, ...(r.budget ? { budget: r.budget } : {}) }] : [])) };
 }
 
@@ -159,9 +169,14 @@ export function limits(line: "3" | "4", used: Spent): { budget: number; stop?: s
 export function collectLog(dir: string, pages: readonly string[]): Collected {
 	const made = manifestOf(dir);
 	if (!made) throw new Error(`${dir} has no manifest: nothing was handed out here`);
-	const known = made.versions.map((v) => v.version), other = versionsIn(pages).find((v) => !known.includes(v));
-	if (other) throw new Error(`the log shows Claude Code ${other}, and this run was made with ${known.join(", ")}: ask architecture`);
-	const runs = agentRuns(pages), out: Collected = { taken: [], voided: [], waiting: [] };
+	const runs = agentRuns(pages), seen = clientsIn(pages), out: Collected = { taken: [], voided: [], waiting: [], clients: [...new Set(seen.map((c) => c.version))] };
+	// May what this Claude Code answered be taken? Another build of a release the run knows may, and is written down.
+	const admit = (version: string): boolean => {
+		if (made.versions.some((v) => v.version === version)) return true;
+		const known = !made.versions.length || made.versions.some((v) => release(v.version) === release(version));
+		if (known) made.versions.push({ version, afterCalls: answeredIn(dir) }); else made.asked = version;
+		return known;
+	};
 	for (const call of new Recorder(dir).pending()) {
 		const request = requestOf(dir, call.key), answer = answerOf(dir, call.key, made.agent), path = join(dir, "handed", `${call.key}.json`);
 		if (!existsSync(path)) continue;
@@ -169,11 +184,18 @@ export function collectLog(dir: string, pages: readonly string[]): Collected {
 		// A call thrown away and handed out again has an older subagent too: only those since the last hand-out count.
 		const its = runs.filter((r) => r.prompt.includes(request) && r.startedAt + CLOCK_SLACK_MS >= at);
 		if (!its.length || its.some((r) => !r.ended || !r.complete)) { out.waiting.push(call.key); continue; }
+		// The Claude Code that ran it: the one the last turn to start before it names. Later rounds may be many pages
+		// from their turn's start, so only the first replies wait for it.
+		const client = seen.filter((c) => c.at <= its[0]!.startedAt).at(-1)?.version;
+		if (client ? !admit(client) : !made.versions.length) { out.waiting.push(call.key); continue; }
 		const run = its[0]!, why = its.length > 1 ? `${its.length} subagents answered it` : wrongRun(run, made, call.key, request, answer) ?? wrongFile(dir, call.key, lastLine(run.ended!.last), made) ?? changed(run, made, answer);
 		if (why) { out.voided.push({ key: call.key, why, tokens: its.reduce((n, r) => n + (r.ended!.tokens ?? 0), 0) }); rmSync(answer, { force: true }); continue; }
-		accept(dir, call, readFileSync(answer, "utf8"), run.models[0]!, run.ended!.tokens, { modelFrom: "log", agent: run.id });
+		accept(dir, call, readFileSync(answer, "utf8"), run.models[0]!, run.ended!.tokens, { modelFrom: "log", agent: run.id, ...(client ? { client } : {}) });
 		out.taken.push(call.key);
 	}
+	// What is handed out next runs on the newest one.
+	if (made.versions.length && seen.length) admit(seen.at(-1)!.version);
+	saveManifest(dir, made);
 	return out;
 }
 
@@ -182,14 +204,16 @@ export function collect(dir: string, done: readonly { key: string; done: string;
 	const made = manifestOf(dir);
 	if (!made) throw new Error(`${dir} has no manifest: nothing was handed out here`);
 	const byKey = new Map(new Recorder(dir).pending().map((c) => [c.key, c]));
-	const out: Collected = { taken: [], voided: [], waiting: [] };
+	const unpriced = done.find((d) => !Number.isFinite(d.tokens));
+	if (unpriced) throw new Error(`${unpriced.key} has no "tokens": the run's stop at its approved cost counts them`);
+	const out: Collected = { taken: [], voided: [], waiting: [], clients: [] };
 	for (const d of done) {
 		const call = byKey.get(d.key);
-		if (!call) { out.voided.push({ key: d.key, why: "no such pending call" }); continue; }
+		if (!call) { out.voided.push({ key: d.key, why: "no such pending call", tokens: d.tokens! }); continue; }
 		const answer = answerOf(dir, d.key, made.agent), request = requestOf(dir, d.key);
 		const why = d.tools !== undefined && existsSync(request) && d.tools > toolsAllowed(request, made.agent) ? `used ${d.tools} tools, more than reading its request and writing its reply`
 			: wrongFile(dir, d.key, d.done.trim(), made);
-		if (why) { out.voided.push({ key: d.key, why }); rmSync(answer, { force: true }); continue; }
+		if (why) { out.voided.push({ key: d.key, why, tokens: d.tokens! }); rmSync(answer, { force: true }); continue; }
 		accept(dir, call, readFileSync(answer, "utf8"), made.model, d.tokens, { modelFrom: "dispatch" });
 		out.taken.push(d.key);
 	}
@@ -199,14 +223,17 @@ export function collect(dir: string, done: readonly { key: string; done: string;
 export function printCollected(result: Collected): void {
 	console.log(`taken ${result.taken.length}, voided ${result.voided.length}, waiting ${result.waiting.length}`);
 	for (const v of result.voided) console.log(`voided ${v.key}: ${v.why}`);
-	for (const key of result.waiting) console.log(`waiting ${key}: its subagent is not whole in the pages given`);
+	for (const key of result.waiting) console.log(`waiting ${key}`);
 }
+/** One line a round in rounds.jsonl: what `spent` and the report count from. */
+export const logRound = (dir: string, result: Collected, more: object = {}): void =>
+	appendFileSync(join(dir, "rounds.jsonl"), `${JSON.stringify({ at: new Date().toISOString(), taken: result.taken.length, voided: result.voided, waiting: result.waiting.length, clients: result.clients, ...more })}\n`);
 
 /** `prepare`'s options from a command line. */
 export function handOutOptions(arg: (name: string) => string | undefined): PrepareOptions {
-	const agent = arg("agent"), version = arg("cc-version"), newVersion = arg("new-version");
+	const agent = arg("agent");
 	if (agent !== undefined && !isAgent(agent)) throw new Error(`--agent takes ${Object.keys(WRITERS).join(" or ")}`);
-	return { ...(agent ? { agent } : {}), ...(version ? { version } : {}), ...(newVersion ? { newVersion } : {}) };
+	return agent ? { agent } : {};
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -214,13 +241,16 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 	const arg = (name: string) => { const i = rest.indexOf(`--${name}`); return i >= 0 ? rest[i + 1] : undefined; };
 	const dir = arg("dir");
 	if (!dir) throw new Error("--dir is required");
+	if (arg("new-version")) acceptVersion(dir, arg("new-version")!);
 	if (op === "prepare") {
 		const truth = (arg("truth") ?? "").split(",").filter(Boolean);
 		for (const r of prepare(dir, truth, handOutOptions(arg))) console.log(`${r.key} ${r.purpose} ${r.request} ${r.answer}`);
 	} else if (op === "collect") {
 		const log = arg("log"), file = arg("done");
 		if (!log === !file) throw new Error("collect takes --log <pages> or --done <file>");
-		printCollected(log ? collectLog(dir, log.split(",").filter(Boolean))
-			: collect(dir, readFileSync(file!, "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l) as { key: string; done: string; tokens?: number; tools?: number })));
+		const result = log ? collectLog(dir, log.split(",").filter(Boolean))
+			: collect(dir, readFileSync(file!, "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l) as { key: string; done: string; tokens?: number; tools?: number }));
+		printCollected(result);
+		logRound(dir, result, { by: log ? "log" : "done" });
 	} else throw new Error("usage: dispatch.ts prepare|collect --dir <calls dir> ...");
 }

@@ -93,7 +93,7 @@ const PURPOSES: [RegExp, Purpose][] = [
 export const purposeOf = (system: string): Purpose => PURPOSES.find(([re]) => re.test(system))?.[1] ?? "learning";
 
 /** Takes a subagent's reply file into the run: the text exactly as written, and one line in calls.jsonl. */
-export function accept(dir: string, call: Call, text: string, model: string, tokens?: number, from: { modelFrom?: ModelFrom; agent?: string } = {}): Reply {
+export function accept(dir: string, call: Call, text: string, model: string, tokens?: number, from: { modelFrom?: ModelFrom; agent?: string; client?: string } = {}): Reply {
 	const reply: Reply = { key: call.key, purpose: call.purpose, model, text, ...(tokens === undefined ? {} : { tokens }) };
 	writeFileSync(join(dir, "replies", `${call.key}.json`), JSON.stringify(reply));
 	appendFileSync(join(dir, "calls.jsonl"), `${JSON.stringify({ key: call.key, purpose: call.purpose, system: sha256(call.system), input: sha256(call.input),

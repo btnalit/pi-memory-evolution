@@ -44,9 +44,11 @@ function eventsOf(files: readonly string[]): Event[] {
 	}
 	return [...events.values()].sort((a, b) => a.at - b.at);
 }
-/** The Claude Code versions the pages name: only a session's start does, so mostly none. */
-export const versionsIn = (files: readonly string[]): string[] =>
-	[...new Set(eventsOf(files).flatMap((e) => (e.body.subtype === "init" && e.body.claude_code_version ? [e.body.claude_code_version] : [])))];
+/** The Claude Code that runs the session, whole ("2.1.355-ccs.sha8cc60d526e53"), and since when: every turn's
+ * start names it. It is the one that starts the subagents; the `claude` in the container is another. */
+export interface ClientSince { at: number; version: string }
+export const clientsIn = (files: readonly string[]): ClientSince[] =>
+	eventsOf(files).flatMap((e) => (e.body.subtype === "init" && e.body.claude_code_version ? [{ at: e.at, version: e.body.claude_code_version }] : []));
 
 export function agentRuns(files: readonly string[]): AgentRun[] {
 	const ordered = eventsOf(files), runs = new Map<string, AgentRun>(), said = new Map<string, string>(), counted = new Map<string, number>();
