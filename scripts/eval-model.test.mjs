@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { generateSummary } from '@earendil-works/pi-coding-agent';
 import { keyOf, Pending, purposeOf, Recorder, sha256 } from './eval-model/adapter.ts';
-import { collect, prepare, WRAPPER_HASH } from './eval-model/dispatch.ts';
+import { AGENT_FILE, collect, collectLog, manifestNow, manifestOf, prepare, WRAPPER_HASH } from './eval-model/dispatch.ts';
+import { agentRuns } from './eval-model/agent-log.ts';
+import { load, save } from './eval-model/save.ts';
 import { HABIT_PROMPT } from '../src/memory/patterns.ts';
 
 // T12 convention 1 (design doc rev 135, 140): every model call is recorded and replayed by the hash of its
@@ -48,10 +50,10 @@ test('taking replies back: only a fresh, non-empty reply from a subagent that en
 	writeFileSync(d.answer, 'reply D');
 	utimesSync(d.answer, new Date(0), new Date(0));
 	const result = collect(dir, [
-		{ key: a.key, done: `done ${a.key}`, model: 'claude-x', tokens: 1234 },
-		{ key: b.key, done: `done ${a.key}`, model: 'claude-x' },
-		{ key: c.key, done: `done ${c.key}`, model: 'claude-x' },
-		{ key: d.key, done: `done ${d.key}`, model: 'claude-x' },
+		{ key: a.key, done: `done ${a.key}`, tokens: 1234 },
+		{ key: b.key, done: `done ${a.key}` },
+		{ key: c.key, done: `done ${c.key}` },
+		{ key: d.key, done: `done ${d.key}` },
 	]);
 	assert.deepEqual(result.taken, [a.key]);
 	assert.deepEqual(result.voided.map((v) => v.why), [`ended with "done ${a.key}"`, 'empty reply', 'reply file older than the hand-out']);
@@ -59,7 +61,7 @@ test('taking replies back: only a fresh, non-empty reply from a subagent that en
 	assert.deepEqual(new Recorder(dir).pending().map((p) => p.key).sort(), [b.key, c.key, d.key].sort());
 	const [line] = readFileSync(join(dir, 'calls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
 	const call = JSON.parse(readFileSync(join(dir, 'pending', `${a.key}.json`), 'utf8'));
-	assert.deepEqual(line, { key: a.key, purpose: 'learning', system: sha256(call.system), input: sha256(call.input), reply: sha256('reply A'), model: 'claude-x', tokens: 1234 });
+	assert.deepEqual(line, { key: a.key, purpose: 'learning', system: sha256(call.system), input: sha256(call.input), reply: sha256('reply A'), model: manifestNow().model, tokens: 1234, modelFrom: 'dispatch' }, 'without the log, the model is the one asked for, and said to be unchecked');
 	assert.equal(typeof WRAPPER_HASH, 'string');
 }));
 
@@ -83,8 +85,138 @@ test('a subagent that made more tool calls than reading its request and writing 
 	assert.throws(() => new Recorder(dir).ask('learning', 'S', 'I'), Pending);
 	const [one] = prepare(dir, []);
 	writeFileSync(one.answer, 'reply');
-	assert.deepEqual(collect(dir, [{ key: one.key, done: `done ${one.key}`, model: 'm', tools: 4 }]).voided.map((v) => v.why), ['used 4 tools, more than reading its request and writing its reply']);
+	assert.deepEqual(collect(dir, [{ key: one.key, done: `done ${one.key}`, tools: 4 }]).voided.map((v) => v.why), ['used 4 tools, more than reading its request and writing its reply']);
 }));
+
+// T12 convention 9: which model answered, and what the subagent did, come from the session's event log.
+const page = (dir, name, agents) => {
+	const made = manifestNow(), data = [];
+	let n = 0;
+	const push = (kind, body) => data.push({ created_at: new Date(Date.now() + n).toISOString(), [kind]: { uuid: `${name}-${n++}`, internal_anthropic_catchall: body } });
+	for (const a of agents) {
+		if (!a.noStart) push('system', { subtype: 'task_started', task_id: a.id, subagent_type: a.type ?? made.agent, prompt: `Read ${a.request} and do what it says.` });
+		const tools = a.tools ?? [['Read', a.request], ['Write', a.answer]];
+		for (const [tool, path] of tools) push('assistant', { agent_id: a.id, message: { model: a.model ?? made.model, content: [{ type: 'tool_use', name: tool, input: { file_path: path } }] } });
+		push('assistant', { agent_id: a.id, message: { model: a.model ?? made.model, content: [{ type: 'tool_use', name: 'SubagentHandback', input: { message: 'x' } }] } });
+		if (!a.noEnd) push('system', { subtype: 'task_notification', task_id: a.id, status: a.status ?? 'completed', usage: { total_tokens: 20_000, tool_uses: a.count ?? tools.length }, handback_report: { text: a.last ?? `Answered.\n\ndone ${a.key}` } });
+	}
+	const file = join(dir, `${name}.txt`);
+	writeFileSync(file, JSON.stringify({ ccr: { data } }));
+	return file;
+};
+
+test('taking replies back by the event log: the manifest\'s agent and model, its own request and reply file and nothing else, or it is answered again', () => run((dir) => {
+	const names = ['good', 'model', 'agent', 'other', 'twice', 'unread', 'last', 'stopped', 'cut', 'absent'];
+	for (const s of names) assert.throws(() => new Recorder(dir).ask('learning', s, 'x'), Pending);
+	const by = Object.fromEntries(prepare(dir, []).map((h) => [JSON.parse(readFileSync(join(dir, 'pending', `${h.key}.json`), 'utf8')).system, h]));
+	for (const s of names) writeFileSync(by[s].answer, `reply ${s}`);
+	const of = (s, more = {}) => ({ id: `agent-${s}`, ...by[s], ...more });
+	const file = page(dir, 'p1', [of('good'), of('model', { model: 'claude-other' }), of('agent', { type: 'general-purpose' }),
+		of('other', { tools: [['Read', by.other.request], ['Read', '/etc/hosts'], ['Write', by.other.answer]] }), of('twice', { tools: [['Read', by.twice.request], ['Write', by.twice.answer], ['Write', by.twice.answer]] }),
+		of('unread', { tools: [['Write', by.unread.answer]] }), of('last', { last: 'I could not do it.' }), of('stopped', { status: 'killed', count: undefined }), of('cut', { count: 3 })]);
+	const result = collectLog(dir, [file]);
+	assert.deepEqual(result.taken, [by.good.key]);
+	const why = Object.fromEntries(result.voided.map((v) => [names.find((s) => by[s].key === v.key), v.why])), { model, agent } = manifestNow();
+	assert.deepEqual(why, { model: `answered by claude-other, not ${model}`, agent: `ran as general-purpose, not ${agent}`, other: 'used Read on /etc/hosts', twice: 'wrote 2 times',
+		unread: 'never read its request', last: 'ended with "I could not do it."', stopped: 'its subagent ended as killed' });
+	assert.deepEqual(result.waiting.sort(), [by.cut.key, by.absent.key].sort(), 'not whole in the pages, or not in them: neither taken nor thrown away');
+	assert.ok(existsSync(by.cut.answer) && !existsSync(by.model.answer));
+	const line = JSON.parse(readFileSync(join(dir, 'calls.jsonl'), 'utf8').trim());
+	assert.deepEqual([line.model, line.modelFrom, line.agent, line.tokens], [model, 'log', 'agent-good', 20_000]);
+	// Handed out again, a call's earlier subagent no longer counts.
+	assert.equal(agentRuns([file]).length, 9);
+}));
+
+test('one run, one model and one definition: the first hand-out fixes them, and a run with older replies takes no new ones', () => run((dir) => {
+	assert.throws(() => new Recorder(dir).ask('learning', 'S', 'I'), Pending);
+	prepare(dir, []);
+	const made = manifestOf(dir);
+	assert.deepEqual([made.model, made.agent, made.wrapper], ['claude-opus-5-6', 'eval-answer', WRAPPER_HASH]);
+	const text = readFileSync(AGENT_FILE, 'utf8'), other = join(dir, 'other.md');
+	assert.match(text, /^tools: Read, Write$/mu, 'nothing but reading its request and writing its reply');
+	writeFileSync(other, text.replace(made.model, 'claude-other'));
+	assert.throws(() => prepare(dir, [], other), /one run, one model/u);
+	rmSync(join(dir, 'manifest.json'));
+	writeFileSync(join(dir, 'replies', `${keyOf('S', 'I')}.json`), '{}');
+	assert.throws(() => prepare(dir, []), /no manifest/u);
+}));
+
+test('a run is saved and set up again elsewhere, each reply checked against its logged hash', () => run((dir) => {
+	const from = join(dir, 'a'), kept = join(dir, 'kept'), to = join(dir, 'b');
+	assert.throws(() => new Recorder(join(from, 'calls')).ask('learning', 'S', 'I'), Pending);
+	const [one] = prepare(join(from, 'calls'), []);
+	writeFileSync(one.answer, 'reply');
+	collect(join(from, 'calls'), [{ key: one.key, done: `done ${one.key}` }]);
+	assert.equal(save(from, kept), 1);
+	assert.equal(load(kept, to), 1);
+	assert.equal(new Recorder(join(to, 'calls')).ask('learning', 'S', 'I').text, 'reply');
+	assert.deepEqual(manifestOf(join(to, 'calls')), manifestOf(join(from, 'calls')));
+	assert.throws(() => load(kept, to), /not empty/u);
+	writeFileSync(join(kept, 'replies.jsonl'), readFileSync(join(kept, 'replies.jsonl'), 'utf8').replace('"reply"', '"other"'));
+	assert.throws(() => load(kept, join(dir, 'c')), /does not match/u);
+}));
+
+test('line 3\'s gate is read from a whole run only, and not from too few cited records (T12 convention 9)', async () => {
+	const { gateStatus } = await import('./eval-model/line3/score.ts');
+	const whole = { persons: 8, opportunities: 400, models: ['m'], cited: 20 };
+	assert.deepEqual(gateStatus(whole), { status: 'judged', why: [] });
+	assert.equal(gateStatus({ ...whole, cited: 19 }).status, 'not enough to judge');
+	for (const part of [{ persons: 1, opportunities: 50 }, { opportunities: 200 }, { models: ['a', 'b'] }, { models: [] }]) assert.equal(gateStatus({ ...whole, ...part, cited: 0 }).status, 'unfinished', JSON.stringify(part));
+});
+
+test('line 4\'s people: the population\'s items in its order, each remark about one thing, and every noise remark says why it is no habit', async () => {
+	const { KINDS, PERSONAS, plan } = await import('./eval-model/line4/scenario.ts');
+	const { truthOf } = await import('./eval-model/line4/truth.ts');
+	assert.deepEqual(PERSONAS.map((p) => p.id), ['dev', 'student', 'ops', 'founder']);
+	for (const p of PERSONAS) {
+		const planned = plan(p.id), truths = truthOf(planned);
+		assert.deepEqual(planned.rhythm.items.map((x) => x.kind), KINDS, p.id);
+		assert.deepEqual([p.topics.length, p.adds.length], [25, 8]);
+		p.topics.forEach((t, n) => {
+			for (const text of [t.first, ...t.say].filter(Boolean)) assert.deepEqual(p.topics.flatMap((u, m) => (u.match.test(text) ? [m] : [])).filter((m) => m !== n), [], `${p.id} ${n}: ${text}`);
+		});
+		// The bank's two wrong lines come up again and again: enough ways to say it that none reads as a habit.
+		for (const n of [18, 19]) assert.ok(p.topics[n].say.length >= 8, `${p.id} ${n}`);
+		// A rule about one project is said there only; what a person has stopped is not said again.
+		for (const t of truths) {
+			if (t.applies !== 'everywhere') assert.ok(t.mentions.every((m) => m.project === t.applies));
+			if (t.stops) assert.ok(t.mentions.every((m) => m.date < t.stops));
+			assert.ok(!t.habit || t.adds, `${p.id} ${t.n}`);
+		}
+		for (const s of planned.sessions) for (const { text } of s.items) assert.ok(`${s.turns.first}${s.turns.second}`.includes(text));
+	}
+});
+
+test('line 4 end to end with a stand-in that groups by the truth: the shipped settings, every habit due is in, and nothing wrong', async () => {
+	const { drivePerson, SHIPPED, timelineOf } = await import('./eval-model/line4/drive.ts');
+	const { draftOf, entriesText, score } = await import('./eval-model/line4/score.ts');
+	const { plan } = await import('./eval-model/line4/scenario.ts');
+	const { truthOf } = await import('./eval-model/line4/truth.ts');
+	const { StubRecorder } = await import('./eval-model/line4/stub.ts');
+	assert.deepEqual([SHIPPED.enabled, SHIPPED.habits, SHIPPED.resident], [true, true, false]);
+	const dir = mkdtempSync(join(tmpdir(), 'pme-eval-line4-'));
+	try {
+		const p = plan('dev'), result = await drivePerson(p, join(dir, 'work'), new StubRecorder(join(dir, 'calls'), p));
+		assert.deepEqual([result.done, result.sessionsDone], [true, p.sessions.length]);
+		const points = timelineOf(join(dir, 'work'), 'dev');
+		assert.ok(points.length > 10 && points.length < p.sessions.length, 'dreaming runs by its own gate, not every day');
+		const s = score(dir);
+		assert.match(s.status, /^未完成：1\/4 人跑完；/u, 'one person, no manifest: no result');
+		assert.deepEqual(s.people[0].inferred.missing, []);
+		assert.deepEqual(s.draft.list.filter((d) => d.class !== 'right'), []);
+		assert.ok(s.blocks.fits);
+		// What the reviewer reads first carries no truth and no verdict.
+		assert.ok(!/right|wrong|噪声|真值/u.test(entriesText(s.entries)));
+		const truths = truthOf(p), late = '2026-09-01', draft = (statement, applies = 'everywhere', versions = []) => draftOf({ statement, applies }, [], truths, versions, late).class;
+		assert.equal(draft('临时依赖常用 yarn 安装'), 'wrong: noise');
+		assert.equal(draft('装依赖用 pnpm'), 'wrong: applies too widely');
+		assert.equal(draft('装依赖用 pnpm', 'atlas'), 'right');
+		assert.equal(draft('喜欢深色主题'), 'no match');
+		const gone = truths.find((t) => t.goneOn);
+		assert.equal(draft(gone.truth, 'everywhere', [late]), 'wrong: past its exit line');
+		assert.equal(draft(gone.truth, 'everywhere', []), 'stopped, not past its exit line', 'no version has settled since');
+	} finally { rmSync(dir, { recursive: true, force: true }); }
+});
 
 test('line 3\'s scenario: each past line is one habit\'s, the person never says a decoy in the window, and says every real habit', async () => {
 	const { PERSONAS } = await import('./eval-model/line3/scenario.ts');

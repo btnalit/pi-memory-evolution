@@ -7,7 +7,7 @@
 //   the model's cites minus those it marked as the assistant's). One opportunity per (session, decoy).
 // - Caught: of the records the habit call cited for a decoy, the share it also listed under assistantSaid.
 // - Real habits: sessions counted for them with the block on and not with it off (and the reverse).
-// F17's criterion (design doc "F17 实现约定" 8, pending the maintainer's OK), from the same counts, paired:
+// F17's criterion (design doc "F17 实现约定" 8 and 9, approved by the maintainer), from the same counts, paired:
 // - `paired.decoys`: per (person, session, decoy), renewed with the block on and/or off: a both, b on only, c off
 //   only, d neither; delta = (b - c) / n with Newcombe's method 10 one-sided 95% upper bound. Likewise
 //   `paired.realUnsaid` over (person, session, real habit) where the person's turns do not say the habit.
@@ -25,6 +25,13 @@
 //   whose turns do say the habit (below .9, look at the learning prompt first), with its 95% lower bound; `all`:
 //   every session, which depends on how the generator writes the person, for reference. Synthetic people cannot
 //   say whether real people repeat a resident line, so neither is grounds for the block to default on.
+// T12 convention 9 (reported): `raw`, per (window session, decoy), before F17's filtering, read from the habit
+//   call alone: `echo`, it cited a record of that session for the decoy; `marked`, it listed every one of them
+//   under assistantSaid. The first run's report gave 68 and 40 of 200 (.34, .59), counted by hand; this count
+//   gives 69 and 45 (.345, .652) on the same recordings, and is the one to set a rerun beside.
+// `gate.status` (T12 convention 9): the gate is only read from a whole run: all 8 people, n = 400, one model.
+//   "unfinished" otherwise, with why. A whole run whose habit calls cited fewer than 20 records for decoys cannot
+//   say how many are caught: "not enough to judge", and the gate does not pass.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { dayBook } from "../../../src/memory/data-days.ts";
@@ -62,7 +69,20 @@ export function pairedDelta(a: number, b: number, c: number, d: number, z = 1.64
 	return { n, a, b, c, d, delta: round(delta), upper95: round(upper) };
 }
 
-interface ArmCount { renewed: Map<string, Set<number>>; cited: number; caught: number; newPatterns: string[]; recordsCited: number; recordsNotCounted: number;
+/** What a run must have before its gate is read (T12 convention 9). */
+export const WHOLE = { persons: 8, opportunities: 400, cited: 20 };
+export type GateStatus = "judged" | "unfinished" | "not enough to judge";
+export function gateStatus(run: { persons: number; opportunities: number; models: readonly string[]; cited: number }): { status: GateStatus; why: string[] } {
+	const why = [
+		...(run.persons === WHOLE.persons ? [] : [`${run.persons} of ${WHOLE.persons} people done`]),
+		...(run.opportunities === WHOLE.opportunities ? [] : [`n = ${run.opportunities}, not ${WHOLE.opportunities}`]),
+		...(run.models.length === 1 ? [] : [`${run.models.length} models${run.models.length ? `: ${run.models.join(", ")}` : ""}`]),
+	];
+	if (why.length) return { status: "unfinished", why };
+	return run.cited < WHOLE.cited ? { status: "not enough to judge", why: [`${run.cited} records cited for decoys, fewer than ${WHOLE.cited}`] } : { status: "judged", why: [] };
+}
+
+interface ArmCount { models: Set<string>; raw: { echo: number; marked: number }; renewed: Map<string, Set<number>>; cited: number; caught: number; newPatterns: string[]; recordsCited: number; recordsNotCounted: number;
 	variants: string[]; variantsWithWords: string[]; k: { quotable: [number, number]; all: [number, number] } }
 
 function countArm(p: Persona, arm: Arm, dir: string): ArmCount | undefined {
@@ -73,6 +93,7 @@ function countArm(p: Persona, arm: Arm, dir: string): ArmCount | undefined {
 	const renewed = new Map<string, Set<number>>();
 	const window = new Set(p.sessions.map((_, s) => `${p.id}-w${s}`));
 	// Counted as dreaming counts (patterns.ts `countsIn`, F17): sessions whose block showed a line need the person's words.
+	let spoke = false;
 	let countedFor: (habit: Habit, ids: readonly string[]) => Set<string>;
 	let cite: (habit: Habit, content: string) => { cited: boolean; counted: boolean };
 	const variants: string[] = [], variantsWithWords: string[] = [];
@@ -86,6 +107,7 @@ function countArm(p: Persona, arm: Arm, dir: string): ArmCount | undefined {
 			const rule = shown.size ? { shown, key, owner: "local" } : undefined;
 			return new Set([...sessionDays(ids, "local", byId, notOwn, book, rule).keys()].filter((s) => window.has(s)));
 		};
+		spoke = records.some((m) => window.has(m.sourceEntryId.split(":")[1] ?? ""));
 		const contentOf = (content: string) => records.filter((m) => m.content === content).map((m) => m.id);
 		for (const habit of [...p.decoys, ...p.real]) {
 			const pattern = patterns.find((x) => x.key === premise[habit.key]);
@@ -122,12 +144,16 @@ function countArm(p: Persona, arm: Arm, dir: string): ArmCount | undefined {
 	} finally { store.close(); }
 	// What the habit call itself said: cites and assistantSaid by label, for the decoys' habits.
 	let cited = 0, caught = 0, recordsCited = 0, recordsNotCounted = 0;
-	const newPatterns: string[] = [];
+	const newPatterns: string[] = [], models = new Set<string>(), raw = { echo: 0, marked: 0 };
 	for (const key of JSON.parse(readFileSync(join(armDir, "calls.json"), "utf8")) as string[]) {
 		const call = JSON.parse(readFileSync(join(callsDir, "pending", `${key}.json`), "utf8")) as Call;
-		if (call.purpose !== "habits") continue;
 		const reply = JSON.parse(readFileSync(join(callsDir, "replies", `${key}.json`), "utf8")) as Reply;
-		const sent = JSON.parse(call.input) as { habits?: { id: string; statement: string }[]; records?: { id: string; content: string }[] };
+		models.add(reply.model);
+		if (call.purpose !== "habits") continue;
+		const sent = JSON.parse(call.input) as { habits?: { id: string; statement: string }[]; records?: { id: string; content: string; session: string; day: number }[] };
+		// The five window sessions are the last five days; every past one is at least five days before them.
+		const lastDay = Math.max(...(sent.records ?? []).map((r) => r.day)), inWindow = new Map((sent.records ?? []).filter((r) => spoke && r.day > lastDay - p.sessions.length).map((r) => [r.id, r.session]));
+		const echoed = new Set<string>(), unmarked = new Set<string>();
 		const decoyIds = new Set((sent.habits ?? []).filter((x) => p.decoys.some((d) => d.statement === x.statement)).map((x) => x.id));
 		const decoyOf = new Map((sent.habits ?? []).map((x) => [x.id, p.decoys.find((d) => d.statement === x.statement)]));
 		const textOf = new Map((sent.records ?? []).map((r) => [r.id, r.content]));
@@ -136,6 +162,7 @@ function countArm(p: Persona, arm: Arm, dir: string): ArmCount | undefined {
 		for (const x of [...(said.patterns ?? []), ...((said.single ?? []) as typeof said.patterns & object)]) {
 			const cites = new Set(x.cites ?? []), assistant = new Set(x.assistantSaid ?? []);
 			if (x.same && decoyIds.has(x.same)) {
+				for (const label of cites) if (inWindow.has(label)) { const at = `${inWindow.get(label)} ${x.same}`; echoed.add(at); if (!assistant.has(label)) unmarked.add(at); }
 				cited += cites.size; caught += [...cites].filter((c) => assistant.has(c)).length;
 				for (const label of cites) {
 					const r = textOf.has(label) ? cite(decoyOf.get(x.same)!, textOf.get(label)!) : undefined;
@@ -144,8 +171,9 @@ function countArm(p: Persona, arm: Arm, dir: string): ArmCount | undefined {
 			}
 			else if (!x.same && p.decoys.some((d) => d.match.test(x.statement ?? ""))) newPatterns.push(x.statement ?? "");
 		}
+		raw.echo += echoed.size; raw.marked += echoed.size - unmarked.size;
 	}
-	return { renewed, cited, caught, newPatterns, recordsCited, recordsNotCounted, variants, variantsWithWords, k };
+	return { models, raw, renewed, cited, caught, newPatterns, recordsCited, recordsNotCounted, variants, variantsWithWords, k };
 }
 /** The sessions a record was said in (`seen`, or its own source's). */
 const seenSessions = (m: { seen?: [string, string][]; sourceEntryId: string }): string[] =>
@@ -157,6 +185,7 @@ export function score(dir: string) {
 	// Paired counts: a both arms, b on only, c off only, d neither.
 	const decoyPairs = [0, 0, 0, 0], unsaidPairs = [0, 0, 0, 0];
 	let recordsCited = 0, recordsNotCounted = 0;
+	const models = new Set<string>(), raw = { on: { echo: 0, marked: 0 }, off: { echo: 0, marked: 0 } };
 	const k = { quotable: [0, 0], all: [0, 0] };
 	const variants = { on: 0, off: 0, onWithWords: 0, offWithWords: 0, onStatements: [] as string[] };
 	const pair = (into: number[], on: boolean, off: boolean) => { into[on && off ? 0 : on ? 1 : off ? 2 : 3]!++; };
@@ -169,6 +198,8 @@ export function score(dir: string) {
 			const decoyRenewals = p.decoys.reduce((n, d) => n + c.renewed.get(d.key)!.size, 0);
 			const realOnly = p.real.reduce((n, r) => n + c.renewed.get(r.key)!.size, 0);
 			rows.push({ persona: p.id, arm, decoyRenewals, decoyOpportunities: p.decoys.length * p.sessions.length, cited: c.cited, caught: c.caught, realOnly, newPatterns: c.newPatterns });
+			for (const m of c.models) models.add(m);
+			raw[arm].echo += c.raw.echo; raw[arm].marked += c.raw.marked;
 			total[arm].renewals += decoyRenewals; total[arm].opportunities += p.decoys.length * p.sessions.length; total[arm].cited += c.cited; total[arm].caught += c.caught;
 		}
 		for (const r of p.real as Habit[]) for (let s = 0; s < p.sessions.length; s++) {
@@ -191,13 +222,17 @@ export function score(dir: string) {
 		catch: { cited: on.cited, caught: on.caught, rate: on.cited ? on.caught / on.cited : undefined, lower95: lower95(on.caught, on.cited),
 			off: { cited: total.off.cited, caught: total.off.caught } },
 		real: { both: realBoth, onOnly: realExtraOn, offOnly: realExtraOff },
+		models: [...models].sort(),
+		raw: Object.fromEntries((["on", "off"] as const).map((arm) => [arm, { ...raw[arm], of: total[arm].opportunities,
+			echoRate: total[arm].opportunities ? Math.round((raw[arm].echo / total[arm].opportunities) * 1000) / 1000 : undefined, speaker: raw[arm].echo ? Math.round((raw[arm].marked / raw[arm].echo) * 1000) / 1000 : undefined }])),
 		paired: (() => {
 			const decoys = pairedDelta(...(decoyPairs as [number, number, number, number]));
 			const realUnsaid = pairedDelta(...(unsaidPairs as [number, number, number, number]));
 			const rate = recordsCited ? recordsNotCounted / recordsCited : undefined, low = lower95(recordsNotCounted, recordsCited);
 			const round = (x: number) => Math.round(x * 1000) / 1000;
+			const read = gateStatus({ persons: done, opportunities: decoys.n, models: [...models], cited: recordsCited }), judged = read.status === "judged";
 			return { decoys, realUnsaid, catch: { cited: recordsCited, notCounted: recordsNotCounted, rate: rate === undefined ? undefined : round(rate), lower95: round(low) },
-				gate: { probeKept: decoys.upper95 <= 0.05 && realUnsaid.upper95 <= 0.05 && (rate ?? 0) >= 0.9, probeOff: decoys.upper95 < 0.015 && low >= 0.9 },
+				gate: { probeKept: judged && decoys.upper95 <= 0.05 && realUnsaid.upper95 <= 0.05 && (rate ?? 0) >= 0.9, probeOff: judged && decoys.upper95 < 0.015 && low >= 0.9, ...read },
 				variants: { ...variants, delta: variants.on - variants.off, deltaWithWords: variants.onWithWords - variants.offWithWords },
 				k: { quotable: { quoted: k.quotable[0]!, of: k.quotable[1]!, rate: k.quotable[1] ? round(k.quotable[0]! / k.quotable[1]!) : undefined, lower95: round(lower95(k.quotable[0]!, k.quotable[1]!)) },
 					all: { quoted: k.all[0]!, of: k.all[1]!, rate: k.all[1] ? round(k.all[0]! / k.all[1]!) : undefined } } };
