@@ -43,9 +43,9 @@ export interface F18 { speaker: number }
 export interface VersionEvent { scope: string; version: number; day: number; changed: Map<string, boolean> }
 
 const SETTLE = 7;
-/** C's exit ruler looks at this many of the latest gaps: spec section 3. Written down
+/** C's exit ruler looks at this many of the latest gaps: spec section 3, 6 since 2026-12-21, 5 before. Written down
  * here rather than taken from the code, which these rules are there to check; the test holds the two together. */
-export const RECENT_GAPS = 5;
+export const RECENT_GAPS = 6;
 /** F17, as `countsIn` and `vouched` rule in the code. `inBlock`: the session showed the block; `found`: the
  * person's own words for it were found there (a quote); `shown`: that block showed this line, or the line it
  * replaces. Such evidence counts only when found; a pattern with any `inBlock` evidence comes in only when
