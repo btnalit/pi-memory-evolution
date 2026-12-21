@@ -9,6 +9,7 @@ import { keyOf, Pending, purposeOf, Recorder, sha256 } from './eval-model/adapte
 import { acceptVersion, AGENT_FILE, collect, collectLog, limits, manifestNow, manifestOf, placeholder, prepare, spent } from './eval-model/dispatch.ts';
 import { agentRuns } from './eval-model/agent-log.ts';
 import { load, save } from './eval-model/save.ts';
+import { discard, wordHits } from './eval-model/tainted.ts';
 import { HABIT_PROMPT, HABIT_SESSIONS } from '../src/memory/patterns.ts';
 
 // T12 convention 1 (design doc rev 135, 140): every model call is recorded and replayed by the hash of its
@@ -295,6 +296,44 @@ test('a new release while calls are out, by the command the runbook gives: stopp
 	assert.deepEqual(JSON.parse(readFileSync(join(kept, 'manifest.json'), 'utf8')).versions.map((v) => [v.version, v.afterCalls, v.approved]), [[CLIENT, 0, undefined], ['2.1.356-ccs.sha3', 1, 'architecture, 2026-12-22']]);
 }));
 
+test('words a subagent was given beside its request are looked for in the replies, and a reply taken out is asked again, its cost still counted', () => run((dir) => {
+	const run = join(dir, 'run'), calls = join(run, 'calls'), kept = join(dir, 'kept');
+	const round = (...more) => { const r = spawnSync(process.execPath, ['--no-warnings', new URL('./eval-model/round.ts', import.meta.url).pathname, '--line', '4', '--dir', run, '--save', kept, '--most', '2', ...more], { encoding: 'utf8' }); return [r.status, r.stdout + r.stderr]; };
+	const out = () => JSON.parse(readFileSync(join(calls, 'out.json'), 'utf8')).map((key) => ({ id: key, key, request: join(calls, 'requests', `${key}.md`), answer: join(calls, 'answers', `${key}.txt`) }));
+	const lines = (name) => readFileSync(join(kept, name), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+	assert.equal(round()[0], 0);
+	const [clean, tainted] = out();
+	writeFileSync(clean.answer, `Read ${clean.request.slice(-4)}: the user`);
+	writeFileSync(tainted.answer, 'The user said the quota is RESET.');
+	const log = page(calls, 'p', [clean, tainted], dir);
+	// A word the request has as well says nothing.
+	assert.ok(/user/iu.test(readFileSync(join(calls, 'pending', `${clean.key}.json`), 'utf8')) && !/reset/iu.test(readFileSync(join(calls, 'pending', `${tainted.key}.json`), 'utf8')), 'fixture');
+	assert.equal(round('--log', log)[0], 0);
+	assert.deepEqual(wordHits(run, ['user', 'reset']), { replies: 2, hits: [{ key: tainted.key, purpose: 'summary', words: ['reset'] }], own: 1 });
+	// Two finished people, one of whom used it: that one runs again.
+	for (const [who, used] of [['x', [clean.key]], ['y', [clean.key, tainted.key]]]) { mkdirSync(join(run, 'work', who), { recursive: true }); writeFileSync(join(run, 'work', who, 'calls.json'), JSON.stringify(used)); }
+	const next = out();
+	for (const x of next) writeFileSync(x.answer, 'a summary');
+	const later = page(calls, 'q', next, dir), args = ['--discard', tainted.key, '--why', 'architecture, 2026-12-22: background notes'];
+	assert.match(round('--log', later, ...args.slice(0, 2))[1], /--discard needs --why/u);
+	assert.match(round('--log', later, '--discard', 'nokey', ...args.slice(2))[1], /nokey is not a reply this run has taken/u);
+	const [code, text] = round(...args);
+	assert.equal(code, 0, text);
+	assert.match(text, /^discarded 1\nused so far: 3 taken, 1 voided, 80000 tokens/mu);
+	assert.deepEqual([existsSync(join(run, 'work', 'x', 'calls.json')), existsSync(join(run, 'work', 'y', 'calls.json'))], [true, false]);
+	assert.ok(!lines('calls.jsonl').some((l) => l.key === tainted.key) && !lines('replies.jsonl').some((l) => l.key === tainted.key));
+	assert.deepEqual(lines('discarded.jsonl').map((l) => [l.key, l.text, l.why]), [[tainted.key, 'The user said the quota is RESET.', 'architecture, 2026-12-22: background notes']]);
+	assert.deepEqual(lines('rounds.jsonl').flatMap((l) => l.discarded ?? []), [{ key: tainted.key, purpose: 'summary', tokens: 20_000 }]);
+	assert.ok(new Recorder(calls).pending().some((c) => c.key === tainted.key), 'asked again');
+	assert.equal(load(kept, join(dir, 'again')), 3);
+	assert.ok(existsSync(join(dir, 'again', 'calls', 'discarded.jsonl')));
+	assert.throws(() => discard(run, [tainted.key], 'twice'), /is not a reply this run has taken/u);
+	// Before it is handed out anew, the page that shows its first subagent does not bring the old reply back.
+	discard(run, [clean.key], 'a second one');
+	writeFileSync(join(calls, 'pending', `${clean.key}.json`), JSON.stringify({ key: clean.key, purpose: 'summary', system: '', input: '' }));
+	assert.ok(!collectLog(calls, [log]).taken.includes(clean.key));
+}));
+
 test('a run is saved and set up again elsewhere, each reply checked against its logged hash', () => run((dir) => {
 	const from = join(dir, 'a'), kept = join(dir, 'kept'), to = join(dir, 'b');
 	assert.throws(() => new Recorder(join(from, 'calls')).ask('learning', 'S', 'I'), Pending);
@@ -351,6 +390,21 @@ test('line 4\'s people: the population\'s items in its order, each remark about 
 		}
 	}
 });
+
+test('line 4: a run directory belongs to the code that walked it, since a finished person is not walked again', () => run((dir) => {
+	const go = () => { const r = spawnSync(process.execPath, ['--no-warnings', new URL('./eval-model/line4/run.ts', import.meta.url).pathname, '--dir', dir, '--personas', 'dev', '--stub'], { encoding: 'utf8' }); return [r.status, r.stdout + r.stderr]; };
+	const file = join(dir, 'work', 'code.json');
+	assert.match(go()[1], /^dev: done; \d+ dream/u);
+	assert.match(go()[1], /^dev: done\n1\/1 people done/u, 'the same code goes on, and does not walk them again');
+	const code = readFileSync(file, 'utf8');
+	writeFileSync(file, JSON.stringify({ src: 'another' }));
+	assert.match(go()[1], /was walked with other code/u);
+	rmSync(file);
+	const [status, text] = go();
+	assert.ok(status !== 0 && /was walked with other code/u.test(text), 'nor with none known');
+	writeFileSync(file, code);
+	assert.equal(go()[0], 0);
+}));
 
 test('line 4 end to end with a stand-in that groups by the truth: the shipped settings, every habit due is in, and nothing wrong', async () => {
 	const { drivePerson, SHIPPED, timelineOf } = await import('./eval-model/line4/drive.ts');

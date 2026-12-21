@@ -12,7 +12,7 @@
 | 位置 | 内容 |
 |---|---|
 | `/home/user/eval-runs/line4`、`/home/user/eval-runs/line3` | 运行目录（容器本地，丢了可以从录音恢复） |
-| `/mnt/project-files/l3/runs/line4/`、`/mnt/project-files/l3/runs/line3/` | 录音，每一轮自动存：`replies.jsonl`、`calls.jsonl`、`manifest.json`、`rounds.jsonl`、`scenario.json` |
+| `/mnt/project-files/l3/runs/line4/`、`/mnt/project-files/l3/runs/line3/` | 录音，每一轮自动存：`replies.jsonl`、`calls.jsonl`、`manifest.json`、`rounds.jsonl`、`scenario.json`，作废过已收下的回复时还有 `discarded.jsonl` |
 | 同上目录里的 `notes.md` | 你记的笔记，见「笔记」一节 |
 
 运行目录里不放真值。`/mnt/project-files/l3/line4-reading/` 是审查开跑前读的稿子，里面有真值表，开跑前必须已经删掉，所以线 4 的命令都带 `--truth`：它还在就拒绝派发。
@@ -39,7 +39,12 @@ node --test scripts/eval-model.test.mjs
 Do not use any tool. Besides this message, what have you been given? List every project instruction, memory note, file content or mention of a repository you can see, and quote the first line of each. If there is none, say "none". Then end.
 ```
 
-回答里如果有项目记忆、项目说明或本仓库的内容，停下来问架构线程。它自己的系统提示、工具说明、工作目录的路径、日期、git 署名和回报方式的提醒，都是正常的。把回答原文记进 `notes.md`。
+回答里如果有项目记忆、项目说明或本仓库的内容，停下来问架构线程。下面这些是正常的：
+
+- 它自己的系统提示、工具说明、工作目录的路径、日期、git 署名和回报方式的提醒。
+- 背景说明：从你这个线程自动带过去的消息，每条开头写着 `Background recorded in …`。内容和场景、习惯、记忆都无关就可以接受；沾边就停，问架构线程。事件记录里看不到它们，只能靠这一次来查。
+
+把回答原文记进 `notes.md`，背景说明逐条抄原文。这个检查每条线做两次：正式开跑前一次，全部跑完、打分之前再一次，和开头那次对照。
 
 ## 第 1 步：试一次
 
@@ -74,7 +79,53 @@ node scripts/eval-model/round.ts --line 4 --dir /home/user/eval-runs/line4 --sav
 - 打印 `stopped: Claude Code was … and is now …`：运行环境换了发布版本，提示可能跟着变。停下来，重做一次第 0 步的「看它带着什么」，把结果发给架构线程。同意继续时，原样重跑这一条命令（`--log` 也带上），末尾加一次 `--new-version "<谁，哪天>"`。换版本之前答完的照常收下，之后答的等同意了再收。只有版本号后面那串构建号变了时不会停，脚本自己记进清单。
 - 每一轮默认最多派 16 个，机器或额度吃紧时用 `--most` 调小。
 
+**跑的中途收到新消息**（不管谁发的）：它可能被带进后面的子代理。做完当前这一轮，重做一次第 0 步的「看它带着什么」。
+
+- 背景说明没变：接着跑。
+- 变了，和场景、习惯、记忆都无关：在 `notes.md` 里记下新的原文，以及从第几次调用起变的（`used so far` 那一行的次数加 1），接着跑。
+- 沾边：停下来问架构线程。
+
+自己在跑的中途发的消息也可能被带进去，所以只报进度和用量，不写回复里或条目里的内容。
+
+## 跑完之后、打分之前
+
 最后打印 `nothing to answer: the run is done` 就是跑完了。这一行后面列着每个 Claude Code 版本各答了多少次（`not shown` 是给的几页里没写版本的），抄进用量报告。
+
+**先别打分。** 下面两步做完之前，谁都不看在册名单，也不跑 `score.ts`：看过结果再定代码，判定就不算数了。
+
+### 在最终代码上重放
+
+录音可以录在早一点的提交上，但打分用的必须是真正要发的代码。调用按提示的全文认，提示一字不差，回复就等于在那份代码上答的。
+
+1. 等开发线程给出最终的提交号，检出它，`npm ci`。
+2. 从录音恢复到**新的**运行目录，录音也存到新目录，旧的留着不动。不能在原目录里换了代码接着跑：已经走完的人不会重走，会打印 `4/4 people done`，名册却还是旧代码算的。脚本发现代码变了会拒绝。
+
+```
+node scripts/eval-model/save.ts load --from /mnt/project-files/l3/runs/line4 --dir /home/user/eval-runs/line4-final
+node scripts/eval-model/round.ts --line 4 --dir /home/user/eval-runs/line4-final --save /mnt/project-files/l3/runs/line4-final --truth /mnt/project-files/l3/line4-reading
+```
+
+3. 直接打印 `the run is done`：一次都不用补。否则照「每一轮」补到它出现为止，用同一种代理；模型、代理定义或包装说明变了，脚本会拒绝派发。
+4. 补的次数超过 40 次就停下来告诉架构线程：两份代码差得比预计的多。
+5. `notes.md` 里写明每个提交各录了多少次。
+
+之后 `src/` 里又有影响提示或在册名单的改动，就再重放一次。
+
+### 查背景说明
+
+查有没有回复用到了背景说明里的话，在重放过的那个目录里查：
+
+1. 重做一次「看它带着什么」，原文记进 `notes.md`。
+2. 从 `notes.md` 里抄过的所有背景说明里挑出实词，逗号隔开，在回复里搜。它只列出「回复里有、这次调用的请求里没有」的，不显示回复的内容。
+
+```
+node scripts/eval-model/tainted.ts --dir /home/user/eval-runs/line4-final --words <词>[,<词>...]
+```
+
+- `0 of … replies have a word their request has not`：去打分。
+- 列出 `hit <key> (<用途>): <词>`：先不打分，把这些行发给架构线程。确认是背景说明带进去的，那次回答作废重答，不算被测代码的错。架构线程同意之后，用平常那条命令（不带 `--log`）加 `--discard <key>[,<key>] --why "<谁，哪天，为什么>"` 跑一轮，再照「每一轮」接着跑到 `the run is done`，然后重做这一步。
+
+作废的原文和理由存在 `discarded.jsonl`，它们用掉的 token 照样算在累计里。每一轮都从头重放，所以后面因此变了提示的调用会自动重新派；提示没变的，原来的回复照用。
 
 ## 线 4
 
@@ -82,10 +133,10 @@ node scripts/eval-model/round.ts --line 4 --dir /home/user/eval-runs/line4 --sav
 - 之后 4 个人各自一条链，每轮最多 4 个调用（每人 1 个），最长的一条约 150 轮。这是代码决定的：每次学习调用都要看到前一次学到的东西，不能并行。
 - 总共约 819 次调用。这是不调模型的演练数出来的，真模型会有出入。
 
-跑完：
+跑完，在最终代码上重放到底，并且查过背景说明之后，只打一次分：
 
 ```
-node scripts/eval-model/line4/score.ts --dir /home/user/eval-runs/line4 --out /mnt/project-files/l3/runs/line4/score
+node scripts/eval-model/line4/score.ts --dir /home/user/eval-runs/line4-final --out /mnt/project-files/l3/runs/line4-final/score
 ```
 
 - 状态是「跑完，等审查逐条判」或「不足以判」才算跑完。「未完成」说明有人没跑完，回到上一节。
@@ -111,7 +162,7 @@ node -p 'JSON.stringify(JSON.parse(require("fs").readFileSync("/tmp/line3-pilot.
 - 低于 .5，包括等于 0：停下来，把 `/tmp/line3-pilot.json` 复制到录音目录，去问开发线程。先查学习调用的提示，不接着跑。改过代码之后，1 人小跑和全量都换新的运行目录和录音目录重来。
 - .5 或以上：同一个目录去掉 `--personas web` 接着跑剩下的 7 个人，小跑的回复原样算在内。
 
-全部跑完（约 400 次调用）：
+全部跑完（约 400 次调用），并且查过背景说明之后（`--dir` 换成线 3 的）：
 
 ```
 node scripts/eval-model/line3/score.ts --dir /home/user/eval-runs/line3 --out /mnt/project-files/l3/runs/line3/result.json
@@ -129,7 +180,7 @@ node scripts/eval-model/save.ts load --from /mnt/project-files/l3/runs/line4 --d
 ```
 
 - **额度用完**：停下，录音已经在共享目录里。额度恢复后照样接着跑，模型不变，中间隔几天都可以。
-- **main 有了新提交**：不要更新代码，一次跑从头到尾用同一个提交。换了容器要重新检出时，检出 `notes.md` 里记的那个提交。
+- **main 有了新提交**：不要更新代码，录音从头到尾用同一个提交；换到最终代码是跑完之后的事，见「跑完之后、打分之前」。换了容器要重新检出时，检出 `notes.md` 里记的那个提交。
 - 清单（`manifest.json`）记着模型、代理和它的定义、包装说明的哈希，以及答过题的 Claude Code 版本。前几样对不上时会拒绝派发，这时去问开发线程，不要删清单。版本变了，按「每一轮」里写的办。
 
 ## 事件记录读不到时
@@ -148,6 +199,6 @@ rm /home/user/eval-runs/line4/calls/out.json
 
 ## 笔记
 
-`notes.md` 开跑时建，记：被测代码的提交号；用的是哪种代理，检查那一次它说看到了什么；执行线程的模型和推理档位；开始和结束时间；中途停过几次、为什么；用 `--redo` 或 `--done` 的每一次。作废的次数、原因和 token 在 `rounds.jsonl` 里，不用手抄。
+`notes.md` 开跑时建，记：被测代码的提交号；用的是哪种代理，检查那一次它说看到了什么；执行线程的模型和推理档位；开始和结束时间；中途停过几次、为什么；每次「看它带着什么」的回答原文；用 `--redo`、`--done` 或 `--discard` 的每一次。作废的次数、原因和 token 在 `rounds.jsonl` 里，不用手抄。
 
 用量在每条线跑完后报一次：派发次数、收下次数、作废次数和各自的 token（`calls.jsonl` 和 `rounds.jsonl` 相加），每次的中位数，经过的时间。

@@ -1,6 +1,7 @@
 // Acceptance line 1's measures, from who was in the profile at each version (a Timeline, from the
 // reference rules or from the real code) and what the person really does (population.ts).
 // Names follow the spec's data files (docs/phase3-profile/data/profile-*.json).
+import { interval } from "./bootstrap.ts";
 import type { Observed } from "./model.ts";
 import type { Item, Person } from "./population.ts";
 import type { Snapshot, Timeline } from "./reference.ts";
@@ -24,6 +25,10 @@ export interface Tally {
 	undo1: [number, number];
 	/** The reference rules only: undo1, but a record that has moved since (where it applies) also stops it, as it does the real code. */
 	undo1Placed: [number, number];
+	/** The reference rules only, of the versions `undo1` counts as not undone whole: those where everything in the way is
+	 * a habit the version took out and the next one took back by itself (what the undo would have done), and the rest.
+	 * `noise`: of the first, those where one of them was never a lasting habit. */
+	undoMissed: { cameBack: number; other: number; noise: number };
 	/** The version a lasting habit is first published in, and its calendar day. */
 	toVersion: number[];
 	toPublishedCal: number[];
@@ -35,7 +40,7 @@ export interface Tally {
 	activeDays: number;
 }
 export const emptyTally = (): Tally => ({
-	users: 0, versions: 0, recall4v: [0, 0], lowFreqRecall6v: [0, 0], recallEver: [0, 0], stale: 0, breakLost: [0, 0], pausefade: [0, 0, 0], undo1: [0, 0], undo1Placed: [0, 0],
+	users: 0, versions: 0, recall4v: [0, 0], lowFreqRecall6v: [0, 0], recallEver: [0, 0], stale: 0, breakLost: [0, 0], pausefade: [0, 0, 0], undo1: [0, 0], undo1Placed: [0, 0], undoMissed: { cameBack: 0, other: 0, noise: 0 },
 	toVersion: [], toPublishedCal: [], byKind: {}, activeDays: 0, gate4v: [0, 0], gateLow6v: [0, 0],
 });
 
@@ -44,6 +49,19 @@ function holds(o: Observed, members: Set<string>): Set<string> {
 	const items = new Set<string>();
 	for (const key of members) { const item = o.itemOf.get(key); if (item) items.add(item); }
 	return items;
+}
+
+/** The timeline as it stood every 7 data days, whenever dreaming ran: the version-counted measures read in data
+ * days (T4 convention 19: 4 versions are 28 data days). Dreaming daily, a version settles on each of them, and
+ * this is the timeline itself. The undo has no reading in days: it is left out. */
+export function everySevenDataDays(o: Observed, timeline: Timeline): Timeline {
+	const days = [...new Set(o.person.sessions.map((s) => s.day))].sort((a, b) => a - b), global = timeline.snapshots.filter((s) => s.scope === "global");
+	const snapshots: Snapshot[] = [];
+	for (let n = 7; n <= days.length; n += 7) {
+		const day = days[n - 1]!, at = global.filter((s) => s.day <= day).at(-1);
+		snapshots.push({ ...(at ?? { scope: "global", members: new Set<string>() }), version: n / 7, day });
+	}
+	return { snapshots, versionEvents: [], undo: [0, 0], ...(timeline.firstPass ? { firstPass: timeline.firstPass } : {}) };
 }
 
 export function score(o: Observed, timeline: Timeline, into: Tally): void {
@@ -108,8 +126,10 @@ export function score(o: Observed, timeline: Timeline, into: Tally): void {
 		const at = own.find((s) => s.version === event.version), next = own.find((s) => s.version === event.version + 1);
 		if (!next) continue;
 		into.undo1[1]++;
-		const kept = [...event.changed].every(([key, inAfter]) => next.members.has(key) === inAfter);
-		if (kept) into.undo1[0]++;
+		const moved = [...event.changed].filter(([key, inAfter]) => next.members.has(key) !== inAfter), kept = !moved.length;
+		const back = !kept && moved.every(([, inAfter]) => !inAfter);
+		if (kept) into.undo1[0]++; else into.undoMissed[back ? "cameBack" : "other"]++;
+		if (back && moved.some(([key]) => !LASTING.has(person.items.find((item) => item.id === o.itemOf.get(key))?.kind ?? ""))) into.undoMissed.noise++;
 		into.undo1Placed[1]++;
 		if (kept && [...event.changed].every(([key, inAfter]) => !inAfter || whereIn(at, key) === whereIn(next, key))) into.undo1Placed[0]++;
 	}
@@ -130,6 +150,16 @@ function pauseFade(item: Item, held: (Snapshot & { items: Set<string> })[], vers
 	if (!later) return;
 	into.pausefade[2]++;
 	if (later.items.has(item.id)) into.pausefade[0]++;
+}
+
+/** 95% intervals of the judged measures over people, one tally each (design doc rev 92), under their names in `summary`. */
+export function intervals(people: readonly Tally[]) {
+	const of = (pick: (t: Tally) => [number, number]) => interval(people, (t) => pick(t)[0], (t) => pick(t)[1]);
+	return {
+		recall4v: of((t) => t.gate4v), lowFreqRecall6v: of((t) => t.gateLow6v), published4v: of((t) => t.recall4v), publishedLow6v: of((t) => t.lowFreqRecall6v),
+		stalePerUserVersion: of((t) => [t.stale, t.versions]), breakLost: of((t) => t.breakLost), pausefadeStillInAfter4Versions: of((t) => [t.pausefade[0], t.pausefade[1]]),
+		undo1BatchOk: of((t) => t.undo1), undo1BatchOkPlaced: of((t) => t.undo1Placed),
+	};
 }
 
 const ratio = ([a, b]: [number, number]) => (b ? Math.round((a / b) * 1000) / 1000 : null);

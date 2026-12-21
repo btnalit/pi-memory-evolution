@@ -1,0 +1,364 @@
+{
+ "rules": "C",
+ "probe": {
+  "every": 4,
+  "e": 0.34,
+  "g": 0.95,
+  "keep": 0.5
+ },
+ "f18": {
+  "speaker": 0.59
+ },
+ "users": 1000,
+ "seconds": 239,
+ "results": {
+  "train": {
+   "sparse": {
+    "users": 1000,
+    "endedResident": 1668,
+    "endedStillInAfter4Versions": 0.002,
+    "endedStillInCI": [
+     0,
+     0.004
+    ],
+    "endedStillInMeasurable": 0.003,
+    "endedExitLagMedDataDays": 7,
+    "longEverResident": 0.996,
+    "longOutAfterFirstIn": 0.144,
+    "longExitsPerHabit": 0.966,
+    "probesPerItem": 1.069,
+    "longDaysOut": 0.044,
+    "longDaysOutCI": [
+     0.042,
+     0.045
+    ],
+    "longDaysOutSameDay": 0.023,
+    "lastingDaysOut": 0.068,
+    "lastingDaysOutCI": [
+     0.065,
+     0.07
+    ],
+    "lastingExitsPerHabit": 0.796,
+    "lowDaysOut": 0.125,
+    "lowDaysOutCI": [
+     0.119,
+     0.132
+    ],
+    "lowExitsPerHabit": 0.542,
+    "f18": {
+     "out": 1031,
+     "putBack": 360,
+     "leftNext": 474
+    }
+   },
+   "normal": {
+    "users": 1000,
+    "endedResident": 1599,
+    "endedStillInAfter4Versions": 0.008,
+    "endedStillInCI": [
+     0.004,
+     0.012
+    ],
+    "endedStillInMeasurable": 0.008,
+    "endedExitLagMedDataDays": 8,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.174,
+    "longExitsPerHabit": 3.211,
+    "probesPerItem": 3.503,
+    "longDaysOut": 0.045,
+    "longDaysOutCI": [
+     0.044,
+     0.045
+    ],
+    "longDaysOutSameDay": 0.02,
+    "lastingDaysOut": 0.089,
+    "lastingDaysOutCI": [
+     0.087,
+     0.09
+    ],
+    "lastingExitsPerHabit": 2.953,
+    "lowDaysOut": 0.165,
+    "lowDaysOutCI": [
+     0.162,
+     0.169
+    ],
+    "lowExitsPerHabit": 2.567,
+    "f18": {
+     "out": 1693,
+     "putBack": 694,
+     "leftNext": 922
+    }
+   },
+   "heavy": {
+    "users": 1000,
+    "endedResident": 1628,
+    "endedStillInAfter4Versions": 0.027,
+    "endedStillInCI": [
+     0.02,
+     0.035
+    ],
+    "endedStillInMeasurable": 0.027,
+    "endedExitLagMedDataDays": 8,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.186,
+    "longExitsPerHabit": 5.66,
+    "probesPerItem": 5.997,
+    "longDaysOut": 0.034,
+    "longDaysOutCI": [
+     0.033,
+     0.034
+    ],
+    "longDaysOutSameDay": 0.007,
+    "lastingDaysOut": 0.08,
+    "lastingDaysOutCI": [
+     0.079,
+     0.081
+    ],
+    "lastingExitsPerHabit": 5.335,
+    "lowDaysOut": 0.153,
+    "lowDaysOutCI": [
+     0.151,
+     0.156
+    ],
+    "lowExitsPerHabit": 4.849,
+    "f18": {
+     "out": 1442,
+     "putBack": 596,
+     "leftNext": 783
+    }
+   }
+  },
+  "heldoutSeeds": {
+   "sparse": {
+    "users": 1000,
+    "endedResident": 1641,
+    "endedStillInAfter4Versions": 0.001,
+    "endedStillInCI": [
+     0,
+     0.003
+    ],
+    "endedStillInMeasurable": 0.002,
+    "endedExitLagMedDataDays": 8,
+    "longEverResident": 0.999,
+    "longOutAfterFirstIn": 0.144,
+    "longExitsPerHabit": 0.962,
+    "probesPerItem": 1.049,
+    "longDaysOut": 0.043,
+    "longDaysOutCI": [
+     0.042,
+     0.045
+    ],
+    "longDaysOutSameDay": 0.023,
+    "lastingDaysOut": 0.066,
+    "lastingDaysOutCI": [
+     0.064,
+     0.069
+    ],
+    "lastingExitsPerHabit": 0.792,
+    "lowDaysOut": 0.123,
+    "lowDaysOutCI": [
+     0.116,
+     0.129
+    ],
+    "lowExitsPerHabit": 0.536,
+    "f18": {
+     "out": 1037,
+     "putBack": 361,
+     "leftNext": 475
+    }
+   },
+   "normal": {
+    "users": 1000,
+    "endedResident": 1620,
+    "endedStillInAfter4Versions": 0.006,
+    "endedStillInCI": [
+     0.002,
+     0.01
+    ],
+    "endedStillInMeasurable": 0.006,
+    "endedExitLagMedDataDays": 8,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.173,
+    "longExitsPerHabit": 3.181,
+    "probesPerItem": 3.495,
+    "longDaysOut": 0.045,
+    "longDaysOutCI": [
+     0.044,
+     0.045
+    ],
+    "longDaysOutSameDay": 0.02,
+    "lastingDaysOut": 0.087,
+    "lastingDaysOutCI": [
+     0.086,
+     0.089
+    ],
+    "lastingExitsPerHabit": 2.929,
+    "lowDaysOut": 0.162,
+    "lowDaysOutCI": [
+     0.159,
+     0.166
+    ],
+    "lowExitsPerHabit": 2.552,
+    "f18": {
+     "out": 1687,
+     "putBack": 689,
+     "leftNext": 892
+    }
+   },
+   "heavy": {
+    "users": 1000,
+    "endedResident": 1648,
+    "endedStillInAfter4Versions": 0.021,
+    "endedStillInCI": [
+     0.014,
+     0.028
+    ],
+    "endedStillInMeasurable": 0.021,
+    "endedExitLagMedDataDays": 8,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.186,
+    "longExitsPerHabit": 5.662,
+    "probesPerItem": 6.02,
+    "longDaysOut": 0.034,
+    "longDaysOutCI": [
+     0.033,
+     0.034
+    ],
+    "longDaysOutSameDay": 0.007,
+    "lastingDaysOut": 0.078,
+    "lastingDaysOutCI": [
+     0.077,
+     0.08
+    ],
+    "lastingExitsPerHabit": 5.333,
+    "lowDaysOut": 0.15,
+    "lowDaysOutCI": [
+     0.147,
+     0.153
+    ],
+    "lowExitsPerHabit": 4.84,
+    "f18": {
+     "out": 1419,
+     "putBack": 614,
+     "leftNext": 745
+    }
+   }
+  },
+  "heldoutPersonas": {
+   "sparse": {
+    "users": 1000,
+    "endedResident": 1310,
+    "endedStillInAfter4Versions": 0,
+    "endedStillInCI": [
+     0,
+     0
+    ],
+    "endedStillInMeasurable": 0,
+    "endedExitLagMedDataDays": 8,
+    "longEverResident": 0.902,
+    "longOutAfterFirstIn": 0.053,
+    "longExitsPerHabit": 0.123,
+    "probesPerItem": 0.153,
+    "longDaysOut": 0.014,
+    "longDaysOutCI": [
+     0.012,
+     0.017
+    ],
+    "longDaysOutSameDay": 0.008,
+    "lastingDaysOut": 0.018,
+    "lastingDaysOutCI": [
+     0.016,
+     0.021
+    ],
+    "lastingExitsPerHabit": 0.096,
+    "lowDaysOut": 0.035,
+    "lowDaysOutCI": [
+     0.028,
+     0.044
+    ],
+    "lowExitsPerHabit": 0.054,
+    "f18": {
+     "out": 364,
+     "putBack": 65,
+     "leftNext": 101
+    }
+   },
+   "normal": {
+    "users": 1000,
+    "endedResident": 1585,
+    "endedStillInAfter4Versions": 0.005,
+    "endedStillInCI": [
+     0.002,
+     0.009
+    ],
+    "endedStillInMeasurable": 0.007,
+    "endedExitLagMedDataDays": 9,
+    "longEverResident": 0.987,
+    "longOutAfterFirstIn": 0.165,
+    "longExitsPerHabit": 1.896,
+    "probesPerItem": 2.073,
+    "longDaysOut": 0.043,
+    "longDaysOutCI": [
+     0.042,
+     0.044
+    ],
+    "longDaysOutSameDay": 0.02,
+    "lastingDaysOut": 0.081,
+    "lastingDaysOutCI": [
+     0.078,
+     0.082
+    ],
+    "lastingExitsPerHabit": 1.703,
+    "lowDaysOut": 0.152,
+    "lowDaysOutCI": [
+     0.147,
+     0.156
+    ],
+    "lowExitsPerHabit": 1.415,
+    "f18": {
+     "out": 1202,
+     "putBack": 441,
+     "leftNext": 652
+    }
+   },
+   "heavy": {
+    "users": 1000,
+    "endedResident": 1615,
+    "endedStillInAfter4Versions": 0.021,
+    "endedStillInCI": [
+     0.014,
+     0.028
+    ],
+    "endedStillInMeasurable": 0.022,
+    "endedExitLagMedDataDays": 10,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.178,
+    "longExitsPerHabit": 3.732,
+    "probesPerItem": 4.006,
+    "longDaysOut": 0.032,
+    "longDaysOutCI": [
+     0.032,
+     0.033
+    ],
+    "longDaysOutSameDay": 0.006,
+    "lastingDaysOut": 0.075,
+    "lastingDaysOutCI": [
+     0.074,
+     0.076
+    ],
+    "lastingExitsPerHabit": 3.476,
+    "lowDaysOut": 0.146,
+    "lowDaysOutCI": [
+     0.143,
+     0.15
+    ],
+    "lowExitsPerHabit": 3.092,
+    "f18": {
+     "out": 1037,
+     "putBack": 361,
+     "leftNext": 616
+    }
+   }
+  }
+ }
+}
