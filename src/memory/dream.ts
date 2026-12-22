@@ -14,7 +14,7 @@ import { active, packGroups, planHygiene, reverted, selectGroups, type HygieneRu
 import { DREAM_PROMPT, dreamPayload, judgeDream } from "./dream-contract.ts";
 import { emptyHabitState, habitId, HABIT_INPUT_BYTES, habitInput, habitMaterial, HABIT_PROMPT, joinFound, judgeHabits, listOrder, ownerOf, parseHabitState, restorePatterns, splitReplaced, type HabitState } from "./patterns.ts";
 import { member, onProbe, planProfile, PROBE_WHY, recoverClock, type Asked, type ProbeOut, type ProfilePlan } from "./profile.ts";
-import { askNow, ENTRY_PROMPT, entryCall, failed, judgeEntries, markWaiting, settleEntries, type Settling } from "./entry.ts";
+import { askNow, ENTRY_PROMPT, entryCall, failed, judgeEntries, markWaiting, settleEntries, type Refused, type Settling } from "./entry.ts";
 import { quotesOf } from "./quality.ts";
 import { seenOf } from "./seen.ts";
 import { dayBook } from "./data-days.ts";
@@ -51,6 +51,9 @@ export interface DreamReport {
 	/** Each member the run's versions took out on probe, and why (F17 convention 12 ②, rev 179): no event says
 	 * so, so this is where it is told. Present only when one went out. */
 	outOnProbe?: ProbeOut[];
+	/** Each line said outright the entry check worded as another line, which the host does not take (F20): what was
+	 * asked about, and the wording given. Present only when there was one. */
+	refused?: Refused[];
 }
 const emptyReport = (runId: string, manual: boolean): DreamReport => ({ runId, manual, hygiene: { duplicates: 0, contained: 0, fragments: 0, conflicts: 0 },
 	groups: 0, merged: 0, mergedAway: 0, retired: 0, rewritten: 0, calls: 0, usd: 0, waiting: 0, models: [], failures: [], events: 0, setAside: {},
@@ -66,7 +69,9 @@ export function summarize(r: DreamReport): string {
 				+ `${r.habits.checked ? `, checked ${r.habits.checked}` : ""}${r.habits.versions ? `, ${r.habits.versions} profile version(s)` : ""}${r.habits.notCompared ? `, ${r.habits.notCompared} statement(s) not compared` : ""}; ` : "")
 		+ `${r.calls} call(s)${r.usd ? `, $${r.usd.toFixed(2)} reported` : ""}${r.failures.length ? `; failed: ${r.failures.join(", ")}` : ""}`
 		+ (Object.keys(r.setAside ?? {}).length ? `; set aside: ${Object.entries(r.setAside).map(([k, n]) => `${n}× ${k}`).join(", ")}` : "")
-		+ outOnProbe(r);
+		+ outOnProbe(r)
+		+ (Array.isArray(r.refused) ? r.refused.filter((x) => typeof x?.given === "string" && typeof x.worded === "string")
+			.map((x) => `; said outright, not taken as worded: ${x.id} "${x.given}" => "${x.worded}"`).join("") : "");
 }
 /** The members a run took out on probe, each by id, its clock and version, grouped by why. Read wide: a stored
  * report from an older release has none, and an entry out of shape is left out. */
@@ -367,7 +372,7 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 /** The entry check (F20, entry.ts): one call about what waits, for one owner, and what it answers goes onto the
  * patterns. Whatever gets no usable answer still waits, and the next run asks again. */
 async function checkEntries(store: MemoryStore, ctx: ExtensionContext, primary: Model, signal: AbortSignal, options: DreamOptions, report: DreamReport,
-	c: Omit<Settling, "aside">, waiting: readonly Asked[]): Promise<void> {
+	c: Omit<Settling, "aside" | "refused">, waiting: readonly Asked[]): Promise<void> {
 	// Told on a copy of the list: the patterns themselves carry the answer.
 	const real = new Map(c.state.patterns.map((p) => [p.key, p]));
 	const all = waiting.flatMap((a) => { const pattern = real.get(a.pattern.key); return pattern ? [{ ...a, pattern }] : []; });
@@ -396,7 +401,7 @@ async function checkEntries(store: MemoryStore, ctx: ExtensionContext, primary: 
 		return;
 	}
 	for (const [label, v] of verdicts) if (typeof v === "string") { aside(`entry check: ${v}`); giveUp(call.candidates.get(label)!.asked, v); }
-	settleEntries(call, verdicts, { ...c, aside });
+	settleEntries(call, verdicts, { ...c, aside, refused: (r) => (report.refused ??= []).push(r) });
 }
 
 /** What a profile event says it did, for the person reading history. */

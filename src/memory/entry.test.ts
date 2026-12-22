@@ -7,7 +7,7 @@ import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { MemoryStore, type DurableMemory, type Source } from './memory-store.ts';
 import { DEFAULT_DREAM_POLICY } from './dream-policy.ts';
 import { openDatabase } from './sqlite.ts';
-import { runDream } from './dream.ts';
+import { runDream, summarize } from './dream.ts';
 import { askNow, departs, ENTRY_PROMPT, entryInput, failed, HELD, hopeless, judgeEntries, MAX_CHECK_SESSIONS, testimony, type EntryLine, type Evidence, type Reader } from './entry.ts';
 import { countPattern, habitId, HABIT_PROMPT, KEPT_WORDING, MAX_CHECK_FAILURES, parseHabitState, type Pattern } from './patterns.ts';
 import { member, type Asked } from './profile.ts';
@@ -262,11 +262,34 @@ test('a wording that is another line than the one asked about is not taken, nor 
 		(_c, all) => ({ statement: 'Releases are not tagged by hand', says: 'so not on our releases', replaces: [all.entries[0]!.id] }));
 	const report = await dream(s, f);
 	assert.equal(report.setAside[HELD.turned], 1);
+	const tag = patternsOf(s).find((p) => /tag/iu.test(p.statement))!;
+	assert.deepEqual(report.refused, [{ id: habitId(tag.owner, tag.key), given: 'Tag every release by hand', worded: 'Releases are not tagged by hand' }]);
+	assert.match(summarize(report), /; said outright, not taken as worded: \S+ "Tag every release by hand" => "Releases are not tagged by hand"$/u);
 	assert.deepEqual(entries(s).map((m) => m.id), [yarn.id]);
 	assert.deepEqual(patternsOf(s).find((p) => /tag/iu.test(p.statement)), { ...patternsOf(s).find((p) => /tag/iu.test(p.statement))!, statement: 'Tag every release by hand' });
 	assert.deepEqual(patternsOf(s).find((p) => /tag/iu.test(p.statement))!.check!.no, ['u1']);
 	await dream(s, f);
 	assert.equal(f.asked.length, 1, 'not asked again on the same words');
+	// Said once more by the person, it is.
+	stated(s, 'u2', 1, 'From now on tag every release by hand.', 'Tag every release by hand, always.');
+	f.check = (c) => ({ states: labels(c, /always/u), says: 'From now on tag every release by hand' });
+	assert.equal((await dream(s, f)).refused, undefined);
+	assert.deepEqual([f.asked.length, entries(s).length], [2, 2]);
+}));
+
+test('an inferred line worded as another one is only counted in the report', using(async (s) => {
+	reviews(s);
+	s.capture(said('s4', 24, 'Review the branch with the checklist; do not tag the owner (docs).'));
+	const report = await dream(s, fake([REVIEW], () => ({ statement: 'Do not tag the owner of a branch' })));
+	assert.deepEqual([report.setAside[HELD.turned], report.refused, entries(s)], [1, undefined, []]);
+}));
+
+test('a rule the person laid down with a "no" of its own half beside it comes in with that half', using(async (s) => {
+	work(s, 96, 7);
+	stated(s, 'u1', 6, 'From now on quotes go out as a PDF, not as a spreadsheet.', 'Quotes go out as a PDF.');
+	const report = await dream(s, fake([{ statement: 'Quotes go out as a PDF', match: /quotes/iu, lasting: true }],
+		() => ({ statement: 'Quotes go out as a PDF, not as a spreadsheet', says: 'From now on quotes go out as a PDF, not as a spreadsheet' })));
+	assert.deepEqual([report.refused, entries(s).map((m) => [m.content, m.profile!.basis])], [undefined, [['Quotes go out as a PDF, not as a spreadsheet', 'explicit']]]);
 }));
 
 test('which wordings are another line: turned round, or about something else; narrowed is not', () => {
@@ -283,6 +306,35 @@ test('which wordings are another line: turned round, or about something else; na
 		['Bun instead of yarn', 'Use bun, not yarn', false],
 		['Review a branch with the checklist and tag the owner', 'Review a branch with the checklist', false],
 		['Deploy on Mondays', 'Deploy on Mondays, except in a freeze', false],
+		// A "no" about something else, put back, with a mark before it or without; one about what was asked for.
+		['Quotes go out as a PDF', 'Quotes go out as a PDF, not as a spreadsheet', false],
+		['Quotes go out as a PDF', 'Quotes go out as a PDF and not as a spreadsheet', false],
+		['Quotes go out as a PDF', 'Quotes go out as a PDF without a cover page', false],
+		['Quotes go out as a PDF', 'Quotes go out as a PDF not as a spreadsheet', false],
+		['Quotes go out as a PDF', 'Quotes go out as a spreadsheet and not as a PDF', true],
+		['Quotes go out as a PDF', 'Quotes are not sent out as a PDF', true],
+		['Quotes go out as a PDF', 'Quotes as a PDF: never', true],
+		['Notes go in the wiki', 'Notes go in the wiki, never in the tracker', false],
+		['Notes go in the wiki', 'Notes go in the wiki and are never put in the tracker', false],
+		['Notes go in the wiki', 'Notes go in the tracker, never in the wiki', true],
+		['会议记录写在表格里', '会议记录写在表格里，没写完不发出去', false],
+		['会议记录写在表格里', '会议记录写在表格里而不写在邮件里', false],
+		['会议记录写在表格里', '会议记录写在邮件里，不写在表格里', true],
+		['会议记录写在表格里', '会议记录写在表格里，用户不允许', true],
+		// The other way: what was ruled out is asked for, also with another "no" beside it; or it stays ruled out.
+		['周末不接急单', '周末急单照接，不另外加价', true],
+		['急单周末不接', '周末急单照接', true],
+		['周末不接急单', '急单周末不接，平时照接', false],
+		['单词不用 Anki 背', '单词用纸质卡片背，不用 Anki', false],
+		['先开合并请求,不直接推送', '先开合并请求', false],
+		['周末不接急单', '周末急单照接，周末不加价', true],
+		['会议记录写在表格里，不写在邮件里', '会议记录写在邮件里，不写在表格里', true],
+		['急单照接', '周末不接单，急单不接', true],
+		['Never push to main', 'Push to main, not to a release branch', true],
+		['Never push to main', 'Push through a pull request, not to main', false],
+		['Notes go in the wiki, not in the tracker', 'Notes go in the tracker, not in the wiki', true],
+		['Notes go in the wiki, not in the tracker', 'Notes go in the wiki', false],
+		['Lessons stop at seven; no lessons after', 'No lessons after seven', false],
 		['用不同颜色标出两种题', '两种题用两种颜色标出', false],
 		['Weekly notes go out in English', '每周的记录用英文发出', 'unlike'],
 	] as const) assert.equal(departs(given, worded), is, `${given} => ${worded}`);

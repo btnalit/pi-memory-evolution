@@ -206,19 +206,50 @@ export function entryInput(asked: readonly { asked: Asked; evidence: Evidence }[
 }
 const clip = (text: string, max: number): string => text.length > max ? `${text.slice(0, max)}…` : text;
 
-/** Words that say no, and those that do so in effect: a statement that has one of the second kind is not turned round by
- * one of the first. Compounds that say nothing of the sort (不同, 特别) are left out. */
-const NO = /\b(?:not|no|never|none|nor|neither|without|cannot)\b|n['’]t\b|不(?![同仅断过])|没|未(?!来)|无(?!线)|勿|(?<![特分级类区个性识])别(?![人的名])/iu;
-const NO_IN_EFFECT = /\b(?:avoid|except|unless|instead|rather than)\b|除|而非|避免|禁/iu;
+/** Words that say no, and those that do so in effect. Compounds that say nothing of the sort (不同, 特别) are left out. */
+const NO = /\b(?:not|no|never|none|nor|neither|without|cannot)\b|n['’]t\b|不(?![同仅断过])|没|未(?!来)|无(?!线)|勿|(?<![特分级类区个性识])别(?![人的名])/giu;
+const NO_IN_EFFECT = /\b(?:avoid|except|unless|instead|rather than)\b|除|而非|避免|避开|禁/iu;
 const CJK = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/u;
+/** Where the halves of a wording end: at its punctuation, and before a "no" that only rules something out beside what is
+ * asked for, though no mark says so ("by phone and not by email", "on paper without a cover", "记在表格里而不记邮件"). One
+ * that goes with the verb ("is not", "do not") is about the whole of its half, whichever side of it the words are on. */
+const HALVES = new RegExp([
+	String.raw`[，；。！？()（）：—–]|[,;:.!?](?=\s|$|[\u3040-\u9fff])|\s-\s`,
+	String.raw`(?:而|但|且)(?=不|没|别|勿|无)`,
+	String.raw`\s(?=(?:and|but|or)\s(?:(?:i|we|you|they|it|the|user|is|are|was|were|do|does|did|has|have|can|should|will|would|must|then|also)\s){0,3}(?:not|no|never|cannot|\w+n['’]t)\b)`,
+	String.raw`\s(?=(?:with\sno|without)\b)`,
+	String.raw`(?<!\b(?:is|are|was|were|be|been|do|does|did|has|have|had|can|could|should|will|would|must|may|might))\s(?=(?:not|never)\s(?:by|in|on|to|with|at|from|for|into|via|as|through|the|an?)\b)`,
+].join("|"), "iu");
+/** Words that say nothing of what a half is about: the small ones, and those that only say who allows it or wants it. */
+const SMALL = /\b(?:an?|the|this|that|it|they|user|i|we|you|do|does|as|by|on|in|into|to|at|for|with|from|of|over|via|through|allow(?:ed|s)?|want(?:ed|s)?|need(?:ed|s)?|accept(?:ed|s)?)\b|用户|允许|同意|需要|接受|可以/giu;
+interface Half { words: Set<string>; yes: boolean; no: boolean }
+/** The halves of a line, each with whether it asks for something or says no to it. One that is no more than a "no" is
+ * about the half before it; one that says no in effect only may be meant either way, and counts as both. */
+function halvesOf(text: string): Half[] {
+	const halves: Half[] = [];
+	for (const half of text.split(HALVES)) {
+		const bare = half.replace(NO, " "), no = bare !== half, either = NO_IN_EFFECT.test(half), words = features(bare.replace(SMALL, " "), false, true), before = halves.at(-1);
+		if (words.size) halves.push({ words, yes: !no || either, no: no || either });
+		else if (no && before) Object.assign(before, { yes: false, no: true });
+	}
+	return halves;
+}
+/** Whether a half of `a` says no to what `b` asks for: one of its words is only asked for there, and none only said no
+ * to. A word one of them has on both sides does not tell. */
+function saysNoTo(a: readonly Half[], b: readonly Half[]): boolean {
+	const on = (halves: readonly Half[], side: "yes" | "no") => new Set(halves.filter((h) => h[side]).flatMap((h) => [...h.words]));
+	const mine = on(a, "yes"), asked = on(b, "yes"), ruledOut = on(b, "no");
+	return a.filter((h) => !h.yes).map((h) => [...h.words].filter((w) => !mine.has(w)))
+		.some((words) => words.some((w) => asked.has(w) && !ruledOut.has(w)) && !words.some((w) => ruledOut.has(w) && !asked.has(w)));
+}
 /** How much of its words one wording must share with the other, counted from whichever side shares more. */
 const SAME_LINE = 1 / 3;
-/** Whether the wording a reply gives is another line than the one it was asked about, not that line narrowed: it says
- * no where that one does not, or yes where all of that one says no (leaving out one half that does is narrowing), or
- * hardly a word is the same. "unlike": in another script, so the words cannot be compared. */
+/** Whether the wording a reply gives is another line than the one it was asked about, not that line narrowed: one
+ * says no to what the other asks for, or hardly a word is the same. A half that says no to something else may be put back
+ * or left out. "unlike": in another script, so the words cannot be compared. */
 export function departs(given: string, worded: string): boolean | "unlike" {
-	if (NO.test(worded) ? !NO.test(given) && !NO_IN_EFFECT.test(given)
-		: !NO_IN_EFFECT.test(worded) && given.split(/[，；。！？]|[,;.!?](?=\s|$)/u).filter((x) => x.trim()).every((x) => NO.test(x))) return true;
+	const from = halvesOf(given), to = halvesOf(worded);
+	if (saysNoTo(to, from) || saysNoTo(from, to)) return true;
 	const a = features(given), b = features(worded);
 	if (Math.max(containment(a, b), containment(b, a)) >= SAME_LINE) return false;
 	return CJK.test(given) === CJK.test(worded) || "unlike";
@@ -227,9 +258,9 @@ export function departs(given: string, worded: string): boolean | "unlike" {
 /** What the reply says of one candidate, checked. `states`: the sessions that say the whole line; `part`: those that say
  * the same thing, but not all of it. `says`: words of the person's found in their own message, in a
  * session that says the whole line. `earlier`: it named a line to replace that was said after all of its records.
- * `turned`: its wording is another line (`departs`), so nothing else it says is about this one, and no session said it.
+ * `turned`: its wording, another line (`departs`), so nothing else it says is about this one, and no session said it.
  */
-export interface Verdict { statement: string; states: Set<string>; part: Set<string>; says?: { session: string; text: string }; same?: string; instance?: string; replaces: string[]; earlier?: true; unfound?: true; turned?: true }
+export interface Verdict { statement: string; states: Set<string>; part: Set<string>; says?: { session: string; text: string }; same?: string; instance?: string; replaces: string[]; earlier?: true; unfound?: true; turned?: string }
 /** The reply, candidate by candidate: a verdict, or why there is none, by the candidate's label. Throws when it is
  * no answer at all. */
 export function judgeEntries(text: string, call: EntryInput): Map<string, Verdict | string> {
@@ -257,7 +288,7 @@ function judge(v: Record<string, unknown> | undefined, asked: Asked, rows: Map<s
 			if (problem) return `statement: ${problem}`;
 			const other = departs(p.statement, given);
 			if (other === "unlike") return "statement: in another language than the one given";
-			if (other) return { statement, states: new Set(), part: new Set(), replaces: [], turned: true };
+			if (other) return { statement, states: new Set(), part: new Set(), replaces: [], turned: given };
 			statement = given;
 		}
 	}
@@ -322,7 +353,11 @@ export interface Settling extends Counting {
 	confirmed: Set<string>;
 	lasting: Set<string>;
 	aside: (why: string) => void;
+	/** Told of each wording not taken for a line the person laid down: it is not asked about again until they say it
+	 * again, so the run's report shows both wordings. */
+	refused: (r: Refused) => void;
 }
+export interface Refused { id: string; given: string; worded: string }
 /** The names the report gives what the check did not let in. */
 export const HELD = {
 	few: "entry check: said in too few sessions",
@@ -350,7 +385,7 @@ export function settleEntries(call: EntryInput, verdicts: ReadonlyMap<string, Ve
 		if (v.says) { c.says = v.says; s.lasting.add(p.key); }
 		if (v.unfound) s.aside(HELD.unfound);
 		if (v.earlier) s.aside(HELD.earlier);
-		if (v.turned) s.aside(HELD.turned);
+		if (v.turned) { s.aside(HELD.turned); if (asked.said) s.refused({ id: asked.id, given: p.statement, worded: v.turned }); }
 		delete c.asks; delete c.under;
 
 		const replaces = new Set(v.replaces.map((e) => call.entries.get(e)!).filter((e) => asked.claims.includes(e.key) || covers(e.applies, asked.count.applies) || covers(asked.count.applies, e.applies)).map((e) => e.key));

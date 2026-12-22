@@ -606,10 +606,14 @@ says no part of it is no evidence, and the whole of it must have been said more 
   say all of it, and which say the same thing but only part of it; the person's own words that lay it down as a rule; and whether it says what a line
   in the profile already says, is one use of such a line, or takes its place.
 - *What the host does with it.* A wording that is another line than the one asked about is not taken:
-  it says no where the given one does not, or yes where all of the given one says no, or shares less
-  than a third of its words with it, from whichever side. Then nothing else in the answer counts, and
-  none of the sessions read is taken to say the line. (Another language than the given one cannot be
-  compared, and is no answer.) A session that does not say the wording, not even in part, never counts
+  it says no to what the given one asks for, or asks for what the given one says no to, or shares less
+  than a third of its words with it, from whichever side. (Each half of a line is read by itself, so a
+  half that rules out something else, "as a PDF, not as a spreadsheet", may be put back or left out.)
+  Then nothing else in the answer counts, and none of the sessions read is taken to say the line; when
+  the person had said the line outright, the run's report gives both wordings, as it is asked about
+  again only once they say it again. (Another language than the given one cannot be compared, and is no
+  answer.) What the host does not catch: a wording about something else that shares a third of its words
+  or more with the given one. It comes in only if it passes the two gates below by itself. A session that does not say the wording, not even in part, never counts
   for that pattern again. A pattern then comes in on two gates: the sessions that say it, whole or in
   part, must still pass the rule above (it is a habit), and the whole of it must be said in sessions of
   2 different days or more, no fewer sessions than say only part (the wording is right). A habit joins as said outright only when the
