@@ -9,6 +9,7 @@ import { keyOf, Pending, purposeOf, Recorder, sha256 } from './eval-model/adapte
 import { acceptVersion, AGENT_FILE, collect, collectLog, limits, manifestNow, manifestOf, placeholder, prepare, spent } from './eval-model/dispatch.ts';
 import { agentRuns } from './eval-model/agent-log.ts';
 import { load, save } from './eval-model/save.ts';
+import { discard, wordHits } from './eval-model/tainted.ts';
 import { HABIT_PROMPT, HABIT_SESSIONS } from '../src/memory/patterns.ts';
 
 // T12 convention 1 (design doc rev 135, 140): every model call is recorded and replayed by the hash of its
@@ -295,6 +296,71 @@ test('a new release while calls are out, by the command the runbook gives: stopp
 	assert.deepEqual(JSON.parse(readFileSync(join(kept, 'manifest.json'), 'utf8')).versions.map((v) => [v.version, v.afterCalls, v.approved]), [[CLIENT, 0, undefined], ['2.1.356-ccs.sha3', 1, 'architecture, 2026-12-22']]);
 }));
 
+test('words a subagent was given beside its request are looked for in the replies, and a reply taken out is asked again, its cost still counted', () => run((dir) => {
+	const run = join(dir, 'run'), calls = join(run, 'calls'), kept = join(dir, 'kept');
+	const round = (...more) => { const r = spawnSync(process.execPath, ['--no-warnings', new URL('./eval-model/round.ts', import.meta.url).pathname, '--line', '4', '--dir', run, '--save', kept, '--most', '2', ...more], { encoding: 'utf8' }); return [r.status, r.stdout + r.stderr]; };
+	const out = () => JSON.parse(readFileSync(join(calls, 'out.json'), 'utf8')).map((key) => ({ id: key, key, request: join(calls, 'requests', `${key}.md`), answer: join(calls, 'answers', `${key}.txt`) }));
+	const lines = (name) => readFileSync(join(kept, name), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+	assert.equal(round()[0], 0);
+	const [clean, tainted] = out();
+	writeFileSync(clean.answer, `Read ${clean.request.slice(-4)}: the user`);
+	writeFileSync(tainted.answer, 'The user said the quota is RESET.');
+	const log = page(calls, 'p', [clean, tainted], dir);
+	// A word the request has as well says nothing.
+	assert.ok(/user/iu.test(readFileSync(join(calls, 'pending', `${clean.key}.json`), 'utf8')) && !/reset/iu.test(readFileSync(join(calls, 'pending', `${tainted.key}.json`), 'utf8')), 'fixture');
+	assert.equal(round('--log', log)[0], 0);
+	assert.deepEqual(wordHits(run, ['user', 'reset']), { replies: 2, hits: [{ key: tainted.key, purpose: 'summary', words: ['reset'] }], own: 1, unused: 0, done: false });
+	// Two finished people, one of whom used it: that one runs again.
+	for (const [who, used] of [['x', [clean.key]], ['y', [clean.key, tainted.key]]]) { mkdirSync(join(run, 'work', who), { recursive: true }); writeFileSync(join(run, 'work', who, 'calls.json'), JSON.stringify(used)); }
+	const next = out();
+	for (const x of next) writeFileSync(x.answer, 'a summary');
+	const later = page(calls, 'q', next, dir), args = ['--discard', tainted.key, '--why', 'architecture, 2026-12-22: background notes'];
+	assert.match(round('--log', later, ...args.slice(0, 2))[1], /--discard needs --why/u);
+	assert.match(round('--log', later, '--discard', 'nokey', ...args.slice(2))[1], /nokey is not a reply this run has taken/u);
+	const [code, text] = round(...args);
+	assert.equal(code, 0, text);
+	assert.match(text, /^discarded 1\nused so far: 3 taken, 1 voided, 80000 tokens/mu);
+	assert.deepEqual([existsSync(join(run, 'work', 'x', 'calls.json')), existsSync(join(run, 'work', 'y', 'calls.json'))], [true, false]);
+	assert.ok(!lines('calls.jsonl').some((l) => l.key === tainted.key) && !lines('replies.jsonl').some((l) => l.key === tainted.key));
+	assert.deepEqual(lines('discarded.jsonl').map((l) => [l.key, l.text, l.why]), [[tainted.key, 'The user said the quota is RESET.', 'architecture, 2026-12-22: background notes']]);
+	assert.deepEqual(lines('rounds.jsonl').flatMap((l) => l.discarded ?? []), [{ key: tainted.key, purpose: 'summary', tokens: 20_000 }]);
+	assert.ok(new Recorder(calls).pending().some((c) => c.key === tainted.key), 'asked again');
+	assert.equal(load(kept, join(dir, 'again')), 3);
+	assert.ok(existsSync(join(dir, 'again', 'calls', 'discarded.jsonl')));
+	assert.throws(() => discard(run, [tainted.key], 'twice'), /is not a reply this run has taken/u);
+	// Before it is handed out anew, the page that shows its first subagent does not bring the old reply back.
+	discard(run, [clean.key], 'a second one');
+	writeFileSync(join(calls, 'pending', `${clean.key}.json`), JSON.stringify({ key: clean.key, purpose: 'summary', system: '', input: '' }));
+	assert.ok(!collectLog(calls, [log]).taken.includes(clean.key));
+}));
+
+test('words are looked for in the replies a finished run uses: those to a prompt that has changed since are counted apart', () => run((dir) => {
+	const calls = join(dir, 'calls'), kept = [];
+	const answer = (system, text) => { const key = keyOf(system, 'I'); writeFileSync(join(calls, 'replies', `${key}.json`), JSON.stringify({ key, purpose: 'habits', model: 'm', text })); return key; };
+	const walk = (...asked) => { const r = new Recorder(calls); for (const system of asked) r.ask('habits', system, 'I'); return r.used; };
+	const finish = (who, used) => { mkdirSync(join(dir, 'work', who), { recursive: true }); writeFileSync(join(dir, 'work', who, 'calls.json'), JSON.stringify(used)); };
+	const look = () => { const r = spawnSync(process.execPath, ['--no-warnings', new URL('./eval-model/tainted.ts', import.meta.url).pathname, '--dir', dir, '--words', 'reset'], { encoding: 'utf8' }); return [r.status, r.stdout + r.stderr]; };
+	new Recorder(calls);
+	// Set up from recordings on other code, before its first round: nobody has asked for anything, and it says so.
+	for (const [system, text] of [['same', 'fine'], ['old prompt', 'after the reset'], ['same too', 'the reset']]) kept.push(answer(system, text));
+	assert.deepEqual(wordHits(dir, ['reset']), { replies: 0, hits: [], own: 0, unused: 3, done: false });
+	assert.match(look()[1], /3 more replies were not looked at: no call has asked for them so far\nthe run is not done/u);
+	// One person is done, the other waits on the prompt that changed.
+	finish('x', walk('same'));
+	mkdirSync(join(dir, 'work', 'y'));
+	assert.throws(() => walk('same', 'new prompt'), Pending);
+	assert.deepEqual(wordHits(dir, ['reset']), { replies: 1, hits: [], own: 0, unused: 2, done: false });
+	assert.equal(look()[0], 1);
+	answer('new prompt', 'fine');
+	assert.equal(wordHits(dir, ['reset']).done, false, 'answered, but not walked to the end yet');
+	finish('y', walk('same', 'new prompt', 'same too'));
+	assert.deepEqual(wordHits(dir, ['reset']), { replies: 3, hits: [{ key: kept[2], purpose: 'habits', words: ['reset'] }], own: 0, unused: 1, done: true });
+	assert.deepEqual(look(), [0, `hit ${kept[2]} (habits): reset\n1 of 3 replies have a word their request has not; 0 more have only words that are in their request\n1 more replies were not looked at: they answer prompts this run does not ask\n`]);
+	// A call that was asked and is not any more, as after a reply before it was taken out: not in use, not judged.
+	assert.equal(walk('old prompt').length, 1);
+	assert.deepEqual([wordHits(dir, ['reset']).hits.length, wordHits(dir, ['reset']).unused], [1, 1]);
+}));
+
 test('a run is saved and set up again elsewhere, each reply checked against its logged hash', () => run((dir) => {
 	const from = join(dir, 'a'), kept = join(dir, 'kept'), to = join(dir, 'b');
 	assert.throws(() => new Recorder(join(from, 'calls')).ask('learning', 'S', 'I'), Pending);
@@ -351,6 +417,21 @@ test('line 4\'s people: the population\'s items in its order, each remark about 
 		}
 	}
 });
+
+test('line 4: a run directory belongs to the code that walked it, since a finished person is not walked again', () => run((dir) => {
+	const go = () => { const r = spawnSync(process.execPath, ['--no-warnings', new URL('./eval-model/line4/run.ts', import.meta.url).pathname, '--dir', dir, '--personas', 'dev', '--stub'], { encoding: 'utf8' }); return [r.status, r.stdout + r.stderr]; };
+	const file = join(dir, 'work', 'code.json');
+	assert.match(go()[1], /^dev: done; \d+ dream/u);
+	assert.match(go()[1], /^dev: done\n1\/1 people done/u, 'the same code goes on, and does not walk them again');
+	const code = readFileSync(file, 'utf8');
+	writeFileSync(file, JSON.stringify({ src: 'another' }));
+	assert.match(go()[1], /was walked with other code/u);
+	rmSync(file);
+	const [status, text] = go();
+	assert.ok(status !== 0 && /was walked with other code/u.test(text), 'nor with none known');
+	writeFileSync(file, code);
+	assert.equal(go()[0], 0);
+}));
 
 test('line 4 end to end with a stand-in that groups by the truth: the shipped settings, every habit due is in, and nothing wrong', async () => {
 	const { drivePerson, SHIPPED, timelineOf } = await import('./eval-model/line4/drive.ts');

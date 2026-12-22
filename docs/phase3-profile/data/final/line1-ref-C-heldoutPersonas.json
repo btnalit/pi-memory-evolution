@@ -1,0 +1,225 @@
+{
+ "rules": "C",
+ "users": 1000,
+ "seconds": 52,
+ "results": {
+  "heldoutPersonas": {
+   "sparse": {
+    "users": 1000,
+    "versionsPerUser": 3.405,
+    "recall4v": 0.815,
+    "lowFreqRecall6v": 0.662,
+    "published4v": 0.779,
+    "publishedLow6v": 0.58,
+    "recallEver": 0.791,
+    "stalePerUserVersion": 0.003,
+    "breakLost": 0.002,
+    "pausefadeStillInAfter4Versions": null,
+    "pausefadeN": 0,
+    "pausefadeMeasurable": null,
+    "undo1BatchOk": 0.909,
+    "undo1BatchOkPlaced": 0.909,
+    "undoEvents": 2130,
+    "medVersion": 1,
+    "medCalToPublished": 89,
+    "activeDaysMean": 26.8,
+    "byKind": {
+     "long": "0.929 0.931 0.931",
+     "weekly": "0.578 0.602 0.602",
+     "occasional": "0.529 0.557 0.557",
+     "drift-old": "0.736 0.736 0.736",
+     "drift-new": "0.586 0.648 0.651",
+     "stopping": "0.785 0.785 0.785",
+     "oneoff": "0 0 0",
+     "nonhabit": "0.094 0.095 0.096",
+     "burst": "0.013 0.016 0.016",
+     "fact": "0 0 0"
+    },
+    "undoMissed": {
+     "cameBack": 16,
+     "other": 178,
+     "noise": 0
+    },
+    "ci": {
+     "recall4v": [
+      0.804,
+      0.826
+     ],
+     "lowFreqRecall6v": [
+      0.639,
+      0.684
+     ],
+     "published4v": [
+      0.768,
+      0.791
+     ],
+     "publishedLow6v": [
+      0.557,
+      0.604
+     ],
+     "stalePerUserVersion": [
+      0.001,
+      0.005
+     ],
+     "breakLost": [
+      0,
+      0.006
+     ],
+     "pausefadeStillInAfter4Versions": null,
+     "undo1BatchOk": [
+      0.896,
+      0.92
+     ],
+     "undo1BatchOkPlaced": [
+      0.896,
+      0.92
+     ]
+    }
+   },
+   "normal": {
+    "users": 1000,
+    "versionsPerUser": 12.28,
+    "recall4v": 0.885,
+    "lowFreqRecall6v": 0.894,
+    "published4v": 0.879,
+    "publishedLow6v": 0.884,
+    "recallEver": 0.961,
+    "stalePerUserVersion": 0.013,
+    "breakLost": 0.008,
+    "pausefadeStillInAfter4Versions": null,
+    "pausefadeN": 0,
+    "pausefadeMeasurable": null,
+    "undo1BatchOk": 0.939,
+    "undo1BatchOkPlaced": 0.939,
+    "undoEvents": 5773,
+    "medVersion": 2,
+    "medCalToPublished": 30,
+    "activeDaysMean": 88.9,
+    "byKind": {
+     "long": "0.984 0.988 0.988",
+     "weekly": "0.743 0.893 0.927",
+     "occasional": "0.699 0.874 0.917",
+     "drift-old": "0.96 0.96 0.96",
+     "drift-new": "0.183 0.4 0.951",
+     "stopping": "0.971 0.974 0.974",
+     "oneoff": "0 0 0",
+     "nonhabit": "0.134 0.142 0.145",
+     "burst": "0.022 0.039 0.101",
+     "fact": "0 0 0"
+    },
+    "undoMissed": {
+     "cameBack": 322,
+     "other": 30,
+     "noise": 42
+    },
+    "ci": {
+     "recall4v": [
+      0.876,
+      0.894
+     ],
+     "lowFreqRecall6v": [
+      0.878,
+      0.909
+     ],
+     "published4v": [
+      0.869,
+      0.889
+     ],
+     "publishedLow6v": [
+      0.866,
+      0.9
+     ],
+     "stalePerUserVersion": [
+      0.01,
+      0.017
+     ],
+     "breakLost": [
+      0.004,
+      0.012
+     ],
+     "pausefadeStillInAfter4Versions": null,
+     "undo1BatchOk": [
+      0.934,
+      0.945
+     ],
+     "undo1BatchOkPlaced": [
+      0.934,
+      0.945
+     ]
+    }
+   },
+   "heavy": {
+    "users": 1000,
+    "versionsPerUser": 21.498,
+    "recall4v": 0.93,
+    "lowFreqRecall6v": 0.958,
+    "published4v": 0.93,
+    "publishedLow6v": 0.957,
+    "recallEver": 0.999,
+    "stalePerUserVersion": 0.013,
+    "breakLost": 0.013,
+    "pausefadeStillInAfter4Versions": null,
+    "pausefadeN": 0,
+    "pausefadeMeasurable": null,
+    "undo1BatchOk": 0.917,
+    "undo1BatchOkPlaced": 0.917,
+    "undoEvents": 7410,
+    "medVersion": 2,
+    "medCalToPublished": 16,
+    "activeDaysMean": 153.5,
+    "byKind": {
+     "long": "1 1 1",
+     "weekly": "0.845 0.959 0.998",
+     "occasional": "0.806 0.954 0.995",
+     "drift-old": "1 1 1",
+     "drift-new": "0.034 0.105 1",
+     "stopping": "1 1 1",
+     "oneoff": "0 0 0",
+     "nonhabit": "0.152 0.152 0.152",
+     "burst": "0.011 0.023 0.127",
+     "fact": "0 0 0"
+    },
+    "undoMissed": {
+     "cameBack": 612,
+     "other": 4,
+     "noise": 8
+    },
+    "ci": {
+     "recall4v": [
+      0.924,
+      0.936
+     ],
+     "lowFreqRecall6v": [
+      0.95,
+      0.966
+     ],
+     "published4v": [
+      0.924,
+      0.936
+     ],
+     "publishedLow6v": [
+      0.949,
+      0.965
+     ],
+     "stalePerUserVersion": [
+      0.012,
+      0.014
+     ],
+     "breakLost": [
+      0.008,
+      0.018
+     ],
+     "pausefadeStillInAfter4Versions": null,
+     "undo1BatchOk": [
+      0.911,
+      0.923
+     ],
+     "undo1BatchOkPlaced": [
+      0.911,
+      0.923
+     ]
+    }
+   }
+  }
+ }
+}

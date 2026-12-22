@@ -142,13 +142,14 @@ function wrongRun(run: AgentRun, made: Manifest, key: string, request: string, a
 const changed = (run: AgentRun, made: Manifest, answer: string): string | undefined =>
 	readFileSync(answer, "utf8") === run.tools.find((t) => t.name === WRITERS[made.agent].tool)!.text ? undefined : "the reply file is not what its subagent wrote";
 
-/** What a run has used so far, thrown-away replies included: a subagent that was voided cost its tokens too. */
+/** What a run has used so far, thrown-away replies included: a subagent that was voided, or whose reply was discarded
+ * later (tainted.ts), cost its tokens too. */
 /** `clients`: how many replies each Claude Code answered; "not shown" where no page given named it. */
 export interface Spent { taken: number; voided: number; tokens: number; first?: number; clients: Record<string, number>; approvals: { approved: string; budget?: number }[] }
 export function spent(dir: string): Spent {
 	const lines = (name: string) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as unknown) : []);
-	const taken = lines("calls.jsonl") as { tokens?: number; client?: string }[], rounds = lines("rounds.jsonl") as { voided?: { tokens?: number }[]; approved?: string; budget?: number }[];
-	const voided = rounds.flatMap((r) => r.voided ?? []);
+	const taken = lines("calls.jsonl") as { tokens?: number; client?: string }[], rounds = lines("rounds.jsonl") as { voided?: { tokens?: number }[]; discarded?: { tokens?: number }[]; approved?: string; budget?: number }[];
+	const voided = rounds.flatMap((r) => [...(r.voided ?? []), ...(r.discarded ?? [])]);
 	const first = (taken[0] ?? voided[0])?.tokens, clients: Record<string, number> = {};
 	for (const { client = "not shown" } of taken) clients[client] = (clients[client] ?? 0) + 1;
 	return { taken: taken.length, voided: voided.length, tokens: [...taken, ...voided].reduce((n, x) => n + (x.tokens ?? 0), 0), ...(first === undefined ? {} : { first }), clients,

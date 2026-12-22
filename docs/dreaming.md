@@ -548,9 +548,9 @@ UTC day on which at least one of the person's own sessions captured something. A
 records of one project is timed by that project's data days; one resting on several projects (or on
 a host member's records, which have no projects) is timed by every data day of its owner. Two weeks
 of holiday, or a month in another project, age nothing. A habit leaves when it has been absent for
-more data days than its **exit line**, max(14, 2 × the longest of its last 5 gaps between days it
+more data days than its **exit line**, max(14, 2 × the longest of its last 6 gaps between days it
 was said), so a habit said every other week is given longer than one said daily, and one unusually
-long break stops widening the line once five newer gaps follow it. Days are UTC, so work either
+long break stops widening the line once six newer gaps follow it. Days are UTC, so work either
 side of midnight UTC falls on two days (a known limit). Everything here is counted by the host from
 captured sources and `seen`; nothing is the model's number and nothing new is stored.
 
