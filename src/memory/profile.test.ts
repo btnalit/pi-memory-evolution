@@ -995,4 +995,8 @@ test('the probe reads the sessions a habit was said in as its count does (T8 con
 	assert.deepEqual([...new Set(days.values())].sort(), count.evidence);
 	assert.deepEqual([...days.keys()].sort(), ['check0', 'check1', 'check2', 'm2'], 'a merged record counts as the one it went into; not their own, or another owner\'s, does not');
 	assert.equal(days.get('check1'), day(22), 'a session on the first day it was seen');
+	// Nor one the entry check found not to say it (F20).
+	const check = { yes: ['check0', 'check1', 'm2'], no: ['check2'] };
+	assert.deepEqual([...sessionDays(cites, 'local', w.byId, w.notOwn, book, undefined, { check }).keys()].sort(), ['check0', 'check1', 'm2']);
+	assert.equal(countPattern({ ...p, check, cites }, w.byId, w.notOwn, book).habit.sessions, 3);
 });

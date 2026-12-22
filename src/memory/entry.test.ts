@@ -149,6 +149,24 @@ test('a wording more sessions say in part than whole does not come in until as m
 	assert.deepEqual([f.asked.length, entries(s).map((m) => m.habit!.sessions)], [2, [6]]);
 }));
 
+test('a session not read yet is not counted on trust: two that say it whole and one that does not are not made three by it', using(async (s) => {
+	work(s, 96, 7);
+	s.capture(said('s1', 40, 'Review a branch with the checklist and tag the owner.'));
+	s.capture(said('s2', 32, 'Review the branch with the checklist, and tag the owner (parser).'));
+	s.capture(said('s3', 25, 'Review the branch with the checklist (lexer).'));
+	const f = fake([REVIEW], (c) => ({ states: labels(c, /tag/u) }));
+	await dream(s, f);
+	s.capture(said('s4', 13, 'Review the branch with the checklist (docs).'));
+	work(s, 13, 7);
+	await dream(s, f);
+	assert.deepEqual([f.asked.length, entries(s)], [2, []], 'asked about, and it does not say it');
+	assert.deepEqual([patternsOf(s)[0]!.check!.yes, patternsOf(s)[0]!.check!.no!.toSorted()], [['s1', 's2'], ['s3', 's4']]);
+	s.capture(said('s5', 6, 'Review with the checklist, and tag the owner (site).'));
+	work(s, 6, 7);
+	await dream(s, f);
+	assert.deepEqual([f.asked.length, entries(s).map((m) => m.habit!.sessions)], [3, [3]]);
+}));
+
 test('nothing is asked while even a whole answer from every session not read yet would open only one of the gates', using(async (s) => {
 	reviews(s);
 	const f = fake([REVIEW], (c) => ({ states: [], part: labels(c, /\((?:parser|lexer)\)/u) }));
@@ -172,7 +190,7 @@ test('nothing is asked while even a whole answer from every session not read yet
 	assert.deepEqual([patternsOf(s)[0]!.check!.yes!.toSorted(), patternsOf(s)[0]!.check!.part!.toSorted()], [['s4', 's5', 's6'], ['s2', 's3']], 'the first ones stay as they were judged, on the same words');
 }));
 
-test('a plan refiled as a fact, then merged into a preference, does not testify: what counts is what each session was filed as before dreaming', using(async (s, dir) => {
+for (const asking of [1, 3]) test(`a plan refiled as a fact, then merged into a preference, does not testify: what counts is what each session was filed as before dreaming (${asking} said it)`, using(async (s, dir) => {
 	work(s, 96, 7);
 	const PLAN = 'Atlas release: add a changelog entry before tagging';
 	for (const [session, daysAgo, of] of [['s1', 40, 'parser'], ['s2', 32, 'lexer'], ['s3', 25, 'printer']] as const) s.capture({ ...said(session, daysAgo, ''), content: `## Next Steps\n1. ${PLAN} the ${of}` });
@@ -192,10 +210,16 @@ test('a plan refiled as a fact, then merged into a preference, does not testify:
 	f.tidy = merge('preference', ['fact', 'preference']);
 	await dream(s, f);
 	assert.deepEqual(live(), [['preference', 4]], 'dreaming may do both, so the plans\' sessions are in it');
+	if (asking === 3) for (const [session, daysAgo, of] of [['s5', 10, 'docs'], ['s6', 3, 'site']] as const) s.capture(said(session, daysAgo, `${PLAN} the ${of}.`));
 	work(s, 17, 7);
 	const report = await dream(s, f);
-	assert.deepEqual(entries(s), []);
-	assert.deepEqual([report.setAside[HELD.few], f.asked], [1, []], 'one session is all there is to show');
+	if (asking === 1) {
+		assert.deepEqual(entries(s), []);
+		assert.deepEqual([report.setAside[HELD.few], f.asked], [1, []], 'one session is all there is to show');
+	} else {
+		assert.deepEqual(f.asked.map((a) => a.candidates[0]!.records.length), [3]);
+		assert.deepEqual(entries(s).map((m) => m.habit!.sessions), [3]);
+	}
 	assert.deepEqual([...patternsOf(s)[0]!.check!.no!].sort(), ['s1', 's2', 's3']);
 }));
 
@@ -335,6 +359,68 @@ for (const how of ['states', 'part'] as const) test(`the same in words no rule r
 	assert.ok(patternOf(s, entry.id).check![how === 'part' ? 'part' : 'yes']!.includes('u1'));
 }));
 
+const LOCK: Group = { statement: 'Commit the lockfile with every install', match: /lockfile/iu };
+for (const how of ['same', 'instance'] as const) test(`a line that holds in one project does not stand for one said everywhere, whatever the reply calls it (${how})`, using(async (s) => {
+	const entry = await pnpmIn(s);
+	assert.equal(entry.profile!.applies, '/p', 'fixture');
+	for (const [session, d, scope] of [['q1', 20, '/q'], ['q2', 13, '/p'], ['q3', 6, '/q']] as const) s.capture(said(session, d, `Commit the lockfile with every install (${session}).`, scope));
+	work(s, 5, 5);
+	const f = fake([LOCK], () => ({ [how]: 'e1' }));
+	await dream(s, f);
+	assert.deepEqual(f.asked[0]!.entries.map((e) => [e.id, e.statement]), [['e1', PNPM.statement]]);
+	assert.deepEqual(entries(s).map((m) => [m.content, m.profile!.applies, m.habit!.sessions]).sort(), [[LOCK.statement, 'global', 3], [PNPM.statement, '/p', 3]]);
+}));
+
+for (const how of ['same', 'instance'] as const) test(`nor does a candidate in one project for a later one everywhere (${how})`, using(async (s) => {
+	work(s, 96, 7);
+	stated(s, 'u1', 30, 'Always use pnpm for installs here.', 'Use pnpm for installs.');
+	for (const [session, d, scope] of [['q1', 48, '/q'], ['q2', 40, '/p'], ['q3', 33, '/q']] as const) s.capture(said(session, d, `Commit the lockfile with every install (${session}).`, scope));
+	const f = fake([PNPM, LOCK], (c) => (c.id === 'c2' ? { [how]: 'c1' } : { says: 'Always use pnpm for installs' }));
+	await dream(s, f);
+	assert.deepEqual(f.asked.map((a) => a.candidates.map((c) => c.statement)), [[PNPM.statement, LOCK.statement]]);
+	assert.deepEqual(entries(s).map((m) => [m.content, m.profile!.applies]).sort(), [[LOCK.statement, 'global'], [PNPM.statement, '/p']]);
+}));
+
+test('a line that holds everywhere stands for one said in a single project', using(async (s) => {
+	work(s, 96, 7);
+	for (const [session, d, scope] of [['s1', 50, '/p'], ['s2', 42, '/q'], ['s3', 35, '/p']] as const) s.capture(said(session, d, `Use pnpm for installs (${session}).`, scope));
+	await dream(s, fake([PNPM].map(({ lasting: _l, ...g }) => g)));
+	const [entry] = entries(s);
+	assert.equal(entry!.profile!.applies, 'global', 'fixture');
+	for (const [session, d] of [['q1', 20], ['q2', 13], ['q3', 6]] as const) s.capture(said(session, d, `Commit the lockfile with every install (${session}).`));
+	work(s, 5, 5);
+	const report = await dream(s, fake([LOCK], () => ({ same: 'e1' })));
+	assert.equal(report.setAside[HELD.same], 1);
+	assert.deepEqual([entries(s).map((m) => m.id), patternsOf(s).length], [[entry!.id], 1]);
+}));
+
+test('one use of a line stays out while that line is in; once it has left, it is asked about for what it is by itself', using(async (s) => {
+	const entry = await pnpmIn(s);
+	for (const [session, d] of [['q1', 30], ['q2', 23], ['q3', 16]] as const) s.capture(said(session, d, `Commit the lockfile with every install (${session}).`));
+	work(s, 15, 5);
+	const f = fake([LOCK], (_c, all) => (all.entries.length ? { instance: 'e1' } : {}));
+	await dream(s, f);
+	assert.equal(patternsOf(s).find((p) => p.check?.under)!.check!.under, patternOf(s, entry.id).key);
+	s.act(entry.id, 'forget');
+	work(s, 8, 8);
+	await dream(s, f);
+	assert.deepEqual(f.asked.map((a) => a.entries.length), [1, 0]);
+	assert.deepEqual(entries(s).map((m) => m.content), [LOCK.statement]);
+}));
+
+test('a session that says the entry, though not the candidate found to be the same, stays the entry\'s evidence', using(async (s) => {
+	const entry = await pnpmIn(s);
+	s.capture(said('s3', 34, 'Commit the lockfile with every install, once CI is green.'));
+	for (const [session, d] of [['q1', 20], ['q2', 6]] as const) s.capture(said(session, d, `Commit the lockfile with every install (${session}).`));
+	work(s, 5, 5);
+	await dream(s, fake([LOCK], (c, all) => ({ states: labels(c, /\(q/u), same: all.entries[0]!.id })));
+	const { check } = patternOf(s, entry.id);
+	assert.deepEqual([check!.yes!.toSorted(), check!.no], [['q1', 'q2', 's1', 's2', 's3'], []]);
+	work(s, 4, 4);
+	await dream(s, fake([]));
+	assert.deepEqual(entries(s).map((m) => [m.id, m.habit!.sessions]), [[entry.id, 5]]);
+}));
+
 test('learning put a new statement in the place of the one an entry rests on: the entry keeps resting on what it was read from until the check says', using(async (s) => {
 	work(s, 96, 7);
 	const rule = stated(s, 'u1', 30, 'From now on use pnpm for every install.', 'Use pnpm for every install.');
@@ -392,6 +478,30 @@ test('a claimed replacement is asked about at once, before the newer one qualifi
 	assert.ok(!member(s.readMemories().find((m) => m.id === yarn.id)!));
 }));
 
+test('a claimed replacement every session says only in part has no session behind it: it is not carried out', using(async (s) => {
+	const yarn = await yarnIn(s);
+	for (const [session, d] of [['b1', 30], ['b2', 22], ['b3', 15]] as const) s.capture(said(session, d, `Install packages with bun (${session}).`));
+	const f = fake([BUN], (c) => ({ states: [], part: c.records.map((r) => r.id), replaces: c.replacing ?? [] }));
+	await dream(s, f);
+	assert.deepEqual(f.asked[0]!.candidates[0]!.replacing, ['e1']);
+	assert.equal(parseHabitState(s.habitState())!.replaced, undefined);
+	work(s, 14, 8);
+	await dream(s, f);
+	assert.deepEqual(entries(s).map((m) => m.id), [yarn.id]);
+}));
+
+test('a change of mind takes the older line out; the newer one still comes in only through both gates', using(async (s) => {
+	const yarn = await yarnIn(s);
+	for (const [session, d] of [['b1', 30], ['b2', 22], ['b3', 15]] as const) s.capture(said(session, d, `Install packages with bun (${session}).`));
+	const f = fake([BUN], (c) => ({ states: labels(c, /b3/u), part: labels(c, /b[12]/u), replaces: c.replacing ?? [] }));
+	await dream(s, f);
+	assert.deepEqual(entries(s).map((m) => m.id), [yarn.id], 'not carried out at once: one session alone says all of the newer');
+	assert.deepEqual(Object.keys(parseHabitState(s.habitState())!.replaced!), [yarn.id]);
+	work(s, 14, 8);
+	await dream(s, f);
+	assert.deepEqual(entries(s), [], 'the older one leaves at its next version');
+}));
+
 test('a line the person said again after the newer one is not replaced by it, whatever the reply reads; nor on no record at all', using(async (s) => {
 	const yarn = await yarnIn(s);
 	for (const [session, d] of [['b1', 34], ['b2', 28], ['b3', 21]] as const) s.capture(said(session, d, `Install packages with bun now (${session}).`));
@@ -443,6 +553,17 @@ test('a session there was no room to show is not judged: it is still there to as
 	await dream(s, f);
 	assert.equal(f.asked.length, 2);
 	assert.equal(patternsOf(s)[0]!.check!.yes!.length, 5, 'the five left out');
+}));
+
+test('nor is a statement of the person\'s own there was no room to show taken for one that lays down no rule', using(async (s) => {
+	for (let i = 0; i < MAX_CHECK_SESSIONS + 5; i++) stated(s, `u${i}`, 10, `Install package ${i} with pnpm please.`, `Use pnpm for installs (${i}).`);
+	const f = fake([PNPM], () => ({}));
+	await dream(s, f);
+	assert.equal(patternsOf(s)[0]!.check!.heard!.length, MAX_CHECK_SESSIONS);
+	await dream(s, f);
+	assert.deepEqual([f.asked.length, patternsOf(s)[0]!.check!.heard!.length], [2, MAX_CHECK_SESSIONS + 5]);
+	await dream(s, f);
+	assert.equal(f.asked.length, 2);
 }));
 
 test('a reply that calls it both one use of a line and in its place keeps the line', using(async (s) => {
@@ -570,6 +691,12 @@ test('a merged record speaks for each session with that session\'s own record; a
 		reader([merged], { [merged.id]: [['a', 1, mine], ['b', 2, state], ['c', 3, tool], ['d', 4, back], ['e', 5, notMine]] }, { turnedDown: (t) => t === back.content }));
 	assert.deepEqual(found.rows.map((r) => [r.session, r.text]), [['a', 'Run the tests']]);
 	assert.deepEqual(found.silent, ['b', 'c', 'd', 'e']);
+});
+
+test('a record the person corrected speaks with what they typed, not with the message it was first taken from', () => {
+	const fixed = record('Run the tests before a merge, not before a push', 'a', 1, { sourceEntryId: 'user:a:x', evidence: { basis: 'manual_correction', method: 'manual', sourceId: 'user:a:x', at: `${DAY(2)}T10:00:00.000Z` } });
+	const found = testify(fixed.content, [['a', 1]], [fixed], reader([fixed], {}, { source: () => 'Run the tests before every push.' }));
+	assert.deepEqual(found.rows.map((r) => [r.text, r.message, r.own]), [[fixed.content, fixed.content, fixed.id]]);
 });
 
 test('a record learning worded from the one it replaced speaks with its own session\'s line, or not at all', () => {
