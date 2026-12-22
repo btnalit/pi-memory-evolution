@@ -282,6 +282,8 @@ rename the tool to hide the conflict; an old installation would still run its ho
   through per-device exceptions. Technical questions about memory/recall remain topics.
   Everyday ways of asking (`帮我查一下数据库端口`, `告诉我…`, `…来着？`, `look up the database port for me`)
   find what the bare `数据库端口` finds.
+  A name is found however its letters are cased (`wireguard` and `WireGuard`), and a record about
+  `PostgreSQL` is not offered for `MySQL`.
   Asking what Pi remembers does not itself trigger a paid learning call.
 - Vague follow-ups use bounded recent **user** messages from the active branch, including
   retained compaction tails and the user turns a compaction summarized away (so `端口呢？`

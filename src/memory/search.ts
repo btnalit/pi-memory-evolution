@@ -56,6 +56,8 @@ export const LITERALS = new RegExp(String.raw`(?<![\p{L}\p{N}_])(?:~?\/|\.\.?\/)
 /** A `file:line:col` or `file:line` reference, as compilers, linters and stack frames print paths,
  * with the frame's closing parenthesis. Not part of the resource's identity. */
 export const LINE_REFERENCE = /(?::\d+){1,2}\)?$/u;
+/** A name written in mixed case, to its end: `WireGuard`, `iPhone`, `PostgreSQL16`. */
+export const MIXED_CASE = /(?<![A-Za-z0-9_])[A-Za-z0-9_]*[a-z][A-Z][A-Za-z0-9_]*/gu;
 const KEBAB = /^[\p{L}\p{N}_]+(?:-[\p{L}\p{N}_]+)+$/u;
 /** The features one raw literal match contributes: the exact resource and, separately, its
  * basename. One definition, so the query side can tell which features a given match produced. */
@@ -99,8 +101,13 @@ export function foldPlural(word: string): string {
  * the match. English plurals are folded (foldPlural), so "what are the invoice terms" meets a record that
  * says "Invoices go out …". It is off by default because every other caller (containment, versions,
  * dream contracts, progress targets) compares feature SETS by size, and extra pairs would move their
- * thresholds. */
-export function features(text: string, includeSingle = false, recall = false): Set<string> {
+ * thresholds.
+ *
+ * A name in mixed case (`WireGuard`, `getUserName`) is split where the case changes, so it shares no
+ * word with `wireguard`, while MySQL and PostgreSQL come out as the same `sql`. The retriever asks for
+ * the name itself: `whole` gives it instead of its pieces, `both` gives it beside them, and without the
+ * number at its end too (`PostgreSQL16`). */
+export function features(text: string, includeSingle = false, recall: boolean | 'whole' | 'both' = false): Set<string> {
 	const result = new Set<string>();
 	let prose = redact(text).replace(/\[REDACTED[^\]\n]*\]/gu, " ");
 	prose = prose.replace(LITERALS, (literal) => {
@@ -118,6 +125,11 @@ export function features(text: string, includeSingle = false, recall = false): S
 		}
 	}
 	prose = masked.join("");
+	if (recall === 'whole' || recall === 'both') prose = prose.replace(MIXED_CASE, (name) => {
+		const whole = name.toLowerCase();
+		for (const word of recall === 'both' ? [whole, whole.replace(/(?<!\d)\d+$/u, "")] : [whole]) if (!STOP.has(word)) result.add(foldPlural(word));
+		return recall === 'whole' ? " " : name;
+	});
 	prose = prose.replace(/([a-z])([A-Z])/gu, "$1 $2").toLowerCase();
 	// A run of single Han characters, broken by anything else, including a single-character stop
 	// word such as 的 or 是, so a pair never spans a particle.

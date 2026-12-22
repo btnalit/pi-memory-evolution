@@ -66,7 +66,7 @@ export function isRecallQuestion(text: string): boolean {
 
 /** `recall` only for recall ranking (retriever.ts): see features(). Follow-up detection and
  * progress nomination keep the plain word set. */
-export function queryFeatures(text: string, recall = false): Set<string> {
+export function queryFeatures(text: string, recall: boolean | 'whole' | 'both' = false): Set<string> {
  const normalized = transformProse(clean(text), prose => {
   // Remove recall-request framing, not technical subjects such as memory recall systems.
   let value = prose
