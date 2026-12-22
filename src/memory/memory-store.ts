@@ -21,6 +21,7 @@ import { emptyUntil, reliability, routeRecords, routeYields, seedFromHistory, un
 import { loadRoutingPolicy, type RoutingPolicy } from './routing-policy.ts';
 import { MAX_ANCESTORS, versionDrafts } from './versions.ts';
 import { CONFLICT_EXPIRY_MS, DREAM_REVERTED, disowned, type DreamContext } from './dream-select.ts';
+import type { DreamEdit } from './originals.ts';
 import { MAX_KEPT, mergeSeen, seenOf, sessionOfSource, validHabit, validProfile, validSeen, withSeen, type Habit, type Profile, type SeenPair } from './seen.ts';
 import { checkProfilePlan, groupHeader, member, onProbe, parseProfileState, probeAfter, probeOf, PROFILE_EVENT_KINDS, recoverClock, restoreStanding, standingOf, undoHeader, undoUnits, validHeader, wentOut, type ProbeOut, type ProfileEventKind, type ProfileHeader, type ProfilePlan, type ProfileState, type Clock } from './profile.ts';
 import { habitId, ownerOf, parseHabitState, sessionDays } from './patterns.ts';
@@ -1541,14 +1542,15 @@ export class MemoryStore {
 			const out = onProbe(state, (id) => byId.get(id));
 			if (!out.size) return [];
 			const notOwn = this.notOwnSessions(), book = dayBook(this.sourceDays(), notOwn);
-			const patterns = new Map((parseHabitState(this.habitState())?.patterns ?? []).map((p) => [`${p.owner}\0${p.key}`, p.cites]));
+			const patterns = new Map((parseHabitState(this.habitState())?.patterns ?? []).map((p) => [`${p.owner}\0${p.key}`, p]));
 			// Counted as dreaming counts it (F17): a session whose block showed it needs the person's own words.
 			const shown = this.residentShown();
 			const back = [...out].filter(([id, { owner, since }]) => {
 				const habit = byId.get(id)!.habit;
-				const cites = [...habit?.cites ?? [], ...(habit?.key ? patterns.get(`${owner}\0${habit.key}`) ?? [] : [])];
+				const pattern = habit?.key ? patterns.get(`${owner}\0${habit.key}`) : undefined;
+				const cites = [...habit?.cites ?? [], ...pattern?.cites ?? []];
 				const rule = shown.size ? { shown, key: habit?.key ?? "", owner } : undefined;
-				return [...sessionDays(cites, owner, byId, notOwn, book, rule).values()].some((day) => day > since);
+				return [...sessionDays(cites, owner, byId, notOwn, book, rule, pattern).values()].some((day) => day > since);
 			});
 			if (!back.length) return [];
 			const clocks = structuredClone(state.clocks);
@@ -1872,6 +1874,32 @@ export class MemoryStore {
 		return this.db.prepare("SELECT id,scope,data FROM events WHERE EXISTS (SELECT 1 FROM json_each(data,'$.after') WHERE json_extract(value,'$.id')=?) ORDER BY rowid DESC LIMIT ?")
 			.all(id, limit).map((row) => parseEvent(row.data, row.id, row.scope));
 	}
+	/** Dreaming's changes to any of `ids`, oldest first, for reading what was said before them (originals.ts).
+	 * One pass over the history, asked only on a run with a habit to check: no index and nothing kept on the
+	 * records, as the events already hold every text dreaming changed. Profile events name habits only. */
+	*dreamEdits(ids: ReadonlySet<string>): Generator<DreamEdit> {
+		if (!ids.size) return;
+		for (const row of this.db.prepare("SELECT id,scope,data FROM events WHERE json_extract(data,'$.reason') LIKE 'Dream %' AND json_extract(data,'$.kind') IS NULL ORDER BY rowid").iterate()) {
+			const event = parseEvent(row.data, row.id, row.scope);
+			if (event.after.some((m) => ids.has(m.id))) yield event;
+		}
+	}
+	/** The texts (fingerprints) the person forgot, corrected or undid, by their own act, and has not put back
+	 * since: they are no longer evidence of anything, wherever else they were filed (entry.ts). Not the block
+	 * list, which also holds what learning replaced. One pass over their events, on the same runs as `dreamEdits`. */
+	textsTurnedDown(): Set<string> {
+		const gone = new Set<string>();
+		const live = (m: DurableMemory | null | undefined) => m?.status === "provisional" || m?.status === "confirmed";
+		for (const row of this.db.prepare("SELECT id,scope,data FROM events WHERE json_extract(data,'$.actor')='manual' ORDER BY rowid").iterate()) {
+			const event = parseEvent(row.data, row.id, row.scope);
+			event.after.forEach((m, i) => {
+				const was = event.before[i];
+				if (was && live(was) && (!live(m) || m.content !== was.content)) gone.add(fingerprint(was.content));
+				if (live(m)) gone.delete(fingerprint(m.content));
+			});
+		}
+		return gone;
+	}
 	/** Forget every record not already forgotten, one event per scope so each stays undoable as a whole.
 	 * Like `forget`, this is a tombstone: content stays in history and backups until the store is deleted. */
 	forgetAll(scope?: string): string[] {
@@ -2080,7 +2108,7 @@ export class MemoryStore {
 		// joining was taken back while its record stays live (one an older release wrote) is turned down.
 		const back = new Set([...done.values()].flatMap((g) => Object.keys(g.replacedBy)));
 		const declined = new Set(now.filter((m, i) => member(was[i]!) && active(m) && !m.profile && m.habit?.key).map((m) => m.id));
-		const state = back.size || declined.size ? this.habitState() as { replaced?: Record<string, string>; patterns?: { key: string; owner: string; state?: string; dismissedOn?: string }[] } | null | undefined : undefined;
+		const state = back.size || declined.size ? this.habitState() as { replaced?: Record<string, string>; patterns?: { key: string; owner: string; state?: string; dismissedOn?: string; check?: unknown; holds?: unknown }[] } | null | undefined : undefined;
 		if (state && typeof state === "object" && !Array.isArray(state)) {
 			let changed = false;
 			if (state.replaced && typeof state.replaced === "object") {
@@ -2090,6 +2118,7 @@ export class MemoryStore {
 			// Turned down today: only what the person says outright after today brings it back (T5 convention 3).
 			if (Array.isArray(state.patterns)) for (const p of state.patterns) if (p && declined.has(habitId(p.owner, p.key)) && p.state !== "dismissed") {
 				p.state = "dismissed"; p.dismissedOn = (heldAt ?? new Date().toISOString()).slice(0, 10); changed = true;
+				delete p.check; delete p.holds;
 			}
 			if (changed) this.setHabitState(state);
 		}

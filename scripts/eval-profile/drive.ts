@@ -9,12 +9,14 @@ import type { DreamPolicy } from "../../src/memory/dream-policy.ts";
 import { DEFAULT_DREAM_POLICY } from "../../src/memory/dream-policy.ts";
 import { dreamDue, runDream } from "../../src/memory/dream.ts";
 import { MemoryStore } from "../../src/memory/memory-store.ts";
+import { ENTRY_PROMPT } from "../../src/memory/entry.ts";
 import { HABIT_PROMPT } from "../../src/memory/patterns.ts";
 import { onProbe } from "../../src/memory/profile.ts";
 import { residentRows } from "../../src/memory/resident.ts";
 import { blockEchoes, hash, type Bullet, type Observed } from "./model.ts";
+import { passEntries } from "./passed.ts";
 import { rng } from "./population.ts";
-import type { Block, Dynamic, Snapshot, Timeline } from "./reference.ts";
+import { finds, type Block, type Check, type Dynamic, type Snapshot, type Timeline } from "./reference.ts";
 
 /** "daily": a run at the end of every working day. "real": only when dreamDue says one is due. */
 export type Gates = "daily" | "real";
@@ -72,8 +74,9 @@ export interface Driven extends Timeline {
 
 /** `dynamic` (acceptance line 2): the resident block on, put together at each session's start as the
  * extension does (`residentFor`: the probe checked first, then the rows), its lines echoed by the
- * pre-drawn `blockEchoes`, and the probe checked again after each capture (`probeAfterCapture`). */
-export async function drive(o: Observed, options: { gates: Gates; root: string; policy?: Partial<DreamPolicy>; dynamic?: Dynamic; inspect?: (store: MemoryStore, day: number, report?: unknown) => void }): Promise<Driven> {
+ * pre-drawn `blockEchoes`, and the probe checked again after each capture (`probeAfterCapture`). `check`: the entry
+ * check answers as reference C draws it, rather than passing everything. */
+export async function drive(o: Observed, options: { gates: Gates; root: string; policy?: Partial<DreamPolicy>; dynamic?: Dynamic; check?: Check; inspect?: (store: MemoryStore, day: number, report?: unknown) => void }): Promise<Driven> {
 	setClock(true);
 	const dynamic = options.dynamic;
 	const policy: DreamPolicy = { ...DEFAULT_DREAM_POLICY, habits: true, ...(dynamic ? { resident: true, probeEvery: dynamic.probeEvery } : {}), ...options.policy };
@@ -81,7 +84,10 @@ export async function drive(o: Observed, options: { gates: Gates; root: string; 
 	for (const s of o.sessions) for (const b of s.bullets) byText.set(b.text, b);
 	const keyOf = new Map([...o.statements].map(([key, statement]) => [statement, key]));
 	let habitCalls = 0;
+	// A record's text ends in its session (model.ts).
+	const found = (statement: string, text: string) => finds(options.check!, o.person.id, /\(([^()]+)\)$/u.exec(text)![1]!, keyOf.get(statement)!);
 	const complete = async (_ctx: unknown, system: string, input: string) => {
+		if (system === ENTRY_PROMPT) return { model: "eval/stub", text: passEntries(input, [], options.check && found) };
 		if (system !== HABIT_PROMPT) return { model: "eval/stub", text: JSON.stringify({ operations: [] }) };
 		habitCalls++;
 		return { model: "eval/stub", text: answer(o, byText, input) };

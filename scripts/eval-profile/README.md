@@ -33,6 +33,12 @@ rewording tells them apart in real summaries. Background facts go under the summ
 which files them as facts; the habit call never reads facts. Learning is not simulated: the summaries'
 own lines are the records.
 
+The entry check (a second call, before a habit comes in) is answered by `passed.ts`: every session says the
+whole line, every claimed replacement is one. So these runs measure the counting rules alone, and give what they
+gave before the check existed; the first test of the real code below holds it to reference C with the check on.
+`--check part,none` has it misjudge true habits instead: each session it reads says only part of the line, or not
+the line, with these chances, drawn alike for the real code and for reference C.
+
 ## Running it
 
 ```sh

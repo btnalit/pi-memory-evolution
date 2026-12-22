@@ -1,8 +1,9 @@
 import type { DurableMemory } from "./memory-store.ts";
 import { isPathScope } from "./origin.ts";
 import { appliesOf, clockOf, GLOBAL, type Applies, type DayBook } from "./data-days.ts";
-import { countPattern, habitId, MAX_PATTERNS, newPatternKey, ownerOf, PROFILE_CATEGORIES, turnedDown, turnedDownAt, type Count, type HabitState, type Pattern, type Shown } from "./patterns.ts";
+import { countPattern, enough, habitId, MAX_PATTERNS, newPatternKey, ownerOf, PROFILE_CATEGORIES, turnedDown, turnedDownAt, wholly, type Count, type HabitState, type Pattern, type Shown } from "./patterns.ts";
 import type { Profile } from "./seen.ts";
+import { MAX_CLAIM_CHARS } from "./limits.ts";
 
 /**
  * The person's profile (Phase 3, docs/phase3-profile): which habit records the register holds.
@@ -16,8 +17,13 @@ import type { Profile } from "./seen.ts";
  * Each place a habit can apply has its own clock of data days (data-days.ts): everywhere (`global`,
  * per owner) and each project. A clock that has run SETTLE_DATA_DAYS data days since its last
  * version settles the next one: the qualifying patterns that apply there join, members that no
- * longer qualify leave, and members whose patterns now apply elsewhere move. Counts and wording are
- * brought up to date then too, and only then, so the register stands still between versions.
+ * longer qualify leave, and members whose patterns now apply elsewhere move. Counts are brought up to
+ * date then too, and only then, so the register stands still between versions. An entry's wording never
+ * changes (F20): another wording is another habit, which may replace it.
+ *
+ * Nothing comes in on the count alone (I17, F20): the count says in how many sessions the records were said,
+ * not that any of them said the whole of the line. What would join, or replace an entry, is named to
+ * `ProfileContext.entry` and waits until the entry check (entry.ts) has read what each session really said.
  *
  * Everything here is pure: it returns plans, and `MemoryStore.applyProfileChange` is the one place
  * they are written, each change in exactly one event that names its kind and what it did.
@@ -31,7 +37,7 @@ export type ProfileEventKind = "profile_version" | "profile_change" | "profile_u
 export const PROFILE_EVENT_KINDS: ReadonlySet<string> = new Set<ProfileEventKind>(["profile_version", "profile_change", "profile_undo"]);
 /** What a profile event did. A version is named by (owner, applies, version); `dataDays` are the
  * first and last data days it covers. `removed` lists the members that left; those among them that
- * a newer pattern replaced are also in `replaced`. Counts and wording brought up to date in the
+ * a newer pattern replaced are also in `replaced`. Counts brought up to date in the
  * same event are in its records, not in these lists. An undo (`profile_undo`) carries the identity of
  * the event it undid and what it put back (`added`), took out (`removed`) and moved back (`moved`). */
 export interface ProfileHeader {
@@ -244,7 +250,7 @@ export interface ProfilePlan {
 	groups: ProfileGroup[];
 	/** On a version: the clock after it. */
 	clock?: Clock;
-	/** Members whose counts or wording were brought up to date (not a membership change). */
+	/** Members whose counts were brought up to date (not a membership change). */
 	updated: number;
 	/** The habits a replacement here carries out: their patterns leave the list once the plan is
 	 * written, and stay if it is not (convention 17). */
@@ -285,7 +291,15 @@ export interface ProfileContext {
 	 * (`countsIn`), and a pattern resting on such sessions comes in only on at least one record of the
 	 * person's words (`vouched`). Missing: no session is held back. */
 	shown?: Shown;
+	/** The entry check (F20): `ask` is told each pattern that would come in, become what the person said
+	 * outright, or replace an entry, but has not been judged on what it now rests on; it waits, and what it
+	 * would replace stays. `confirmed`: the older records (ids) the check called replaced, whose claims in
+	 * `replaced` hold. Null: nothing is checked, for tests of the rest alone and for runs of the rules as they were. */
+	entry: { ask: (a: Asked) => void; confirmed: ReadonlySet<string> } | null;
 }
+/** A pattern the entry check is asked about. `said`: as what the person said outright; `fixed`: it is in the
+ * profile already, so its wording stands; `claims`: the keys of the entries it is said to replace. */
+export interface Asked { pattern: Pattern; id: string; count: Count; said: boolean; fixed: boolean; claims: string[] }
 
 /** The plans one dreaming run makes, in the order they are to be written: the person's own turning
  * down of a habit first, then replacements, then the versions that are due. Patterns are marked as a
@@ -300,7 +314,8 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 	const waits = (id: string) => { if (!waiting.has(id)) { waiting.add(id); aside(UNVOUCHED); } };
 	// Turned down on the day of the run that saw it: only what the person says outright in a session that
 	// starts after that day brings the pattern back (I7, T5 convention 3).
-	const dismiss = (p: Pattern) => { if (p.state !== "dismissed") { p.state = "dismissed"; p.dismissedOn = today; } };
+	// What the check made of it goes too: they turned the line down as it stood, so it is asked about anew.
+	const dismiss = (p: Pattern) => { if (p.state !== "dismissed") { p.state = "dismissed"; p.dismissedOn = today; delete p.check; delete p.holds; } };
 	// 1. What the person did to a habit record. Forgetting it, undoing it or marking it wrong took it
 	// out with their own event, and a correction made it their own statement (`act`): the pattern is
 	// turned down and never written again. Taking that back brings the pattern back, with no event.
@@ -314,6 +329,8 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 		// Back in the profile (an undone forget or correction): the person took the turning down back.
 		// A habit record live but out of the profile is one whose joining they undid: still turned down.
 		if (p.state === "dismissed" && member(existing) && !ctx.reverted(existing)) { p.state = undefined; delete p.dismissedOn; }
+		// The entry's wording is the line's, from the day it came in (F20 convention 2): also what the habit call is shown.
+		if (member(existing) && p.state !== "dismissed" && existing.content.length <= MAX_CLAIM_CHARS) p.statement = existing.content;
 	}
 
 	// Every pattern counted before anything is judged on it. A pattern claimed to replace another, in this run
@@ -341,6 +358,39 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 	const heldBack = [...counts.values()].reduce((n, c) => n + (c.heldBack ?? 0), 0);
 	if (heldBack) setAside[HELD_BACK] = (setAside[HELD_BACK] ?? 0) + heldBack;
 	const lasting = ctx.lasting ?? new Set<string>();
+	/** What the entry check says of a pattern coming in, as said outright or as inferred: `ask`, it rests on something
+	 * the check has not read. Judged once on the same words and the same evidence: only another session, or another
+	 * statement of the person's, is asked about, so no line gets in by being asked often enough (F20 convention 4). */
+	const cleared = (p: Pattern, count: Count, said: boolean): "yes" | "no" | "ask" => {
+		if (!ctx.entry) return "yes";
+		const c = p.check;
+		if (said) {
+			if (c?.says && count.basisSaid.includes(c.says.session)) return "yes";
+			return count.basis.some((id) => !c?.heard?.includes(id)) ? "ask" : "no";
+		}
+		if (!c?.yes) return "ask";
+		const sessions = [...count.said], whole = new Set(c.yes), part = new Set(c.part);
+		const unread = sessions.some(([s]) => !whole.has(s) && !part.has(s));
+		// Both gates (I17): the sessions that say it, whole or in part, make a habit, and enough of them say the whole.
+		const days = (of: (s: string) => boolean): string[] => sessions.filter(([s]) => of(s)).map(([, day]) => day);
+		const inPart = days((s) => part.has(s));
+		const opens = (says: (s: string) => boolean): boolean => enough([...days(says), ...inPart]) && wholly(days(says), inPart.length);
+		// Not even if every session still to be read said the whole of it.
+		if (!opens((s) => !part.has(s))) return "no";
+		if (c.under !== undefined) {
+			// Only a case of an entry that is still there; once that one has left, what this is by itself is asked again.
+			const over = ctx.byId.get(habitId(p.owner, c.under));
+			return unread || !over || !member(over) ? "ask" : "no";
+		}
+		return opens((s) => whole.has(s)) ? "yes" : unread ? "ask" : "no";
+	};
+	const asked = new Map<string, Asked>();
+	const ask = (id: string, said: boolean, claim?: string) => {
+		const existing = ctx.byId.get(id);
+		const a = asked.get(id) ?? asked.set(id, { pattern: patternOf.get(id)!, id, count: counts.get(id)!, said: false, fixed: !!existing && member(existing), claims: [] }).get(id)!;
+		a.said ||= said;
+		if (claim !== undefined && !a.claims.includes(claim)) a.claims.push(claim);
+	};
 	/** About one of the four things a profile holds (T5 convention 6): every way in asks for it. */
 	const holdable = (p: Pattern): boolean => !!p.category && PROFILE_CATEGORIES.has(p.category);
 	/** Said outright, as this run reads it (T5 convention 3): it rests on the person's own words that
@@ -351,6 +401,8 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 	const outright = (id: string): boolean => {
 		const p = patternOf.get(id), count = counts.get(id);
 		if (!p || !count || !lasting.has(p.key) || !holdable(p) || !count.basis.length || count.standing.gone) return false;
+		// Read by the check, and no words of theirs make it a rule: what the habit call took it for does not hold.
+		if (cleared(p, count, true) === "no") return false;
 		const kept = ctx.byId.get(id), heldOn = kept && member(kept) ? kept.profile!.heldAt?.slice(0, 10) : undefined;
 		if (heldOn && !(count.basisLast && count.basisLast > heldOn)) return false;
 		if (p.state !== "dismissed") return true;
@@ -384,12 +436,32 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 	if (pending.size !== saved.length) ctx.warn?.(`habits: replacement list repaired, ${saved.length - pending.size} entr${saved.length - pending.size === 1 ? "y" : "ies"} dropped`);
 	const listedAt = () => new Map(state.patterns.map((p) => [habitId(p.owner, p.key), p]));
 	const explicit = (m: DurableMemory | undefined): boolean => !!m && active(m) && m.profile?.basis === "explicit";
-	const INFERRED_FOR_EXPLICIT = "profile: inferred cannot replace explicit";
+	const INFERRED_FOR_EXPLICIT = "profile: inferred cannot replace explicit", UNDONE_BY_PERSON = "profile: replacement the person undid";
 	let listed = listedAt();
 	for (const [older, { owner, by }] of replaced) {
 		const oldId = habitId(owner, older), newId = habitId(owner, by), old = ctx.byId.get(oldId);
-		if ((explicit(old) || outright(oldId)) && !outright(newId)) { aside(INFERRED_FOR_EXPLICIT); continue; }
-		if (old && active(old) && old.habit) { claim(oldId, newId); continue; }
+		// A claim that does not hold is not kept with the newer pattern to be made again.
+		const forget = () => { const claims = listed.get(newId)?.check?.claims; if (claims) delete claims[older]; };
+		if ((explicit(old) || outright(oldId)) && !outright(newId)) { aside(INFERRED_FOR_EXPLICIT); forget(); continue; }
+		if (old && active(old) && old.habit) {
+			// The model's claim takes an entry out before the newer one is in, so it is asked about as soon as it is
+			// made, whether or not the newer one qualifies (F20 convention 4). Until it is called a change of mind it
+			// changes nothing. Judged once on the same sessions; it is asked again when another one says the newer.
+			if (ctx.entry && !ctx.entry.confirmed.has(oldId)) {
+				const newer = listed.get(newId), judged = newer?.check?.claims?.[older];
+				if (old.habit.kept?.includes(newId)) { aside(UNDONE_BY_PERSON); forget(); continue; }
+				if (!newer || newer.state === "dismissed" || !ctx.join) continue;
+				// No session counts for the newer one yet (F17 may hold them all back), or only ones already judged:
+				// there is nothing to ask, and the claim stays with it.
+				if ([...counts.get(newId)!.said.keys()].every((s) => judged?.includes(s))) {
+					if (!judged) ((newer.check ??= {}).claims ??= {})[older] = [];
+					continue;
+				}
+				ask(newId, outright(newId), older);
+				continue;
+			}
+			claim(oldId, newId); continue;
+		}
 		// A candidate no live record stands on is replaced at once, as there is nothing to carry out;
 		// unless the newer one was turned down or is not listed.
 		const newer = listed.get(newId), p = listed.get(oldId);
@@ -400,7 +472,7 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 		if ((explicit(old) || outright(oldId)) && !outright(newId)) { aside(INFERRED_FOR_EXPLICIT); pending.delete(oldId); }
 		else if (!old || !active(old) || !old.habit) pending.delete(oldId);
 		// The person undid this very replacement: the claim is not made again (convention 15).
-		else if (old.habit.kept?.includes(newId)) { aside("profile: replacement the person undid"); pending.delete(oldId); }
+		else if (old.habit.kept?.includes(newId)) { aside(UNDONE_BY_PERSON); pending.delete(oldId); }
 	}
 	listed = listedAt();
 	for (const [oldId, newId] of pending) if (!listed.has(newId) || listed.get(newId)!.state === "dismissed") pending.delete(oldId);
@@ -435,7 +507,7 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 		const owner = ownerOf(old.scope), p = patternOf.get(newId)!, count = counts.get(newId)!, current = ctx.byId.get(newId), said = outright(newId);
 		const gone = { ...old, status: "forgotten" as const, revision: old.revision + 1, supersededBy: newId };
 		if (current && member(current)) {
-			const rebase = said && current.profile!.basis !== "explicit" && !ctx.reverted(current);
+			const rebase = said && current.profile!.basis !== "explicit" && !ctx.reverted(current) && cleared(p, count, true) === "yes";
 			// Carrying a replacement out takes the older pattern out of the list with it, once it is written.
 			plans.push({ ...change({ owner, applies: member(old) ? old.profile!.applies : current.profile!.applies, added: [], removed: [oldId], moved: [], replaced: [oldId],
 				...(rebase ? { rebased: [newId] } : {}) }, rebase ? [[gone, old], [rebased(current, count), current]] : [[gone, old]]), retire: [oldId] });
@@ -443,6 +515,8 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 		}
 		if (!ctx.join || !(said || (count.pass && holdable(p)))) continue;
 		if (!said && count.unvouched) { waits(newId); continue; }
+		const may = cleared(p, count, said);
+		if (may !== "yes") { if (may === "ask") ask(newId, said); continue; }
 		const joined = joining(p, count, current, { basis: said ? "explicit" : "inferred", applies: count.applies, version: versionOf(owner, count.applies), since: at }, ctx, at);
 		if (!joined) continue;
 		p.state = undefined; delete p.dismissedOn;
@@ -474,8 +548,10 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 		if (!lasting.has(p.key) || touched.has(id) || pending.has(id) || !outright(id)) continue;
 		let existing = ctx.byId.get(id);
 		if (existing && ctx.reverted(existing)) continue;
+		const theirs = !!existing && member(existing) && existing.profile!.basis === "explicit";
+		if (!theirs && cleared(p, counts.get(id)!, true) !== "yes") { ask(id, true); continue; }
 		if (existing && member(existing)) {
-			if (existing.profile!.basis !== "explicit") plans.push(change({ owner: p.owner, applies: existing.profile!.applies, added: [], removed: [], moved: [], rebased: [id] }, [[rebased(existing, counts.get(id)!), existing]]));
+			if (!theirs) plans.push(change({ owner: p.owner, applies: existing.profile!.applies, added: [], removed: [], moved: [], rebased: [id] }, [[rebased(existing, counts.get(id)!), existing]]));
 			continue;
 		}
 		// Its record is the person's own now (a correction made it theirs, T4 convention 7): the host never
@@ -538,6 +614,10 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 			// Coming in (a record an older release wrote included) on sessions that showed the block needs at
 			// least one record of the person's own words (F17 convention 5); one already in stays on its count.
 			if (!(existing && member(existing)) && count.unvouched) { if (ctx.join) waits(id); continue; }
+			if (!(existing && member(existing)) && ctx.join) {
+				const may = cleared(p, count, false);
+				if (may !== "yes") { if (may === "ask") ask(id, false); continue; }
+			}
 			here.add(id);
 			if (!existing || !active(existing)) {
 				if (!ctx.join) continue;
@@ -546,7 +626,8 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 				records.push([joined, existing]); added.push(id); p.state = undefined;
 				continue;
 			}
-			const content = ctx.blocked(existing.scope, p.statement) ? existing.content : p.statement;
+			// An entry keeps its wording; what is judged again as if new takes its pattern's.
+			const content = member(existing) || ctx.blocked(existing.scope, p.statement) ? existing.content : p.statement;
 			const recounted = { ...existing, content, habit: count.habit, ...(content !== existing.content ? { updatedAt: at } : {}) };
 			p.state = undefined;
 			if (!member(existing)) {
@@ -598,10 +679,22 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 			...(every ? { probe: { every, members, on: today, ...(withdraw.length ? { withdraw } : {}) } } : {}) };
 	}
 
+	// What waits to be asked, whether or not a version is due: a new statement of the person's own found under an
+	// entry, and what an earlier run could not get an answer for (F20 convention 4).
+	if (ctx.entry && ctx.join) for (const p of state.patterns) {
+		const id = habitId(p.owner, p.key), count = counts.get(id)!, asks = p.check?.asks, existing = ctx.byId.get(id);
+		if (!asks || p.state === "dismissed" || touched.has(id) || (existing && (member(existing) || ctx.reverted(existing)))) continue;
+		const of = asks.of === undefined ? undefined : ctx.byId.get(habitId(p.owner, asks.of));
+		if (of && member(of) && count.said.size) ask(id, outright(id));
+		else if (count.pass && holdable(p) && !count.unvouched && cleared(p, count, false) === "ask") ask(id, false);
+	}
+	if (ctx.entry) for (const a of asked.values()) ctx.entry.ask(a);
+
 	// Nothing left to rest on and nothing standing: the pattern goes. A dismissed one stays, so the
-	// records that would state it again join it rather than start it over.
+	// records that would state it again join it rather than start it over; so does one whose records the entry
+	// check read and found not to say it, so they are not read as new and asked about again.
 	const standing = new Set(held.map((m) => m.id));
-	state.patterns = state.patterns.filter((p) => p.state === "dismissed" || counts.get(habitId(p.owner, p.key))!.habit.cites.length
+	state.patterns = state.patterns.filter((p) => p.state === "dismissed" || counts.get(habitId(p.owner, p.key))!.habit.cites.length || (p.check?.no?.length && p.cites.length)
 		|| standing.has(habitId(p.owner, p.key)));
 	// Oldest evidence first out, once an owner keeps more than its share.
 	const byOwner = new Map<string, Pattern[]>();

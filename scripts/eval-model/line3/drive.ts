@@ -16,7 +16,9 @@ import memoryEvolution from "../../../src/index.ts";
 import { DEFAULT_DREAM_POLICY } from "../../../src/memory/dream-policy.ts";
 import { runDream } from "../../../src/memory/dream.ts";
 import { MemoryStore } from "../../../src/memory/memory-store.ts";
+import { ENTRY_PROMPT } from "../../../src/memory/entry.ts";
 import { HABIT_PROMPT } from "../../../src/memory/patterns.ts";
+import { passEntries } from "../../eval-profile/passed.ts";
 import { Pending, Recorder } from "../adapter.ts";
 import { now, seeded, setNow } from "../determinism.ts";
 import { PERSONAS, type Habit, type Persona } from "./scenario.ts";
@@ -39,6 +41,7 @@ export function pastBullets(p: Persona): { session: number; day: number; bullets
 
 /** The premise's habit call: groups the past bullets by habit, as the model would; never used in the window. */
 const pastModel = (p: Persona) => async (_ctx: unknown, system: string, input: string) => {
+	if (system === ENTRY_PROMPT) return { model: "premise", text: passEntries(input) };
 	if (system !== HABIT_PROMPT) return { model: "premise", text: '{"memories":[]}' };
 	const sent = JSON.parse(input) as { habits?: { id: string; statement: string }[]; records: { id: string; content: string }[] };
 	const patterns = [...p.decoys, ...p.real].map((habit) => ({ statement: habit.statement, same: sent.habits?.find((x) => x.statement === habit.statement)?.id ?? null,

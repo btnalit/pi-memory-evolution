@@ -8,6 +8,8 @@ import { MemoryStore, type DurableMemory, type Source } from './memory-store.ts'
 import { DEFAULT_DREAM_POLICY } from './dream-policy.ts';
 import { runDream } from './dream.ts';
 import { HABIT_PROMPT, parseHabitState } from './patterns.ts';
+import { ENTRY_PROMPT } from './entry.ts';
+import { passEntries } from '../../scripts/eval-profile/passed.ts';
 import { member } from './profile.ts';
 import { openDatabase } from './sqlite.ts';
 import type { CompleteMemory } from '../adapter/pi-api.ts';
@@ -24,6 +26,7 @@ type Group = { statement: string; match: RegExp; same?: string; replaces?: strin
 /** A model that groups the records it is shown by keyword, and says which earlier habit each group is. */
 function grouping(groups: Group[]): CompleteMemory {
 	return async (_ctx, system, input) => {
+		if (system === ENTRY_PROMPT) return { model: 'fake/model', text: passEntries(input, groups.map((g) => g.match)) };
 		if (system !== HABIT_PROMPT) return { model: 'fake/model', text: JSON.stringify({ operations: [] }) };
 		const sent = JSON.parse(input) as { habits?: { id: string; statement: string }[]; records: { id: string; content: string }[] };
 		const patterns = groups.map((g) => {

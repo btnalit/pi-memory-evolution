@@ -70,9 +70,12 @@ export const foldQuote = (text: string): string =>
 /** The quote, as found verbatim (after folding) in one of the session's own turns, else nothing. */
 export function verifyQuote(text: unknown, turns: readonly string[]): string | undefined {
 	if (typeof text !== "string" || !quotable(text)) return undefined;
+	return quotedIn(text, turns) ? text.trim() : undefined;
+}
+/** Whether these words are there verbatim (after folding) in one of `turns`, however few they are. */
+export function quotedIn(text: string, turns: readonly string[]): boolean {
 	const q = foldQuote(text);
-	if (!q) return undefined;
-	return turns.some((turn) => ` ${foldQuote(turn)} `.includes(` ${q} `) || (UNSPACED.test(q) && foldQuote(turn).includes(q))) ? text.trim() : undefined;
+	return !!q && turns.some((turn) => ` ${foldQuote(turn)} `.includes(` ${q} `) || (UNSPACED.test(q) && foldQuote(turn).includes(q)));
 }
 /** Quotes put together (a merge, a second source of the same session): one per session, newest kept. */
 export function mergeQuotes(...lists: (readonly Quote[] | undefined)[]): Quote[] | undefined {

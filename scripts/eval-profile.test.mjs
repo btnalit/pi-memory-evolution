@@ -51,6 +51,17 @@ test('the real code holds what reference C holds, version by version', async () 
 	assert.equal(globalThis.Date, RealDate, 'the real clock is back');
 });
 
+test('with an entry check that misjudges sessions, the real code lets in what the two gates of the reference rules let in', async () => {
+	const check = { part: 0.4, none: 0.1, seed }, versions = (snapshots) => snapshots.filter((s) => (s.scope ?? 'global') === 'global').map((s) => [...s.members].sort());
+	for (const index of [0, 3]) {
+		const o = one('sparse', index), ref = evaluate(o, 'C', undefined, RECENT_GAPS, check);
+		const real = await drive(o, { gates: 'daily', root: tmpdir(), check });
+		assert.deepEqual(versions(real.snapshots), versions(ref.snapshots), `person ${index}`);
+		assert.notDeepEqual(versions(ref.snapshots), versions(evaluate(o, 'C').snapshots), `fixture: the check keeps person ${index} waiting for some`);
+		assert.ok(ref.checked.refused > 0 && ref.checked.refused < ref.checked.asked, JSON.stringify(ref.checked));
+	}
+});
+
 test('the exit ruler looks at as many gaps in the code as in the reference rules, on a person it makes a difference to', async () => {
 	assert.equal(EXIT_RECENT_GAPS, RECENT_GAPS);
 	const o = one('sparse', 36), versions = (snapshots) => snapshots.filter((s) => (s.scope ?? 'global') === 'global').map((s) => [...s.members].sort());

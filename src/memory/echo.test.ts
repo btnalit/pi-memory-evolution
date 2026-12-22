@@ -8,6 +8,8 @@ import { MAX_TURN_BYTES, MemoryStore, type DurableMemory, type Source } from './
 import { DEFAULT_DREAM_POLICY } from './dream-policy.ts';
 import { runDream, summarize } from './dream.ts';
 import { countsIn, HABIT_PROMPT, habitId, judgeHabits, parseHabitState, vouched } from './patterns.ts';
+import { ENTRY_PROMPT } from './entry.ts';
+import { passEntries } from '../../scripts/eval-profile/passed.ts';
 import { HELD_BACK, member, PROBE_WHY, UNVOUCHED } from './profile.ts';
 import { mergeQuotes, MAX_QUOTES, quotable, quotesOf, validQuotes, verifyQuote } from './quality.ts';
 import { parseMemoryOutput } from './output.ts';
@@ -51,6 +53,7 @@ function learn(s: MemoryStore, id: string, quote?: string): string {
 const CHECK = { statement: 'Run the full check before opening a pull request', match: /check/iu };
 /** A model that groups every record naming the check, and marks those matching `assistant` as the assistant's. */
 const grouping = (assistant = /^$/u): CompleteMemory => async (_ctx, system, input) => {
+	if (system === ENTRY_PROMPT) return { model: 'fake/model', text: passEntries(input) };
 	if (system !== HABIT_PROMPT) return { model: 'fake/model', text: JSON.stringify({ operations: [] }) };
 	const sent = JSON.parse(input) as { habits?: { id: string; statement: string }[]; records: { id: string; content: string }[] };
 	const cites = sent.records.filter((r) => CHECK.match.test(r.content)).map((r) => r.id);
@@ -281,7 +284,8 @@ async function replacing(s: MemoryStore, shows: 'check' | 'other', quoted: reado
 	}
 	work(s, 20, 7);
 	const model: CompleteMemory = async (_ctx, system, input) => {
-		if (system !== HABIT_PROMPT) return { model: 'fake/model', text: JSON.stringify({ operations: [] }) };
+		if (system === ENTRY_PROMPT) return { model: 'fake/model', text: passEntries(input) };
+	if (system !== HABIT_PROMPT) return { model: 'fake/model', text: JSON.stringify({ operations: [] }) };
 		const sent = JSON.parse(input) as { habits?: { id: string; statement: string }[]; records: { id: string; content: string }[] };
 		const cites = sent.records.filter((r) => /lint/iu.test(r.content)).map((r) => r.id);
 		const old = sent.habits?.find((h) => h.statement === CHECK.statement)?.id ?? null;
