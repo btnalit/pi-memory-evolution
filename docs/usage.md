@@ -178,14 +178,16 @@ rename the tool to hide the conflict; an old installation would still run its ho
     model, which proposes merges, retirements and rewrites. The host checks every operation
     against the records shown: no new numbers, paths or negations; status from the newest
     evidence; no protected record touched; evidence never raised.
-  - Last, with habits on (`"habits": true` in `dream.json`; off by default for now), one call
-    groups your `preference` and `decision` records into habits
-    ([details](dreaming.md#phase-3--habits)). The model only groups them; the host checks every
-    record it cites and counts the sessions, leaving out what the assistant said and sessions a
-    program ran. Something you said in 3 or more of your own sessions, started on 3 or more
-    different days at least 7 days apart from first to last, qualifies as a habit, and joins your
-    profile as one `preference` record the digest and `memory_recall` find like any other at the
-    next version: once every 7 days you work in that project (or anywhere, for a habit of several
+  - Last, with habits on (`"habits": true` in `dream.json`; off by default,
+    [why](dreaming.md#phase-3--habits)), one call groups your `preference` and `decision`
+    records into habits. When one would come in, a second call checks its wording against
+    what each session said, so habits take at most two calls a run. The model only groups
+    and checks the wording; the host checks every record it cites and counts the sessions,
+    leaving out what the assistant said and sessions a program ran. Something you said in 3
+    or more of your own sessions, started on 3 or more different days at least 7 days apart
+    from first to last, qualifies as a habit, and joins your profile as one `preference`
+    record the digest and `memory_recall` find like any other at the next version: once
+    every 7 days you work in that project (or anywhere, for a habit of several
     projects). It leaves at a version once it has been absent for more of your working days than
     max(14, twice its longest recent gap), and at once when a newer habit that qualifies replaces
     it. Days off do not count. One you forget, correct or undo leaves at once and is not written
@@ -194,6 +196,15 @@ rename the tool to hide the conflict; an old installation would still run its ho
     word for word adds its session to that record and refreshes it, unless the record was shown
     to the agent in that session, whether or not habits are on, so the sessions are there when
     you turn them on. A project state repeated this way keeps its seven-day cap.
+  - Your habits reach the agent like every other record: the digest and `memory_recall` find one
+    when it is relevant. With habits on, `"resident": true` in `dream.json` also puts the ones that apply here in
+    front of every session, as at most 20 lines and 3 KB. It is off by default. A line shown every
+    session can come back as an echo: the agent follows it, and a summary writes that down as if you
+    had asked for it again. With the block on, a summary counts for a line it showed only with your
+    own words from that session, and a line shown for four versions in a row is taken out for a
+    while to see whether you still say it. For that, your own turns of a session that showed the block
+    are kept until its summary is learned from, and the quote found in them stays with the record
+    ([dreaming](dreaming.md#phase-3--habits)).
 
   Each group is one history entry, and `/memory dream undo` reverts a run. Records an undo
   restored are left alone until they change, so an undone change is not redone. A profile version
@@ -202,7 +213,8 @@ rename the tool to hide the conflict; an old installation would still run its ho
   only on evidence from after the undo ([dreaming](dreaming.md#phase-3--habits)). Calls share the
   hourly and daily ceilings and leave learning at least half the hourly reservations.
   `/memory status` shows the last run and what is set aside. Configure or disable it in
-  `dream.json`; habits are off unless it sets `"habits": true`.
+  `dream.json` ([dreaming](dreaming.md#configuration)); habits are off unless it sets
+  `"habits": true`.
 - Update nomination is separate from answering a query: explicit operation resources and
   project names nominate up to 8 active, unpinned states in the same capture origin,
   prioritizing pending states without a per-path top-2 or answer-deduplication gate.

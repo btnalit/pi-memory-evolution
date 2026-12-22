@@ -25,6 +25,7 @@ Nothing here ships: `scripts/` is not in the package, and the results live in `d
 | `run.ts` | The runner: reference rules in-process, the real code in worker processes (`worker.ts`). |
 | `final.ts` | The tables the lines are judged on, each cell with its interval. |
 | `windows.ts` | Two windows of the exit line over the same people: how often a habit still in use is missing, how long a stopped one stays. Reported, not judged. |
+| `late.ts` | How many data days later habits come in and leave when dreams run only when `dreamDue` says so. Reported, not judged. |
 | `compare.ts`, `compare-probe.ts` | Spec, reference and real code side by side, against the line. |
 
 The stub model answers each habit call from the decisions drawn in `model.ts`, by the record's text: each

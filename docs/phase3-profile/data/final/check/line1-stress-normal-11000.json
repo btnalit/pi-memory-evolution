@@ -1,0 +1,95 @@
+{
+ "rules": "C",
+ "check": {
+  "part": 0.12,
+  "none": 0.04
+ },
+ "users": 11000,
+ "seconds": 152,
+ "results": {
+  "stress": {
+   "normal": {
+    "users": 11000,
+    "versionsPerUser": 19.086,
+    "recall4v": 0.895,
+    "lowFreqRecall6v": 0.924,
+    "published4v": 0.883,
+    "publishedLow6v": 0.914,
+    "recallEver": 1,
+    "stalePerUserVersion": 0.041,
+    "breakLost": 0.008,
+    "pausefadeStillInAfter4Versions": 0.138,
+    "pausefadeN": 10758,
+    "pausefadeMeasurable": 0.159,
+    "undo1BatchOk": 0.939,
+    "undo1BatchOkPlaced": 0.871,
+    "undoEvents": 121569,
+    "medVersion": 2,
+    "medCalToPublished": 22,
+    "activeDaysMean": 136.6,
+    "byKind": {
+     "long": "1 1 1",
+     "weekly": "0.733 0.928 1",
+     "occasional": "0.685 0.899 1",
+     "drift-old": "1 1 1",
+     "drift-new": "0.006 0.073 1",
+     "stopping": "0.999 1 1",
+     "oneoff": "0 0 0",
+     "nonhabit": "0.073 0.088 0.1",
+     "burst": "0.019 0.036 0.142",
+     "fact": "0 0 0",
+     "pause": "0.999 1 1",
+     "project": "0.681 0.884 0.998"
+    },
+    "undoMissed": {
+     "cameBack": 7388,
+     "other": 25,
+     "noise": 2820
+    },
+    "ci": {
+     "recall4v": [
+      0.892,
+      0.897
+     ],
+     "lowFreqRecall6v": [
+      0.921,
+      0.928
+     ],
+     "published4v": [
+      0.881,
+      0.886
+     ],
+     "publishedLow6v": [
+      0.91,
+      0.918
+     ],
+     "stalePerUserVersion": [
+      0.04,
+      0.043
+     ],
+     "breakLost": [
+      0.007,
+      0.01
+     ],
+     "pausefadeStillInAfter4Versions": [
+      0.131,
+      0.144
+     ],
+     "undo1BatchOk": [
+      0.938,
+      0.94
+     ],
+     "undo1BatchOkPlaced": [
+      0.869,
+      0.873
+     ]
+    },
+    "checked": {
+     "asked": 124397,
+     "refused": 6392,
+     "share": 0.051
+    }
+   }
+  }
+ }
+}

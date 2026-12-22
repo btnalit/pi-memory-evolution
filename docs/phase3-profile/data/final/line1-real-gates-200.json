@@ -1,0 +1,499 @@
+{
+ "rules": "real",
+ "gates": "real",
+ "users": 200,
+ "seconds": 5990,
+ "results": {
+  "train": {
+   "sparse": {
+    "users": 200,
+    "versionsPerUser": 6.45,
+    "recall4v": 0.917,
+    "lowFreqRecall6v": 0.915,
+    "published4v": 0.917,
+    "publishedLow6v": 0.915,
+    "recallEver": 0.969,
+    "stalePerUserVersion": 0.003,
+    "breakLost": 0,
+    "pausefadeStillInAfter4Versions": null,
+    "pausefadeN": 0,
+    "pausefadeMeasurable": null,
+    "undo1BatchOk": 0.921,
+    "undo1BatchOkPlaced": null,
+    "undoEvents": 810,
+    "medVersion": 1,
+    "medCalToPublished": 51,
+    "activeDaysMean": 54.9,
+    "byKind": {
+     "long": "0.995 0.995 0.995",
+     "weekly": "0.845 0.925 0.945",
+     "occasional": "0.755 0.905 0.915",
+     "drift-old": "0.975 0.975 0.975",
+     "drift-new": "0.47 0.82 0.955",
+     "stopping": "0.975 0.975 0.975",
+     "oneoff": "0 0 0",
+     "nonhabit": "0.052 0.068 0.07",
+     "burst": "0.035 0.06 0.073",
+     "fact": "0 0 0"
+    },
+    "agreement": 0.615,
+    "agreementMembers": 0.615,
+    "dreamRunsPerUser": 23,
+    "failures": {
+     "undo /p vN: Nothing undone: N record(s) changed since by a later change": 8
+    },
+    "ci": {
+     "recall4v": [
+      0.901,
+      0.933
+     ],
+     "lowFreqRecall6v": [
+      0.883,
+      0.943
+     ],
+     "published4v": [
+      0.901,
+      0.933
+     ],
+     "publishedLow6v": [
+      0.883,
+      0.943
+     ],
+     "stalePerUserVersion": [
+      0.001,
+      0.006
+     ],
+     "breakLost": [
+      0,
+      0
+     ],
+     "pausefadeStillInAfter4Versions": null,
+     "undo1BatchOk": [
+      0.905,
+      0.937
+     ],
+     "undo1BatchOkPlaced": null
+    },
+    "inDataDays": {
+     "users": 200,
+     "versionsPerUser": 7.415,
+     "recall4v": 0.842,
+     "lowFreqRecall6v": 0.863,
+     "published4v": 0.842,
+     "publishedLow6v": 0.863,
+     "recallEver": 0.963,
+     "stalePerUserVersion": 0.053,
+     "breakLost": 0,
+     "pausefadeStillInAfter4Versions": null,
+     "pausefadeN": 0,
+     "pausefadeMeasurable": null,
+     "undo1BatchOk": null,
+     "undo1BatchOkPlaced": null,
+     "undoEvents": 0,
+     "medVersion": 2,
+     "medCalToPublished": 71,
+     "activeDaysMean": 54.9,
+     "byKind": {
+      "long": "0.993 0.995 0.995",
+      "weekly": "0.69 0.9 0.94",
+      "occasional": "0.54 0.825 0.89",
+      "drift-old": "0.975 0.975 0.975",
+      "drift-new": "0.24 0.61 0.895",
+      "stopping": "0.975 0.975 0.975",
+      "oneoff": "0 0 0",
+      "nonhabit": "0.042 0.06 0.068",
+      "burst": "0.033 0.043 0.07",
+      "fact": "0 0 0"
+     },
+     "ci": {
+      "recall4v": [
+       0.82,
+       0.862
+      ],
+      "lowFreqRecall6v": [
+       0.828,
+       0.893
+      ],
+      "published4v": [
+       0.82,
+       0.862
+      ],
+      "publishedLow6v": [
+       0.828,
+       0.893
+      ],
+      "stalePerUserVersion": [
+       0.043,
+       0.064
+      ],
+      "breakLost": [
+       0,
+       0
+      ],
+      "pausefadeStillInAfter4Versions": null,
+      "undo1BatchOk": null,
+      "undo1BatchOkPlaced": null
+     }
+    },
+    "referenceC": {
+     "users": 200,
+     "versionsPerUser": 7.415,
+     "recall4v": 0.89,
+     "lowFreqRecall6v": 0.913,
+     "published4v": 0.89,
+     "publishedLow6v": 0.91,
+     "recallEver": 0.977,
+     "stalePerUserVersion": 0.006,
+     "breakLost": 0,
+     "pausefadeStillInAfter4Versions": null,
+     "pausefadeN": 0,
+     "pausefadeMeasurable": null,
+     "undo1BatchOk": 0.941,
+     "undo1BatchOkPlaced": 0.941,
+     "undoEvents": 896,
+     "medVersion": 2,
+     "medCalToPublished": 48,
+     "activeDaysMean": 54.9,
+     "byKind": {
+      "long": "0.998 0.998 0.998",
+      "weekly": "0.775 0.925 0.95",
+      "occasional": "0.68 0.895 0.94",
+      "drift-old": "0.965 0.965 0.965",
+      "drift-new": "0.375 0.725 0.955",
+      "stopping": "0.975 0.975 0.975",
+      "oneoff": "0 0 0",
+      "nonhabit": "0.047 0.065 0.072",
+      "burst": "0.033 0.053 0.07",
+      "fact": "0 0 0"
+     }
+    }
+   },
+   "normal": {
+    "users": 200,
+    "versionsPerUser": 16.695,
+    "recall4v": 0.942,
+    "lowFreqRecall6v": 0.975,
+    "published4v": 0.942,
+    "publishedLow6v": 0.975,
+    "recallEver": 1,
+    "stalePerUserVersion": 0.003,
+    "breakLost": 0.018,
+    "pausefadeStillInAfter4Versions": null,
+    "pausefadeN": 0,
+    "pausefadeMeasurable": null,
+    "undo1BatchOk": 0.908,
+    "undo1BatchOkPlaced": null,
+    "undoEvents": 1393,
+    "medVersion": 2,
+    "medCalToPublished": 21,
+    "activeDaysMean": 139.4,
+    "byKind": {
+     "long": "1 1 1",
+     "weekly": "0.865 0.97 1",
+     "occasional": "0.845 0.98 1",
+     "drift-old": "1 1 1",
+     "drift-new": "0.02 0.14 1",
+     "stopping": "1 1 1",
+     "oneoff": "0 0 0",
+     "nonhabit": "0.11 0.12 0.127",
+     "burst": "0.025 0.063 0.183",
+     "fact": "0 0 0"
+    },
+    "agreement": 0.591,
+    "agreementMembers": 0.591,
+    "dreamRunsPerUser": 42,
+    "failures": {
+     "undo /p vN: Nothing undone: N record(s) changed since by a later change": 87
+    },
+    "ci": {
+     "recall4v": [
+      0.927,
+      0.955
+     ],
+     "lowFreqRecall6v": [
+      0.958,
+      0.988
+     ],
+     "published4v": [
+      0.927,
+      0.955
+     ],
+     "publishedLow6v": [
+      0.958,
+      0.988
+     ],
+     "stalePerUserVersion": [
+      0.001,
+      0.005
+     ],
+     "breakLost": [
+      0,
+      0.041
+     ],
+     "pausefadeStillInAfter4Versions": null,
+     "undo1BatchOk": [
+      0.894,
+      0.922
+     ],
+     "undo1BatchOkPlaced": null
+    },
+    "inDataDays": {
+     "users": 200,
+     "versionsPerUser": 19.5,
+     "recall4v": 0.865,
+     "lowFreqRecall6v": 0.913,
+     "published4v": 0.865,
+     "publishedLow6v": 0.913,
+     "recallEver": 1,
+     "stalePerUserVersion": 0.03,
+     "breakLost": 0.018,
+     "pausefadeStillInAfter4Versions": null,
+     "pausefadeN": 0,
+     "pausefadeMeasurable": null,
+     "undo1BatchOk": null,
+     "undo1BatchOkPlaced": null,
+     "undoEvents": 0,
+     "medVersion": 2,
+     "medCalToPublished": 28,
+     "activeDaysMean": 139.4,
+     "byKind": {
+      "long": "1 1 1",
+      "weekly": "0.67 0.915 1",
+      "occasional": "0.655 0.91 1",
+      "drift-old": "1 1 1",
+      "drift-new": "0 0.04 1",
+      "stopping": "1 1 1",
+      "oneoff": "0 0 0",
+      "nonhabit": "0.095 0.113 0.127",
+      "burst": "0.018 0.04 0.18",
+      "fact": "0 0 0"
+     },
+     "ci": {
+      "recall4v": [
+       0.846,
+       0.882
+      ],
+      "lowFreqRecall6v": [
+       0.883,
+       0.94
+      ],
+      "published4v": [
+       0.846,
+       0.882
+      ],
+      "publishedLow6v": [
+       0.883,
+       0.94
+      ],
+      "stalePerUserVersion": [
+       0.025,
+       0.035
+      ],
+      "breakLost": [
+       0,
+       0.038
+      ],
+      "pausefadeStillInAfter4Versions": null,
+      "undo1BatchOk": null,
+      "undo1BatchOkPlaced": null
+     }
+    },
+    "referenceC": {
+     "users": 200,
+     "versionsPerUser": 19.5,
+     "recall4v": 0.907,
+     "lowFreqRecall6v": 0.948,
+     "published4v": 0.907,
+     "publishedLow6v": 0.948,
+     "recallEver": 1,
+     "stalePerUserVersion": 0.005,
+     "breakLost": 0.012,
+     "pausefadeStillInAfter4Versions": null,
+     "pausefadeN": 0,
+     "pausefadeMeasurable": null,
+     "undo1BatchOk": 0.932,
+     "undo1BatchOkPlaced": 0.932,
+     "undoEvents": 1509,
+     "medVersion": 2,
+     "medCalToPublished": 20,
+     "activeDaysMean": 139.4,
+     "byKind": {
+      "long": "1 1 1",
+      "weekly": "0.79 0.955 1",
+      "occasional": "0.745 0.94 1",
+      "drift-old": "1 1 1",
+      "drift-new": "0.005 0.075 1",
+      "stopping": "1 1 1",
+      "oneoff": "0 0 0",
+      "nonhabit": "0.107 0.115 0.127",
+      "burst": "0.02 0.048 0.185",
+      "fact": "0 0 0"
+     }
+    }
+   },
+   "heavy": {
+    "users": 200,
+    "versionsPerUser": 28.77,
+    "recall4v": 0.939,
+    "lowFreqRecall6v": 0.978,
+    "published4v": 0.939,
+    "publishedLow6v": 0.978,
+    "recallEver": 1,
+    "stalePerUserVersion": 0.008,
+    "breakLost": 0.013,
+    "pausefadeStillInAfter4Versions": null,
+    "pausefadeN": 0,
+    "pausefadeMeasurable": null,
+    "undo1BatchOk": 0.898,
+    "undo1BatchOkPlaced": null,
+    "undoEvents": 1638,
+    "medVersion": 2,
+    "medCalToPublished": 14,
+    "activeDaysMean": 221.2,
+    "byKind": {
+     "long": "1 1 1",
+     "weekly": "0.87 0.995 1",
+     "occasional": "0.825 0.96 1",
+     "drift-old": "1 1 1",
+     "drift-new": "0 0 1",
+     "stopping": "1 1 1",
+     "oneoff": "0 0 0",
+     "nonhabit": "0.08 0.082 0.082",
+     "burst": "0.005 0.02 0.163",
+     "fact": "0 0 0"
+    },
+    "agreement": 0.744,
+    "agreementMembers": 0.744,
+    "dreamRunsPerUser": 114.4,
+    "failures": {
+     "undo /p vN: Nothing undone: N record(s) changed since by a later change": 132
+    },
+    "ci": {
+     "recall4v": [
+      0.925,
+      0.951
+     ],
+     "lowFreqRecall6v": [
+      0.963,
+      0.99
+     ],
+     "published4v": [
+      0.925,
+      0.951
+     ],
+     "publishedLow6v": [
+      0.963,
+      0.99
+     ],
+     "stalePerUserVersion": [
+      0.006,
+      0.01
+     ],
+     "breakLost": [
+      0,
+      0.028
+     ],
+     "pausefadeStillInAfter4Versions": null,
+     "undo1BatchOk": [
+      0.887,
+      0.91
+     ],
+     "undo1BatchOkPlaced": null
+    },
+    "inDataDays": {
+     "users": 200,
+     "versionsPerUser": 31.125,
+     "recall4v": 0.867,
+     "lowFreqRecall6v": 0.933,
+     "published4v": 0.867,
+     "publishedLow6v": 0.933,
+     "recallEver": 1,
+     "stalePerUserVersion": 0.026,
+     "breakLost": 0.009,
+     "pausefadeStillInAfter4Versions": null,
+     "pausefadeN": 0,
+     "pausefadeMeasurable": null,
+     "undo1BatchOk": null,
+     "undo1BatchOkPlaced": null,
+     "undoEvents": 0,
+     "medVersion": 3,
+     "medCalToPublished": 20,
+     "activeDaysMean": 221.2,
+     "byKind": {
+      "long": "1 1 1",
+      "weekly": "0.71 0.95 1",
+      "occasional": "0.625 0.915 1",
+      "drift-old": "1 1 1",
+      "drift-new": "0 0 1",
+      "stopping": "1 1 1",
+      "oneoff": "0 0 0",
+      "nonhabit": "0.078 0.082 0.082",
+      "burst": "0 0.013 0.163",
+      "fact": "0 0 0"
+     },
+     "ci": {
+      "recall4v": [
+       0.849,
+       0.886
+      ],
+      "lowFreqRecall6v": [
+       0.908,
+       0.955
+      ],
+      "published4v": [
+       0.849,
+       0.886
+      ],
+      "publishedLow6v": [
+       0.908,
+       0.955
+      ],
+      "stalePerUserVersion": [
+       0.023,
+       0.029
+      ],
+      "breakLost": [
+       0,
+       0.024
+      ],
+      "pausefadeStillInAfter4Versions": null,
+      "undo1BatchOk": null,
+      "undo1BatchOkPlaced": null
+     }
+    },
+    "referenceC": {
+     "users": 200,
+     "versionsPerUser": 31.125,
+     "recall4v": 0.922,
+     "lowFreqRecall6v": 0.96,
+     "published4v": 0.922,
+     "publishedLow6v": 0.96,
+     "recallEver": 1,
+     "stalePerUserVersion": 0.01,
+     "breakLost": 0.004,
+     "pausefadeStillInAfter4Versions": null,
+     "pausefadeN": 0,
+     "pausefadeMeasurable": null,
+     "undo1BatchOk": 0.907,
+     "undo1BatchOkPlaced": 0.907,
+     "undoEvents": 1633,
+     "medVersion": 2,
+     "medCalToPublished": 13,
+     "activeDaysMean": 221.2,
+     "byKind": {
+      "long": "1 1 1",
+      "weekly": "0.83 0.98 1",
+      "occasional": "0.78 0.94 1",
+      "drift-old": "1 1 1",
+      "drift-new": "0 0 1",
+      "stopping": "1 1 1",
+      "oneoff": "0 0 0",
+      "nonhabit": "0.08 0.082 0.082",
+      "burst": "0.003 0.018 0.163",
+      "fact": "0 0 0"
+     }
+    }
+   }
+  }
+ }
+}
