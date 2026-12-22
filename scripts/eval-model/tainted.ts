@@ -1,6 +1,7 @@
 // A subagent may be given more than its request: background notes from the thread that started it, which the event
 // log does not show (T12 convention 10). Their words are looked for in the replies once a run is done:
-//   node scripts/eval-model/tainted.ts --dir <run dir> --words <word>[,<word>...]
+//   node scripts/eval-model/tainted.ts --dir <run dir> --words <word>[,<word>...] [--personas <id>[,<id>]]
+// --personas: only the replies these people's finished runs use, while others are still being answered.
 // It prints each reply that has a word its own request has not, never the reply. What architecture then agrees to
 // throw away, `round.ts --discard <key>[,<key>] --why "<who, when, what for>"` takes out: the call is answered again,
 // and since every round runs from the start, so is each later one whose prompt changes with it.
@@ -23,13 +24,13 @@ export interface Hits {
 	unused: number;
 	done: boolean;
 }
-export function wordHits(dir: string, words: readonly string[]): Hits {
+export function wordHits(dir: string, words: readonly string[], only?: readonly string[]): Hits {
 	const calls = join(dir, "calls"), work = join(dir, "work"), names = (sub: string) => readdirSync(join(calls, sub)).filter((f) => f.endsWith(".json")).sort();
-	const people = existsSync(work) ? readdirSync(work, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => join(work, e.name, "calls.json")) : [];
+	const people = only?.map((id) => join(work, id, "calls.json")) ?? (existsSync(work) ? readdirSync(work, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => join(work, e.name, "calls.json")) : []);
 	const used = new Set(people.filter((path) => existsSync(path)).flatMap((path) => read<string[]>(path))), files = names("replies"), asked = new Set(names("pending"));
 	// Everybody who was started has finished, and no call waits for its reply.
-	const done = people.length > 0 && people.every((path) => existsSync(path)) && [...asked].every((file) => files.includes(file));
-	const hits: Hit[] = [], seen = files.filter((file) => used.has(file.slice(0, -5)) || (!done && asked.has(file)));
+	const done = people.length > 0 && people.every((path) => existsSync(path)) && (!!only || [...asked].every((file) => files.includes(file)));
+	const hits: Hit[] = [], seen = files.filter((file) => used.has(file.slice(0, -5)) || (!done && !only && asked.has(file)));
 	let own = 0;
 	for (const file of seen) {
 		const reply = read<Reply>(join(calls, "replies", file)), text = reply.text.toLowerCase(), has = words.filter((w) => text.includes(w.toLowerCase()));
@@ -65,10 +66,10 @@ export function discard(dir: string, keys: readonly string[], why: string): void
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
 	const args = process.argv.slice(2), arg = (n: string) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : undefined; };
 	const words = (arg("words") ?? "").split(",").map((w) => w.trim()).filter(Boolean);
-	if (!arg("dir") || !words.length) throw new Error("usage: tainted.ts --dir <run dir> --words <word>[,<word>...]");
-	const { replies, hits, own, unused, done } = wordHits(resolve(arg("dir")!), words);
+	if (!arg("dir") || !words.length) throw new Error("usage: tainted.ts --dir <run dir> --words <word>[,<word>...] [--personas <id>[,<id>]]");
+	const only = arg("personas")?.split(","), { replies, hits, own, unused, done } = wordHits(resolve(arg("dir")!), words, only);
 	for (const h of hits) console.log(`hit ${h.key} (${h.purpose}): ${h.words.join(", ")}`);
 	console.log(`${hits.length} of ${replies} replies have a word their request has not; ${own} more have only words that are in their request`);
-	if (unused) console.log(`${unused} more replies were not looked at: ${done ? "they answer prompts this run does not ask" : "no call has asked for them so far"}`);
-	if (!done) { console.log("the run is not done: go on until it is, then look again"); process.exitCode = 1; }
+	if (unused) console.log(`${unused} more replies were not looked at: ${only ? `${only.join(" and ")} did not use them` : done ? "they answer prompts this run does not ask" : "no call has asked for them so far"}`);
+	if (!done) { console.log(`${only ? `${only.join(" and ")}: not done` : "the run is not done"}: go on until it is, then look again`); process.exitCode = 1; }
 }

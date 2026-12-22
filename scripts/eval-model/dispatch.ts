@@ -145,19 +145,23 @@ const changed = (run: AgentRun, made: Manifest, answer: string): string | undefi
 /** What a run has used so far, thrown-away replies included: a subagent that was voided, or whose reply was discarded
  * later (tainted.ts), cost its tokens too. */
 /** `clients`: how many replies each Claude Code answered; "not shown" where no page given named it. */
-export interface Spent { taken: number; voided: number; tokens: number; first?: number; clients: Record<string, number>; approvals: { approved: string; budget?: number }[] }
+export interface Spent { taken: number; voided: number; tokens: number; first?: number; clients: Record<string, number>; approvals: { approved: string; budget?: number }[];
+	/** Line 4 again: how many more groups may be handed out, and who stopped the run (round.ts). */
+	groups: number; stopped?: string }
 export function spent(dir: string): Spent {
 	const lines = (name: string) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as unknown) : []);
-	const taken = lines("calls.jsonl") as { tokens?: number; client?: string }[], rounds = lines("rounds.jsonl") as { voided?: { tokens?: number }[]; discarded?: { tokens?: number }[]; approved?: string; budget?: number }[];
+	const taken = lines("calls.jsonl") as { tokens?: number; client?: string }[], rounds = lines("rounds.jsonl") as { voided?: { tokens?: number }[]; discarded?: { tokens?: number }[]; approved?: string; budget?: number; nextGroup?: string; stopped?: string }[];
 	const voided = rounds.flatMap((r) => [...(r.voided ?? []), ...(r.discarded ?? [])]);
 	const first = (taken[0] ?? voided[0])?.tokens, clients: Record<string, number> = {};
 	for (const { client = "not shown" } of taken) clients[client] = (clients[client] ?? 0) + 1;
 	return { taken: taken.length, voided: voided.length, tokens: [...taken, ...voided].reduce((n, x) => n + (x.tokens ?? 0), 0), ...(first === undefined ? {} : { first }), clients,
-		approvals: rounds.flatMap((r) => (r.approved ? [{ approved: r.approved, ...(r.budget ? { budget: r.budget } : {}) }] : [])) };
+		approvals: rounds.flatMap((r) => (r.approved ? [{ approved: r.approved, ...(r.budget ? { budget: r.budget } : {}) }] : [])),
+		groups: rounds.filter((r) => r.nextGroup).length, ...(rounds.some((r) => r.stopped) ? { stopped: rounds.find((r) => r.stopped)!.stopped! } : {}) };
 }
 
-/** What each line was approved to use, and what its first call may take before anyone goes on (T12 convention 10). */
-const APPROVED = { "3": 29_000_000, "4": 46_000_000 } as const, FIRST_CALL = 45_000;
+/** What each line was approved to use, and what its first call may take before anyone goes on (T12 convention 10).
+ * Line 4's is for people 4-7, all four together; its first run had 46,000,000 and used 25,940,000. */
+const APPROVED = { "3": 29_000_000, "4": 27_000_000 } as const, FIRST_CALL = 45_000;
 /** Why nothing more may be handed out, if anything: `needs` is the flag that lets it go on once architecture agrees. */
 export function limits(line: "3" | "4", used: Spent): { budget: number; stop?: string; needs?: string } {
 	const budget = Math.max(APPROVED[line], ...used.approvals.map((a) => a.budget ?? 0));

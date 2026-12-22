@@ -21,6 +21,7 @@
 import { GROUPS, GROUP_SEEDS, person, rng, type ItemKind, type Person as Rhythm } from "../../eval-profile/population.ts";
 import { seedOf } from "../determinism.ts";
 import { TASKS, type Task } from "./tasks.ts";
+import { WORDS2 } from "./wording2.ts";
 
 export interface Topic {
 	/** What is true (a habit), or what the noise is really about. */
@@ -249,11 +250,16 @@ export interface Turns { task: Task; first: string; second: string }
 export interface PlannedSession { id: string; day: number; index: number; project: string; items: { item: number; text: string }[]; turns: Turns }
 export interface Planned { persona: Persona; rhythm: Rhythm; sessions: PlannedSession[] }
 
-/** Who has which rhythm: the population's people `from` to `from` + 3, in the personas' order. The run takes
- * 0-3; a rerun after a code change would take 4-7 (T12 convention 10), never to replace a failed run. */
+/** Who runs together on people 4-7, and in which order: the second two only once the first are judged (round.ts). */
+export const RERUN = [["student", "dev"], ["founder", "ops"]] as const;
+
+/** Who has which rhythm: the population's people `from` to `from` + 3, in the personas' order. The first run took
+ * 0-3; the rerun after a code change takes 4-7 (T12 convention 10), never to replace a failed run. */
 export function plan(id: string, from = 0): Planned {
-	const index = PERSONAS.findIndex((p) => p.id === id), persona = PERSONAS[index];
-	if (!persona) throw new Error(`no persona ${id}`);
+	const index = PERSONAS.findIndex((p) => p.id === id), base = PERSONAS[index];
+	if (!base) throw new Error(`no persona ${id}`);
+	// People 4-7 say everything another way (wording2.ts); 0-3 keep the words their recording was made with.
+	const persona: Persona = from >= 4 ? { ...base, topics: base.topics.map((t, i) => ({ ...t, ...WORDS2[base.id][i]! })) } : base;
 	const rhythm = person(GROUPS.train!, "sparse", GROUP_SEEDS.train!, from + index);
 	const place = new Map(rhythm.items.map((item, i) => [item.id, i])), said = new Map<number, number>();
 	const r = rng(seedOf(`line4-${id}${from ? `-${from}` : ""}`));
