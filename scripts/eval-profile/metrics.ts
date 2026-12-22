@@ -7,10 +7,10 @@ import type { Item, Person } from "./population.ts";
 import type { Snapshot, Timeline } from "./reference.ts";
 
 /** Habits that last the whole stretch: the 3 everyday ones and the two low-frequency ones. */
-const LASTING = new Set(["long", "weekly", "occasional"]);
-const LOW = new Set(["weekly", "occasional"]);
+export const LASTING = new Set(["long", "weekly", "occasional"]);
+export const LOW = new Set(["weekly", "occasional"]);
 /** Habits that stop: they should leave. */
-const STOPS = new Set(["stopping", "drift-old", "pause"]);
+export const STOPS = new Set(["stopping", "drift-old", "pause"]);
 
 export interface Tally {
 	users: number;
@@ -45,7 +45,7 @@ export const emptyTally = (): Tally => ({
 });
 
 /** An item is in a snapshot when any pattern standing for it is (a split habit has two). */
-function holds(o: Observed, members: Set<string>): Set<string> {
+export function holds(o: Observed, members: Set<string>): Set<string> {
 	const items = new Set<string>();
 	for (const key of members) { const item = o.itemOf.get(key); if (item) items.add(item); }
 	return items;

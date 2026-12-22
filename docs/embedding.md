@@ -146,11 +146,13 @@ turns them on: `crossProviderFallback` is `false`, so learning uses only the act
 `fallbackModels` is ignored; `dream.enabled` is `false`, so dreaming runs only on a manual
 `/memory dream`; `dream.habits` is `false`, so no run looks for habits
 ([dreaming](dreaming.md#phase-3--habits)); and `dream.resident` is `false`, so the system prompt
-gains no resident block. Habits and the block are off in the standalone defaults too for now,
-but the host defaults stay `false` when the standalone defaults are turned on. A host that turns the
+gains no resident block. Habits and the block are off in the standalone defaults too; the host
+defaults stay `false` for both whatever the standalone ones become. A host that turns the
 block on gets it in the system prompt, each line asked of its `filter` with `use` `"digest"` on every
 prompt; a host with `onDigest` gets no block yet, and its system prompt is never changed: for such
 a host the block is off everywhere, so the dream marks no habit as shown and the probe stays idle. The
+block also needs a session manager with `getBranch`, which gives the session's own turns: they tell the
+person's words from the block's echo, and without them the block stays off and `/memory status` says so. The
 block's probe (`dream.probeEvery`, [dreaming](dreaming.md#phase-3--habits)) defaults to 4 for a host
 as it does standalone; a value outside 0 or 3 to 8 throws at load, as any other bound does. A host that wants fallback to approved models only sets
 `crossProviderFallback: true` with a `fallbackModels` allowlist

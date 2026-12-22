@@ -2,7 +2,7 @@
 
 **Status:** approved plan (2026-12-08). Phase 0 shipped in 0.7.0. Phases 1 and 2 are implemented
 for 0.8.0, with the changes the evaluation called for noted where they apply. Phase 3 (habits) is
-implemented for 0.13.0, as redesigned in its own review; there is no always-injected profile.
+implemented for 0.13.0, as redesigned in its own review, and off by default, as its resident block is.
 Maintainer decisions:
 
 - The inflow fix (Phase 0) is in scope.
@@ -495,12 +495,12 @@ memory. An invalid `dream.json` disables only dreaming, and status names the fil
 ```
 
 `habits` turns Phase 3's calls (at most two a run), and the weekly run for quiet users, on or off. It is off by
-default for now (see [Phase 3](#phase-3--habits)); with it off, nothing new joins the profile, but
+default (see [Phase 3](#phase-3--habits)); with it off, nothing new joins the profile, but
 the habits already in it are still counted, and leave at their next version when they no longer pass. Releases before 0.13.0 reject the key, so a
 `dream.json` that sets it turns dreaming off there; leave it out to keep the default. `resident`
 puts the profile's members into the system prompt as a few fixed lines a session
 ([the resident block](#phase-3--habits)); it takes effect only with `habits` on too, and is off by
-default for now. Releases before 0.13.0 reject it the same way. `probeEvery` is how many versions in
+default: `{ "habits": true, "resident": true }` is the whole file that turns both on. Releases before 0.13.0 reject it the same way. `probeEvery` is how many versions in
 a row an inferred line stays in that block before the probe takes it out (see below): 0 turns the
 probe off, otherwise 3 to 8. A value outside that is read as 4 rather than turning dreaming off, and
 the dream report and status say so; releases before 0.13.0 reject the key. A host sets these under
@@ -509,13 +509,23 @@ the dream report and status say so; releases before 0.13.0 reject the key. A hos
 
 ## Phase 3 — habits
 
-**Status: off by default.** This release ships the foundation: where each record was said (`seen`),
-restatements across sessions, the habit call, the check before a habit comes in and the host's count,
-all described below. The
-settled design ([phase 3 profile spec](phase3-profile/phase3-profile-spec.md)) changes how a habit
-enters, leaves and reaches the agent, and habits are turned on by default only once it lands and
-passes its acceptance lines. Until then `"habits": true` in `dream.json` turns on the rules below;
-`seen` is recorded either way.
+**Status: off by default.** The settled design ([phase 3 profile spec](phase3-profile/phase3-profile-spec.md))
+is in, whole; what it did not reach is acceptance line 4, which its default waits for. Lines 1 and 2,
+how habits come in, leave and are probed, pass on simulated people
+([1](https://github.com/btnalit/pi-memory-evolution/blob/main/scripts/eval-profile/RESULTS.md),
+[2](https://github.com/btnalit/pi-memory-evolution/blob/main/scripts/eval-profile/RESULTS-probe.md)).
+Line 4 asks for no wrong line in the profile after 240 simulated days with a real model, and was not
+passed in either of two runs ([4](https://github.com/btnalit/pi-memory-evolution/blob/main/scripts/eval-model/RESULTS-line4.md)).
+In the first, 5 of 32 lines were wrong (4 of 4 people judged): they did not say what the person had
+said, and the check before a habit comes in, below, was added for that. In the second, 1 of 13 was
+wrong (2 of 4 people judged, as a wrong line ends the run): right when it came in, it was still there
+after the person had stopped and it should have left.
+`"habits": true` in `dream.json` turns habits on; `/memory profile` lists what they hold, and a wrong one
+is undone, corrected or forgotten like any record. The resident block waits for habits, for line 3, its
+echo, which its first design failed
+([3](https://github.com/btnalit/pi-memory-evolution/blob/main/scripts/eval-model/RESULTS-line3.md)), and
+for line 5, how much it helps. `seen` is recorded either way. A host's default is off for both too
+([embedding](embedding.md#host-set-policy)).
 
 Phases 1 and 2 tidy records; none of them says what a person keeps asking for across sessions. A
 person who wants the full check run before every pull request says so in many sessions, each time in
@@ -790,7 +800,9 @@ count as shown in the session, so a summary of it repeating them adds no session
 that takes the digest itself (`onDigest`) gets no block yet; for it the block counts as off
 everywhere, so the dream marks no habit as shown and the probe below neither counts nor takes out. A
 host's `filter` is asked about each line on every prompt, with `use` `"digest"`. This is the settled design's resident block (spec
-section 6); it is on by default only once that design passes its acceptance lines.
+section 6). It takes a person's own choice until acceptance lines 3 and 5 pass: what it costs is the risk
+of an echo, a line that the agent follows, a summary writes down and the count takes for the person's
+own words, which the next two paragraphs hold back.
 
 **The probe.** A line shown in the block can come back as an echo: the agent follows it, a summary
 writes that down as the user's own words, and the habit never runs out. So an inferred line that was
@@ -854,7 +866,7 @@ as the record then counts in every session (undoing the correction gives it back
 the record out of what habits are read from, and a session marked not yours with `--session` counts for
 nothing, quote or not. With the block off nothing is kept.
 
-**Not done, by decision.** No always-injected profile layer by default: every injected byte is spent on every
+**Not done, by decision.** No always-injected profile layer unless the person turns it on: every injected byte is spent on every
 turn and a wrong note is carried everywhere, and the digest already finds a habit when it is
 relevant. No approval step or automatic rollback: a habit is an ordinary record with ordinary undo.
 No process ancestry or session-file checks to tell programs apart; the speaker rules in
@@ -895,8 +907,8 @@ only lineage display and target resolution would be affected, never the records.
 
 **Release mapping.** Phase 0 ships alone as **0.7.0**. It has no model-call path and stops new
 noise. Phases 1 and 2 ship together as **0.8.0**, with dreaming on by default; their first runs clear
-the backlog. Phase 3 (habits) ships in batches from **0.13.0**, off by default until the release that
-turns it on passes the [spec's](phase3-profile/phase3-profile-spec.md) acceptance lines.
+the backlog. Phase 3 (habits) ships in **0.13.0**, with its resident block, both off by default: habits until
+the [spec's](phase3-profile/phase3-profile-spec.md) acceptance line 4 passes, the block until lines 3 and 5 do too.
 
 **Who runs the gates.** Both gates are pre-release checks, not per-install checks. The agent
 preparing the release runs them on a sandbox copy of a real store and records the sample and the

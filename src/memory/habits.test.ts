@@ -7,7 +7,7 @@ import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { MemoryStore, type DurableMemory, type Source } from './memory-store.ts';
 import { DEFAULT_DREAM_POLICY } from './dream-policy.ts';
 
-// Habits are off by default (until the settled Phase 3 design lands); these tests turn them on.
+// Habits are off by default; these tests turn them on.
 const HABITS = { ...DEFAULT_DREAM_POLICY, habits: true };
 import { runDream, summarize } from './dream.ts';
 import { ENTRY_PROMPT } from './entry.ts';

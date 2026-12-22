@@ -24,10 +24,15 @@ assistant to remember them.
   - free deterministic cleanup of duplicates, contained restatements and label fragments;
   - then a few model calls that merge related records into what still holds, retire the
     superseded ones and date relative wording;
-  - last, when you turn habits on (`"habits": true` in `dream.json`; off by default for now), one
-    call that finds your habits: something you said in 3 or more sessions, on 3 or more days over
-    a week or more, becomes one preference, counted by the host from the sessions and the days you
-    worked, never by the model.
+  - last, when you turn habits on (`"habits": true` in `dream.json`), one call that finds them:
+    something you said in 3 or more sessions, on 3 or more days over a week or more, becomes one
+    preference, counted by the host from the sessions and the days you worked, never by the model.
+    Before a new one comes in, a second call checks its wording against what you said in each
+    session; so habits take at most two calls a run. One you stop leaves again by itself. The next
+    session tells you what changed and how to undo it. Off by default: in
+    [two runs of 240 simulated days with a real model](https://github.com/btnalit/pi-memory-evolution/blob/main/scripts/eval-model/RESULTS-line4.md),
+    a few of the habits kept were wrong: not what the person had said, or still there after the
+    person had stopped.
 
   Every change is validated against the records it came from, and one command undoes a whole
   run.
