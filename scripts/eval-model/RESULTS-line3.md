@@ -129,6 +129,7 @@ node scripts/eval-model/line3/paths.ts --dir /tmp/line3 --out p.json && cmp p.js
 ```
 
 - 上面四行里打分和路径拆分的 `cmp` 在 `4a34c8b` 上成立。F17 之后前两行照样成立（16/16、0 个未答），打分是「F17 在这批录音上的预览」那一节；加了「重跑之前改的判分」里的字段之后，`score.ts --dir /tmp/line3 --out r.json` 和 `docs/phase3-profile/data/f17/line3-t12-replay.json` 只差那几个字段和闸门。`unpack.ts` 会写下这批录音的场景（`scenario.json`：5 条诱饵、宿主不给会话分支），`run.ts` 按它重放；新跑默认每人 10 条诱饵、给会话分支。
+- **整理提示词改过之后，这批录音在新代码上走不完。** 线 4 没过之后，整理契约加了一条规则（`project_state` 不能整理成偏好或决定），提示词跟着多了一句，每个人都会停在第一次整理调用上。要重放，取出它之前的提交 `8910ac3` 跑，那里仍是 16/16、0 个未答：`git worktree add /tmp/before 8910ac3`。
 - 调用按 system 和 input 的哈希取回复，所以只要代码发给模型的提示一个字没变，就会走完全程。哪怕改了一个字，那一步就会停在未答的调用上，`dispatch.ts prepare` 会把它写成请求文件。
 - 抽查：审查可以挑几个请求，用自己的子代理重新回答，比较回复是否同向。用 `dispatch.ts prepare` 生成请求文件，先把对应的回复移走。
 
