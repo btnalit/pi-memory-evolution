@@ -2,6 +2,7 @@
 // everyone as far as the replies go, and hands out what they now wait for.
 //   node scripts/eval-model/round.ts --line 3|4 --dir <run dir> --save <dir> [--log <page>[,<page>...]] [--personas a,b] [--most 16] [--truth <path>[,<path>...]] [--approved "<who, when>" [--budget <tokens>]] [--agent eval-answer|statusline-setup] [--new-version "<who, when>"]
 // --redo <key>[,<key>]: hand these out again although no subagent of theirs is in the log (it was never started).
+// --discard <key>[,<key>] --why "<who, when, what for>": take these replies out again, once nothing is out (tainted.ts).
 // --log: the event log pages for the last round (RUNBOOK.md); left out on the first round. While a reply handed out
 // before is not taken in yet, nothing new is handed out: give the missing page, or what was voided is
 // handed out again. --most: how many calls to hand out at most (the first round of line 4 has hundreds).
@@ -19,10 +20,12 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { join, resolve } from "node:path";
 import { acceptVersion, askedText, collectLog, handOutOptions, limits, logRound, manifestOf, prepare, printCollected, spent } from "./dispatch.ts";
 import { save } from "./save.ts";
+import { discard } from "./tainted.ts";
 
 const args = process.argv.slice(2), arg = (n: string) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : undefined; };
 const line = arg("line"), dir = arg("dir") && resolve(arg("dir")!), to = arg("save") && resolve(arg("save")!);
 if ((line !== "3" && line !== "4") || !dir || !to) throw new Error("--line 3|4, --dir and --save are required");
+if (arg("discard") && !arg("why")) throw new Error("--discard needs --why: who agreed, when and what for");
 const calls = join(dir, "calls"), outFile = join(calls, "out.json"), most = Number(arg("most") ?? 16);
 if (arg("new-version")) acceptVersion(calls, arg("new-version")!);
 const stopIfAsked = () => {
@@ -46,6 +49,11 @@ if (out.length) {
 	if (waiting.length) { console.log(`nothing new is handed out until these are in: ${manifestOf(calls)!.versions.length ? "their subagents are not whole in the pages given" : "no page given names the Claude Code that ran them (a turn's start does)"}. Read the page before the oldest one given, and run this again with it too`); process.exit(1); }
 }
 stopIfAsked();
+if (arg("discard")) {
+	const keys = arg("discard")!.split(",").filter(Boolean);
+	discard(dir, keys, arg("why")!);
+	console.log(`discarded ${keys.length}`);
+}
 if (arg("approved")) {
 	mkdirSync(calls, { recursive: true });
 	appendFileSync(join(calls, "rounds.jsonl"), `${JSON.stringify({ at: new Date().toISOString(), approved: arg("approved"), ...(arg("budget") ? { budget: Number(arg("budget")) } : {}) })}\n`);

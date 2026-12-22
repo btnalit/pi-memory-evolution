@@ -4,7 +4,7 @@
 import { blockEchoes, hash, type BlockEcho, type Fidelity, type Observed } from "./model.ts";
 import { HORIZON, rng } from "./population.ts";
 
-/** Cmax: C with the first draft's exit ruler, the longest of every gap rather than of the last 5 (the
+/** Cmax: C with the first draft's exit ruler, the longest of every gap rather than of the last few (the
  * spec's "C D3 Kcal7 abs max(14,2x max gap)" run in profile-main.json), to place a spec number that
  * came from that run. */
 export type Rules = "A" | "C" | "Cmax";
@@ -43,13 +43,16 @@ export interface F18 { speaker: number }
 export interface VersionEvent { scope: string; version: number; day: number; changed: Map<string, boolean> }
 
 const SETTLE = 7;
+/** C's exit ruler looks at this many of the latest gaps: spec section 3, 6 since 2026-12-21, 5 before. Written down
+ * here rather than taken from the code, which these rules are there to check; the test holds the two together. */
+export const RECENT_GAPS = 6;
 /** F17, as `countsIn` and `vouched` rule in the code. `inBlock`: the session showed the block; `found`: the
  * person's own words for it were found there (a quote); `shown`: that block showed this line, or the line it
  * replaces. Such evidence counts only when found; a pattern with any `inBlock` evidence comes in only when
  * some of it was found. */
 interface Evidence { session: string; day: number; scope: string; inBlock?: true; found?: true; shown?: true }
 
-export function evaluate(o: Observed, rules: Rules, dynamic?: Dynamic): Timeline {
+export function evaluate(o: Observed, rules: Rules, dynamic?: Dynamic, recentGaps = RECENT_GAPS): Timeline {
 	// What each pattern rests on, day by day: records it was cited for and not marked the assistant's.
 	const evidence = new Map<string, Evidence[]>();
 	for (const s of o.sessions) for (const b of s.bullets) {
@@ -119,7 +122,7 @@ export function evaluate(o: Observed, rules: Rules, dynamic?: Dynamic): Timeline
 		if (days.length < 3 || span < 7) return false;
 		const clock = clockFor(appliesOf(key, today, view), today);
 		const at = days.map((d) => clock.filter((c) => c <= d).length);
-		const all = at.slice(1).map((p, i) => p - at[i]!), gaps = rules === "Cmax" ? all : all.slice(-5);
+		const all = at.slice(1).map((p, i) => p - at[i]!), gaps = rules === "Cmax" ? all : all.slice(-recentGaps);
 		const line = Math.max(14, 2 * Math.max(0, ...gaps));
 		return clock.length - at.at(-1)! <= line;
 	};

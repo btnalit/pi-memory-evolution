@@ -3,6 +3,7 @@
 //   node scripts/eval-profile/compare.ts --refA a.json --refC c.json --real real1.json[,real2.json] > RESULTS.md
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { holdsLine, LINE1, type Line } from "./lines.ts";
 
 const args = new Map<string, string>();
 for (let i = 2; i < process.argv.length; i += 2) args.set(process.argv[i]!.replace(/^--/u, ""), process.argv[i + 1] ?? "");
@@ -25,28 +26,25 @@ const BANDS = ["sparse", "normal", "heavy"] as const;
 
 // `real`: what the real code can report, read the same way off the same people's reference C. The recall rows
 // differ there: the spec counts a habit passing the entry rule; the real code shows only publication.
-interface Measure { key: string; label: string; spec: (r: Row) => number | null; ours: (r: Row) => number | null; real?: (r: Row) => number | null; line?: (group: string, band: string) => [">=" | "<=", number] | undefined }
+interface Measure { key: string; label: string; spec: (r: Row) => number | null; ours: (r: Row) => number | null; real?: (r: Row) => number | null; line?: (group: string, band: string) => Line | undefined }
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const at = (r: Row, ...path: string[]) => num(path.reduce<unknown>((v, k) => (v && typeof v === "object" ? (v as Row)[k] : undefined), r));
 const MEASURES: Measure[] = [
-	{ key: "recall4v", label: "4 版内收进长期习惯", spec: (r) => at(r, "recall4v"), ours: (r) => at(r, "recall4v"), real: (r) => at(r, "published4v"),
-		line: (g, b) => g === "train" ? [">=", { sparse: 0.85, normal: 0.87, heavy: 0.92 }[b]!] : g === "heldoutPersonas" ? [">=", { sparse: 0.75, normal: 0.85, heavy: 0.9 }[b]!] : undefined },
-	{ key: "lowFreqRecall6v", label: "6 版内收进低频习惯", spec: (r) => at(r, "lowFreqRecall6v"), ours: (r) => at(r, "lowFreqRecall6v"), real: (r) => at(r, "publishedLow6v"),
-		line: (g) => g === "train" ? [">=", 0.85] : undefined },
-	{ key: "stalePerUserVersion", label: "停用仍挂着（条/人/版）", spec: (r) => at(r, "stalePerUserVersion"), ours: (r) => at(r, "stalePerUserVersion"), line: (g) => g === "train" ? ["<=", 0.02] : undefined },
-	{ key: "breakLost", label: "长假回来被清掉", spec: (r) => at(r, "breakLost"), ours: (r) => at(r, "breakLost"), line: (g) => g === "train" ? ["<=", 0.02] : undefined },
+	{ key: "recall4v", label: "4 版内收进长期习惯", spec: (r) => at(r, "recall4v"), ours: (r) => at(r, "recall4v"), real: (r) => at(r, "published4v"), line: LINE1.recall4v },
+	{ key: "lowFreqRecall6v", label: "6 版内收进低频习惯", spec: (r) => at(r, "lowFreqRecall6v"), ours: (r) => at(r, "lowFreqRecall6v"), real: (r) => at(r, "publishedLow6v"), line: LINE1.lowFreqRecall6v },
+	{ key: "stalePerUserVersion", label: "停用仍挂着（条/人/版）", spec: (r) => at(r, "stalePerUserVersion"), ours: (r) => at(r, "stalePerUserVersion"), line: LINE1.stalePerUserVersion },
+	{ key: "breakLost", label: "长假回来被清掉", spec: (r) => at(r, "breakLost"), ours: (r) => at(r, "breakLost"), line: LINE1.breakLost },
 	{ key: "pausefade", label: "异常空档，停用 4 版后仍在", spec: (r) => (at(r, "x", "pausefade", "n") ? at(r, "x", "pausefade", "stillInAfter4Versions") : null), ours: (r) => at(r, "pausefadeStillInAfter4Versions"),
-		line: (g, b) => g === "stress" && b !== "sparse" ? ["<=", 0.15] : undefined },
-	// Heavy ≥ .89: the settled rules' own number is .899 (victor, 2026-12-18; follow-up F7).
+		line: LINE1.pausefadeStillInAfter4Versions },
 	// Beside the real code, reference C also counts a record moved since (where it applies) as stopping the undo, as the
 	// real code does; the spec's number, and the verdict, count membership only.
 	{ key: "undo1", label: "1 版后撤销整组成功", spec: (r) => at(r, "x", "undo", "after 1 version(s)", "batchOk_membershipOnly"), ours: (r) => at(r, "undo1BatchOk"),
 		real: (r) => at(r, "undo1BatchOkPlaced") ?? at(r, "undo1BatchOk"),
-		line: (g, b) => g === "train" ? [">=", b === "heavy" ? 0.89 : 0.9] : undefined },
+		line: LINE1.undo1BatchOk },
 ];
 const f = (v: number | null) => (v === null ? "–" : v.toFixed(3).replace(/^0\./u, "."));
 const d = (a: number | null, b: number | null) => (a === null || b === null ? "–" : `${a - b >= 0 ? "+" : "−"}${Math.abs(a - b).toFixed(3).replace(/^0\./u, ".")}`);
-const passes = (v: number | null, line?: [string, number]) => (!line || v === null ? "" : (line[0] === ">=" ? v >= line[1] - 1e-9 : v <= line[1] + 1e-9) ? "✓" : "✗");
+const passes = (v: number | null, line?: Line) => (!line || v === null ? "" : holdsLine(v, line) ? "✓" : "✗");
 
 // 规则效应之差 = (参考 C − 参考 A) − (规格 C − 规格 A): what C changes over A here, less what it changed
 // there. Near 0, a gap in the C column is the simulated people's, not the rules'.

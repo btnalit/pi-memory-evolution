@@ -2,13 +2,13 @@
 //   node scripts/eval-model/save.ts save --dir <run dir> --to <dir>
 //   node scripts/eval-model/save.ts load --from <dir> --dir <new run dir>
 // Kept: every reply as its subagent wrote it, the log of their hashes, tokens and models, the manifest, the
-// scenario and what each round took and threw away. With them a run goes on in another container, or replays without a model. Everything else in a
-// run directory is made again. `load` checks each reply against its logged hash and never writes over a run.
+// scenario, what each round took and threw away, and any reply taken out later (tainted.ts). With them a run goes on in
+// another container, or replays without a model. Everything else in a run directory is made again. `load` checks each reply against its logged hash and never writes over a run.
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { sha256, type Reply } from "./adapter.ts";
 
-const COPIED = [["calls/calls.jsonl", "calls.jsonl"], ["calls/manifest.json", "manifest.json"], ["calls/rounds.jsonl", "rounds.jsonl"], ["scenario.json", "scenario.json"]] as const;
+const COPIED = [["calls/calls.jsonl", "calls.jsonl"], ["calls/manifest.json", "manifest.json"], ["calls/rounds.jsonl", "rounds.jsonl"], ["calls/discarded.jsonl", "discarded.jsonl"], ["scenario.json", "scenario.json"]] as const;
 
 export function save(dir: string, to: string): number {
 	const replies = join(dir, "calls", "replies"), files = existsSync(replies) ? readdirSync(replies).filter((f) => f.endsWith(".json")).sort() : [];
