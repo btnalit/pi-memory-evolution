@@ -366,6 +366,7 @@ test('which wordings are another line: turned round, or about something else; na
 		['Run the tests before a merge', 'Run the tests before a merge to avoid breaking main', false],
 		['Use yarn for installs', 'Use bun instead of yarn for installs', true],
 		['Use bun for installs', 'Use bun instead of yarn for installs', false],
+		['Close a ticket without asking for a reason', 'Ask for a reason before closing a ticket', true],
 		['Keep notes in chat', 'Keep notes in the wiki rather than in chat', true],
 		['标题里用表情', '标题里避免用表情', true],
 		['提交前先备份', '提交前先备份避免丢数据', false],

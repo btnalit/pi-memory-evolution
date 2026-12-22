@@ -231,7 +231,7 @@ const HALVES = new RegExp([
 	String.raw`(?:而|但|且)(?=不|没|别|勿|无)|(?=而[是非]|[以来]?避[免开])`,
 	String.raw`\s(?=(?:and|but|or)\s(?:(?:i|we|you|they|it|the|user|is|are|was|were|do|does|did|has|have|can|should|will|would|must|then|also)\s){0,3}(?:not|no|never|cannot|avoid(?:s|ed|ing)?|\w+n['’]t)\b)`,
 	String.raw`\s(?=(?:with\sno|without|instead\sof|rather\sthan|to\savoid|but)\b)`,
-	String.raw`(?<=\b(?:with\sno|without|instead\sof|rather\sthan)\s\S+(?:\s\S+){0,3})\s(?=(?:for|in|on|at|to|by|when|while|if|before|after|during)\b)`,
+	String.raw`(?<=\b(?:with\sno|without|instead\sof|rather\sthan)\s(?!\S+ing\b)\S+(?:\s\S+){0,3})\s(?=(?:for|in|on|at|to|by|when|while|if|before|after|during)\b)`,
 	String.raw`(?<=而(?:不是|非)\s?[\w.-]+)\s?(?=\p{Script=Han})`,
 	String.raw`(?<!\b(?:is|are|was|were|be|been|do|does|did|has|have|had|can|could|should|will|would|must|may|might))\s(?=(?:not|never)\s(?:by|in|on|to|with|at|from|for|into|via|as|through|the|an?)\b)`,
 ].join("|"), "iu");
