@@ -373,7 +373,7 @@ it through a TypeScript loader ([below](#loading-the-package-outside-pi)).
 | `list({ scope?, include? })` | records; forgotten ones only with `include: "all"` |
 | `search(query, limit?)` | the `/memory search` match, dormant records included |
 | `get(id)` | one record with `history` (events that changed it, newest first) |
-| `profile()` | the preferences (records about the person rather than the work), not forgotten |
+| `preferences()` | the preferences (records about the person rather than the work), not forgotten; habits in the person's profile are among them, but this is not the list of its members |
 | `conflicts()` | conflicted records and the records they contradict |
 | `correct(id, content)`, `forget(id)`, `pin(id)`, `unpin(id)` | `{ eventId }` |
 | `confirm(id)` | `{ eventId }`, or `{ eventId: null }` when it was already confirmed |
@@ -495,3 +495,6 @@ because plain `node` refuses to strip types under `node_modules`: import through
 [jiti](https://github.com/unjs/jiti) (the loader Pi itself uses), `tsx`, or the host's bundler,
 for example `await createJiti(import.meta.url).import('pi-memory-evolution')`. It needs Node
 22.19 or later, like the extension.
+
+Only the package's root entry, `pi-memory-evolution`, is its public interface. A deep path such as
+`pi-memory-evolution/src/...` may change or go in any release.

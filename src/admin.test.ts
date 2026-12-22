@@ -315,21 +315,21 @@ test('confidence follows the evidence order and the user\'s confirmation, apart 
 	} finally { f.close(); }
 });
 
-test('profile lists the preferences with where and when each was learned, and each entry is editable', () => {
+test('preferences lists them with where and when each was learned, and each entry is editable', () => {
 	const dir = mkdtempSync(join(tmpdir(), 'pme-admin-')), stateDir = join(dir, 'state');
 	const seed = new MemoryStore(stateDir);
 	try { seed.capture({ id: 'p1', scope: 'member-1', kind: 'summary', content: `${SUMMARY}\n${PREFERENCES}`, createdAt: new Date().toISOString() }); } finally { seed.close(); }
 	const admin = openMemoryAdmin({ stateDir, scope: 'member-1' });
 	try {
-		const profile = admin.profile();
-		assert.equal(profile.length, 1);
-		const [entry] = profile;
+		const preferences = admin.preferences();
+		assert.equal(preferences.length, 1);
+		const [entry] = preferences;
 		assert.equal(entry!.kind, 'preference'); assert.match(entry!.content, /short answers/u);
 		assert.equal(entry!.provenance, 'inferred'); assert.equal(entry!.evidence!.sourceId, 'p1'); assert.ok(Number.isFinite(Date.parse(entry!.learnedAt)));
 		admin.correct(entry!.id, 'I prefer short answers all day.');
-		assert.equal(admin.profile()[0]!.provenance, 'corrected');
+		assert.equal(admin.preferences()[0]!.provenance, 'corrected');
 		admin.forget(entry!.id);
-		assert.deepEqual(admin.profile(), []);
+		assert.deepEqual(admin.preferences(), []);
 	} finally { admin.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
