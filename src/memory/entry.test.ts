@@ -8,7 +8,7 @@ import { MemoryStore, type DurableMemory, type Source } from './memory-store.ts'
 import { DEFAULT_DREAM_POLICY } from './dream-policy.ts';
 import { openDatabase } from './sqlite.ts';
 import { runDream, summarize } from './dream.ts';
-import { askNow, departs, ENTRY_PROMPT, entryInput, failed, HELD, hopeless, judgeEntries, MAX_CHECK_SESSIONS, testimony, type EntryLine, type Evidence, type Reader } from './entry.ts';
+import { aboutLine, askNow, departs, ENTRY_PROMPT, entryInput, failed, HELD, hopeless, judgeEntries, MAX_CHECK_SESSIONS, testimony, type EntryLine, type Evidence, type Reader } from './entry.ts';
 import { countPattern, habitId, HABIT_PROMPT, KEPT_WORDING, MAX_CHECK_FAILURES, parseHabitState, type Pattern } from './patterns.ts';
 import { member, type Asked } from './profile.ts';
 import { dayBook, GLOBAL } from './data-days.ts';
@@ -413,6 +413,12 @@ test('said outright: in at once only on words of the person\'s own message that 
 	const made = await dream(s, f);
 	assert.deepEqual(entries(s), []);
 	assert.equal(made.setAside[HELD.unfound], 1);
+	// Nor do words that are there letter for letter, in a sentence about something else.
+	stated(s, 'u4', 3, 'Always lint first. The date library goes in with pnpm.', 'Use pnpm for installs of the date library.');
+	f.check = (c) => ({ states: labels(c, /date library/u), says: 'Always lint first' });
+	const beside = await dream(s, f);
+	assert.deepEqual(entries(s), []);
+	assert.deepEqual([beside.setAside[HELD.beside], beside.setAside[HELD.unfound]], [1, undefined]);
 	// Laid down as a rule: in at once, from one session.
 	stated(s, 'u3', 2, 'From now on, use pnpm for every install.', 'Use pnpm for every install.');
 	f.check = (c) => ({ states: labels(c, /every/u), says: 'from now on, use pnpm' });
@@ -880,6 +886,12 @@ test('the reply is checked: a line it was not shown, a missing answer and no lis
 	const says = (v: object) => { const r = read({ ...ok, ...v })[0]!; return typeof r === 'object' ? r.says : r; };
 	assert.equal(says({ states: ['r1'] }), undefined, 'not from a session that does not say it');
 	assert.equal(says({ says: 'Ship on Tuesday, for ever' }), undefined);
+	// It is the wording as it was corrected that the words must speak of.
+	const dates = [{ session: 'a', day: DAY(1), text: 'Use pnpm for installs of the date library', message: 'Always sort the date library first. Install with pnpm.', own: 'x' }];
+	const narrowed = entryInput([{ asked: asked('Use pnpm for installs of the date library', records), evidence: { rows: dates, silent: [] } }], []);
+	const [off] = judgeEntries(JSON.stringify({ candidates: [{ ...ok, statement: 'Use pnpm for installs', states: ['r1'], part: [], says: 'Always sort', replaces: [] }] }), narrowed).values();
+	assert.ok(typeof off === 'object');
+	assert.deepEqual([off.statement, off.says, off.beside, off.unfound], ['Use pnpm for installs', undefined, true, undefined]);
 	assert.equal(read({ ...ok, same: 'e9' })[0], 'names a line it was not shown');
 	assert.equal(read({ ...ok, same: 'c2' })[0], 'names a line it was not shown', 'only an earlier candidate');
 	assert.equal(read({ ...ok, states: 'r1' })[0], 'no list of records');
@@ -888,6 +900,47 @@ test('the reply is checked: a line it was not shown, a missing answer and no lis
 	assert.deepEqual([lists({}), lists({ states: ['r1'] })], [[['a', 'b'], []], [['a'], ['b']]], 'whole goes before part');
 	assert.equal(read({ ...ok, statement: 3 })[0], 'no statement');
 	assert.throws(() => judgeEntries('[]', call), /entry check/u);
+});
+
+test('quoted words lay a line down only when the sentence they stand in speaks of it', () => {
+	const PNPM_LINE = 'Use pnpm for installs';
+	for (const [quote, message, line, taken] of [
+		['From now on', 'From now on, pnpm for installs.', PNPM_LINE, true],
+		['From now on', 'Thanks! From now on: the header is blue. Install it with pnpm.', PNPM_LINE, false],
+		// A sentence that only lays a rule down speaks of the one before it, and of that one alone.
+		['Always', 'Install it with pnpm!\nAlways.', PNPM_LINE, true],
+		['Do that every time', 'Run the linter before you commit. Do that every time.', 'The linter runs before every commit', true],
+		['以后都这样', '标题改成蓝色。以后都这样。', '标题一律用蓝色', true],
+		['以后都按这个来', '报价先发我看。以后都按这个来。', '报价发出前先给用户看', true],
+		['以后都这样', '标题用蓝色。目录删掉。以后都这样。', '标题一律用蓝色', false],
+		['Always', 'Always. Install it with pnpm.', PNPM_LINE, false],
+		// One that says what it is about does not borrow from the one before it.
+		['Always', 'Install it with pnpm. Always blue for the header.', PNPM_LINE, false],
+		// Said twice, once of the line.
+		['from now on', 'Blue from now on. And from now on, pnpm.', PNPM_LINE, true],
+		// Words that go across two sentences are read with both.
+		['Same as always. pnpm', 'Same as always. pnpm please', PNPM_LINE, true],
+		['Same as always! Blue', 'Same as always! Blue for the header. Install it with pnpm.', PNPM_LINE, false],
+		// What is left out of a long message lies between two sentences.
+		['always', 'always the blue one … Install it with pnpm', PNPM_LINE, false],
+		// A point inside a word ends no sentence.
+		['From now on', 'From now on Node 22.5 runs the tests', 'Tests run on Node 22.5', true],
+		// The words that lay a rule down are no word in common, nor are the small ones.
+		['Always', 'Always blue for the header', 'Always use pnpm for every install', false],
+		['Always', 'Always by noon', 'Invoices go out by mail', false],
+		['每次都要', '每次都要蓝色的。用 pnpm 装一下', '每次都要用 pnpm 安装', false],
+		['以后', '以后标题都用蓝色。', '标题一律用蓝色', true],
+		['以后', '以后请假都写进表格', '日历上记请假', true],
+		// However the words are cut: 每周二 holds 周二, on either side.
+		['以后都周二', '以后都周二开会', '每周二例会', true],
+		['以后每周二', '以后每周二例会', '周二开会', true],
+		// In another script there is nothing to compare: taken, as the reply gives it.
+		['以后都周二', '以后都周二发版', 'Releases go out on Tuesday', true],
+		['from now on', 'from now on we release on Tuesday', '周二发版', true],
+	] as const) assert.equal(aboutLine(quote, message, line), taken, `${message} / ${line}`);
+	// The ways of saying no more than that it is a rule.
+	for (const rule of ['Do it this way from now on', 'Always do it like this', 'Keep it that way', 'Same every time', 'Make it a rule', 'Going forward too']) assert.ok(aboutLine(rule, `The header is blue. ${rule}.`, 'Headers are blue'), rule);
+	for (const rule of ['以后都这么来', '按这个来', '就这么定了', '记住这条', '以后都是这样', '以后也一样', '以后每次都这样']) assert.ok(aboutLine(rule, `标题用蓝色。${rule}。`, '标题一律用蓝色'), rule);
 });
 
 test('after a failure one is asked at a time, the least tried first; one set down waits for another session', () => {
