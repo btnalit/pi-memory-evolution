@@ -494,7 +494,7 @@ memory. An invalid `dream.json` disables only dreaming, and status names the fil
 { "enabled": true, "minHours": 24, "minSessions": 5, "minChanges": 40, "groupsPerRun": 24, "callsPerRun": 6, "habits": false, "resident": false, "probeEvery": 4 }
 ```
 
-`habits` turns Phase 3's one call a run, and the weekly run for quiet users, on or off. It is off by
+`habits` turns Phase 3's calls (at most two a run), and the weekly run for quiet users, on or off. It is off by
 default for now (see [Phase 3](#phase-3--habits)); with it off, nothing new joins the profile, but
 the habits already in it are still counted, and leave at their next version when they no longer pass. Releases before 0.13.0 reject the key, so a
 `dream.json` that sets it turns dreaming off there; leave it out to keep the default. `resident`
@@ -510,7 +510,8 @@ the dream report and status say so; releases before 0.13.0 reject the key. A hos
 ## Phase 3 — habits
 
 **Status: off by default.** This release ships the foundation: where each record was said (`seen`),
-restatements across sessions, the one habit call and the host's count, all described below. The
+restatements across sessions, the habit call, the check before a habit comes in and the host's count,
+all described below. The
 settled design ([phase 3 profile spec](phase3-profile/phase3-profile-spec.md)) changes how a habit
 enters, leaves and reaches the agent, and habits are turned on by default only once it lands and
 passes its acceptance lines. Until then `"habits": true` in `dream.json` turns on the rules below;
@@ -571,8 +572,8 @@ version settles the next one: the habits that qualify there join, those in the p
 longer qualify leave (their record is archived and comes back if they qualify again), and those
 whose evidence now applies elsewhere move. A move to or from everywhere is settled by the
 everywhere clock, since a project's clock may never run again; a move between projects by the
-project it goes to. Counts and wording are brought up to date only then, so the profile stands still
-between versions. A version is one event per scope its records are filed in, each naming its kind
+project it goes to. Counts are brought up to date only then, so the profile stands still between
+versions; the wording of a habit in the profile never changes (below). A version is one event per scope its records are filed in, each naming its kind
 (`profile_version`), the owner, the place, the version number, the data days it covers and what it
 added, removed and moved; a version where nothing changed moves its clock and writes no event. A
 version is written all or nothing: if the person changed one of its records meanwhile, none of it is
@@ -583,11 +584,61 @@ record carries its pattern's key (`habit.key`), so if the list of patterns (meta
 is lost or unreadable, the run says so and rebuilds the patterns of the habits in the profile from
 their records before any model call: they keep their records and are not taken out and added again.
 
+**Checked before it comes in.** The count says in how many sessions the records a pattern cites were
+said, not in how many its wording was: the habit call may word a line from two half-sentences no one
+session said together, or drop what limited it. So before a pattern joins, by any way in, one more
+model call reads its wording beside what each session said, and the host counts again: a session that
+says no part of it is no evidence, and the whole of it must have been said more than once.
+
+- *When.* At most one such call a run, for one owner, with everything that would come in at that run
+  or has waited since a failed one; with nothing to come in there is none. A habit that left and
+  comes back in the same wording is not asked about again.
+- *What it is shown.* Each candidate's wording and where it would apply; for each session (at most 40:
+  the first three always, then those not judged yet, the person's own statements first, then the
+  newest) the record as it was first filed there, before dreaming merged or reworded it, and the
+  person's own message where the record came from one; and the lines already in the profile, with the
+  day each was last said. All candidates share 64 KB. Only preferences and decisions testify, never a
+  tool's word, a record the person disowned, or a text they forgot or corrected. A record learning
+  worded from an older one it replaced may repeat other sessions' words, so the session's own summary
+  or message speaks for it instead, or that session has no say.
+- *What it answers.* The wording the records support (only narrower, or with a condition put back; it
+  goes through the same check for invented numbers, paths and names as every record); which sessions
+  say all of it, and which say the same thing but only part of it; the person's own words that lay it down as a rule; and whether it says what a line
+  in the profile already says, is one use of such a line, or takes its place.
+- *What the host does with it.* A wording that is another line than the one asked about is not taken:
+  it says no where the given one does not, or yes where all of the given one says no, or shares less
+  than a third of its words with it, from whichever side. Then nothing else in the answer counts, and
+  none of the sessions read is taken to say the line. (Another language than the given one cannot be
+  compared, and is no answer.) A session that does not say the wording, not even in part, never counts
+  for that pattern again. A pattern then comes in on two gates: the sessions that say it, whole or in
+  part, must still pass the rule above (it is a habit), and the whole of it must be said in sessions of
+  2 different days or more, no fewer sessions than say only part (the wording is right). A habit joins as said outright only when the
+  quoted words are, letter for letter, in the person's message. One the profile already has gives its
+  evidence to that line, which becomes theirs if they laid it down as a rule; one use of a line stays
+  out. A line is replaced only when the check says so and the whole of the newer wording was said, in a
+  session that counts for it, on or after the day the older one was last said; a reply that calls it both one
+  use of a line and in its place keeps the line.
+- *Not asked twice.* What was turned down is asked again only when sessions not judged yet could open
+  both gates, and then only that session is judged unless the wording changes. When the call fails, or
+  leaves a candidate out, the candidate waits with what it was to replace still in the profile; the
+  next run asks one at a time, and after three failures in a row it waits for another session to say
+  it, which the run reports.
+
+From then on the wording stands. The habit call can add records to the line, never reword it (the run
+reports how often it tried); something the person says outright about it later is checked by itself
+as the same, one use, or a change of mind. When learning puts a newer statement in the place of the
+record a line rests on, the line keeps resting on the older one until the check has said which it is.
+What a habit in the profile gathers later is not checked session by session. The answers are kept on
+the pattern (`check` in `dream_habits`); a habit an earlier release let in has none and is counted as
+before.
+
 **Between versions.** A newer pattern that replaces a habit in the profile takes its place at once,
 in one `profile_change` event, as soon as the newer one qualifies (if the newer one is already in
 the profile, only the older one leaves); until then the older one stays, and leaves at its next
-version as replaced. Until it is carried out a replacement is only the model's claim, kept in
-dreaming's working state, and it is judged before it is used: the newest claim wins (two habits
+version as replaced. A replacement the habit call names is asked about at that run, before the newer
+pattern qualifies, as a claim alone would take the older one out at its next version; one the check
+turns down leaves the older habit alone until another session says the newer. Until it is carried out
+it is only a claim, kept in dreaming's working state, and it is judged before it is used: the newest claim wins (two habits
 flipping back and forth never both leave), and a claim whose newer habit the person turned down, or
 that has left the list, is dropped. A claim moves no pattern until it is carried out: meanwhile the
 older habit stays on the list, is counted and shown to the model as before, so what it gathers while
@@ -605,8 +656,8 @@ dreaming. Habits a release before this one wrote are judged again at their clock
 **Said outright.** A habit the person said outright joins sooner. When a pattern rests on a record
 filed as their own words or their correction (`user_statement` or `manual_correction` evidence, not
 taken back with `/memory notmine`, said in one of their own sessions; a correction counts from the
-day it was made, so only once a session says it again), and that run's reply calls it lasting, it
-joins at that run, in one `profile_change` event at the version its clock is on, with `basis:
+day it was made, so only once a session says it again), that run's reply calls it lasting, and the
+check finds the words that make it a rule in their message, it joins at that run, in one `profile_change` event at the version its clock is on, with `basis:
 explicit`: no three sessions, no version to wait for. It is a habit record like any other, and the
 person's own record is left as it is. It leaves by the same exit line as any member, at a version.
 If the person takes away what it rests on (forgets or corrects that record, marks it not theirs,

@@ -12,6 +12,8 @@ import { EvolutionError } from './memory/recovery.ts';
 import { runDream } from './memory/dream.ts';
 import { DEFAULT_DREAM_POLICY } from './memory/dream-policy.ts';
 import { HABIT_PROMPT } from './memory/patterns.ts';
+import { ENTRY_PROMPT } from './memory/entry.ts';
+import { passEntries } from '../scripts/eval-profile/passed.ts';
 
 async function fixture(fn:(f:any)=>Promise<void>,complete?:CompleteMemory,env:NodeJS.ProcessEnv={},timing:Pick<MemoryEvolutionDependencies,'pollMs'|'timeoutMs'|'dreamIdleMs'|'dreamScanMs'|'idlePollMs'>={}) {
 	const dir=mkdtempSync(join(tmpdir(),'pme-index-v2-'));const stateDir=join(dir,'state');const cwd=join(dir,'project');mkdirSync(cwd);
@@ -941,6 +943,7 @@ test('/memory profile undo takes back the newest version here, says how to take 
 		for(let d=96;d>89;d--)s.capture({id:`user:w${d}:x`,scope,kind:'user',content:'go on',createdAt:ago(d)});
 		for(const [session,d] of [['s1',50],['s2',42],['s3',35]] as const)s.capture({id:`compact:${session}:${d}`,scope,kind:'summary',content:`## Constraints & Preferences\n- Run the check before a PR (${session}).`,createdAt:ago(d)});
 		const complete:CompleteMemory=async(_ctx,system,input)=>{
+			if(system===ENTRY_PROMPT)return{model:'fake/model',text:passEntries(input)};
 			if(system!==HABIT_PROMPT)return{model:'fake/model',text:'{"operations":[]}'};
 			const sent=JSON.parse(input) as {records:{id:string}[]};
 			return{model:'fake/model',text:JSON.stringify({patterns:[{statement:'Run the full check before opening a pull request',same:null,cites:sent.records.map((r)=>r.id),assistantSaid:[],replaces:null,category:'process'}],single:[]})};

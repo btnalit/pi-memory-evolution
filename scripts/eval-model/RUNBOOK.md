@@ -111,6 +111,8 @@ node scripts/eval-model/round.ts --line 4 --dir /home/user/eval-runs/line4-final
 
 之后 `src/` 里又有影响提示或在册名单的改动，就再重放一次。
 
+**序号 0 到 3 的录音（12 月 21 到 22 日录的）只在 `ce65f39` 和它之前能重放到底。** 下一个提交改了整理提示词，再往后习惯进册前多了一次核对调用，在这些代码上每个人都会停在第一次对不上的调用上，等着重新回答。要看当时的结果，就在那个提交上重放：`git worktree add /tmp/before ce65f39`。线 3 的录音见 [RESULTS-line3.md](RESULTS-line3.md)。
+
 ### 查背景说明
 
 查有没有回复用到了背景说明里的话，在重放过的那个目录里查：

@@ -67,6 +67,12 @@ if (joinKeep !== undefined && (probe || rules === "real" || !(joinKeep >= 0 && j
 // compare it with `--f18 1`.
 const f18 = args.has("f18") ? { speaker: Number(args.get("f18")) } : undefined;
 if (f18 && !(f18.speaker >= 0 && f18.speaker <= 1)) throw new Error("--f18 takes a number in [0, 1]");
+// --check part,none (F20, reference C and the real code): the entry check finds each session it reads to say only part of a true habit,
+// or not to say it, with these chances, see `Check` in reference.ts. Reference C's report also has `checked`, the share
+// kept out as first asked about.
+const [part = 0, none = 0] = args.has("check") ? args.get("check")!.split(",").map(Number) : [];
+const check = args.has("check") ? { part, none } : undefined;
+if (check && (!["C", "real"].includes(rules) || !(part >= 0 && none >= 0 && part + none <= 1))) throw new Error("--check takes two shares, part,none, that add up to at most 1, with --rules C or real");
 const dynamicFor = (fidelity: Dynamic["fidelity"], seed: number): Dynamic | undefined =>
 	probe ? { probeEvery: probe.every, echo: { e: probe.e, g: probe.g, ...(probe.keep === undefined ? {} : { keep: probe.keep }) }, fidelity, seed, ...(f18 ? { f18 } : {}) }
 	: joinKeep !== undefined ? { probeEvery: 4, echo: { e: 0, g: 1, keep: joinKeep }, fidelity, seed, ...(f18 ? { f18 } : {}) } : undefined;
@@ -83,17 +89,18 @@ if (rules === "A" || rules === "C" || rules === "Cmax") {
 		results[name] = {};
 		const dynamic = dynamicFor(setup.fidelity, setup.seed);
 		for (const band of bands) {
-			const tally = emptyTally(), people: ProbePerson[] = [], each: Tally[] = [], withdrawals = { out: 0, putBack: 0, leftNext: 0 };
+			const tally = emptyTally(), people: ProbePerson[] = [], each: Tally[] = [], withdrawals = { out: 0, putBack: 0, leftNext: 0 }, checked = { asked: 0, refused: 0 };
 			for (let i = 0; i < users; i++) {
 				const o = observe(person(group, band as never, setup.seed, i), setup.fidelity, setup.seed);
-				const timeline = evaluate(o, rules, dynamic, gaps);
+				const timeline = evaluate(o, rules, dynamic, gaps, check && { ...check, seed: setup.seed });
 				if (probe) people.push(scoreProbe(o, timeline)); else score(o, timeline, tally);
 				if (detail && !probe) { const own = emptyTally(); score(o, timeline, own); each.push(own); }
 				for (const k of ["out", "putBack", "leftNext"] as const) withdrawals[k] += timeline.withdrawals?.[k] ?? 0;
+				for (const k of ["asked", "refused"] as const) checked[k] += timeline.checked?.[k] ?? 0;
 			}
 			// F18 (convention 12): members taken out on probe instead of leaving, put back before their clock's next
 			// version, and left at it.
-			results[name]![band] = { ...(probe ? summaryProbe(people, detail) : summary(tally)), ...(detail && !probe ? { undoMissed: tally.undoMissed, ci: intervals(each) } : {}), ...(f18 ? { f18: withdrawals } : {}) };
+			results[name]![band] = { ...(probe ? summaryProbe(people, detail) : summary(tally)), ...(detail && !probe ? { undoMissed: tally.undoMissed, ci: intervals(each) } : {}), ...(f18 ? { f18: withdrawals } : {}), ...(!check ? {} : { checked: { ...checked, share: Math.round((checked.refused / Math.max(1, checked.asked)) * 1000) / 1000 } }) };
 		}
 	}
 } else {
@@ -101,9 +108,9 @@ if (rules === "A" || rules === "C" || rules === "Cmax") {
 	mkdirSync(dir, { recursive: true });
 	const queue: Task[] = [];
 	// Heaviest first, so the pool ends together.
-	for (const band of [...bands].reverse()) for (const name of groups) for (let i = 0; i < users; i++) queue.push({ group: name, band, index: i, gates, root: dir, ...(probe ? { probe } : {}) });
+	for (const band of [...bands].reverse()) for (const name of groups) for (let i = 0; i < users; i++) queue.push({ group: name, band, index: i, gates, root: dir, ...(probe ? { probe } : {}), ...(check ? { check } : {}) });
 	const total = queue.length;
-	const nameOf = (t: Task) => JSON.stringify([t.group, t.band, t.index, t.gates, t.probe ?? null]);
+	const nameOf = (t: Task) => JSON.stringify([t.group, t.band, t.index, t.gates, t.probe ?? null, ...(t.check ? [t.check] : [])]);
 	const wanted = new Set(queue.map(nameOf)), before = new Map((resume && existsSync(resume) ? readFileSync(resume, "utf8").split("\n").filter(Boolean) : []).map((line) => { const d = JSON.parse(line) as Done; return [nameOf(d.task), d]; }));
 	const done: Done[] = [...before].filter(([name]) => wanted.has(name)).map(([, d]) => d);
 	queue.splice(0, queue.length, ...queue.filter((t) => !before.has(nameOf(t))));
@@ -139,7 +146,7 @@ if (rules === "A" || rules === "C" || rules === "Cmax") {
 				const snapshots: Snapshot[] = d.snapshots.map((s) => ({ scope: "global", version: s.version, day: s.day, members: new Set(s.members), placed: new Set(s.placed), resident: new Set(s.resident) }));
 				const blocks: Block[] = (d.blocks ?? []).map((b) => ({ ...b, keys: new Set(b.keys), probing: new Set(b.probing) }));
 				real.push(scoreProbe(o, { snapshots, versionEvents: [], blocks, probes: new Map(d.probes ?? []) }));
-				const ref = evaluate(o, "C", dynamic);
+				const ref = evaluate(o, "C", dynamic, RECENT_GAPS, check && { ...check, seed });
 				reference.push(scoreProbe(o, ref));
 				const key = (s: Set<string> | undefined) => [...(s ?? [])].sort().join("\n");
 				for (const [i, b] of blocks.entries()) { sessions++; if (ref.blocks?.[i]?.session === b.session && key(ref.blocks[i]!.keys) === key(b.keys)) sameBlock++; }
@@ -170,7 +177,7 @@ if (rules === "A" || rules === "C" || rules === "Cmax") {
 					each.push(own);
 					eachDays.push(ownDays);
 				}
-				const ref = evaluate(o, "C");
+				const ref = evaluate(o, "C", undefined, RECENT_GAPS, check && { ...check, seed });
 				score(o, ref, reference);
 				const theirs = ref.snapshots.filter((s) => s.scope === "global");
 				const key = (s: Set<string> | undefined) => [...(s ?? [])].sort().join("\n");
@@ -192,6 +199,6 @@ if (rules === "A" || rules === "C" || rules === "Cmax") {
 	}
 }
 
-const report = { rules, ...(rules === "real" ? { gates } : {}), ...(args.has("gaps") ? { gaps } : {}), ...(probe ? { probe } : {}), ...(f18 ? { f18 } : {}), users, seconds: Math.round((performance.now() - started) / 1000), results };
+const report = { rules, ...(rules === "real" ? { gates } : {}), ...(args.has("gaps") ? { gaps } : {}), ...(probe ? { probe } : {}), ...(f18 ? { f18 } : {}), ...(check ? { check } : {}), users, seconds: Math.round((performance.now() - started) / 1000), results };
 if (out) writeFileSync(out, `${JSON.stringify(report, null, 1)}\n`);
 else console.log(JSON.stringify(report, null, 1));

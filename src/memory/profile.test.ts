@@ -48,7 +48,7 @@ class World {
 		const said = [...this.byId.values()].filter((m) => !m.habit).flatMap((m) => seenOf(m).map(([session, d]) => ({ session, scope: m.scope, day: d })));
 		return { byId: new Map(this.byId), notOwn: this.notOwn, disowned: this.disowned, book: dayBook([...said, ...this.sources], this.notOwn), now, runId: 'run1',
 			blocked: () => false, reverted: (m) => this.reverted.has(m.id), join, clocks: (owner, applies) => this.clocks[owner]?.[applies],
-			lasting: this.lasting, warn: (line) => this.warnings.push(line), probeEvery: this.probeEvery };
+			lasting: this.lasting, warn: (line) => this.warnings.push(line), probeEvery: this.probeEvery, entry: null };
 	}
 	plan(join = true, replaced = new Map<string, { owner: string; by: string }>()): ProfilePlan[] { return planProfile(this.habits, replaced, this.ctx(join), this.setAside); }
 	apply(plans: ProfilePlan[]) {
@@ -97,7 +97,7 @@ test('a clock settles a version once it has run 7 data days since the last one, 
 	assert.deepEqual(second.map((p) => [p.header.applies, p.header.version, p.groups.length]), [['global', 2, 0], ['/a', 2, 0]]);
 });
 
-test('counts and wording are brought up to date only at a version, in its event, and are no membership change', () => {
+test('counts are brought up to date only at a version, in its event, and are no membership change; an entry keeps its wording (F20)', () => {
 	const w = new World();
 	w.sources.push(...work('/a', ...span(60, 7)));
 	const records = three(w, 'check');
@@ -113,7 +113,8 @@ test('counts and wording are brought up to date only at a version, in its event,
 	const [, a] = versions(w.run());
 	assert.deepEqual([a!.header.added, a!.header.removed, a!.header.moved, a!.updated], [[], [], [], 1]);
 	assert.equal(a!.groups[0]!.changes[0]!.habit!.sessions, 4);
-	assert.equal(a!.groups[0]!.changes[0]!.content, 'Run the full check first');
+	assert.equal(a!.groups[0]!.changes[0]!.content, 'Habit k1');
+	assert.equal(w.habits.patterns[0]!.statement, 'Habit k1', 'the pattern is worded as its entry');
 	assert.equal(a!.groups[0]!.expected.get(id), 1, 'written only if the record is as the plan saw it');
 });
 

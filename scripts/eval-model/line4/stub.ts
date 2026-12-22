@@ -4,6 +4,7 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { keyOf, Recorder, type Purpose, type Reply } from "../adapter.ts";
+import { passEntries } from "../../eval-profile/passed.ts";
 import type { Planned } from "./scenario.ts";
 
 export class StubRecorder extends Recorder {
@@ -19,6 +20,7 @@ export class StubRecorder extends Recorder {
 		if (purpose === "summary") return `## Goal\nThe task at hand.\n\n## Constraints & Preferences\n${lines.filter((l) => input.includes(l.text)).map((l) => `- ${l.text}`).join("\n") || "- (none)"}`;
 		if (purpose === "learning") return '{"memories":[]}';
 		if (purpose === "dream") return '{"operations":[]}';
+		if (purpose === "entry") return passEntries(input);
 		const sent = JSON.parse(input) as { habits?: { id: string; statement: string }[]; records: { id: string; content: string }[] };
 		const patterns = topics.slice(0, 8).map((t) => ({ statement: t.truth, same: sent.habits?.find((h) => h.statement === t.truth)?.id ?? null,
 			cites: sent.records.filter((r) => t.match.test(r.content)).map((r) => r.id), assistantSaid: [], replaces: null, lasting: true, category: "process" })).filter((x) => x.cites.length);

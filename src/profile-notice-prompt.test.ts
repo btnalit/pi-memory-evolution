@@ -9,6 +9,8 @@ import { MemoryStore, type Source } from './memory/memory-store.ts';
 import { DEFAULT_DREAM_POLICY } from './memory/dream-policy.ts';
 import { runDream } from './memory/dream.ts';
 import { HABIT_PROMPT } from './memory/patterns.ts';
+import { ENTRY_PROMPT } from './memory/entry.ts';
+import { passEntries } from '../scripts/eval-profile/passed.ts';
 import { openDatabase } from './memory/sqlite.ts';
 import type { CompleteMemory } from './adapter/pi-api.ts';
 
@@ -21,6 +23,7 @@ const CHECK: Group = { statement: 'Run the full check before opening a pull requ
 const SAID_PNPM: Group = { statement: 'Use pnpm for installs', match: /pnpm/iu, category: 'tools', lasting: true };
 const RULE = 'Always use pnpm for installs.';
 const grouping = (groups: Group[]): CompleteMemory => async (_ctx, system, input) => {
+	if (system === ENTRY_PROMPT) return { model: 'fake/model', text: passEntries(input, groups.map((g) => g.match)) };
 	if (system !== HABIT_PROMPT) return { model: 'fake/model', text: JSON.stringify({ operations: [] }) };
 	const sent = JSON.parse(input) as { habits?: { id: string; statement: string }[]; records: { id: string; content: string }[] };
 	const patterns = groups.map((g) => ({ statement: g.statement, same: sent.habits?.find((h) => h.statement === g.statement)?.id ?? null,

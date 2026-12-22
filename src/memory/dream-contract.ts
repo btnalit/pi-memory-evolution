@@ -234,6 +234,16 @@ function filedAs(kind: MemoryKind, content: string, reject: (reason: string) => 
 	if (kind !== "project_state" && tagged) { reject("kind: only a state carries a status tag"); return false; }
 	return true;
 }
+/** What a model's wording says that `source`, all it was shown, does not (nor one of its `dates`): a number,
+ * version, id or path, more than a paraphrase's share of its words, or a negation. Undefined: nothing. The
+ * entry check holds what it rewords to the same (entry.ts). */
+export function ungrounded(content: string, source: string, dates: ReadonlySet<string>): string | undefined {
+	const lower = source.toLowerCase();
+	if (![...criticalTokens(content)].every((t) => statesToken(lower, t) || dates.has(t) || [...dates].some((d) => d.endsWith(`-${t}`) && /^\d{2}-\d{2}$/u.test(t)))) return "number, version, id or path not in its group";
+	if (containment(features(`${source}\n${[...dates].join(" ")}`), features(content)) < DREAM_SUPPORT) return "vocabulary not supported by its group";
+	if (negates(content) && !negates(source)) return "negation nobody stated";
+	return undefined;
+}
 /** New text is accepted only when what was shown supports it: in bounds; every number, version, id
  * and path already in the group's records or excerpts (or one of their dates); most of its vocabulary
  * theirs; no negation none of them states; and its status tag one of the operated records' tags - the
@@ -244,11 +254,8 @@ function supported(text: unknown, inputs: DurableMemory[], members: DurableMemor
 	if (typeof text !== "string") return no("missing");
 	const content = text.trim();
 	if (content.length < MIN_CLAIM_CHARS || content.length > MAX_CLAIM_CHARS) return no("length");
-	const dates = new Set(members.flatMap((m) => [m.createdAt, m.updatedAt, m.evidence?.at ?? ""].map(day)).filter(Boolean));
-	const lower = source.toLowerCase();
-	if (![...criticalTokens(content)].every((t) => statesToken(lower, t) || dates.has(t) || [...dates].some((d) => d.endsWith(`-${t}`) && /^\d{2}-\d{2}$/u.test(t)))) return no("number, version, id or path not in its group");
-	if (containment(features(`${source}\n${[...dates].join(" ")}`), features(content)) < DREAM_SUPPORT) return no("vocabulary not supported by its group");
-	if (negates(content) && !negates(source)) return no("negation nobody stated");
+	const invented = ungrounded(content, source, new Set(members.flatMap((m) => [m.createdAt, m.updatedAt, m.evidence?.at ?? ""].map(day)).filter(Boolean)));
+	if (invented) return no(invented);
 	const tag = statusTag(content);
 	if (tag) {
 		const tagged = inputs.filter((m) => statusTag(m.content));

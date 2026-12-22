@@ -9,7 +9,7 @@ import { join } from "node:path";
 import type { CompleteMemory } from "../../src/adapter/pi-api.ts";
 
 /** What a call is for, so the log and the report can count them. */
-export type Purpose = "assistant" | "summary" | "learning" | "habits" | "dream" | "answer";
+export type Purpose = "assistant" | "summary" | "learning" | "habits" | "entry" | "dream" | "answer";
 
 /** Thrown when a call has no reply on file: the run stops for this person until it has one. */
 export class Pending extends Error {
@@ -87,9 +87,10 @@ const textOf = (content: unknown): string => typeof content === "string" ? conte
 
 const PURPOSES: [RegExp, Purpose][] = [
 	[/^You read a user's memory records and find their standing habits\./u, "habits"],
+	[/^You check habits before they enter a user's profile\./u, "entry"],
 	[/^You are tidying a small memory store offline/u, "dream"],
 ];
-/** Which of the extension's prompts this is: the habit call, the tidying call, else learning. */
+/** Which of the extension's prompts this is: the habit call, the entry check, the tidying call, else learning. */
 export const purposeOf = (system: string): Purpose => PURPOSES.find(([re]) => re.test(system))?.[1] ?? "learning";
 
 /** Takes a subagent's reply file into the run: the text exactly as written, and one line in calls.jsonl. */
