@@ -76,6 +76,8 @@ test("other words around a request cost nothing that was found with it", () => {
 	const old = { ...memory("old", "[pending] 顺便核对数据库端口"), kind: "project_state" as const, createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z" };
 	assert.deepEqual(ids("顺便帮我查一下数据库端口？", [], [...STORE, old]), ["db-port"]);
 	assert.deepEqual(ids("顺便帮我查一下数据库端口？", [], [old]), ["old"]);
+	// And a dormant state that only the question as typed finds is still offered when nothing live is.
+	assert.deepEqual(ids("顺便帮我查一下数据库端口？", [], [{ ...old, id: "move", content: "[pending] 迁移数据库端口" }]), ["move"]);
 });
 
 test("a request with nothing else in it, or about something unknown, recalls nothing", () => {
