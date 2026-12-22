@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { generateSummary } from '@earendil-works/pi-coding-agent';
@@ -10,6 +10,7 @@ import { acceptVersion, AGENT_FILE, collect, collectLog, limits, manifestNow, ma
 import { agentRuns } from './eval-model/agent-log.ts';
 import { load, save } from './eval-model/save.ts';
 import { discard, wordHits } from './eval-model/tainted.ts';
+import { usage } from './eval-model/usage.ts';
 import { HABIT_PROMPT, HABIT_SESSIONS } from '../src/memory/patterns.ts';
 
 // T12 convention 1 (design doc rev 135, 140): every model call is recorded and replayed by the hash of its
@@ -249,25 +250,25 @@ test('a run stops itself when its first call costs too much, or when it has used
 	mkdirSync(calls);
 	const taken = (...tokens) => writeFileSync(join(calls, 'calls.jsonl'), tokens.map((n) => `${JSON.stringify({ tokens: n })}\n`).join(''));
 	const rounds = (...lines) => writeFileSync(join(calls, 'rounds.jsonl'), lines.map((l) => `${JSON.stringify(l)}\n`).join(''));
-	assert.deepEqual(limits('4', spent(calls)), { budget: 46_000_000 }, 'nothing used yet');
+	assert.deepEqual(limits('4', spent(calls)), { budget: 27_000_000 }, 'nothing used yet');
 	taken(45_000, 90_000);
 	assert.equal(limits('4', spent(calls)).stop, undefined);
 	taken(45_001);
 	assert.match(limits('4', spent(calls)).stop, /first call took 45001 tokens/u);
 	rounds({ approved: 'architecture, 2026-12-22' });
 	assert.equal(limits('4', spent(calls)).stop, undefined);
-	taken(20_000, 45_900_000);
+	taken(20_000, 26_900_000);
 	rounds({ voided: [{ key: 'k', why: 'w', tokens: 80_000 }] });
-	assert.deepEqual(spent(calls), { taken: 2, voided: 1, tokens: 46_000_000, first: 20_000, clients: { 'not shown': 2 }, approvals: [] });
+	assert.deepEqual(spent(calls), { taken: 2, voided: 1, tokens: 27_000_000, first: 20_000, clients: { 'not shown': 2 }, approvals: [], groups: 0 });
 	assert.equal(limits('4', spent(calls)).stop, undefined);
 	rounds({ voided: [{ key: 'k', why: 'w', tokens: 80_001 }] }, { approved: 'architecture, 2026-12-22' });
-	assert.match(limits('4', spent(calls)).stop, /used 46000001 tokens, more than the 46000000/u, 'an approval with no new limit does not lift this one');
-	assert.match(limits('3', spent(calls)).stop, /more than the 29000000/u);
+	assert.match(limits('4', spent(calls)).stop, /used 27000001 tokens, more than the 27000000/u, 'an approval with no new limit does not lift this one');
+	assert.deepEqual(limits('3', spent(calls)), { budget: 29_000_000 }, 'line 3 has its own');
 	// The round itself stops there, before it runs anyone or hands anything out.
 	const round = (...more) => spawnSync(process.execPath, ['--no-warnings', new URL('./eval-model/round.ts', import.meta.url).pathname, '--line', '4', '--dir', dir, '--save', kept, ...more], { encoding: 'utf8' });
 	const { status, stdout } = round();
 	assert.equal(status, 1);
-	assert.match(stdout, /stopped: the run has used 46000001 tokens.*--approved "<who, when>" --budget <tokens>/u);
+	assert.match(stdout, /stopped: the run has used 27000001 tokens.*--approved "<who, when>" --budget <tokens>/u);
 	assert.ok(!existsSync(join(dir, 'work')) && !existsSync(join(calls, 'manifest.json')));
 	rounds({ voided: [{ key: 'k', why: 'w', tokens: 80_001 }] }, { approved: 'victor, 2026-12-22', budget: 60_000_000 });
 	assert.deepEqual(limits('4', spent(calls)), { budget: 60_000_000 });
@@ -361,6 +362,54 @@ test('words are looked for in the replies a finished run uses: those to a prompt
 	assert.deepEqual([wordHits(dir, ['reset']).hits.length, wordHits(dir, ['reset']).unused], [1, 1]);
 }));
 
+test('line 4 again: two people at a time, the next two only once the first are done and judged, and nothing after a stop', () => run((dir) => {
+	const run = join(dir, 'run'), calls = join(run, 'calls'), kept = join(dir, 'kept');
+	const round = (...more) => { const r = spawnSync(process.execPath, ['--no-warnings', new URL('./eval-model/round.ts', import.meta.url).pathname, '--line', '4', '--dir', run, '--save', kept, '--most', '2', ...more], { encoding: 'utf8' }); return [r.status, r.stdout + r.stderr]; };
+	let pages = 0;
+	const answered = () => { const out = JSON.parse(readFileSync(join(calls, 'out.json'), 'utf8')).map((key) => ({ id: key, key, request: join(calls, 'requests', `${key}.md`), answer: join(calls, 'answers', `${key}.txt`) }));
+		for (const x of out) writeFileSync(x.answer, 'The user said the quota is RESET.'); return page(calls, `p${pages++}`, out, dir); };
+	const finish = (who, keys) => { mkdirSync(join(run, 'work', who), { recursive: true }); writeFileSync(join(run, 'work', who, 'calls.json'), JSON.stringify(keys)); };
+	// What the finished ones no longer ask for.
+	const settle = () => { for (const f of readdirSync(join(calls, 'pending'))) if (!existsSync(join(calls, 'replies', f))) rmSync(join(calls, 'pending', f)); };
+	const script = (name, ...args) => { const r = spawnSync(process.execPath, ['--no-warnings', new URL(`./eval-model/${name}`, import.meta.url).pathname, '--dir', run, ...args], { encoding: 'utf8' }); return [r.status, r.stdout + r.stderr]; };
+	const [status, first] = round();
+	assert.equal(status, 0, first);
+	assert.match(first, /tokens of 27000000\n(?=.*^dev: )(?=.*^student: )(?!.*^(?:ops|founder): ).*^0\/2 people done/msu);
+	assert.deepEqual(JSON.parse(readFileSync(join(kept, 'scenario.json'), 'utf8')), { from: 4, stub: false });
+	assert.match(round('--log', answered(), '--next-group', 'review, 2026-12-23')[1], /student and dev are not done/u);
+	const [one, two] = readdirSync(join(calls, 'replies')).map((f) => f.slice(0, -5));
+	finish('student', [one]);
+	assert.match(round('--next-group', 'review, 2026-12-23')[1], /Error: dev are not done/u);
+	assert.match(round('--personas', 'dev,ops')[1], /ops is in a later group/u);
+	// One is done while the other goes on: looked at and exported alone.
+	assert.deepEqual(script('tainted.ts', '--words', 'reset', '--personas', 'student'), [0, `hit ${one} (summary): reset\n1 of 1 replies have a word their request has not; 0 more have only words that are in their request\n1 more replies were not looked at: student did not use them\n`]);
+	assert.match(script('tainted.ts', '--words', 'reset', '--personas', 'dev')[1], /^0 of 0 replies (?:.*\n)+dev: not done: go on until it is/u);
+	finish('dev', [two]);
+	settle();
+	const [judged, waits] = round();
+	assert.equal(judged, 0, waits);
+	assert.match(waits, /nothing to answer: student and dev are done\. Nobody else is handed out until they are judged; then run this again with --next-group/u);
+	const [next, second] = round('--next-group', 'review, 2026-12-23');
+	assert.equal(next, 0, second);
+	assert.match(second, /(?=.*^ops: \d+ of)(?=.*^founder: \d+ of).*^2\/4 people done/msu);
+	finish('ops', []); finish('founder', []);
+	assert.match(round('--log', answered(), '--next-group', 'review, 2026-12-23')[1], /every group is handed out already/u);
+	for (const who of ['ops', 'founder']) rmSync(join(run, 'work', who), { recursive: true });
+	assert.equal(round()[0], 0);
+	// Stopped: what is out is taken back and paid for, and nothing goes out again, in a copy of the run neither.
+	const [stopped, text] = round('--log', answered(), '--stop', 'review, 2026-12-24');
+	assert.equal(stopped, 0, text);
+	assert.match(text, /taken 2, voided 0, waiting 0\n(?:.*\n)*used so far: 6 taken.*\nstopped by review, 2026-12-24: nothing more is handed out in this run\n$/u);
+	assert.deepEqual([JSON.parse(readFileSync(join(calls, 'out.json'), 'utf8')), round()[0], round('--approved', 'me')[0]], [[], 1, 1]);
+	assert.equal(load(kept, join(dir, 'copy')), 6);
+	assert.deepEqual([spent(join(dir, 'copy', 'calls')).groups, spent(join(dir, 'copy', 'calls')).stopped], [1, 'review, 2026-12-24']);
+	// What it cost, by what each call was for: of everyone, or of those who are done.
+	appendFileSync(join(calls, 'rounds.jsonl'), `${JSON.stringify({ voided: [{ key: one, why: 'w', tokens: 7_000 }], discarded: [{ key: 'gone', purpose: 'entry', tokens: 9_000 }] })}\n`);
+	assert.deepEqual(usage(run), [{ purpose: 'summary', taken: 6, tokens: 120_000, median: 20_000, voided: 1, voidedTokens: 7_000 }, { purpose: 'entry', taken: 0, tokens: 0, median: 0, voided: 1, voidedTokens: 9_000 }]);
+	assert.deepEqual(usage(run, ['student']), [{ purpose: 'summary', taken: 1, tokens: 20_000, median: 20_000, voided: 1, voidedTokens: 7_000 }]);
+	assert.match(script('usage.ts')[1], /\| 进册核对 \| 0 \| 0 \| 0 \| 1 \| 9,000 \|\n\| 合计 \| 6 \| 120,000 \| \| 2 \| 16,000 \|/u);
+}));
+
 test('a run is saved and set up again elsewhere, each reply checked against its logged hash', () => run((dir) => {
 	const from = join(dir, 'a'), kept = join(dir, 'kept'), to = join(dir, 'b');
 	assert.throws(() => new Recorder(join(from, 'calls')).ask('learning', 'S', 'I'), Pending);
@@ -418,6 +467,23 @@ test('line 4\'s people: the population\'s items in its order, each remark about 
 	}
 });
 
+test('line 4 again: the same truth in other words, and the first four people say what they were recorded saying', async () => {
+	const { PERSONAS, plan, RERUN } = await import('./eval-model/line4/scenario.ts');
+	const { TASKS } = await import('./eval-model/line4/tasks.ts');
+	assert.deepEqual(RERUN.flat().sort(), PERSONAS.map((p) => p.id).sort());
+	assert.equal(sha256(PERSONAS.map((p) => JSON.stringify(plan(p.id).sessions)).join('')), '66bfdd6efe77cbe7853b220f719cc8f6c0849d817f838e5e3598f371e2d9aabc', 'their recordings answer these prompts');
+	for (const p of PERSONAS) {
+		const { topics, ...rest } = plan(p.id, 4).persona, { topics: before, ...was } = p;
+		assert.deepEqual(rest, was, p.id);
+		const said = (list) => list.flatMap((t) => [t.first, ...t.say].filter(Boolean)), old = new Set(said(before));
+		assert.deepEqual(topics.map((t) => [t.truth, t.say.length, !!t.first]), before.map((t) => [t.truth, t.say.length, !!t.first]), p.id);
+		assert.deepEqual(said(topics).filter((text) => old.has(text)), [], `${p.id}: none is said again`);
+		assert.equal(new Set(said(topics)).size, said(topics).length);
+		topics.forEach((t, n) => { for (const text of [t.first, ...t.say].filter(Boolean)) assert.deepEqual(topics.flatMap((u, m) => (u.match.test(text) ? [m] : [])), [n], `${p.id} ${n}: ${text}`); });
+		for (const text of TASKS[p.id].flatMap((t) => [t.ask, t.then, t.text])) assert.deepEqual(topics.flatMap((u, n) => (u.match.test(text) ? [n] : [])), [], `${p.id}: ${text}`);
+	}
+});
+
 test('line 4: a run directory belongs to the code that walked it, since a finished person is not walked again', () => run((dir) => {
 	const go = () => { const r = spawnSync(process.execPath, ['--no-warnings', new URL('./eval-model/line4/run.ts', import.meta.url).pathname, '--dir', dir, '--personas', 'dev', '--stub'], { encoding: 'utf8' }); return [r.status, r.stdout + r.stderr]; };
 	const file = join(dir, 'work', 'code.json');
@@ -446,6 +512,14 @@ test('line 4 end to end with a stand-in that groups by the truth: the shipped se
 		assert.deepEqual([result.done, result.sessionsDone], [true, p.sessions.length]);
 		const points = timelineOf(join(dir, 'work'), 'dev');
 		assert.ok(points.length > 10 && points.length < p.sessions.length, 'dreaming runs by its own gate, not every day');
+		// One person is judged as soon as they are done; the line is said of all four.
+		assert.match(score(dir, 0, ['dev']).status, /^未完成：没有清单/u);
+		assert.match(score(dir, 0, ['dev', 'ops']).status, /^未完成：1\/2 人跑完/u);
+		writeFileSync(join(dir, 'scenario.json'), JSON.stringify({ from: 0, stub: true }));
+		const alone = join(dir, 'alone'), shown = spawnSync(process.execPath, ['--no-warnings', new URL('./eval-model/line4/score.ts', import.meta.url).pathname, '--dir', dir, '--out', alone, '--personas', 'dev', '--entries-only'], { encoding: 'utf8' });
+		assert.deepEqual(readdirSync(alone).sort(), ['dev-words.md', 'entries.json', 'entries.md'], 'no truth and no draft');
+		const left = (name) => `dev ${name} ${sha256(readFileSync(join(dir, 'work', 'dev', name), 'utf8'))}`;
+		assert.deepEqual(shown.stdout.split('\n').slice(1, 3), [left('timeline.json'), left('calls.json')]);
 		const s = score(dir);
 		assert.match(s.status, /^未完成：1\/4 人跑完；/u, 'one person, no manifest: no result');
 		assert.deepEqual(s.people[0].inferred.missing, []);

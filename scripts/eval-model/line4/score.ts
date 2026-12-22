@@ -1,6 +1,6 @@
 // Acceptance line 4 from a finished run (T12 convention 10). It writes two things apart, so the review thread
 // can judge first and read the script's draft after:
-//   node scripts/eval-model/line4/score.ts --dir <run dir> --out <dir>
+//   node scripts/eval-model/line4/score.ts --dir <run dir> --out <dir> [--personas <id>[,<id>]] [--entries-only]
 //     <out>/entries.md, entries.json: every entry of the profile at the end, with its basis, where it applies, the
 //       text, project and dates of the records it cites, and when each clock settled a version. <out>/<id>-words.md:
 //       what the person said in each session, to look a cited session up in. No verdict and no truth.
@@ -8,6 +8,9 @@
 // The line is judged by the review thread, entry by entry, never by this script: one wrong entry fails it; the
 // resident block those entries make must hold them all in 3 KB; and with fewer than half of the inferred
 // habits that should be in, it says "不足以判". The rest is report-only.
+// --personas: only these people, to be judged as soon as they are done; the line itself is said of all four.
+// --entries-only: no draft and no truth, for whoever runs it while others are still being answered. It prints the
+//   hashes of what each person left, for the reviewer to compare a replay of their own with.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { MemoryStore, type DurableMemory } from "../../../src/memory/memory-store.ts";
@@ -15,7 +18,7 @@ import { member } from "../../../src/memory/profile.ts";
 import { wordedFrom } from "../../../src/memory/patterns.ts";
 import { RESIDENT_BYTES, RESIDENT_HEADER, residentLine, residentRows } from "../../../src/memory/resident.ts";
 import { seenOf } from "../../../src/memory/seen.ts";
-import type { Call, Reply } from "../adapter.ts";
+import { sha256, type Call, type Reply } from "../adapter.ts";
 import { manifestOf } from "../dispatch.ts";
 import { finished, PROJECT_ROOT, timelineOf, type DreamPoint, type Member } from "./drive.ts";
 import { PERSONAS, plan } from "./scenario.ts";
@@ -57,9 +60,9 @@ function settledOn(points: readonly DreamPoint[], applies: string): string[] {
 	return out;
 }
 
-export function score(dir: string, from = 0) {
+export function score(dir: string, from = 0, only: readonly string[] = PERSONAS.map((p) => p.id)) {
 	const root = join(dir, "work"), calls = join(dir, "calls"), entries: Entry[] = [], drafts: Draft[] = [];
-	const ids = PERSONAS.map((p) => p.id).filter((id) => finished(root, id));
+	const ids = only.filter((id) => finished(root, id)), everybody = only.length === PERSONAS.length;
 	const people = [], blocks: { persona: string; project: string; lines: number; cut: number; bytes: number }[] = [];
 	const settled: { persona: string; clock: string; dates: string[] }[] = [];
 	// Noise a habit call reported as a lasting pattern at least once, whether or not it ever got in.
@@ -139,13 +142,13 @@ export function score(dir: string, from = 0) {
 	const dispatched = existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { tokens?: number }) : [];
 	for (const x of dispatched) tokens += x.tokens ?? 0;
 	const due = people.reduce((n, x) => n + x.inferred.due, 0), held = people.reduce((n, x) => n + x.inferred.in, 0);
-	const why = [...(ids.length < PERSONAS.length ? [`${ids.length}/${PERSONAS.length} 人跑完`] : []), ...(models.size === 1 ? [] : [`模型 ${models.size} 个：${[...models].join("、")}`]), ...(manifestOf(calls) ? [] : ["没有清单，不是正式的跑"])];
+	const why = [...(ids.length < only.length ? [`${ids.length}/${only.length} 人跑完`] : []), ...(models.size === 1 ? [] : [`模型 ${models.size} 个：${[...models].join("、")}`]), ...(manifestOf(calls) ? [] : ["没有清单，不是正式的跑"])];
 	const misreadOf = (kinds: readonly string[]) => { const these = [...misread.values()].filter((x) => kinds.includes(x.kind)); return { of: kinds.reduce((n, k) => n + (noiseSaid.get(k) ?? 0), 0), reported: these.length, withoutOpposites: these.filter((x) => [...x.statements.values()].includes(false)).length }; };
 	const RECURRING = ["反复出现但不是习惯", "反复出现的事实"], recurring = misreadOf(RECURRING);
 	const wrong = drafts.filter((d) => d.class.startsWith("wrong") || d.class === "no match");
-	return { status: why.length ? `未完成：${why.join("；")}` : due && held * 2 < due ? `不足以判：应在册的推断习惯 ${due} 条，在册 ${held} 条` : "跑完，等审查逐条判", models: [...models],
+	return { status: why.length ? `未完成：${why.join("；")}` : everybody && due && held * 2 < due ? `不足以判：应在册的推断习惯 ${due} 条，在册 ${held} 条` : `${everybody ? "" : `只看 ${only.join("、")}：`}跑完，等审查逐条判`, models: [...models],
 		calls: used, replies: existsSync(join(calls, "replies")) ? readdirSync(join(calls, "replies")).length : 0, tokens,
-		inferred: { due, in: held }, blocks: { limit: RESIDENT_BYTES, fits: blocks.every((b) => !b.cut && b.bytes <= RESIDENT_BYTES), each: blocks }, draft: { entries: drafts.length, wrong: wrong.length, list: drafts }, people, refused,
+		inferred: { due, in: held }, blocks: { limit: RESIDENT_BYTES, fits: blocks.every((b) => !b.cut && b.bytes <= RESIDENT_BYTES), each: blocks }, draft: { entries: drafts.length, wrong: wrong.length, list: drafts }, wrongByDreamIs: "下限：脚本只按主题词配对，内容不对但话题对的看不出来", people, refused,
 		noiseMisread: { byKind: Object.fromEntries([...noiseSaid.keys()].map((k) => [k, misreadOf([k])])), besideSpec: { kinds: RECURRING, ...recurring, note: recurring.of < 30 ? "不到 30 条，只作参考" : "" },
 			list: [...misread.values()].map((x) => ({ ...x, statements: [...x.statements].map(([statement, opposite]) => ({ statement, ...(opposite ? { maybeOpposite: true } : {}) })) })) },
 		settled, entries };
@@ -162,13 +165,22 @@ if (process.argv[1] && resolve(process.argv[1]) === new URL(import.meta.url).pat
 	const dir = resolve(arg("dir") ?? "."), out = arg("out");
 	if (!out) throw new Error("--out is required");
 	const { from } = JSON.parse(readFileSync(join(dir, "scenario.json"), "utf8")) as { from: number };
-	const { entries, ...rest } = score(dir, from);
-	mkdirSync(join(out, "draft"), { recursive: true });
+	const ids = arg("personas")?.split(",") ?? PERSONAS.map((p) => p.id), unknown = ids.find((id) => !PERSONAS.some((p) => p.id === id));
+	if (unknown !== undefined) throw new Error(`no persona ${unknown}`);
+	const { entries, ...rest } = score(dir, from, ids);
+	mkdirSync(out, { recursive: true });
 	writeFileSync(join(out, "entries.json"), `${JSON.stringify(entries, null, "\t")}\n`);
 	writeFileSync(join(out, "entries.md"), entriesText(entries, rest.settled));
-	for (const { id } of PERSONAS) writeFileSync(join(out, `${id}-words.md`), wordsOf(plan(id, from)));
+	for (const id of ids) writeFileSync(join(out, `${id}-words.md`), wordsOf(plan(id, from)));
+	if (args.includes("--entries-only")) {
+		console.log(rest.status);
+		for (const id of ids.filter((x) => finished(join(dir, "work"), x))) for (const name of ["timeline.json", "calls.json"]) console.log(`${id} ${name} ${sha256(readFileSync(join(dir, "work", id, name), "utf8"))}`);
+		console.log(`条目在 ${join(out, "entries.md")}，本人原话在同一目录的 <人>-words.md`);
+		process.exit(0);
+	}
+	mkdirSync(join(out, "draft"), { recursive: true });
 	writeFileSync(join(out, "draft", "draft.json"), `${JSON.stringify(rest, null, "\t")}\n`);
-	for (const { id } of PERSONAS) { const t = readable(id, from); writeFileSync(join(out, "draft", `${id}-truth.md`), t.truth); writeFileSync(join(out, "draft", `${id}-sessions.md`), t.sessions); }
+	for (const id of ids) { const t = readable(id, from); writeFileSync(join(out, "draft", `${id}-truth.md`), t.truth); writeFileSync(join(out, "draft", `${id}-sessions.md`), t.sessions); }
 	console.log(JSON.stringify({ status: rest.status, calls: rest.calls, tokens: rest.tokens, entries: entries.length, inferred: rest.inferred, blocks: { fits: rest.blocks.fits, most: Math.max(0, ...rest.blocks.each.map((b) => b.bytes)) } }, null, 1));
 	console.log(`条目在 ${join(out, "entries.md")}；脚本的草稿在 ${join(out, "draft")}，审查判完再看`);
 }

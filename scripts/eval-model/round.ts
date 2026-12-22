@@ -1,6 +1,10 @@
 // One round of a run, in one command: takes back the replies of the last round, saves the recordings, runs
 // everyone as far as the replies go, and hands out what they now wait for.
-//   node scripts/eval-model/round.ts --line 3|4 --dir <run dir> --save <dir> [--log <page>[,<page>...]] [--personas a,b] [--most 16] [--truth <path>[,<path>...]] [--approved "<who, when>" [--budget <tokens>]] [--agent eval-answer|statusline-setup] [--new-version "<who, when>"]
+//   node scripts/eval-model/round.ts --line 3|4 --dir <run dir> --save <dir> [--log <page>[,<page>...]] [--from 0|4] [--personas a,b] [--most 16] [--truth <path>[,<path>...]] [--approved "<who, when>" [--budget <tokens>]] [--agent eval-answer|statusline-setup] [--new-version "<who, when>"] [--next-group "<who, when>"] [--stop "<who, when>"]
+// Line 4 goes on with the people its directory was started with (scenario.json); a new one is for people 4-7, unless
+// --from says 0. Those go two at a time (RERUN in line4/scenario.ts): the next two are handed out only with
+// --next-group, once the first two are done and judged.
+// --stop: takes back what is out and hands out nothing more in this run directory, whatever is asked after.
 // --redo <key>[,<key>]: hand these out again although no subagent of theirs is in the log (it was never started).
 // --discard <key>[,<key>] --why "<who, when, what for>": take these replies out again, once nothing is out (tainted.ts).
 // --log: the event log pages for the last round (RUNBOOK.md); left out on the first round. While a reply handed out
@@ -21,6 +25,8 @@ import { join, resolve } from "node:path";
 import { acceptVersion, askedText, collectLog, handOutOptions, limits, logRound, manifestOf, prepare, printCollected, spent } from "./dispatch.ts";
 import { save } from "./save.ts";
 import { discard } from "./tainted.ts";
+import { finished } from "./line4/drive.ts";
+import { RERUN } from "./line4/scenario.ts";
 
 const args = process.argv.slice(2), arg = (n: string) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : undefined; };
 const line = arg("line"), dir = arg("dir") && resolve(arg("dir")!), to = arg("save") && resolve(arg("save")!);
@@ -54,18 +60,30 @@ if (arg("discard")) {
 	discard(dir, keys, arg("why")!);
 	console.log(`discarded ${keys.length}`);
 }
-if (arg("approved")) {
-	mkdirSync(calls, { recursive: true });
-	appendFileSync(join(calls, "rounds.jsonl"), `${JSON.stringify({ at: new Date().toISOString(), approved: arg("approved"), ...(arg("budget") ? { budget: Number(arg("budget")) } : {}) })}\n`);
+const note = (what: object) => { mkdirSync(calls, { recursive: true }); appendFileSync(join(calls, "rounds.jsonl"), `${JSON.stringify({ at: new Date().toISOString(), ...what })}\n`); };
+if (arg("approved")) note({ approved: arg("approved"), ...(arg("budget") ? { budget: Number(arg("budget")) } : {}) });
+if (arg("stop")) note({ stopped: arg("stop") });
+const scenario = join(dir, "scenario.json"), from = line === "4" ? arg("from") ?? (existsSync(scenario) ? String((JSON.parse(readFileSync(scenario, "utf8")) as { from: number }).from) : "4") : undefined;
+/** On people 4-7: who may be handed out so far, and who of them is not done. */
+const open = () => (from === "4" ? RERUN.slice(0, 1 + spent(calls).groups).flat() as string[] : undefined);
+const undone = () => (open() ?? []).filter((id) => !finished(join(dir, "work"), id));
+if (arg("next-group")) {
+	if (!open()) throw new Error("--next-group is for line 4 on people 4-7");
+	if (undone().length) throw new Error(`${undone().join(" and ")} are not done: the next group waits until they are, and are judged`);
+	if (open()!.length === RERUN.flat().length) throw new Error("every group is handed out already");
+	note({ nextGroup: arg("next-group") });
 }
-const used = spent(calls), { budget, stop, needs } = limits(line, used);
+const early = arg("personas")?.split(",").find((id) => open() && !open()!.includes(id));
+if (early) throw new Error(`${early} is in a later group: it is handed out with --next-group, once ${open()!.join(" and ")} are judged`);
+const used = spent(calls), { budget, stop, needs } = limits(line, used), personas = arg("personas") ?? open()?.join(",");
 console.log(`used so far: ${used.taken} taken, ${used.voided} voided, ${used.tokens} tokens of ${budget}`);
+if (used.stopped) { save(dir, to); console.log(`stopped by ${used.stopped}: nothing more is handed out in this run`); process.exit(arg("stop") ? 0 : 1); }
 if (stop) { save(dir, to); console.log(`stopped: ${stop}. Ask architecture; to go on, run this again with ${needs}`); process.exit(1); }
-const run = execFileSync(process.execPath, ["--no-warnings", join(import.meta.dirname, `line${line}`, "run.ts"), "--dir", dir, ...(arg("personas") ? ["--personas", arg("personas")!] : [])], { encoding: "utf8" });
+const run = execFileSync(process.execPath, ["--no-warnings", join(import.meta.dirname, `line${line}`, "run.ts"), "--dir", dir, ...(from ? ["--from", from] : []), ...(personas ? ["--personas", personas] : [])], { encoding: "utf8" });
 console.log(run.trim());
 const handed = prepare(calls, (arg("truth") ?? "").split(",").filter(Boolean), { ...handOutOptions(arg), most });
 writeFileSync(outFile, JSON.stringify(handed.map((h) => h.key)));
 save(dir, to);
-if (!handed.length) console.log(`nothing to answer: the run is done; answered by Claude Code ${Object.entries(used.clients).map(([v, n]) => `${v}: ${n}`).join(", ")}`);
+if (!handed.length) console.log(`nothing to answer: ${open() && !undone().length && open()!.length < RERUN.flat().length ? `${open()!.join(" and ")} are done. Nobody else is handed out until they are judged; then run this again with --next-group "<who, when>"` : "the run is done"}; answered by Claude Code ${Object.entries(used.clients).map(([v, n]) => `${v}: ${n}`).join(", ")}`);
 else { const { agent } = manifestOf(calls)!; console.log(`agent ${agent}${agent === "eval-answer" ? "" : ", model: \"opus\""}`); }
 for (const h of handed) console.log(`Read ${h.request} and do what it says.`);
