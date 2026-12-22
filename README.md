@@ -30,8 +30,9 @@ assistant to remember them.
     Before a new one comes in, a second call checks its wording against what you said in each
     session; so habits take at most two calls a run. One you stop leaves again by itself. The next
     session tells you what changed and how to undo it. Off by default: in
-    [240 simulated days with a real model](https://github.com/btnalit/pi-memory-evolution/blob/main/scripts/eval-model/RESULTS-line4.md),
-    some of the habits kept did not say what the person meant.
+    [two runs of 240 simulated days with a real model](https://github.com/btnalit/pi-memory-evolution/blob/main/scripts/eval-model/RESULTS-line4.md),
+    a few of the habits kept were wrong: not what the person had said, or still there after the
+    person had stopped.
 
   Every change is validated against the records it came from, and one command undoes a whole
   run.

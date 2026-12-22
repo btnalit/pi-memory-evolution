@@ -515,9 +515,11 @@ how habits come in, leave and are probed, pass on simulated people
 ([1](https://github.com/btnalit/pi-memory-evolution/blob/main/scripts/eval-profile/RESULTS.md),
 [2](https://github.com/btnalit/pi-memory-evolution/blob/main/scripts/eval-profile/RESULTS-probe.md)).
 Line 4 asks for no wrong line in the profile after 240 simulated days with a real model, and was not
-passed in either of two runs: 5 of 32 lines were wrong in the first (4 of 4 people judged), and @@ of @@
-in the second (@@ of 4 people judged), after the check before a habit comes in, below, was added
-([4](https://github.com/btnalit/pi-memory-evolution/blob/main/scripts/eval-model/RESULTS-line4.md)).
+passed in either of two runs ([4](https://github.com/btnalit/pi-memory-evolution/blob/main/scripts/eval-model/RESULTS-line4.md)).
+In the first, 5 of 32 lines were wrong (4 of 4 people judged): they did not say what the person had
+said, and the check before a habit comes in, below, was added for that. In the second, 1 of 13 was
+wrong (2 of 4 people judged, as a wrong line ends the run): right when it came in, it was still there
+after the person had stopped and it should have left.
 `"habits": true` in `dream.json` turns habits on; `/memory profile` lists what they hold, and a wrong one
 is undone, corrected or forgotten like any record. The resident block waits for habits, for line 3, its
 echo, which its first design failed
