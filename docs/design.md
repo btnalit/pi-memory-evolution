@@ -78,6 +78,19 @@ handles Chinese/English asking/remembering phrases; technical memory/recall ques
 retain those concepts. Unknown single-character query subjects remain unmatched barriers,
 not permission to inherit an old topic or generate CJK fragment matches.
 
+Words that only ask (`帮我查一下…`, `告诉我…`, `请问…`, `…来着`, `look up … for me`, `let me know …`) are
+not a subject either. Left in, `查` or `up` was a second subject the record had to state, so
+`帮我查一下数据库端口` was refused as `subject-attribute-mismatch` where `数据库端口` found its record.
+Recall and follow-up detection leave these phrases out of the question; a request in a conversation
+(`帮我查一下它的端口`) keeps the subject it refers to, and one with nothing else in it (`帮我查一下`)
+continues the topic there is, or recalls nothing. They are phrases, not words: `查` in `查重`, `查账` or
+`审查` is the subject and stays. Records, and the default sets of `features()` and `queryFeatures()`,
+are not touched. With one word left and no conversation behind it (`看一下代码`, `find the file`), the
+prompt is as likely to ask for work on that thing as for a memory of it, so it keeps its request words
+and a lone match stays as thin as before. The list is finite: a request phrased another way still
+counts as a subject, and where the segmenter reads across the request (`查下车险` as `下车` + `险`) the
+question is left as it was.
+
 The live current-turn prompt is not a REPLAYED history turn and is bounded separately: up to
 65,536 UTF-8 bytes reach feature extraction, not the 2,048-byte-per-turn budget above. A real
 task description routinely runs past one turn's bound — a pasted stack trace, diff or spec

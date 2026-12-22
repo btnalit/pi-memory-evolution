@@ -88,8 +88,11 @@ const STATUS_WORDS = new Set(['concept:done', 'concept:pending', 'concept:status
 
 function evaluateOnce(memories: readonly DurableMemory[], prompt: RecallInput, now: number, options: RecallOptions) {
 	const plan = typeof prompt === 'string' ? resolveRecallQuery(prompt) : prompt;
-	const query = queryFeatures(plan.query, true);
 	const context = queryFeatures(plan.context ?? '', true);
+	// With one word left ("看一下代码", "find the file") the prompt is as likely to ask for work on that thing
+	// as for what is remembered of it. It keeps its request words, so a lone match stays as thin as it was.
+	const asked = queryFeatures(plan.query, true);
+	const query = asked.size === 1 && !context.size ? queryFeatures(plan.query, true, true) : asked;
 	for (const word of query) context.delete(word);
 	const qualities = options.base?.qualities ?? new Map(memories.map(m => [m.id, memoryQuality(m, now)]));
 	// Dormancy keeps a week-old state out of prompts nobody asked it for. A user who asks about that
