@@ -80,12 +80,15 @@ export interface Reader {
 	turnedDown: (text: string) => boolean;
 }
 
+/** A text cut at its line ends and full stops. */
+const sentences = (text: string): string[] => text.split(/\r?\n|(?<=[。！？])|(?<=[.!?])\s+/u).map((line) => line.trim()).filter(Boolean);
+
 /** The lines of `text` closest to `to`, each with the one before and after it (what limits a line is often said beside
  * it), in their order, within `max` characters. */
 function closest(text: string, to: string, max: number): string {
 	if (text.length <= max) return text;
 	const wanted = features(to);
-	const lines = text.split(/\r?\n|(?<=[。！？])|(?<=[.!?])\s+/u).map((line) => line.trim()).filter(Boolean);
+	const lines = sentences(text);
 	const near = lines.map((line, at) => ({ at, near: containment(features(line), wanted) })).sort((a, b) => b.near - a.near || a.at - b.at);
 	const kept = new Map<number, string>();
 	let used = 0;
@@ -278,12 +281,31 @@ export function departs(given: string, worded: string): boolean | "unlike" {
 	return CJK.test(given) === CJK.test(worded) || "unlike";
 }
 
+/** Words that make a rule of what they stand beside, and say nothing of what it is. */
+const LAYS_DOWN = /\b(?:from\s(?:now|today|here|this\spoint)\s(?:on(?:wards?)?|forward)|(?:going|moving)\sforward|as\s(?:always|usual|ever)|(?:every|each)\s(?:single\s)?time|always|ever|every|each|all|must|rule|please|make\ssure)\b|从今(?:以后|往后|天起)?|从现在(?:起|开始)|(?:以|今|往)后|一律|一直|一向|始终|永远|每次|默认|务必|必须|统一|都要|规矩|规则|这样|这么|照旧|老样子|记得|请(?![假客求教示])/giu;
+/** Whether the person's own words are about the line: the sentence they stand in, or those they go across, shares a word
+ * with the wording beyond the ones that only lay a rule down. "From now on" is in the message letter for letter, and
+ * would be so for any line. In another script the words cannot be compared, and what was quoted is taken. */
+export function aboutLine(quote: string, message: string, statement: string): boolean {
+	// What `closest` left out between two sentences ends one too.
+	const all = sentences(message.replaceAll(" … ", "\n")), bare = (text: string) => text.replace(LAYS_DOWN, " ").replace(SMALL, " ");
+	const line = bare(statement), wanted = features(line, false, true);
+	// Chinese is cut into words by what stands around them (周二, 每周|二), so a word counts wherever it is written.
+	const shares = (words: ReadonlySet<string>, other: ReadonlySet<string>, text: string) => [...words].some((w) => other.has(w) || (/^\p{Script=Han}+$/u.test(w) && text.includes(w)));
+	for (let n = 1; n <= all.length; n++) {
+		const runs = all.map((_, at) => all.slice(at, at + n).join("\n")).filter((run) => quotedIn(quote, [run]));
+		if (runs.length) return runs.some((run) => { const said = bare(run), words = features(said, false, true); return shares(words, wanted, line) || shares(wanted, words, said) || CJK.test(run) !== CJK.test(statement); });
+	}
+	return true;
+}
+
 /** What the reply says of one candidate, checked. `states`: the sessions that say the whole line; `part`: those that say
  * the same thing, but not all of it. `says`: words of the person's found in their own message, in a
- * session that says the whole line. `earlier`: it named a line to replace that was said after all of its records.
+ * session that says the whole line, where they speak of it (`aboutLine`; `beside`: they do not). `earlier`: it named a
+ * line to replace that was said after all of its records.
  * `turned`: its wording, another line (`departs`), so nothing else it says is about this one, and no session said it.
  */
-export interface Verdict { statement: string; states: Set<string>; part: Set<string>; says?: { session: string; text: string }; same?: string; instance?: string; replaces: string[]; earlier?: true; unfound?: true; turned?: string }
+export interface Verdict { statement: string; states: Set<string>; part: Set<string>; says?: { session: string; text: string }; same?: string; instance?: string; replaces: string[]; earlier?: true; unfound?: true; beside?: true; turned?: string }
 /** The reply, candidate by candidate: a verdict, or why there is none, by the candidate's label. Throws when it is
  * no answer at all. */
 export function judgeEntries(text: string, call: EntryInput): Map<string, Verdict | string> {
@@ -327,9 +349,10 @@ function judge(v: Record<string, unknown> | undefined, asked: Asked, rows: Map<s
 	const latest = [...rows.values()].filter((r) => states.has(r.session)).map((r) => r.day).sort().at(-1);
 	const replaces = named.filter((x) => latest !== undefined && latest >= (call.entries.get(x)!.last ?? ""));
 	const quote = typeof v.says === "string" && v.says.trim() ? v.says.trim() : undefined;
-	const from = quote && [...rows.values()].find((r) => r.message && states.has(r.session) && quotedIn(quote, [r.message]));
+	const found = quote ? [...rows.values()].filter((r) => r.message && states.has(r.session) && quotedIn(quote, [r.message])) : [];
+	const from = found.find((r) => aboutLine(quote!, r.message!, statement));
 	return { statement, states, part, ...(from ? { says: { session: from.session, text: quote! } } : {}), ...(same ? { same } : {}), ...(instance ? { instance } : {}),
-		replaces: [...new Set(replaces)], ...(replaces.length < named.length ? { earlier: true as const } : {}), ...(quote && !from ? { unfound: true as const } : {}) };
+		replaces: [...new Set(replaces)], ...(replaces.length < named.length ? { earlier: true as const } : {}), ...(quote && !from ? { [found.length ? "beside" : "unfound"]: true as const } : {}) };
 }
 
 /** The list of patterns and what it is counted by, as the run read them. */
@@ -387,6 +410,7 @@ export const HELD = {
 	whole: "entry check: the whole line said in too few sessions",
 	rule: "entry check: no words of the person's make it a rule",
 	unfound: "entry check: quoted words not in the person's message",
+	beside: "entry check: quoted words say nothing of the line",
 	same: "entry check: in the profile already",
 	instance: "entry check: one use of a line in the profile",
 	earlier: "entry check: names a line said again since",
@@ -407,6 +431,7 @@ export function settleEntries(call: EntryInput, verdicts: ReadonlyMap<string, Ve
 		if (!asked.fixed) { p.statement = v.statement; c.yes = judged.yes; c.part = judged.part; c.no = judged.no; if (judged.fresh) delete c.says; }
 		if (v.says) { c.says = v.says; s.lasting.add(p.key); }
 		if (v.unfound) s.aside(HELD.unfound);
+		if (v.beside) s.aside(HELD.beside);
 		if (v.earlier) s.aside(HELD.earlier);
 		if (v.turned) { s.aside(HELD.turned); if (asked.said) s.refused({ id: asked.id, given: p.statement, worded: v.turned }); }
 		delete c.asks; delete c.under;

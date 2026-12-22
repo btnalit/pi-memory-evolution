@@ -619,7 +619,10 @@ says no part of it is no evidence, and the whole of it must have been said more 
   pattern again. A pattern then comes in on two gates: the sessions that say it, whole or in part, must
   still pass the rule above (it is a habit), and the whole of it must be said in sessions of 2 different
   days or more, no fewer sessions than say only part (the wording is right). A habit joins as said
-  outright only when the quoted words are, letter for letter, in the person's message. One the profile
+  outright only when the quoted words are, letter for letter, in the person's message, and the sentence
+  they stand in shares a word with the wording ("From now on" by itself says nothing of what; the words
+  that only lay a rule down do not count, and two languages cannot be compared). Otherwise it waits on
+  the two gates. A rule and a request for the moment in one sentence are not told apart. One the profile
   already has gives its evidence to that line, which becomes theirs if they laid it down as a rule; one
   use of a line stays out. A line is replaced only when the check says so and the whole of the newer
   wording was said, in a session that counts for it, on or after the day the older one was last said; a
