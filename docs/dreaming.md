@@ -605,23 +605,25 @@ says no part of it is no evidence, and the whole of it must have been said more 
   goes through the same check for invented numbers, paths and names as every record); which sessions
   say all of it, and which say the same thing but only part of it; the person's own words that lay it down as a rule; and whether it says what a line
   in the profile already says, is one use of such a line, or takes its place.
-- *What the host does with it.* A wording that is another line than the one asked about is not taken:
-  it says no to what the given one asks for, or asks for what the given one says no to, or shares less
-  than a third of its words with it, from whichever side. (Each half of a line is read by itself, so a
-  half that rules out something else, "as a PDF, not as a spreadsheet", may be put back or left out.)
-  Then nothing else in the answer counts, and none of the sessions read is taken to say the line; when
-  the person had said the line outright, the run's report gives both wordings, as it is asked about
-  again only once they say it again. (Another language than the given one cannot be compared, and is no
-  answer.) What the host does not catch: a wording about something else that shares a third of its words
-  or more with the given one. It comes in only if it passes the two gates below by itself. A session that does not say the wording, not even in part, never counts
-  for that pattern again. A pattern then comes in on two gates: the sessions that say it, whole or in
-  part, must still pass the rule above (it is a habit), and the whole of it must be said in sessions of
-  2 different days or more, no fewer sessions than say only part (the wording is right). A habit joins as said outright only when the
-  quoted words are, letter for letter, in the person's message. One the profile already has gives its
-  evidence to that line, which becomes theirs if they laid it down as a rule; one use of a line stays
-  out. A line is replaced only when the check says so and the whole of the newer wording was said, in a
-  session that counts for it, on or after the day the older one was last said; a reply that calls it both one
-  use of a line and in its place keeps the line.
+- *What the host does with it.* A wording that is another line than the one asked about is not taken: it
+  says no to what the given one asks for, or asks for what the given one says no to, or shares less than
+  a third of its words with it, from whichever side. (Each half of a line is read by itself, so a half
+  that rules out something else, "as a PDF, not as a spreadsheet", may be put back or left out, and so
+  may a bound, "no later than Friday".) Then nothing else in the answer counts, and none of the sessions
+  read is taken to say the line; when the person had said the line outright, the run's report gives both
+  wordings, as it is asked about again only once they say it again. (Another language than the given one
+  cannot be compared, and is no answer.) What the host does not catch: a wording about something else
+  that shares a third of its words or more with the given one, and one turned round in other words than
+  a "no" ("open on Sundays" as "closed on Sundays"). Either comes in only if it passes the two gates
+  below by itself. A session that does not say the wording, not even in part, never counts for that
+  pattern again. A pattern then comes in on two gates: the sessions that say it, whole or in part, must
+  still pass the rule above (it is a habit), and the whole of it must be said in sessions of 2 different
+  days or more, no fewer sessions than say only part (the wording is right). A habit joins as said
+  outright only when the quoted words are, letter for letter, in the person's message. One the profile
+  already has gives its evidence to that line, which becomes theirs if they laid it down as a rule; one
+  use of a line stays out. A line is replaced only when the check says so and the whole of the newer
+  wording was said, in a session that counts for it, on or after the day the older one was last said; a
+  reply that calls it both one use of a line and in its place keeps the line.
 - *Not asked twice.* What was turned down is asked again only when sessions not judged yet could open
   both gates, and then only that session is judged unless the wording changes. When the call fails, or
   leaves a candidate out, the candidate waits with what it was to replace still in the profile; the

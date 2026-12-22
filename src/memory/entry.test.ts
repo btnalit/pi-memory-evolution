@@ -12,6 +12,7 @@ import { askNow, departs, ENTRY_PROMPT, entryInput, failed, HELD, hopeless, judg
 import { countPattern, habitId, HABIT_PROMPT, KEPT_WORDING, MAX_CHECK_FAILURES, parseHabitState, type Pattern } from './patterns.ts';
 import { member, type Asked } from './profile.ts';
 import { dayBook, GLOBAL } from './data-days.ts';
+import { originalsOf } from './originals.ts';
 import { passEntries } from '../../scripts/eval-profile/passed.ts';
 
 // The entry check (F20, I17), end to end: records filed from summaries and from the person's messages, a fake model that
@@ -331,11 +332,66 @@ test('which wordings are another line: turned round, or about something else; na
 		['会议记录写在表格里，不写在邮件里', '会议记录写在邮件里，不写在表格里', true],
 		['急单照接', '周末不接单，急单不接', true],
 		['Never push to main', 'Push to main, not to a release branch', true],
+		['周末接单，夜里不接单', '不接单', true],
+		['周末接单，夜里不接单', '夜里不接单', false],
 		['Never push to main', 'Push through a pull request, not to main', false],
 		['Notes go in the wiki, not in the tracker', 'Notes go in the tracker, not in the wiki', true],
 		['Notes go in the wiki, not in the tracker', 'Notes go in the wiki', false],
 		['Lessons stop at seven; no lessons after', 'No lessons after seven', false],
 		['用不同颜色标出两种题', '两种题用两种颜色标出', false],
+		// A "no" with one character left is about that verb; with none, or only 行, 许 and the like, about the half before.
+		['花每周浇一次', '花每周浇一次，不挪', false],
+		['花每周浇一次', '花每周看一次，不浇', true],
+		['合同每年都签', '合同每年都看，不签了', true],
+		['周报每周都写', '周报每周都看，不再写', true],
+		['库存不每天盘', '库存每天盘，不拖', true],
+		['客服周末接电话', '客服周末接电话，不许', true],
+		// Two that make a yes, a choice left open, "whichever", "not only".
+		['Orders ship with a packing list', 'Orders ship, and never without a packing list', false],
+		['发货必须附装箱单', '发货不能没有装箱单', false],
+		['接单前先问清预算', '接单前先问清预算和要不要发票', false],
+		['改动都要先跑测试', '不管改动多小，都要先跑测试', false],
+		['周末回客户邮件', '周末不管客户邮件', true],
+		['Reports carry the numbers', 'Reports carry not only the numbers but also the source', false],
+		// A bound is no "no" to what it bounds; it is one to going past it.
+		['Summaries are three lines', 'Summaries are no longer than three lines', false],
+		['Summaries are three lines', "Summaries don't exceed three lines", false],
+		['Send the report on Friday', 'No longer send the report on Friday', true],
+		['标题写短一点', '标题写短一点，不能超过二十个字', false],
+		['标题可以超过二十个字', '标题不能超过二十个字', true],
+		// Words that come to a "no", and what is only ruled out beside them.
+		['Use emoji in titles', 'Avoid emoji in titles', true],
+		['Do not use emoji in titles', 'Avoid emoji in titles', false],
+		['Use a dark theme for slides', 'Use a dark theme for slides and avoid pure black', false],
+		['Run the tests before a merge', 'Run the tests before a merge to avoid breaking main', false],
+		['Use yarn for installs', 'Use bun instead of yarn for installs', true],
+		['Use bun for installs', 'Use bun instead of yarn for installs', false],
+		['Keep notes in chat', 'Keep notes in the wiki rather than in chat', true],
+		['标题里用表情', '标题里避免用表情', true],
+		['提交前先备份', '提交前先备份避免丢数据', false],
+		['标题里用表情', '标题里禁止用表情', true],
+		['标题里不用表情', '标题里禁用表情', false],
+		['Keep notes in the wiki', 'Keep notes in the wiki rather than in chat', false],
+		['用文档记账', '用表格而非文档记账', true],
+		['用 pnpm 安装依赖', '用 pnpm 而非 npm 安装依赖', false],
+		['用 pnpm 安装依赖', '用 pnpm 而不是 npm 安装依赖', false],
+		['用 npm 安装依赖', '用 pnpm 而不是 npm 安装依赖', true],
+		// What is asked for after the "no", with no mark between; the verb said again starts a half.
+		['Open a pull request', 'Do not push to main but open a pull request', false],
+		['用数据库存订单', '不用 Excel 而是用数据库存订单', false],
+		['审核走电话', '审核走电话不走邮件', false],
+		['审核走邮件', '审核走电话不走邮件', true],
+		// What takes something out may ask for it or say no to it; 删除 takes nothing out.
+		['Deploy on Mondays, except in a freeze', 'Deploy on Mondays, not in a freeze', false],
+		['Deploy on Mondays, except in a freeze', 'Do not deploy in a freeze', false],
+		['周日不营业', '除周日外每天营业', false],
+		['每天营业', '除周日外每天营业，节假日不营业', false],
+		['Do not print anything except invoices', 'Print the invoices', false],
+		['除发票外不打印', '发票要打印', false],
+		['每天营业', '除周日外每天营业', false],
+		['定期删除旧日志', '不删除旧日志', true],
+		// Words of one character are compared too.
+		['先发货后收款', '先发货，再收款', false],
 		['Weekly notes go out in English', '每周的记录用英文发出', 'unlike'],
 	] as const) assert.equal(departs(given, worded), is, `${given} => ${worded}`);
 });
@@ -749,6 +805,25 @@ test('a record the person corrected speaks with what they typed, not with the me
 	const fixed = record('Run the tests before a merge, not before a push', 'a', 1, { sourceEntryId: 'user:a:x', evidence: { basis: 'manual_correction', method: 'manual', sourceId: 'user:a:x', at: `${DAY(2)}T10:00:00.000Z` } });
 	const found = testify(fixed.content, [['a', 1]], [fixed], reader([fixed], {}, { source: () => 'Run the tests before every push.' }));
 	assert.deepEqual(found.rows.map((r) => [r.text, r.message, r.own]), [[fixed.content, fixed.content, fixed.id]]);
+});
+
+test('what a record said before the person corrected it, merged by dreaming or not, is nobody\'s any more', () => {
+	const a = record('Run the tests before a merge', 'a', 1), b = record('Run the tests before a push', 'b', 2, { seen: [['b', DAY(2)]] });
+	const merged = { ...a, content: 'Run the tests before a merge and a push', seen: [['a', DAY(1)], ['b', DAY(2)]] as [string, string][] };
+	const edit = { reason: 'Dream 0a hygiene: merged', before: [a, b], after: [merged, { ...b, status: 'forgotten' as const, supersededBy: a.id }] };
+	const texts = (m: DurableMemory) => originalsOf([m], [edit]).get(a.id)!.map((o) => [o.session, o.record.content]);
+	assert.deepEqual(texts(merged), [['a', a.content], ['b', b.content]]);
+	const fixed = { ...merged, content: 'Run the linter before a merge' };
+	assert.deepEqual(texts(fixed), [['a', fixed.content], ['b', fixed.content]]);
+});
+
+test('a record none of whose sessions says the line stays with the pattern, and says nothing of where it holds', () => {
+	const mine = ['a', 'b', 'c'].map((session, i) => record('Tag the owner', session, 1 + 5 * i)), other = record('Tag the owner', 'd', 20, { scope: '/q' });
+	const all = [...mine, other], byId = new Map(all.map((m) => [m.id, m]));
+	const pattern = (check?: Pattern['check']): Pattern => ({ key: `k${n++}`, owner: 'local', statement: 'Tag the owner', cites: all.map((m) => m.id), ...(check ? { check } : {}) });
+	assert.equal(countPattern(pattern(), byId, new Set(), book).applies, GLOBAL);
+	const p = pattern({ yes: ['a', 'b', 'c'], no: ['d'] }), count = countPattern(p, byId, new Set(), book);
+	assert.deepEqual([count.applies, count.habit.cites, p.cites], ['/p', mine.map((m) => m.id), all.map((m) => m.id)]);
 });
 
 test('a record learning worded from the one it replaced speaks with its own session\'s line, or not at all', () => {
