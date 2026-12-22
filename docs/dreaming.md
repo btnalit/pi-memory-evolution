@@ -414,6 +414,12 @@ Every set-aside operation is counted by rule in the run report.
     evaluation run refiled fourteen "X must Y" constraints as states, which would have gone
     dormant within a week. The prompt now defines the kinds, and a requirement is a decision.
     Learning's prompt asks for the same tag on every state it writes ([design](design.md)).
+  - **A state never becomes what the person wants.** A merge or rewrite whose result is a `preference`
+    or a `decision` may have no `project_state` among its inputs, alone or beside others. Pi's summaries
+    file the assistant's own plan under "Next Steps". Refiled as a preference it was read as the person's
+    wish and counted toward their habits, and a merge carried the sessions of every plan it absorbed. In
+    240 simulated days of four people, dreaming did this 14 times. A state may still be merged with
+    other states, or refiled as a `fact`.
 - **Caps**
   - `retire` operations remove at most three quarters of a group's non-protected records. A merge
     keeps its inputs' content in the survivor, so it is bounded by its own size (at most 8 records).

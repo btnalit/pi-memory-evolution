@@ -22,7 +22,7 @@ Operations, each naming its group:
 - {"op":"merge","group":"g1","ids":[2-${MAX_MERGE_RECORDS} ids of that group],"kind":"…","content":"…","searchTerms":["…"]}: one record states what all of them said that still holds about the SAME subject.
 - {"op":"rewrite","group":"g1","id":"…","kind":"…","content":"…","searchTerms":["…"]}: fix one record. Condense it to where things stand now (keep every id it names, such as #104), replace relative time ("today", "currently", "最近") with the absolute date from the record's own dates, or correct its kind when its evidence is summary/local.
 - {"op":"retire","group":"g1","id":"…","reason":"duplicate"|"superseded"|"fragment"|"outdated","by":"…"}: duplicate and superseded must name "by", a record of the same group that stays and says the same or newer. fragment is a label with no content of its own. outdated is only for a version "earlier" state that the "current" records of its session show is no longer current.
-Kinds: preference is how the user wants things done; decision is a choice made for a project, including its requirements and constraints ("X must Y" is a decision); fact is how something is; project_state is the progress of a piece of work and starts with a status tag such as "[done]" or "[pending]". Only project_state carries a status tag.
+Kinds: preference is how the user wants things done; decision is a choice made for a project, including its requirements and constraints ("X must Y" is a decision); fact is how something is; project_state is the progress of a piece of work and starts with a status tag such as "[done]" or "[pending]". Only project_state carries a status tag. What a project_state says was done, planned or left to do is work, never how the user wants things done nor their choice: no merge or rewrite of one, alone or with other records, becomes a preference or a decision.
 Rules. Never invent names, numbers, versions, paths, dates or outcomes: each must appear in the group's records or their dates. Keep negations and open items. For a state, the newest evidence decides: an older "[done]" never overrules a newer "[pending]", nor the reverse. A record marked protected may only be named as "by". Never merge records about different subjects, projects or versions. A merge keeps every number, version, id and path its records state; when a newer record replaced a value, retire the older record as superseded, or, if the older record also says something the newer one does not, merge them and keep the old value as history ("meetings went from 0 to 6"). superseded is for a newer value of the same item: different ids (#104, #105) are different items, never a newer value or a duplicate. Each content is ${MIN_CLAIM_CHARS}-${MAX_CLAIM_CHARS} characters, says where things stand now, and keeps a leading status tag such as "[done]" when its inputs have one. A session's version "earlier" "[done]" drafts may be merged into a few dated history records. Give up to ${MAX_SEARCH_TERMS} concise English AND Chinese searchTerms (${MIN_SEARCH_TERM_CHARS}-${MAX_SEARCH_TERM_CHARS} characters) for each merged or rewritten record. Each id appears in at most one operation. No commentary or Markdown.`;
 
 const day = (iso?: string) => (iso ?? "").slice(0, 10);
@@ -133,6 +133,11 @@ export function judgeDream(text: string, labels: ReadonlyMap<string, DreamGroup>
 }
 
 const KINDS = MEMORY_KINDS as ReadonlySet<string>;
+/** The kinds that say what the person wants, which habits are found in (patterns.ts). A state says what was done or
+ * is planned, most often by the assistant: "[Next Steps] add a changelog entry" refiled as a preference was counted
+ * toward a habit the person never asked for (F20). The heading a draft was filed under may still be corrected to a
+ * fact; what the person wants is learned from what they said, never from the progress of the work. */
+const WISHES: ReadonlySet<string> = new Set<MemoryKind>(["preference", "decision"]);
 function judgeGroup(label: string, group: DreamGroup, ops: DreamOperation[], byId: ReadonlyMap<string, DurableMemory>, ctx: DreamContext,
 	groupText: string): { plan: GroupPlan; dropped: number; capped: number; reasons: Record<string, number> } {
 	const members = group.ids.map((id) => byId.get(id)!);
@@ -159,6 +164,7 @@ function judgeGroup(label: string, group: DreamGroup, ops: DreamOperation[], byI
 			if (records.some((m) => m.evidence!.basis !== basis)) { reject("merge: mixed evidence"); continue; }
 			const kind = op.kind as MemoryKind;
 			if (!KINDS.has(kind) || (!records.some((m) => m.kind === kind) && !records.every(heuristicDraft)) || (basis === "tool_observation" && kind !== "project_state")) { reject("merge: kind not allowed"); continue; }
+			if (WISHES.has(kind) && records.some((m) => m.kind === "project_state")) { reject("merge: a state is no preference or decision"); continue; }
 			const content = supported(op.content, records, members, groupText, reject);
 			if (!content) continue;
 			if (!filedAs(kind, content, reject)) continue;
@@ -184,6 +190,7 @@ function judgeGroup(label: string, group: DreamGroup, ops: DreamOperation[], byI
 			const kind = (op.kind ?? m?.kind) as MemoryKind;
 			if (!m) { reject("rewrite: record is protected or inactive"); continue; }
 			if (!KINDS.has(kind) || (kind !== m.kind && (!heuristicDraft(m) || m.evidence!.basis === "tool_observation"))) { reject("rewrite: kind not allowed"); continue; }
+			if (WISHES.has(kind) && m.kind === "project_state") { reject("rewrite: a state is no preference or decision"); continue; }
 			const content = supported(op.content, [m], members, groupText, reject);
 			if (!content) continue;
 			if (content === m.content && kind === m.kind) continue;

@@ -230,6 +230,33 @@ test('dreaming files a requirement as a decision, never as a state without a sta
 	setAside(judge([step], [{ op: 'rewrite', group: 'g1', id: step.id, kind: 'fact', content: step.content }]));
 });
 
+// Found judging acceptance line 4 (F20): "[Next Steps] …", the assistant's own plan, was merged or refiled into a
+// preference, and habits are counted over preferences: five sessions' plans became a habit nobody had asked for.
+test('dreaming never makes a preference or a decision out of a state, alone or mixed with one', () => {
+	const plan = (n: number) => record(`[Next Steps] Atlas release: add a changelog entry before tagging, step ${n}`, { sourceEntryId: `compact:s${n}:a` });
+	const plans = [plan(1), plan(2)];
+	const asked = record('Atlas release: add a changelog entry before tagging', { kind: 'preference' });
+	const content = 'Atlas release: add a changelog entry before tagging, step 1 and step 2';
+	for (const kind of ['preference', 'decision']) {
+		const why = (records: DurableMemory[], op: object) => {
+			const outcome = judge(records, [{ group: 'g1', kind, content, ...op }]);
+			setAside(outcome, JSON.stringify(op));
+			return Object.keys(outcome.reasons);
+		};
+		assert.deepEqual(why(plans, { op: 'merge', ids: plans.map((m) => m.id) }), ['merge: a state is no preference or decision']);
+		assert.deepEqual(why([{ ...asked, kind: kind as DurableMemory['kind'] }, ...plans], { op: 'merge', ids: [asked, ...plans].map((m) => m.id) }), ['merge: a state is no preference or decision'], 'nor beside one that is');
+		assert.deepEqual(why(plans, { op: 'rewrite', id: plans[0]!.id }), ['rewrite: a state is no preference or decision']);
+	}
+	// Everything else a draft's heading got wrong is corrected as before, and states are still merged as states.
+	const fact = judge(plans, [{ op: 'merge', group: 'g1', ids: plans.map((m) => m.id), kind: 'fact', content }]).plans[0]!.changes;
+	assert.equal(fact.find((m) => m.status !== 'forgotten')!.kind, 'fact');
+	const state = judge(plans, [{ op: 'merge', group: 'g1', ids: plans.map((m) => m.id), kind: 'project_state', content: `[Next Steps] ${content}` }]).plans[0]!.changes;
+	assert.equal(state.find((m) => m.status !== 'forgotten')!.kind, 'project_state');
+	const drafts = [record(content, { kind: 'fact' }), record(`${content}, always`, { kind: 'fact' })];
+	const wish = judge(drafts, [{ op: 'merge', group: 'g1', ids: drafts.map((m) => m.id), kind: 'preference', content }]).plans[0]!.changes;
+	assert.equal(wish.find((m) => m.status !== 'forgotten')!.kind, 'preference');
+});
+
 test('retire: a duplicate defers to an equal or stronger record, a fragment needs no successor, and a group keeps a quarter', () => {
 	const records = ['finished', 'completed', 'done', 'wrapped up'].map((w) => record(`[done] Atlas release ${w}`));
 	const ops = records.slice(1).map((m) => ({ op: 'retire', group: 'g1', id: m.id, reason: 'duplicate', by: records[0]!.id }));
