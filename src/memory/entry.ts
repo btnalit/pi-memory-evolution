@@ -282,10 +282,11 @@ export function departs(given: string, worded: string): boolean | "unlike" {
 }
 
 /** Words that make a rule of what they stand beside, and say nothing of what it is. */
-const LAYS_DOWN = /\b(?:from\s(?:now|today|here|this\spoint)\s(?:on(?:wards?)?|forward)|(?:going|moving)\sforward|as\s(?:always|usual|ever)|(?:every|each)\s(?:single\s)?time|always|ever|every|each|all|must|rule|please|make\ssure)\b|从今(?:以后|往后|天起)?|从现在(?:起|开始)|(?:以|今|往)后|一律|一直|一向|始终|永远|每次|默认|务必|必须|统一|都要|规矩|规则|这样|这么|照旧|老样子|记得|请(?![假客求教示])/giu;
+const LAYS_DOWN = /\b(?:from\s(?:now|today|here|this\spoint)\s(?:on(?:wards?)?|forward)|(?:going|moving)\sforward|as\s(?:always|usual|ever)|(?:every|each)\s(?:single\s)?time|(?:like|(?:in\s)?(?:this|that))\s(?:this|that|way)|always|ever|every|each|all|must|make\sit\sa\srule|rule|please|make\ssure|keep|same|too)\b|从今(?:以后|往后|天起)?|从现在(?:起|开始)|(?:以|今|往)后|一律|一直|一向|始终|永远|每次|默认|务必|必须|统一|都要|规矩|规则|(?:按|照)?(?:这个|这条|这样|这么)(?:来|做|办|定)?|都是|一样|长期|照旧|老样子|记得|记住|请(?![假客求教示])/giu;
 /** Whether the person's own words are about the line: the sentence they stand in, or those they go across, shares a word
  * with the wording beyond the ones that only lay a rule down. "From now on" is in the message letter for letter, and
- * would be so for any line. In another script the words cannot be compared, and what was quoted is taken. */
+ * would be so for any line. A sentence of nothing else ("以后都这样") speaks of the one before it, and is read with it.
+ * In another script the words cannot be compared, and what was quoted is taken. */
 export function aboutLine(quote: string, message: string, statement: string): boolean {
 	// What `closest` left out between two sentences ends one too.
 	const all = sentences(message.replaceAll(" … ", "\n")), bare = (text: string) => text.replace(LAYS_DOWN, " ").replace(SMALL, " ");
@@ -293,8 +294,9 @@ export function aboutLine(quote: string, message: string, statement: string): bo
 	// Chinese is cut into words by what stands around them (周二, 每周|二), so a word counts wherever it is written.
 	const shares = (words: ReadonlySet<string>, other: ReadonlySet<string>, text: string) => [...words].some((w) => other.has(w) || (/^\p{Script=Han}+$/u.test(w) && text.includes(w)));
 	for (let n = 1; n <= all.length; n++) {
-		const runs = all.map((_, at) => all.slice(at, at + n).join("\n")).filter((run) => quotedIn(quote, [run]));
-		if (runs.length) return runs.some((run) => { const said = bare(run), words = features(said, false, true); return shares(words, wanted, line) || shares(wanted, words, said) || CJK.test(run) !== CJK.test(statement); });
+		const runs = all.map((_, at) => ({ at, run: all.slice(at, at + n).join("\n") })).filter(({ run }) => quotedIn(quote, [run]));
+		if (runs.length) return runs.map(({ at, run }) => (at && !features(bare(run), false, true).size ? `${all[at - 1]}\n${run}` : run))
+			.some((run) => { const said = bare(run), words = features(said, false, true); return shares(words, wanted, line) || shares(wanted, words, said) || CJK.test(run) !== CJK.test(statement); });
 	}
 	return true;
 }

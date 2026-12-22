@@ -907,7 +907,15 @@ test('quoted words lay a line down only when the sentence they stand in speaks o
 	for (const [quote, message, line, taken] of [
 		['From now on', 'From now on, pnpm for installs.', PNPM_LINE, true],
 		['From now on', 'Thanks! From now on: the header is blue. Install it with pnpm.', PNPM_LINE, false],
-		['Always', 'Install it with pnpm!\nAlways.', PNPM_LINE, false],
+		// A sentence that only lays a rule down speaks of the one before it, and of that one alone.
+		['Always', 'Install it with pnpm!\nAlways.', PNPM_LINE, true],
+		['Do that every time', 'Run the linter before you commit. Do that every time.', 'The linter runs before every commit', true],
+		['以后都这样', '标题改成蓝色。以后都这样。', '标题一律用蓝色', true],
+		['以后都按这个来', '报价先发我看。以后都按这个来。', '报价发出前先给用户看', true],
+		['以后都这样', '标题用蓝色。目录删掉。以后都这样。', '标题一律用蓝色', false],
+		['Always', 'Always. Install it with pnpm.', PNPM_LINE, false],
+		// One that says what it is about does not borrow from the one before it.
+		['Always', 'Install it with pnpm. Always blue for the header.', PNPM_LINE, false],
 		// Said twice, once of the line.
 		['from now on', 'Blue from now on. And from now on, pnpm.', PNPM_LINE, true],
 		// Words that go across two sentences are read with both.
@@ -921,7 +929,6 @@ test('quoted words lay a line down only when the sentence they stand in speaks o
 		['Always', 'Always blue for the header', 'Always use pnpm for every install', false],
 		['Always', 'Always by noon', 'Invoices go out by mail', false],
 		['每次都要', '每次都要蓝色的。用 pnpm 装一下', '每次都要用 pnpm 安装', false],
-		['以后都这样', '标题改成蓝色。以后都这样。', '标题一律用蓝色', false],
 		['以后', '以后标题都用蓝色。', '标题一律用蓝色', true],
 		['以后', '以后请假都写进表格', '日历上记请假', true],
 		// However the words are cut: 每周二 holds 周二, on either side.
@@ -931,6 +938,9 @@ test('quoted words lay a line down only when the sentence they stand in speaks o
 		['以后都周二', '以后都周二发版', 'Releases go out on Tuesday', true],
 		['from now on', 'from now on we release on Tuesday', '周二发版', true],
 	] as const) assert.equal(aboutLine(quote, message, line), taken, `${message} / ${line}`);
+	// The ways of saying no more than that it is a rule.
+	for (const rule of ['Do it this way from now on', 'Always do it like this', 'Keep it that way', 'Same every time', 'Make it a rule', 'Going forward too']) assert.ok(aboutLine(rule, `The header is blue. ${rule}.`, 'Headers are blue'), rule);
+	for (const rule of ['以后都这么来', '按这个来', '就这么定了', '记住这条', '以后都是这样', '以后也一样', '以后每次都这样']) assert.ok(aboutLine(rule, `标题用蓝色。${rule}。`, '标题一律用蓝色'), rule);
 });
 
 test('after a failure one is asked at a time, the least tried first; one set down waits for another session', () => {
