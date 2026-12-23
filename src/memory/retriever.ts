@@ -1,7 +1,7 @@
 import type { DurableMemory } from "./memory-store.ts";
 import { isPathScope } from "./origin.ts";
 import { clipBytes, fingerprint, redact } from "./privacy.ts";
-import { features, featureOffset, foldPlural, LITERALS, MIXED_CASE } from "./search.ts";
+import { features, featureOffset, foldPlural, LITERALS, MIXED_CASE, recordFeatures } from "./search.ts";
 import { entityKeys, hubLimit, type EntityKey } from "./entities.ts";
 import { memoryQuality } from "./quality.ts";
 import { MIN_FOCUS_COVERAGE } from "./limits.ts";
@@ -90,31 +90,24 @@ function documentFeatures(memory: DurableMemory): DocumentFeatures {
 	const terms = (memory.searchTerms ?? []).join(" ");
 	const hit = documentCache.get(memory.id);
 	if (hit && hit.content === memory.content && hit.terms === terms && hit.scope === memory.scope) return hit.features;
-	// Within one record, the body and mention texts are often identical: segment them once.
-	const local = new Map<string, Set<string>>();
-	const tokenize = (text: string) => {
-		let result = local.get(text);
-		if (!result) { result = features(text, false, 'both'); local.set(text, result); }
-		return result;
-	};
-	const mentions = tokenize(memory.content), aliases = tokenize(terms);
-	const names = [...namesIn(`${memory.content}\n${terms}`).keys()];
-	const alone = new Set(names.length ? [memory.content, terms].flatMap((text) => [...features(text, false, 'whole')]) : []);
+	const content = recordFeatures(memory.content), listed = recordFeatures(terms);
+	const names = [...new Set([...`${memory.content}\n${terms}`.matchAll(MIXED_CASE)].map(([name]) => foldPlural(name.toLowerCase())))];
 	// A quoted question in an incident/replay note is a mention, not its answer.
-	const said = memory.content.replace(/“[^”\n]*[?？]”|「[^」\n]*[?？]」|"[^"\n]*[?？]"/gu, ' '), body = tokenize(said);
+	const said = memory.content.replace(/“[^”\n]*[?？]”|「[^」\n]*[?？]」|"[^"\n]*[?？]"/gu, ' ');
+	const body = said === memory.content ? content : recordFeatures(said);
 	const joined = new Map<string, "body" | "aliases">();
 	eachPair(terms, (one) => { joined.set(one, "aliases"); writtenApart.add(one); });
 	eachPair(said, (one) => { joined.set(one, "body"); writtenApart.add(one); });
-	for (const words of [mentions, aliases]) for (const word of words) if (word.length >= MIN_JOINED && word < "{" && word >= "a") writtenTogether.add(word);
+	for (const { words } of [content, listed]) for (const word of words) if (word.length >= MIN_JOINED && word < "{" && word >= "a") writtenTogether.add(word);
 	const computed: DocumentFeatures = {
-		body,
-		mentions,
-		aliases,
+		body: body.words,
+		mentions: content.words,
+		aliases: listed.words,
 		origin: originWords(memory.scope),
-		entities: entityKeys(memory, mentions),
+		entities: entityKeys(memory, content.words),
 		names,
-		pieces: new Set(names.length ? [...mentions, ...aliases].filter((word) => !alone.has(word)) : []),
-		length: names.length ? features(said, false, true).size : body.size,
+		pieces: new Set(names.length ? [...content.words, ...listed.words].filter((word) => !content.outside.has(word) && !listed.outside.has(word)) : []),
+		length: body.said,
 		joined,
 	};
 	if (documentCache.size >= DOCUMENT_CACHE_LIMIT) { documentCache.clear(); originCache.clear(); }
