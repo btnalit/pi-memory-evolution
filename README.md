@@ -37,6 +37,11 @@ assistant to remember them.
     [see, fix and report a wrong one](docs/usage.md#when-a-habit-is-wrong). `"habits": false` in
     `dream.json` turns them off.
 
+    From 0.14.0 the ones that apply where you work also stand in front of every session, as a few
+    labelled lines. That is on before it is proven: its echo test failed with a real model on the first
+    design, and the fix has been checked in code and simulation only.
+    [What it stores and how to turn it off](docs/usage.md#the-lines-in-front-of-every-session).
+
   Every change is validated against the records it came from, and one command undoes a whole
   run.
 - **Inject relevant context.** Select memories by the current topic and recent user

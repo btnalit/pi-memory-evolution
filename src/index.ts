@@ -578,7 +578,8 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		return `Dreaming: ${lastText}; ${due.due ? "due once Pi is idle" : due.why}; about ${current.dreamState().waiting} group(s) waiting.${loaded.warning ? ` dream.json: ${loaded.warning}.` : ""}`;
 	};
 	/** The profile in /memory status (T9 convention 7): whether habits and the block are on, and where each
-	 * clock that applies here stands, with D; and this session's block as it was fixed. */
+	 * clock that applies here stands, with D; this session's block as it was fixed; and, once a session has
+	 * shown it, in how many it was and in how many of them the person's own words were found. */
 	const profileStatus = (current: MemoryStore, ctx: ExtensionContext): string => {
 		const loaded = dreamPolicy();
 		if (loaded.error) return "";
@@ -595,6 +596,8 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				const entry = residentIn.get(sessionOf(ctx) ?? ""), text = entry ? residentText(entry.rows) : undefined;
 				lines.push(entry ? `Resident block this session: ${entry.rows.length} line(s), ${text ? Buffer.byteLength(text) : 0} bytes` : "Resident block this session: not put together yet");
 			}
+			const tally = current.residentTally(ownerOf(scope));
+			if (tally.shown) lines.push(`Resident block so far: shown in ${tally.shown} session(s), ${tally.learned} of them learned from; your own words found in ${tally.quoted}`);
 			if (noticeReset) lines.push("Profile notices: their record could not be read and was reset; earlier changes are in /memory history");
 			return `\n${lines.join("\n")}`;
 		} catch (error) {
@@ -610,7 +613,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		if (!here.length) return `No profile here yet.${dreamPolicy().policy.habits ? "" : " Habits are off (dream.json \"habits\")."}`;
 		here.sort((a, b) => (a.profile!.basis === b.profile!.basis ? 0 : a.profile!.basis === "explicit" ? -1 : 1) || (b.habit?.sessions ?? 0) - (a.habit?.sessions ?? 0) || (a.id < b.id ? -1 : 1));
 		return [`Profile here: ${here.length} member(s). /memory forget <id> takes one out; /memory profile undo [N] [global] undoes a version.`,
-			...here.map((m) => `- ${m.id} (${m.profile!.basis === "explicit" ? "stated" : "inferred"}) ${redact(m.content).replace(/\s+/gu, " ").trim()}; applies ${m.profile!.applies === "global" ? "everywhere" : "in this project"}; since version ${m.profile!.version}; last said ${m.habit?.lastAt?.slice(0, 10) ?? "not known"}${out.has(m.id) ? "; out on probe" : ""}`)].join("\n");
+			...here.map((m) => `- ${m.id} (${m.profile!.basis === "explicit" ? "stated" : "inferred"}) ${redact(m.content).replace(/\s+/gu, " ").trim()}; applies ${m.profile!.applies === "global" ? "everywhere" : "in this project"}; since version ${m.profile!.version}; last said ${m.habit?.lastAt?.slice(0, 10) ?? "not known"}${out.has(m.id) ? "; out on probe: not in the block until you say it again" : ""}`)].join("\n");
 	};
 	/** Cross-provider fallback stays on by default and never blocks a route. But a stand-in that takes
 	 * learning input off the user's own machine or network, to a hosted model they never listed in

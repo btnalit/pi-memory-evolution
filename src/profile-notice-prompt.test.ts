@@ -240,6 +240,7 @@ test('/memory status shows the profile that applies here, with D and the session
 		assert.match(status, /\nProfile everywhere: version 1, 0 member\(s\) \(0 stated, 0 inferred\), 0 out on probe; turned down in the last 8 versions: 0\n/u);
 		assert.match(status, /\nProfile in this project: version 1, 2 member\(s\) \(1 stated, 1 inferred\), 0 out on probe; turned down in the last 8 versions: 0\n/u);
 		assert.match(status, /\nResident block this session: not put together yet\n/u);
+		assert.doesNotMatch(status, /Resident block so far/u, 'no session has shown it');
 		await e.prompt('hello');
 		await e.run('profile');
 		const view = e.notes.at(-1)!.split('\n');
@@ -249,10 +250,12 @@ test('/memory status shows the profile that applies here, with D and the session
 		// The person forgets the inferred one: D is 1, and the block this session has one line left.
 		await e.run(`forget ${view[2]!.split(' ')[1]}`);
 		await e.prompt('and again');
+		await f.store((s) => { s.capture({ id: 'user:s-main:1', scope: f.project, kind: 'user', content: 'and again', createdAt: ago(0) }); });
 		await e.run('status');
 		status = e.notes.at(-1)!;
 		assert.match(status, /\nProfile in this project: version 1, 1 member\(s\) \(1 stated, 0 inferred\), 0 out on probe; turned down in the last 8 versions: 1\n/u);
 		assert.match(status, /\nResident block this session: 1 line\(s\), \d+ bytes/u);
+		assert.match(status, /\nResident block so far: shown in 1 session\(s\), 0 of them learned from; your own words found in 0/u);
 		await e.shutdown();
 	} finally { f.close(); }
 	const g = await load();

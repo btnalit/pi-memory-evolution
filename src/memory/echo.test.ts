@@ -24,7 +24,8 @@ import type { CompleteMemory } from '../adapter/pi-api.ts';
 // a pattern coming in on sessions that showed the block needs the person's words at least once (I-E4, rev
 // 163); the turns are kept only for those sessions and only until learning is done (convention 7).
 const host = { model: { provider: 'fake', id: 'model' } } as unknown as ExtensionContext;
-const HABITS = { ...DEFAULT_DREAM_POLICY, habits: true };
+/** Habits on and the block off; `RESIDENT`, below, has both on, as a standalone install does. */
+const HABITS = { ...DEFAULT_DREAM_POLICY, resident: false };
 const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
 function using(fn: (s: MemoryStore) => Promise<void> | void) {
 	return async () => {
@@ -109,6 +110,25 @@ test('the trace: what each session\'s block showed, written once, read by sessio
 	s.traceResident('s2', [{ habit: 'h2', pattern: 'k2' }]);
 	assert.equal(s.traced('s1'), true);
 	assert.deepEqual([...s.residentShown()].map(([k, v]) => [k, [...v].sort()]), [['s1', ['h1', 'h2', 'k1', 'k2']], ['s2', ['h2', 'k2']]]);
+}));
+
+test('how often the block was shown and the person\'s own words found: over their own sessions, another owner\'s apart', using((s) => {
+	assert.deepEqual(s.residentTally('local'), { shown: 0, learned: 0, quoted: 0 });
+	const line = [{ habit: 'h1', pattern: 'k1' }], turns = { turns: ['always run npm run check first'] };
+	const summary = (session: string, scope = '/p'): Source => ({ ...said(session, 3, 'Run npm run check first.'), scope });
+	for (const session of ['quoted', 'without', 'waiting', 'member']) s.traceResident(session, line);
+	s.traceResident('nothing-captured', line);
+	for (const session of ['quoted', 'without', 'no-block']) s.capture(summary(session), turns);
+	learn(s, 'compact:quoted:3', 'always run npm run check');
+	learn(s, 'compact:without:3', 'words nobody typed');
+	learn(s, 'compact:no-block:3');
+	s.capture(summary('waiting'), turns);
+	s.capture(summary('member', 'host:a'), turns);
+	learn(s, 'compact:member:3', 'always run npm run check');
+	assert.deepEqual(s.residentTally('local'), { shown: 3, learned: 2, quoted: 1 });
+	assert.deepEqual(s.residentTally('host:a'), { shown: 1, learned: 1, quoted: 1 });
+	s.disownSessions(['quoted']);
+	assert.deepEqual(s.residentTally('local'), { shown: 2, learned: 1, quoted: 0 });
 }));
 
 test('the person\'s turns are kept only with a summary of a session that showed the block, redacted, bounded, and only until learning is done', using((s) => {

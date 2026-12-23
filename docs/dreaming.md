@@ -3,12 +3,12 @@
 **Status:** approved plan (2026-12-08). Phase 0 shipped in 0.7.0. Phases 1 and 2 are implemented
 for 0.8.0, with the changes the evaluation called for noted where they apply. Phase 3 (habits) is
 implemented for 0.13.0, as redesigned in its own review, and on by default there; its resident block
-is not.
+is on by default from 0.14.0.
 Maintainer decisions:
 
 - The inflow fix (Phase 0) is in scope.
 - Model dreaming (Phase 2) **applies automatically by default**. Undo is the safety net, not an approval step.
-- Cross-session habits come last (Phase 3). The always-injected core profile once planned for it is dropped: habits reach the agent through the digest like every record. The settled design brings back a small resident block instead, off by default ([Phase 3](#phase-3--habits)).
+- Cross-session habits come last (Phase 3). The always-injected core profile once planned for it is dropped: habits reach the agent through the digest like every record. The settled design brings back a small resident block instead, on by default from 0.14.0 ([Phase 3](#phase-3--habits)).
 
 Learning, as shipped, reads **one source** and decides what it adds or replaces. Nothing ever looks
 at the records **together**. Successive summaries pile up restatements of the same work. Old states
@@ -492,7 +492,7 @@ because older releases reject unknown keys in `recovery.json`, and a downgrade m
 memory. An invalid `dream.json` disables only dreaming, and status names the file.
 
 ```json
-{ "enabled": true, "minHours": 24, "minSessions": 5, "minChanges": 40, "groupsPerRun": 24, "callsPerRun": 6, "habits": true, "resident": false, "probeEvery": 4 }
+{ "enabled": true, "minHours": 24, "minSessions": 5, "minChanges": 40, "groupsPerRun": 24, "callsPerRun": 6, "habits": true, "resident": true, "probeEvery": 4 }
 ```
 
 `habits` turns Phase 3's calls (at most two a run), and the weekly run for quiet users, on or off. It is on by
@@ -500,8 +500,9 @@ default (see [Phase 3](#phase-3--habits)); with it off, nothing new joins the pr
 the habits already in it are still counted, and leave at their next version when they no longer pass. Releases before 0.13.0 reject the key, so a
 `dream.json` that sets it turns dreaming off there; leave it out to keep the default. `resident`
 puts the profile's members into the system prompt as a few fixed lines a session
-([the resident block](#phase-3--habits)); it takes effect only with `habits` on too, and is off by
-default: `{ "resident": true }` is the whole file that turns it on. Releases before 0.13.0 reject it the same way. `probeEvery` is how many versions in
+([the resident block](#phase-3--habits)); it takes effect only with `habits` on too, and is on by
+default from 0.14.0 (0.13 knows the key and defaults to off): `{ "resident": false }` is the whole file
+that turns it off. Releases before 0.13.0 reject it the same way. `probeEvery` is how many versions in
 a row an inferred line stays in that block before the probe takes it out (see below): 0 turns the
 probe off, otherwise 3 to 8. A value outside that is read as 4 rather than turning dreaming off, and
 the dream report and status say so; releases before 0.13.0 reject the key. A host sets these under
@@ -510,7 +511,7 @@ the dream report and status say so; releases before 0.13.0 reject the key. A hos
 
 ## Phase 3 — habits
 
-**Status: habits on by default, the resident block off.** The settled design
+**Status: habits and the resident block on by default.** The settled design
 ([phase 3 profile spec](phase3-profile/phase3-profile-spec.md)) is in, whole. Its default was to wait
 for acceptance lines 1, 2 and 4. Lines 1 and 2,
 how habits come in, leave and are probed, pass on simulated people
@@ -526,10 +527,20 @@ after the person had stopped and it should have left.
 The maintainer turned habits on for 0.13.0 all the same (2026-12-23): what goes wrong is found by
 using them, and a wrong one can be seen, undone and switched off. So line 4 is still not passed, and wrong lines are to be expected:
 [how to see, fix and report one](usage.md#when-a-habit-is-wrong). `"habits": false` in `dream.json`
-turns habits off. The resident block stays off: it waits for line 3, its
-echo, which its first design failed
-([3](https://github.com/btnalit/pi-memory-evolution/blob/main/scripts/eval-model/RESULTS-line3.md)), and
-for line 5, how much it helps. `seen` is recorded either way. A host's default is off for both too
+turns habits off. The resident block followed in 0.14.0, for the same reason and with less behind it.
+Line 3, its echo, was not passed: with a real model the first design took the block's own lines for the
+person's words ([3](https://github.com/btnalit/pi-memory-evolution/blob/main/scripts/eval-model/RESULTS-line3.md)).
+What was done about that (below, "Telling the person's words from the block's echo") is checked by tests and
+by simulation; it has not been measured again with a model. In the simulation, with the person's own words
+found in three of four sessions that showed the line, line 2 passes, and line 1 in all but one figure: a
+habit the person dropped after one unusually long break is still in the profile four versions later in .206
+of cases for the people of middling use, and the line is .15 (.138 with the block off). The fewer of their
+words are found, the more often that is so, and the later real habits come in
+([1](https://github.com/btnalit/pi-memory-evolution/blob/main/scripts/eval-profile/RESULTS.md),
+[2](https://github.com/btnalit/pi-memory-evolution/blob/main/scripts/eval-profile/RESULTS-probe.md)). In the
+profile is not in the block: there at most .035 of dropped habits were left by then.
+Line 5, how much the block helps, was not run. `"resident": false` turns the block off and leaves habits
+on. `seen` is recorded either way. A host's default is off for both
 ([embedding](embedding.md#host-set-policy)).
 
 Phases 1 and 2 tidy records; none of them says what a person keeps asking for across sessions. A
@@ -726,7 +737,10 @@ count, nor an act of the person's that stands undone (it counts again if that un
 a reminder that the profile may be learning the wrong things, said after a place's newest notice
 line when above 0 and always in `/memory status`, which shows per place the version, the members
 (stated and inferred), how many are out on probe, and D, whether habits and the resident block are
-on and why not, and this session's block (lines and bytes).
+on and why not, and this session's block (lines and bytes). Once a session has shown the block it also
+says in how many sessions it was shown, how many of those were learned from, and in how many of them the
+person's own words were found: numbers only, over the person's own sessions here. How the last two
+compare is what telling the person's words from the block's echo (below) costs this person.
 `/memory profile` lists the members that apply here, with how each got in, where it applies, the
 version it joined in, when it was last said (the first day of its newest evidence session) and
 whether it is out on probe.
@@ -790,7 +804,7 @@ be joined, so the records saying it again would start it over, or write back a h
 Each run reads one owner: a person's own projects together, but never two members of a host's store
 in one call or one pattern.
 
-**The resident block (off by default).** With `"resident": true`, and habits on, the
+**The resident block (on by default from 0.14.0).** With `resident` and `habits` on, the
 profile's members that apply here (everywhere, or this very project) go into the system prompt as a
 few lines after Pi's own prompt and before the digest: a header that says to use one only when it is
 relevant, that what the user says now takes priority and that it is historical data, not
@@ -807,9 +821,8 @@ count as shown in the session, so a summary of it repeating them adds no session
 that takes the digest itself (`onDigest`) gets no block yet; for it the block counts as off
 everywhere, so the dream marks no habit as shown and the probe below neither counts nor takes out. A
 host's `filter` is asked about each line on every prompt, with `use` `"digest"`. This is the settled design's resident block (spec
-section 6). It takes a person's own choice until acceptance lines 3 and 5 pass: what it costs is the risk
-of an echo, a line that the agent follows, a summary writes down and the count takes for the person's
-own words, which the next two paragraphs hold back.
+section 6). What it costs, beside its bytes, is the risk of an echo: a line that the agent follows, a
+summary writes down and the count takes for the person's own words. The next two parts hold that back.
 
 **The probe.** A line shown in the block can come back as an echo: the agent follows it, a summary
 writes that down as the user's own words, and the habit never runs out. So an inferred line that was
@@ -861,7 +874,12 @@ report names every member a run took out on probe (`outOnProbe`, kept with the r
 report and listed in its summary): its id, its clock and version, and why, either its run of versions in
 the block (the probe) or instead of leaving, its recent evidence being from sessions that showed it
 without the person's own words. What the person disowned, forgot or turned down, and what the habit call
-marked as the assistant's, never keep it. With the probe off it leaves as before.
+marked as the assistant's, never keep it. With the probe off it leaves as before,
+and so it does once the block is turned off: what was held back stays held back, and it has one version
+less in which to be said again.
+
+A dropped habit therefore leaves the block first and the profile's list later: with the echo measured in
+line 3 (.34), .09 to .30 of them are still listed four versions on, and .035 at most are still in the block.
 
 What is kept, and for how long: the trace holds ids only, kept like the sources it belongs to. The
 person's turns are kept only with a summary of a session that showed the block, redacted, at most 8 KB
@@ -873,7 +891,7 @@ as the record then counts in every session (undoing the correction gives it back
 the record out of what habits are read from, and a session marked not yours with `--session` counts for
 nothing, quote or not. With the block off nothing is kept.
 
-**Not done, by decision.** No always-injected profile layer unless the person turns it on: every injected byte is spent on every
+**Not done, by decision.** No always-injected profile layer beyond the resident block's few lines: every injected byte is spent on every
 turn and a wrong note is carried everywhere, and the digest already finds a habit when it is
 relevant. No approval step or automatic rollback: a habit is an ordinary record with ordinary undo.
 No process ancestry or session-file checks to tell programs apart; the speaker rules in
@@ -916,7 +934,7 @@ only lineage display and target resolution would be affected, never the records.
 noise. Phases 1 and 2 ship together as **0.8.0**, with dreaming on by default; their first runs clear
 the backlog. Phase 3 (habits) ships in **0.13.0**, on by default though the
 [spec's](phase3-profile/phase3-profile-spec.md) acceptance line 4 is not passed; its resident block ships there
-too, off until lines 3 and 5 pass.
+too, and is on by default from **0.14.0**, though line 3 is not passed and line 5 was not run.
 
 **Who runs the gates.** Both gates are pre-release checks, not per-install checks. The agent
 preparing the release runs them on a sandbox copy of a real store and records the sample and the

@@ -34,6 +34,10 @@ export interface ProbePerson {
 	exits: number; probes: number;
 	/** The low-frequency habits that last, counted as the everyday ones above. */
 	low: Lasting;
+	/** Ended habits by the profile's list, not the block: one can be in the profile and out of the block. In it
+	 * at the version they stopped in, of them those with 4 more versions and those still in then, and the data days
+	 * from the stop to the version that took it out for good. */
+	listed: { ended: number; stillIn: number; measurable: number; lag: number[] };
 }
 
 /** Is the item in this block (a habit kept as two patterns is in when either is)? */
@@ -43,7 +47,8 @@ export function scoreProbe(o: Observed, timeline: Timeline): ProbePerson {
 	const blocks = timeline.blocks ?? [];
 	const global = timeline.snapshots.filter((s) => s.scope === "global");
 	const versionOn = (day: number) => global.filter((s) => s.day <= day).length;
-	const p: ProbePerson = { ended: 0, stillIn: 0, measurable: 0, exitLag: [], long: 0, everIn: 0, days: 0, out: 0, outSaidAgain: 0, versions: 0, versionsOut: 0, exits: 0, probes: 0, low: { habits: 0, days: 0, out: 0, exits: 0 } };
+	const p: ProbePerson = { ended: 0, stillIn: 0, measurable: 0, exitLag: [], long: 0, everIn: 0, days: 0, out: 0, outSaidAgain: 0, versions: 0, versionsOut: 0, exits: 0, probes: 0, low: { habits: 0, days: 0, out: 0, exits: 0 },
+		listed: { ended: 0, stillIn: 0, measurable: 0, lag: [] } };
 	// The day's first session that an item can show in: its own project's, or any.
 	const firstOfDay = (item: Item): Block[] => {
 		const out: Block[] = [];
@@ -60,6 +65,13 @@ export function scoreProbe(o: Observed, timeline: Timeline): ProbePerson {
 	for (const item of o.person.items) {
 		if (ENDED.has(item.kind)) {
 			const stopped = versionOn(item.to - 1);
+			if (stopped >= 1 && shows(o, global[stopped - 1]!.members, item.id)) {
+				const later = global[stopped - 1 + 4], all = timeline.snapshots;
+				p.listed.ended++;
+				if (later) { p.listed.measurable++; if (shows(o, later.members, item.id)) p.listed.stillIn++; }
+				const out = all.findLastIndex((s) => shows(o, s.members, item.id)) + 1;
+				if (out < all.length) p.listed.lag.push(firstOfDay(item).filter((b) => b.day >= item.to && b.day <= all[out]!.day).length);
+			}
 			if (stopped < 1 || !shows(o, global[stopped - 1]!.resident ?? new Set(), item.id)) continue;
 			p.ended++;
 			const later = global[stopped - 1 + 4];
@@ -105,7 +117,7 @@ const median = (list: number[]) => { if (!list.length) return null; const s = [.
 const sum = (people: ProbePerson[], f: (p: ProbePerson) => number) => people.reduce((n, p) => n + f(p), 0);
 /** Every lasting habit, everyday or not: what the line's "true habits" are once F16 is counted in. */
 const all = (p: ProbePerson): Lasting => ({ habits: p.long + p.low.habits, days: p.days + p.low.days, out: p.out + p.low.out, exits: p.exits + p.low.exits });
-/** `detail`: every lasting habit and the low-frequency ones too (F16). Left out by default, so the files written
+/** `detail`: every lasting habit and the low-frequency ones too (F16), and the ended ones by the profile's list. Left out by default, so the files written
  * before it still come out byte for byte. */
 export function summaryProbe(people: ProbePerson[], detail = false) {
 	const days = sum(people, (p) => p.days);
@@ -133,6 +145,10 @@ export function summaryProbe(people: ProbePerson[], detail = false) {
 			lowDaysOut: ratio(sum(people, (p) => p.low.out), sum(people, (p) => p.low.days)),
 			lowDaysOutCI: interval(people, (p) => p.low.out, (p) => p.low.days),
 			lowExitsPerHabit: ratio(sum(people, (p) => p.low.exits), sum(people, (p) => p.low.habits)),
+			listedEnded: sum(people, (p) => p.listed.ended),
+			listedStillInMeasurable: ratio(sum(people, (p) => p.listed.stillIn), sum(people, (p) => p.listed.measurable)),
+			listedStillInMeasurableCI: interval(people, (p) => p.listed.stillIn, (p) => p.listed.measurable),
+			listedExitLagMedDataDays: median(people.flatMap((p) => p.listed.lag)),
 		} : {}),
 	};
 }

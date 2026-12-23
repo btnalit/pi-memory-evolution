@@ -40,7 +40,8 @@ const said = (scope: string, session: string, daysAgo: number, line: string): So
 const work = (s: MemoryStore, scope: string, from: number, n: number) => {
 	for (let i = 0; i < n; i++) s.capture({ id: `user:w${from - i}:x`, scope, kind: 'user', content: 'go on', createdAt: ago(from - i) });
 };
-const dream = (s: MemoryStore, groups: Group[]) => runDream(s, host, AbortSignal.timeout(5000), { policy: { ...DEFAULT_DREAM_POLICY, habits: true }, manual: true, complete: grouping(groups) });
+/** Dreams with the block off, so what is seeded was settled before any block. */
+const dream = (s: MemoryStore, groups: Group[]) => runDream(s, host, AbortSignal.timeout(5000), { policy: { ...DEFAULT_DREAM_POLICY, resident: false }, manual: true, complete: grouping(groups) });
 
 /** A store whose profile holds the check habit for the project at `dir`, and the extension loaded on it. */
 async function load(dream: Partial<typeof DEFAULT_DREAM_POLICY> | undefined, options: Partial<MemoryEvolutionDependencies> = {}, statedToo = false) {
@@ -78,12 +79,19 @@ async function load(dream: Partial<typeof DEFAULT_DREAM_POLICY> | undefined, opt
 const dreamWith = dream;
 const BLOCK_LINE = '- Run the full check before opening a pull request (inferred)';
 
-test('off by default, and with habits off: the system prompt gains nothing', async () => {
-	for (const policy of [undefined, { habits: true }, { habits: false, resident: true }]) {
+test('on by default for a standalone install, with no dream.json or one that says nothing of it', async () => {
+	for (const policy of [undefined, { habits: true }]) {
 		const f = await load(policy);
+		try { assert.equal(await f.prompt(''), `Base\n\n${RESIDENT_HEADER}${BLOCK_LINE}`, JSON.stringify(policy)); } finally { await f.close(); }
+	}
+});
+
+test('turned off, with habits off, or by a host\'s own default: the system prompt gains nothing', async () => {
+	for (const [policy, options] of [[{ resident: false }], [{ habits: false }], [{ habits: false, resident: true }], [undefined, { policy: { dream: { habits: true } } }]] as [Partial<typeof DEFAULT_DREAM_POLICY> | undefined, Partial<MemoryEvolutionDependencies>?][]) {
+		const f = await load(policy, options);
 		try {
 			const out = await f.prompt('How do I open a pull request?');
-			assert.ok(!out?.includes(RESIDENT_HEADER.split('\n')[0]!), JSON.stringify(policy));
+			assert.ok(!out?.includes(RESIDENT_HEADER.split('\n')[0]!), JSON.stringify([policy, options]));
 			assert.equal(await f.prompt(''), undefined, 'an empty prompt is left alone');
 		} finally { await f.close(); }
 	}
@@ -212,6 +220,8 @@ test('a habit out on probe is left out of the block; said again in a session of 
 		outOnProbe(f, ago(1).slice(0, 10));
 		f.newSession('s-probe');
 		assert.equal(await f.prompt('hello'), undefined, 'out on probe: not in the block');
+		await f.run('profile');
+		assert.match(f.notes.at(-1)!, /\n- \S+ \(inferred\) Run the full check .*; out on probe: not in the block until you say it again$/u);
 		await f.compact('## Constraints & Preferences\n- Run the check before a PR (s1).');
 		assert.equal(await f.store((s) => s.profileState().state.clocks.local?.[f.project]?.probing), undefined, 'the capture ended the probe');
 		assert.equal(await f.prompt('hello again'), undefined, 'not back within the session');

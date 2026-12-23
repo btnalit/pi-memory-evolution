@@ -197,14 +197,16 @@ rename the tool to hide the conflict; an old installation would still run its ho
     to the agent in that session, whether or not habits are on, so the sessions are there if
     you turn them back on. A project state repeated this way keeps its seven-day cap.
   - Your habits reach the agent like every other record: the digest and `memory_recall` find one
-    when it is relevant. `"resident": true` in `dream.json` also puts the ones that apply here in
-    front of every session, as at most 20 lines and 3 KB. It is off by default. A line shown every
+    when it is relevant. From 0.14.0 the ones that apply here also stand in front of every session by
+    default, as at most 20 lines and 3 KB (the resident block). A line shown every
     session can come back as an echo: the agent follows it, and a summary writes that down as if you
-    had asked for it again. With the block on, a summary counts for a line it showed only with your
-    own words from that session, and a line shown for four versions in a row is taken out for a
-    while to see whether you still say it. For that, your own turns of a session that showed the block
-    are kept until its summary is learned from, and the quote found in them stays with the record
-    ([dreaming](dreaming.md#phase-3--habits)).
+    had asked for it again. So a summary counts for a line the block showed only with your
+    own words from that session, and a line shown for four versions in a row, or one with too few of
+    your own words behind it lately, is taken out of the block for a while. It stays in your profile
+    meanwhile (`/memory profile` marks it `out on probe`) and is back once you say it again. So a habit you
+    dropped leaves the block first and the list later, as a rule after two or three weeks of use.
+    What this stores, and how to turn it off, is [below](#the-lines-in-front-of-every-session)
+    ([design](dreaming.md#phase-3--habits)).
 
   Each group is one history entry, and `/memory dream undo` reverts a run. Records an undo
   restored are left alone until they change, so an undone change is not redone. A profile version
@@ -381,6 +383,9 @@ notice says nothing about a habit that stays too long, so look there at the ones
 | `/memory profile undo [N] [global]` | Takes back a whole version, what is right in it too; by default the newest. It leaves alone what you changed since |
 | `/memory notmine --session <session>` | Stops counting a session that was not you, such as one a program typed in |
 
+**Keep habits, but not in front of every session.** `{ "resident": false }` in `dream.json`: see
+[below](#the-lines-in-front-of-every-session).
+
 **Turn it off.** Put `{ "habits": false }` in `dream.json` in the
 [state directory](#local-storage-and-provenance), or add the key to the file you have; no restart is
 needed. No habit comes in from then on, and dreaming makes no calls for them. The ones already kept
@@ -392,6 +397,40 @@ a short form that asks what was wrong. Nothing is ever sent for you, so a wrong 
 stays unknown. The page is public: say the habit in your own general words, and do not paste your
 records, an export, a backup or the whole of `/memory status`, which holds your state directory and
 project paths.
+
+## The lines in front of every session
+
+From 0.14.0 the habits that apply where you work are put into the system prompt of every session, as a
+few lines labelled `(stated)` or `(inferred)` under the heading `# Pi Memory: habits`, which tells the
+agent to use one only when it is relevant and that what you say now comes first. Until 0.13 they were only
+found when a prompt was about them.
+
+**It is on before it is proven.** Of the checks written for it, two were not met. The echo test with a real
+model failed on its first design
+([results](https://github.com/btnalit/pi-memory-evolution/blob/main/scripts/eval-model/RESULTS-line3.md));
+the fix is tested in code and in simulation, not again with a model. How much the lines help was not
+measured. A wrong habit costs more here than it did: the agent reads it in every session.
+
+**See it.** `/memory status` says whether it is on, how many lines this session has, in how many sessions it
+was shown, and in how many of those your own words were found.
+
+**What it stores.** For each session that showed the lines, which lines it showed (ids only, no text). With
+each summary of such a session, what you typed in it: with the secrets it recognizes taken out, the newest
+8 KB at most, never what a program or a tool wrote. That is there to tell your words from the agent's own echo; it is sent to the
+model that learns from the summary, with the summary, and deleted once that is done. A sentence of yours
+found there word for word stays with the record it backs, as a quote of at most 200 characters, and goes when
+you forget or correct that record. All of it stays in the
+[local database](#local-storage-and-provenance), in its backups and exports too.
+
+**Turn it off.** Put `{ "resident": false }` in `dream.json` in the
+[state directory](#local-storage-and-provenance), or add the key to the file you have. The lines are gone
+from your next prompt on, in sessions that are running too, and new sessions store none of the above.
+Habits stay on and are found when relevant, as in 0.13. One that you have not said in your own words
+for long may leave your profile one version sooner than with the lines on.
+
+**A line made the agent do the wrong thing?** `/memory forget <id>` takes it out of the session you are in,
+and [please tell us](https://github.com/btnalit/pi-memory-evolution/issues/new?template=habit.yml): that is
+the report this default is waiting for.
 
 ## Evidence, decay and self-ranking
 

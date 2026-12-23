@@ -8,7 +8,8 @@ repository (only its results, `docs/phase3-profile/data/`). This harness rebuild
 code: `MemoryStore` and `runDream`, unchanged, with the model replaced by a stub.
 
 Nothing here ships: `scripts/` is not in the package, and the results live in `docs/phase3-profile/data/`
-(`final/` for the runs the lines are judged on, `t11/`, `f17/` and `f18/` for the ones before them), which its
+(`final/` for the runs the lines are judged on, `resident-on/` for the same with the resident block on, `t11/`,
+`f17/` and `f18/` for the ones before them), which its
 `.npmignore` keeps out too.
 
 ## What is in it

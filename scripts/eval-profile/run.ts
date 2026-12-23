@@ -139,7 +139,7 @@ if (rules === "A" || rules === "C" || rules === "Cmax") {
 		if (dynamic) for (const band of bands) {
 			// Line 2: the real code's blocks against reference C's, run with the same block, echo and probe.
 			const real: ProbePerson[] = [], reference: ProbePerson[] = [];
-			let sameBlock = 0, sessions = 0, sameResident = 0, versions = 0, runs = 0;
+			let sameBlock = 0, sessions = 0, sameResident = 0, sameMembers = 0, versions = 0, runs = 0;
 			const failures = new Map<string, number>();
 			for (const d of done.filter((d) => d.task.group === name && d.task.band === band).sort((a, b) => a.task.index - b.task.index)) {
 				const o = observe(person(group, band as never, seed, d.task.index), fidelity, seed);
@@ -151,13 +151,14 @@ if (rules === "A" || rules === "C" || rules === "Cmax") {
 				const key = (s: Set<string> | undefined) => [...(s ?? [])].sort().join("\n");
 				for (const [i, b] of blocks.entries()) { sessions++; if (ref.blocks?.[i]?.session === b.session && key(ref.blocks[i]!.keys) === key(b.keys)) sameBlock++; }
 				const theirs = ref.snapshots.filter((s) => s.scope === "global");
-				for (let v = 0; v < Math.min(theirs.length, snapshots.length); v++) { versions++; if (key(theirs[v]!.resident) === key(snapshots[v]!.resident)) sameResident++; }
+				for (let v = 0; v < Math.min(theirs.length, snapshots.length); v++) { versions++; if (key(theirs[v]!.resident) === key(snapshots[v]!.resident)) sameResident++; if (key(theirs[v]!.members) === key(snapshots[v]!.members)) sameMembers++; }
 				runs += d.dreamRuns;
 				for (const f of d.failures) { const kind = f.replace(/\d+/gu, "N"); failures.set(kind, (failures.get(kind) ?? 0) + 1); }
 			}
 			results[name]![band] = {
 				...summaryProbe(real, detail), blockAgreement: sessions ? Math.round((sameBlock / sessions) * 1000) / 1000 : null,
 				residentAgreement: versions ? Math.round((sameResident / versions) * 1000) / 1000 : null,
+				memberAgreement: versions ? Math.round((sameMembers / versions) * 1000) / 1000 : null,
 				dreamRunsPerUser: Math.round((runs / Math.max(1, real.length)) * 10) / 10, failures: Object.fromEntries(failures), referenceC: summaryProbe(reference, detail),
 			};
 		}

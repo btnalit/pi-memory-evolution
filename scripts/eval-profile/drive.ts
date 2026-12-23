@@ -79,7 +79,7 @@ export interface Driven extends Timeline {
 export async function drive(o: Observed, options: { gates: Gates; root: string; policy?: Partial<DreamPolicy>; dynamic?: Dynamic; check?: Check; inspect?: (store: MemoryStore, day: number, report?: unknown) => void }): Promise<Driven> {
 	setClock(true);
 	const dynamic = options.dynamic;
-	const policy: DreamPolicy = { ...DEFAULT_DREAM_POLICY, habits: true, ...(dynamic ? { resident: true, probeEvery: dynamic.probeEvery } : {}), ...options.policy };
+	const policy: DreamPolicy = { ...DEFAULT_DREAM_POLICY, habits: true, resident: !!dynamic, ...(dynamic ? { probeEvery: dynamic.probeEvery } : {}), ...options.policy };
 	const byText = new Map<string, Bullet>();
 	for (const s of o.sessions) for (const b of s.bullets) byText.set(b.text, b);
 	const keyOf = new Map([...o.statements].map(([key, statement]) => [statement, key]));

@@ -349,7 +349,7 @@ test('a version is one event per scope with the records before and after; a vers
 	assert.deepEqual(event.before, [null]); assert.equal(event.after[0]!.id, habit!.id);
 	assert.match(event.reason, /^Dream [a-f0-9]{8} profile version 1 \(\/p/u);
 	assert.equal(s.history().filter((e) => e.kind).length, 1, 'everywhere settled too, with nothing in it: no event');
-	assert.deepEqual(s.profileState().state.clocks.local, { global: { version: 1, through: ago(15).slice(0, 10) }, '/p': { version: 1, through: ago(15).slice(0, 10) } });
+	assert.deepEqual(s.profileState().state.clocks.local, { global: { version: 1, through: ago(15).slice(0, 10) }, '/p': { version: 1, through: ago(15).slice(0, 10), streak: { [habit!.id]: 0 } } }, 'with the probe on, its member starts counting');
 	// Seven more days and nothing changed: both clocks move on, and nothing is written.
 	work(s, days(14, 7));
 	const before = s.history().length;

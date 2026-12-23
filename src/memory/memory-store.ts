@@ -9,7 +9,7 @@ import { loadLegacyImport, emptyLegacyDigest } from './legacy.ts';
 import { legacyFiles } from './legacy-files.ts';
 import { clipBytes, fingerprint, redact, redactEvidence, REDACTION_VERSION } from "./privacy.ts";
 import { validSearchTerms } from "./search.ts";
-import { mergeQuotes, sourceEvidence, validEvidence, validFeedback, validQuotes, verifyQuote, mayReplace, FEEDBACK_VERDICTS, type Evidence, type MemoryFeedback, type FeedbackVerdict, type Quote } from "./quality.ts";
+import { mergeQuotes, quotesOf, sourceEvidence, validEvidence, validFeedback, validQuotes, verifyQuote, mayReplace, FEEDBACK_VERDICTS, type Evidence, type MemoryFeedback, type FeedbackVerdict, type Quote } from "./quality.ts";
 import { EVOLUTION_TIMEOUT_MS, LEASE_GRACE_MS, MAX_FAILURES, MAX_OUTPUT_FAILURES, PAUSED_SQL, FAILURE_CODES, EvolutionError, retryAt, type FailureCode } from "./recovery.ts";
 import { CommandError } from "./command-error.ts";
 import { isPathScope } from "./origin.ts";
@@ -1370,6 +1370,21 @@ export class MemoryStore {
 			lines.add(String(row.habit)).add(String(row.pattern));
 		}
 		return shown;
+	}
+	/** How often the resident block was shown, and the person's own words found, over an owner's sessions: those
+	 * that showed it, those of them with a summary learned from, and those with a quote a record keeps. What F17
+	 * costs a real person rests on the last two. Sessions that are not the person's own are left out. */
+	residentTally(owner: string): { shown: number; learned: number; quoted: number } {
+		const traced = this.residentShown(), notOwn = this.notOwnSessions(), shown = new Set<string>(), learned = new Set<string>();
+		if (!traced.size) return { shown: 0, learned: 0, quoted: 0 };
+		for (const row of this.db.prepare("SELECT id, state, json_extract(data,'$.scope') AS scope, json_extract(data,'$.kind') AS kind FROM sources").all()) {
+			const session = sessionOfSource(String(row.id));
+			if (!session || !traced.has(session) || notOwn.has(session) || typeof row.scope !== "string" || ownerOf(row.scope) !== owner) continue;
+			shown.add(session);
+			if (row.kind === "summary" && row.state === "done") learned.add(session);
+		}
+		const quoted = new Set(this.readMemories().filter((m) => ownerOf(m.scope) === owner).flatMap((m) => (quotesOf(m) ?? []).map((q) => q.session)));
+		return { shown: shown.size, learned: learned.size, quoted: [...learned].filter((s) => quoted.has(s)).length };
 	}
 	/** Every captured source as the habit clocks read it (data-days.ts): its session, scope and UTC day.
 	 * Sources are never deleted, so the clocks reach back to the first capture. One without a session

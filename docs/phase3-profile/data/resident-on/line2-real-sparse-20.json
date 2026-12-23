@@ -1,0 +1,196 @@
+{
+ "rules": "real",
+ "gates": "daily",
+ "probe": {
+  "every": 4,
+  "e": 0.34,
+  "g": 0.95,
+  "keep": 0.75
+ },
+ "f18": {
+  "speaker": 1
+ },
+ "users": 20,
+ "seconds": 0,
+ "results": {
+  "train": {
+   "sparse": {
+    "users": 20,
+    "endedResident": 33,
+    "endedStillInAfter4Versions": 0,
+    "endedStillInCI": [
+     0,
+     0
+    ],
+    "endedStillInMeasurable": 0,
+    "endedExitLagMedDataDays": 7,
+    "longEverResident": 0.983,
+    "longOutAfterFirstIn": 0.152,
+    "longExitsPerHabit": 1.167,
+    "probesPerItem": 1.367,
+    "longDaysOut": 0.047,
+    "longDaysOutCI": [
+     0.038,
+     0.056
+    ],
+    "longDaysOutSameDay": 0.027,
+    "lastingDaysOut": 0.077,
+    "lastingDaysOutCI": [
+     0.059,
+     0.095
+    ],
+    "lastingExitsPerHabit": 1.04,
+    "lowDaysOut": 0.137,
+    "lowDaysOutCI": [
+     0.094,
+     0.184
+    ],
+    "lowExitsPerHabit": 0.85,
+    "listedEnded": 39,
+    "listedStillInMeasurable": 0,
+    "listedStillInMeasurableCI": [
+     0,
+     0
+    ],
+    "listedExitLagMedDataDays": 15,
+    "blockAgreement": 0.998,
+    "residentAgreement": 0.994,
+    "memberAgreement": 0.994,
+    "dreamRunsPerUser": 62.6,
+    "failures": {
+     "undo /p vN: Nothing undone: N record(s) changed since by a later change": 1
+    },
+    "referenceC": {
+     "users": 20,
+     "endedResident": 33,
+     "endedStillInAfter4Versions": 0,
+     "endedStillInCI": [
+      0,
+      0
+     ],
+     "endedStillInMeasurable": 0,
+     "endedExitLagMedDataDays": 7,
+     "longEverResident": 0.983,
+     "longOutAfterFirstIn": 0.152,
+     "longExitsPerHabit": 1.167,
+     "probesPerItem": 1.367,
+     "longDaysOut": 0.047,
+     "longDaysOutCI": [
+      0.038,
+      0.056
+     ],
+     "longDaysOutSameDay": 0.027,
+     "lastingDaysOut": 0.077,
+     "lastingDaysOutCI": [
+      0.059,
+      0.095
+     ],
+     "lastingExitsPerHabit": 1.04,
+     "lowDaysOut": 0.137,
+     "lowDaysOutCI": [
+      0.094,
+      0.184
+     ],
+     "lowExitsPerHabit": 0.85,
+     "listedEnded": 39,
+     "listedStillInMeasurable": 0,
+     "listedStillInMeasurableCI": [
+      0,
+      0
+     ],
+     "listedExitLagMedDataDays": 15
+    }
+   }
+  },
+  "stress": {
+   "sparse": {
+    "users": 20,
+    "endedResident": 47,
+    "endedStillInAfter4Versions": 0,
+    "endedStillInCI": [
+     0,
+     0
+    ],
+    "endedStillInMeasurable": 0,
+    "endedExitLagMedDataDays": 8,
+    "longEverResident": 1,
+    "longOutAfterFirstIn": 0.129,
+    "longExitsPerHabit": 1.217,
+    "probesPerItem": 1.167,
+    "longDaysOut": 0.048,
+    "longDaysOutCI": [
+     0.037,
+     0.059
+    ],
+    "longDaysOutSameDay": 0.029,
+    "lastingDaysOut": 0.075,
+    "lastingDaysOutCI": [
+     0.06,
+     0.09
+    ],
+    "lastingExitsPerHabit": 1.44,
+    "lowDaysOut": 0.134,
+    "lowDaysOutCI": [
+     0.103,
+     0.164
+    ],
+    "lowExitsPerHabit": 1.775,
+    "listedEnded": 57,
+    "listedStillInMeasurable": 0.033,
+    "listedStillInMeasurableCI": [
+     0,
+     0.111
+    ],
+    "listedExitLagMedDataDays": 14,
+    "blockAgreement": 0.981,
+    "residentAgreement": 0.982,
+    "memberAgreement": 0.982,
+    "dreamRunsPerUser": 62.4,
+    "failures": {
+     "undo global vN: Nothing undone: N record(s) changed since by a later change": 2,
+     "undo /p vN: Nothing undone: N record(s) changed since by a later change": 7
+    },
+    "referenceC": {
+     "users": 20,
+     "endedResident": 47,
+     "endedStillInAfter4Versions": 0,
+     "endedStillInCI": [
+      0,
+      0
+     ],
+     "endedStillInMeasurable": 0,
+     "endedExitLagMedDataDays": 7,
+     "longEverResident": 1,
+     "longOutAfterFirstIn": 0.129,
+     "longExitsPerHabit": 1.217,
+     "probesPerItem": 1.167,
+     "longDaysOut": 0.048,
+     "longDaysOutCI": [
+      0.037,
+      0.059
+     ],
+     "longDaysOutSameDay": 0.029,
+     "lastingDaysOut": 0.075,
+     "lastingDaysOutCI": [
+      0.06,
+      0.09
+     ],
+     "lastingExitsPerHabit": 1.44,
+     "lowDaysOut": 0.134,
+     "lowDaysOutCI": [
+      0.103,
+      0.164
+     ],
+     "lowExitsPerHabit": 1.775,
+     "listedEnded": 57,
+     "listedStillInMeasurable": 0.033,
+     "listedStillInMeasurableCI": [
+      0,
+      0.111
+     ],
+     "listedExitLagMedDataDays": 9
+    }
+   }
+  }
+ }
+}
