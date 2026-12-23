@@ -5,7 +5,7 @@ import { features, featureOffset } from "./search.ts";
 import { entityKeys, hubLimit, type EntityKey } from "./entities.ts";
 import { memoryQuality } from "./quality.ts";
 import { MIN_FOCUS_COVERAGE } from "./limits.ts";
-import { FACETS, pastedLiterals, queryFeatures, resolveRecallQuery, type RecallInput } from "./query.ts";
+import { FACETS, pastedLiterals, queryFeatures, resolveRecallQuery, withoutRequests, type RecallInput } from "./query.ts";
 export { recallQuery, resolveRecallQuery } from "./query.ts";
 
 /** Question words that frame a short question and name no subject, in the forms the query side keeps
@@ -23,7 +23,9 @@ function overlap(text: string, query: Set<string>): number {
 /** `link: false` turns entity links off; only the evaluation script and tests use it. */
 type RecallOptions = { includeDormant?: boolean; link?: boolean; /** internal: the second pass, after live records answered nothing */ revive?: boolean;
 	/** internal: the first pass's documents and word counts, which the second pass extends with the dormant states */
-	base?: { documents: readonly Document[]; frequency: ReadonlyMap<string, number>; qualities: ReadonlyMap<string, ReturnType<typeof memoryQuality>> } };
+	base?: { documents: readonly Document[]; frequency: ReadonlyMap<string, number>; qualities: ReadonlyMap<string, ReturnType<typeof memoryQuality>> };
+	/** internal: keep the words that only ask, after the question without them found nothing */
+	asTyped?: boolean };
 type RankedMemory = { memory: DurableMemory; score: number; rankScore: number; quality: ReturnType<typeof memoryQuality>; coverage: number; matches: string[]; reason?: string };
 export interface RecallDiagnostics {
 	mode: string;
@@ -88,8 +90,14 @@ const STATUS_WORDS = new Set(['concept:done', 'concept:pending', 'concept:status
 
 function evaluateOnce(memories: readonly DurableMemory[], prompt: RecallInput, now: number, options: RecallOptions) {
 	const plan = typeof prompt === 'string' ? resolveRecallQuery(prompt) : prompt;
-	const query = queryFeatures(plan.query, true);
-	const context = queryFeatures(plan.context ?? '', true);
+	const context = queryFeatures(withoutRequests(plan.context ?? ''), true);
+	// Words that only ask are left out (see withoutRequests), unless one word is all that remains
+	// ("看一下代码"): that prompt is as likely to ask for work on the thing as for what is remembered of it,
+	// and with its request words a lone match stays as thin as it was.
+	const bare = options.asTyped ? plan.query : withoutRequests(plan.query);
+	let query = queryFeatures(bare, true);
+	const shortened = bare !== plan.query && (query.size > 1 || context.size > 0);
+	if (bare !== plan.query && !shortened) query = queryFeatures(plan.query, true);
 	for (const word of query) context.delete(word);
 	const qualities = options.base?.qualities ?? new Map(memories.map(m => [m.id, memoryQuality(m, now)]));
 	// Dormancy keeps a week-old state out of prompts nobody asked it for. A user who asks about that
@@ -106,7 +114,7 @@ function evaluateOnce(memories: readonly DurableMemory[], prompt: RecallInput, n
 	const diagnostics: RecallDiagnostics = { mode: plan.mode, query: [...query].slice(0, 32), context: [...context].slice(0, 32),
 		eligible: active.length, excluded: memories.length - active.length, matched: 0, selected: [], candidates: [],
 		exclusions: memories.filter(m => excludedReason(m)).slice(0, 10).map(m => ({ id: clipBytes(redact(m.id), 120), reason: excludedReason(m)! })) };
-	if (!query.size) return { ranked: [] as RankedMemory[], diagnostics, documents: [] as Document[], query, unknown: new Set<string>(), evaluated: [] as RankedMemory[], canRevive: false, frequency: new Map<string, number>(), qualities };
+	if (!query.size) return { ranked: [] as RankedMemory[], diagnostics, documents: [] as Document[], query, unknown: new Set<string>(), evaluated: [] as RankedMemory[], canRevive: false, shortened: false, frequency: new Map<string, number>(), qualities };
 	// Segmentation of the stored records is the cost of every recall (Intl.Segmenter over every
 	// record, every prompt), so it is cached across calls - see documentFeatures. Queries are never cached.
 	// The second pass is the first pass's store plus the dormant states, so it reuses what the first pass
@@ -263,16 +271,22 @@ function evaluateOnce(memories: readonly DurableMemory[], prompt: RecallInput, n
 	// record for nothing on each question the store cannot answer.
 	const canRevive = !ranked.length && !options.revive && askedDirectly && askedSubjects.length > 0 && memories.some(m => m.kind === 'project_state' && qualities.get(m.id)!.dormant
 		&& !excludedState(m) && (({ body, mentions, aliases, origin }) => askedSubjects.some(word => body.has(word) || aliases.has(word) || mentions.has(word) || origin.has(word)))(documentFeatures(m)));
-	return { ranked, diagnostics, documents: documents.filter(d => !revivable(d.memory)), query, unknown, evaluated, canRevive, frequency, qualities };
+	return { ranked, diagnostics, documents: documents.filter(d => !revivable(d.memory)), query, unknown, evaluated, canRevive, shortened, frequency, qualities };
 }
 function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: number, options: RecallOptions) {
 	const plan = typeof prompt === 'string' ? resolveRecallQuery(prompt) : prompt;
 	const first = evaluateOnce(memories, plan, now, options);
-	if (!first.canRevive) return { ...first, revived: false };
-	const second = evaluateOnce(memories, plan, now, { ...options, revive: true, base: { documents: first.documents, frequency: first.frequency, qualities: first.qualities } });
-	// A revived answer is never linked: the second pass returns no documents for the records it revived.
-	if (!second.ranked.length) return { ...first, revived: false };
-	return { ...second, revived: true };
+	// Leaving words out can also cost a record: "顺便帮我查一下数据库端口" without 查 is a short question with one
+	// name in it, 顺便, which the record then has to state. So a question that finds nothing is judged once
+	// more as it was typed, before any dormant state is offered instead.
+	const typed = first.shortened && !first.ranked.length ? evaluateOnce(memories, plan, now, { ...options, asTyped: true }) : undefined;
+	if (typed?.ranked.length) return { ...typed, revived: false };
+	for (const live of typed ? [first, typed] : [first]) if (live.canRevive) {
+		const second = evaluateOnce(memories, plan, now, { ...options, asTyped: live === typed, revive: true, base: { documents: live.documents, frequency: live.frequency, qualities: live.qualities } });
+		// A revived answer is never linked: the second pass returns no documents for the records it revived.
+		if (second.ranked.length) return { ...second, revived: true };
+	}
+	return { ...first, revived: false };
 }
 type Document = { memory: DurableMemory } & DocumentFeatures;
 
@@ -429,8 +443,8 @@ export function excerpt(content: string, prompt: RecallInput, budget = 400): str
 	const clean = redact(content).trim();
 	if (Buffer.byteLength(clean) <= budget) return clean;
 	if (budget <= 3) return clipBytes(clean, Math.max(0, budget));
-	const query = queryFeatures(typeof prompt === 'string' ? prompt : prompt.query, true);
-	const context = queryFeatures(typeof prompt === 'string' ? '' : prompt.context ?? '', true);
+	const query = queryFeatures(withoutRequests(typeof prompt === 'string' ? prompt : prompt.query), true);
+	const context = queryFeatures(withoutRequests(typeof prompt === 'string' ? '' : prompt.context ?? ''), true);
 	const sentences = clean.split(/(?<=[。！？!?])\s*|(?<=\.)\s+|\n+/u).filter(Boolean);
 	const order = sentences.map((_, i) => i).sort((a,b) => overlap(sentences[b], query)-overlap(sentences[a], query) || overlap(sentences[b], context)-overlap(sentences[a], context) || a-b);
 	const top = order[0] ?? 0;

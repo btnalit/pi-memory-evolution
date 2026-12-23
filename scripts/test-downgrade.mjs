@@ -1,5 +1,5 @@
 // A store this release wrote, opened and edited by the last published release, then read back here.
-// Phase 3 adds record fields (`seen`, `habit`, `profile`), metadata (`dream_habits`, `disowned_sessions`,
+// Phase 3 adds record fields (`seen`, `habit`, `profile`), metadata (`dream_habits`, F20's `check` in it, `disowned_sessions`,
 // `profile_state`), event fields (`kind`, `profile`, `undoes` on a `profile_undo`), F17's `quotes` on a record, `turns` on a
 // source and the `resident_shown` table, and keeps #120's `notMine`; an older release must
 // neither refuse the store nor drop what it does not know.
@@ -13,9 +13,11 @@ import { pathToFileURL } from 'node:url';
 import { MemoryStore } from '../src/memory/memory-store.ts';
 import { DEFAULT_DREAM_POLICY } from '../src/memory/dream-policy.ts';
 import { runDream } from '../src/memory/dream.ts';
+import { ENTRY_PROMPT } from '../src/memory/entry.ts';
 import { HABIT_PROMPT, parseHabitState } from '../src/memory/patterns.ts';
 import { quotesOf } from '../src/memory/quality.ts';
 import { recall } from '../src/memory/recall-tool.ts';
+import { passEntries } from './eval-profile/passed.ts';
 
 const OLD = process.env.DOWNGRADE_VERSION ?? '0.12.2';
 assert.match(OLD, /^\d+\.\d+\.\d+$/u, 'DOWNGRADE_VERSION must be an exact version');
@@ -62,6 +64,7 @@ try {
 		s.traceResident('s8', [{ habit: 'h', pattern: 'k' }]);
 		s.capture(said('s8', 1, 'Keep each commit to one change (s8).'), { turns: ['keep each commit to one change, again'] });
 		const complete = async (_ctx, system, input) => {
+			if (system === ENTRY_PROMPT) return { model: 'fake/model', text: passEntries(input) };
 			if (system !== HABIT_PROMPT) return { model: 'fake/model', text: JSON.stringify({ operations: [] }) };
 			const sent = JSON.parse(input);
 			const cites = sent.records.filter((r) => /check before a PR/u.test(r.content)).map((r) => r.id);
@@ -76,6 +79,8 @@ try {
 		assert.ok(habit.habit.key, 'fixture: the habit carries its pattern\'s key');
 		assert.ok(s.history().some((e) => e.kind === 'profile_version'), 'fixture: a version event');
 		assert.ok(s.profileState().state.clocks.local, 'fixture: the profile state');
+		const { check } = parseHabitState(s.habitState()).patterns.find((p) => p.key === habit.habit.key);
+		assert.deepEqual(check?.yes?.toSorted(), ['s1', 's2', 's3', 's4', 's5'], 'fixture: what the entry check found of each session');
 		// The person undoes that version and then takes the undo back: two `profile_undo` events, and the
 		// habit in the profile again as it was.
 		const latest = s.latestProfileVersion('local', ['/p', 'global']);
@@ -91,7 +96,7 @@ try {
 		const toCorrect = all.find((m) => m.quotes?.some((q) => q.session === 's9'));
 		assert.ok(toCorrect, 'fixture: another record with the person\'s words');
 		assert.deepEqual(quoted?.quotes, [{ session: 's7', text: 'keep each commit to one change' }], 'fixture: a record with the person\'s words');
-		ids = { habit: habit.id, repeated: repeated.id, plain: plain.id, brief: brief.id, quoted: quoted.id, corrected: toCorrect.id, count: all.length };
+		ids = { habit: habit.id, repeated: repeated.id, plain: plain.id, brief: brief.id, quoted: quoted.id, corrected: toCorrect.id, count: all.length, key: habit.habit.key, check };
 	} finally { s.close(); }
 
 	// The old release opens it, reads it and its history, and edits it: a pin on a record with sessions,
@@ -147,6 +152,7 @@ try {
 		assert.deepEqual([...s.disownedSessions().keys()], ['bot'], 'the marked sessions survive');
 		const state = parseHabitState(s.habitState());
 		assert.ok(state?.patterns.length, 'the habit state is still readable');
+		assert.deepEqual(state.patterns.find((p) => p.key === ids.key)?.check, ids.check, 'and so is what the entry check found, session by session (F20)');
 		// Known limit, as for `notMine`: an older release's correction carries `seen` through (it does
 		// not know the field), so the corrected record keeps the old text's sessions until edited here.
 		assert.equal(byId.get(ids.plain).content, 'Run the full test suite before a PR.');

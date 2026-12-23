@@ -6,9 +6,12 @@ import { tmpdir } from 'node:os';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import memoryEvolution, { type MemoryEvolutionDependencies } from './index.ts';
 import { MemoryStore, type Source } from './memory/memory-store.ts';
+import { NOTICE_HELP } from './memory/profile-notice.ts';
 import { DEFAULT_DREAM_POLICY } from './memory/dream-policy.ts';
 import { runDream } from './memory/dream.ts';
 import { HABIT_PROMPT } from './memory/patterns.ts';
+import { ENTRY_PROMPT } from './memory/entry.ts';
+import { passEntries } from '../scripts/eval-profile/passed.ts';
 import { openDatabase } from './memory/sqlite.ts';
 import type { CompleteMemory } from './adapter/pi-api.ts';
 
@@ -21,6 +24,7 @@ const CHECK: Group = { statement: 'Run the full check before opening a pull requ
 const SAID_PNPM: Group = { statement: 'Use pnpm for installs', match: /pnpm/iu, category: 'tools', lasting: true };
 const RULE = 'Always use pnpm for installs.';
 const grouping = (groups: Group[]): CompleteMemory => async (_ctx, system, input) => {
+	if (system === ENTRY_PROMPT) return { model: 'fake/model', text: passEntries(input, groups.map((g) => g.match)) };
 	if (system !== HABIT_PROMPT) return { model: 'fake/model', text: JSON.stringify({ operations: [] }) };
 	const sent = JSON.parse(input) as { habits?: { id: string; statement: string }[]; records: { id: string; content: string }[] };
 	const patterns = groups.map((g) => ({ statement: g.statement, same: sent.habits?.find((h) => h.statement === g.statement)?.id ?? null,
@@ -69,13 +73,15 @@ async function load(stated = false, options: Partial<MemoryEvolutionDependencies
 }
 const said_ = (notes: string[], pattern: RegExp) => notes.filter((n) => pattern.test(n));
 const VERSION_LINE = 'Profile version 1 (this project): added "Run the full check before opening a pull request". Undo: /memory profile undo 1';
+/** The whole notice when that version is all there is to say: every notice ends with the same help line. */
+const NOTICE = `${VERSION_LINE}\n${NOTICE_HELP}`;
 
 test('a version dreaming settled is said once, at the next session\'s first prompt, to the person, with the command that undoes it', async () => {
 	const f = await load();
 	const e = await f.extension();
 	try {
 		const out = await e.prompt('hello');
-		assert.deepEqual(said_(e.notes, /^Profile/u), [VERSION_LINE]);
+		assert.deepEqual(said_(e.notes, /^Profile/u), [NOTICE]);
 		assert.ok(!(out?.systemPrompt ?? '').includes('Profile version'), 'never to the model');
 		await e.prompt('hello again');
 		e.newSession('s-next');
@@ -103,7 +109,7 @@ test('said at a session\'s first prompt only: what dreaming settles mid-session 
 			await dream(s, [CHECK, LINT]);
 		});
 		await e.prompt('hello');
-		assert.deepEqual(said_(e.notes, /^Profile/u), [VERSION_LINE], 'this project\'s only');
+		assert.deepEqual(said_(e.notes, /^Profile/u), [NOTICE], 'this project\'s only');
 		await f.store(async (s) => {
 			work(s, f.project, 24, 7);
 			for (const [session, d] of [['p4', 16], ['p5', 11], ['p6', 6]] as const) s.capture(said(f.project, session, d, `Update the changelog (${session}).`));
@@ -114,11 +120,13 @@ test('said at a session\'s first prompt only: what dreaming settles mid-session 
 		assert.equal(said_(e.notes, /^Profile/u).length, 1, 'not mid-session');
 		e.newSession('s-next');
 		await e.prompt('hello');
-		assert.match(said_(e.notes, /^Profile/u)[1] ?? '', /^Profile version 2 \(this project\): added "Update the changelog with each change"[^\n]*Undo: \/memory profile undo 2$/u);
+		const second = (said_(e.notes, /^Profile/u)[1] ?? '').split('\n');
+		assert.match(second[0]!, /^Profile version 2 \(this project\): added "Update the changelog with each change"[^\n]*Undo: \/memory profile undo 2$/u);
+		assert.deepEqual(second.slice(1), [NOTICE_HELP]);
 		(e.ctx as { cwd: string }).cwd = other;
 		e.newSession('s-q');
 		await e.prompt('hello');
-		assert.deepEqual(said_(e.notes, /^Profile/u).slice(2), ['Profile version 1 (this project): added "Run lint before committing". Undo: /memory profile undo 1']);
+		assert.deepEqual(said_(e.notes, /^Profile/u).slice(2), [`Profile version 1 (this project): added "Run lint before committing". Undo: /memory profile undo 1\n${NOTICE_HELP}`]);
 	} finally { await e.shutdown(); f.close(); rmSync(other, { recursive: true, force: true }); }
 });
 
@@ -145,7 +153,7 @@ test('nothing is said, and nothing marked said, without a UI; nor a version that
 		const a = await f.extension(), b = await f.extension();
 		await a.prompt('hello');
 		await b.prompt('hello');
-		assert.deepEqual([said_(a.notes, /^Profile/u), said_(b.notes, /^Profile/u)], [[VERSION_LINE], []], 'said by the first, once');
+		assert.deepEqual([said_(a.notes, /^Profile/u), said_(b.notes, /^Profile/u)], [[NOTICE], []], 'said by the first, once');
 		await a.shutdown(); await b.shutdown();
 	} finally { f.close(); }
 	const g = await load();
@@ -173,7 +181,7 @@ test('with habits off nothing is said and nothing marked said; turned on again, 
 		assert.deepEqual(said_(e.notes, /^Profile/u), [], 'turned on mid-session: waits for the next session');
 		e.newSession('s-on');
 		await e.prompt('hello');
-		assert.deepEqual(said_(e.notes, /^Profile/u), [VERSION_LINE], 'not marked said while off: said now');
+		assert.deepEqual(said_(e.notes, /^Profile/u), [NOTICE], 'not marked said while off: said now');
 		e.newSession('s-on-2');
 		await e.prompt('hello');
 		assert.equal(said_(e.notes, /^Profile/u).length, 1, 'once');

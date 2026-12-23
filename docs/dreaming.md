@@ -2,7 +2,8 @@
 
 **Status:** approved plan (2026-12-08). Phase 0 shipped in 0.7.0. Phases 1 and 2 are implemented
 for 0.8.0, with the changes the evaluation called for noted where they apply. Phase 3 (habits) is
-implemented for 0.13.0, as redesigned in its own review; there is no always-injected profile.
+implemented for 0.13.0, as redesigned in its own review, and on by default there; its resident block
+is not.
 Maintainer decisions:
 
 - The inflow fix (Phase 0) is in scope.
@@ -414,6 +415,12 @@ Every set-aside operation is counted by rule in the run report.
     evaluation run refiled fourteen "X must Y" constraints as states, which would have gone
     dormant within a week. The prompt now defines the kinds, and a requirement is a decision.
     Learning's prompt asks for the same tag on every state it writes ([design](design.md)).
+  - **A state never becomes what the person wants.** A merge or rewrite whose result is a `preference`
+    or a `decision` may have no `project_state` among its inputs, alone or beside others. Pi's summaries
+    file the assistant's own plan under "Next Steps". Refiled as a preference it was read as the person's
+    wish and counted toward their habits, and a merge carried the sessions of every plan it absorbed. In
+    240 simulated days of four people, dreaming did this 14 times. A state may still be merged with
+    other states, or refiled as a `fact`.
 - **Caps**
   - `retire` operations remove at most three quarters of a group's non-protected records. A merge
     keeps its inputs' content in the survivor, so it is bounded by its own size (at most 8 records).
@@ -485,16 +492,16 @@ because older releases reject unknown keys in `recovery.json`, and a downgrade m
 memory. An invalid `dream.json` disables only dreaming, and status names the file.
 
 ```json
-{ "enabled": true, "minHours": 24, "minSessions": 5, "minChanges": 40, "groupsPerRun": 24, "callsPerRun": 6, "habits": false, "resident": false, "probeEvery": 4 }
+{ "enabled": true, "minHours": 24, "minSessions": 5, "minChanges": 40, "groupsPerRun": 24, "callsPerRun": 6, "habits": true, "resident": false, "probeEvery": 4 }
 ```
 
-`habits` turns Phase 3's one call a run, and the weekly run for quiet users, on or off. It is off by
-default for now (see [Phase 3](#phase-3--habits)); with it off, nothing new joins the profile, but
+`habits` turns Phase 3's calls (at most two a run), and the weekly run for quiet users, on or off. It is on by
+default (see [Phase 3](#phase-3--habits)); with it off, nothing new joins the profile, but
 the habits already in it are still counted, and leave at their next version when they no longer pass. Releases before 0.13.0 reject the key, so a
 `dream.json` that sets it turns dreaming off there; leave it out to keep the default. `resident`
 puts the profile's members into the system prompt as a few fixed lines a session
 ([the resident block](#phase-3--habits)); it takes effect only with `habits` on too, and is off by
-default for now. Releases before 0.13.0 reject it the same way. `probeEvery` is how many versions in
+default: `{ "resident": true }` is the whole file that turns it on. Releases before 0.13.0 reject it the same way. `probeEvery` is how many versions in
 a row an inferred line stays in that block before the probe takes it out (see below): 0 turns the
 probe off, otherwise 3 to 8. A value outside that is read as 4 rather than turning dreaming off, and
 the dream report and status say so; releases before 0.13.0 reject the key. A host sets these under
@@ -503,12 +510,27 @@ the dream report and status say so; releases before 0.13.0 reject the key. A hos
 
 ## Phase 3 — habits
 
-**Status: off by default.** This release ships the foundation: where each record was said (`seen`),
-restatements across sessions, the one habit call and the host's count, all described below. The
-settled design ([phase 3 profile spec](phase3-profile/phase3-profile-spec.md)) changes how a habit
-enters, leaves and reaches the agent, and habits are turned on by default only once it lands and
-passes its acceptance lines. Until then `"habits": true` in `dream.json` turns on the rules below;
-`seen` is recorded either way.
+**Status: habits on by default, the resident block off.** The settled design
+([phase 3 profile spec](phase3-profile/phase3-profile-spec.md)) is in, whole. Its default was to wait
+for acceptance lines 1, 2 and 4. Lines 1 and 2,
+how habits come in, leave and are probed, pass on simulated people
+([1](https://github.com/btnalit/pi-memory-evolution/blob/main/scripts/eval-profile/RESULTS.md),
+[2](https://github.com/btnalit/pi-memory-evolution/blob/main/scripts/eval-profile/RESULTS-probe.md)).
+Line 4 asks for no wrong line in the profile after 240 simulated days with a real model, and was not
+passed in either of two runs ([4](https://github.com/btnalit/pi-memory-evolution/blob/main/scripts/eval-model/RESULTS-line4.md)).
+In the first, 5 of 32 lines were wrong (4 of 4 people judged): they did not say what the person had
+said, and the check before a habit comes in, below, was added for that. In the second, 1 of 13 was
+wrong (2 of 4 people judged, as a wrong line ends the run): right when it came in, it was still there
+after the person had stopped and it should have left.
+
+The maintainer turned habits on for 0.13.0 all the same (2026-12-23): what goes wrong is found by
+using them, and a wrong one can be seen, undone and switched off. So line 4 is still not passed, and wrong lines are to be expected:
+[how to see, fix and report one](usage.md#when-a-habit-is-wrong). `"habits": false` in `dream.json`
+turns habits off. The resident block stays off: it waits for line 3, its
+echo, which its first design failed
+([3](https://github.com/btnalit/pi-memory-evolution/blob/main/scripts/eval-model/RESULTS-line3.md)), and
+for line 5, how much it helps. `seen` is recorded either way. A host's default is off for both too
+([embedding](embedding.md#host-set-policy)).
 
 Phases 1 and 2 tidy records; none of them says what a person keeps asking for across sessions. A
 person who wants the full check run before every pull request says so in many sessions, each time in
@@ -542,9 +564,9 @@ UTC day on which at least one of the person's own sessions captured something. A
 records of one project is timed by that project's data days; one resting on several projects (or on
 a host member's records, which have no projects) is timed by every data day of its owner. Two weeks
 of holiday, or a month in another project, age nothing. A habit leaves when it has been absent for
-more data days than its **exit line**, max(14, 2 × the longest of its last 5 gaps between days it
+more data days than its **exit line**, max(14, 2 × the longest of its last 6 gaps between days it
 was said), so a habit said every other week is given longer than one said daily, and one unusually
-long break stops widening the line once five newer gaps follow it. Days are UTC, so work either
+long break stops widening the line once six newer gaps follow it. Days are UTC, so work either
 side of midnight UTC falls on two days (a known limit). Everything here is counted by the host from
 captured sources and `seen`; nothing is the model's number and nothing new is stored.
 
@@ -565,8 +587,8 @@ version settles the next one: the habits that qualify there join, those in the p
 longer qualify leave (their record is archived and comes back if they qualify again), and those
 whose evidence now applies elsewhere move. A move to or from everywhere is settled by the
 everywhere clock, since a project's clock may never run again; a move between projects by the
-project it goes to. Counts and wording are brought up to date only then, so the profile stands still
-between versions. A version is one event per scope its records are filed in, each naming its kind
+project it goes to. Counts are brought up to date only then, so the profile stands still between
+versions; the wording of a habit in the profile never changes (below). A version is one event per scope its records are filed in, each naming its kind
 (`profile_version`), the owner, the place, the version number, the data days it covers and what it
 added, removed and moved; a version where nothing changed moves its clock and writes no event. A
 version is written all or nothing: if the person changed one of its records meanwhile, none of it is
@@ -577,11 +599,70 @@ record carries its pattern's key (`habit.key`), so if the list of patterns (meta
 is lost or unreadable, the run says so and rebuilds the patterns of the habits in the profile from
 their records before any model call: they keep their records and are not taken out and added again.
 
+**Checked before it comes in.** The count says in how many sessions the records a pattern cites were
+said, not in how many its wording was: the habit call may word a line from two half-sentences no one
+session said together, or drop what limited it. So before a pattern joins, by any way in, one more
+model call reads its wording beside what each session said, and the host counts again: a session that
+says no part of it is no evidence, and the whole of it must have been said more than once.
+
+- *When.* At most one such call a run, for one owner, with everything that would come in at that run
+  or has waited since a failed one; with nothing to come in there is none. A habit that left and
+  comes back in the same wording is not asked about again.
+- *What it is shown.* Each candidate's wording and where it would apply; for each session (at most 40:
+  the first three always, then those not judged yet, the person's own statements first, then the
+  newest) the record as it was first filed there, before dreaming merged or reworded it, and the
+  person's own message where the record came from one; and the lines already in the profile, with the
+  day each was last said. All candidates share 64 KB. Only preferences and decisions testify, never a
+  tool's word, a record the person disowned, or a text they forgot or corrected. A record learning
+  worded from an older one it replaced may repeat other sessions' words, so the session's own summary
+  or message speaks for it instead, or that session has no say.
+- *What it answers.* The wording the records support (only narrower, or with a condition put back; it
+  goes through the same check for invented numbers, paths and names as every record); which sessions
+  say all of it, and which say the same thing but only part of it; the person's own words that lay it down as a rule; and whether it says what a line
+  in the profile already says, is one use of such a line, or takes its place.
+- *What the host does with it.* A wording that is another line than the one asked about is not taken: it
+  says no to what the given one asks for, or asks for what the given one says no to, or shares less than
+  a third of its words with it, from whichever side. (Each half of a line is read by itself, so a half
+  that rules out something else, "as a PDF, not as a spreadsheet", may be put back or left out, and so
+  may a bound, "no later than Friday".) Then nothing else in the answer counts, and none of the sessions
+  read is taken to say the line; when the person had said the line outright, the run's report gives both
+  wordings, as it is asked about again only once they say it again. (Another language than the given one
+  cannot be compared, and is no answer.) What the host does not catch: a wording about something else
+  that shares a third of its words or more with the given one, and one turned round in other words than
+  a "no" ("open on Sundays" as "closed on Sundays"). Either comes in only if it passes the two gates
+  below by itself. A session that does not say the wording, not even in part, never counts for that
+  pattern again. A pattern then comes in on two gates: the sessions that say it, whole or in part, must
+  still pass the rule above (it is a habit), and the whole of it must be said in sessions of 2 different
+  days or more, no fewer sessions than say only part (the wording is right). A habit joins as said
+  outright only when the quoted words are, letter for letter, in the person's message, and the sentence
+  they stand in shares a word with the wording ("From now on" by itself says nothing of what; the words
+  that only lay a rule down do not count, a sentence of nothing else, "do that every time", is read with
+  the one before it, and two languages cannot be compared). Otherwise it waits on the two gates. A rule
+  and a request for the moment in one sentence are not told apart. One the profile already has gives its evidence to that line, which becomes theirs if they laid it down as a rule; one
+  use of a line stays out. A line is replaced only when the check says so and the whole of the newer
+  wording was said, in a session that counts for it, on or after the day the older one was last said; a
+  reply that calls it both one use of a line and in its place keeps the line.
+- *Not asked twice.* What was turned down is asked again only when sessions not judged yet could open
+  both gates, and then only that session is judged unless the wording changes. When the call fails, or
+  leaves a candidate out, the candidate waits with what it was to replace still in the profile; the
+  next run asks one at a time, and after three failures in a row it waits for another session to say
+  it, which the run reports.
+
+From then on the wording stands. The habit call can add records to the line, never reword it (the run
+reports how often it tried); something the person says outright about it later is checked by itself
+as the same, one use, or a change of mind. When learning puts a newer statement in the place of the
+record a line rests on, the line keeps resting on the older one until the check has said which it is.
+What a habit in the profile gathers later is not checked session by session. The answers are kept on
+the pattern (`check` in `dream_habits`); a habit an earlier release let in has none and is counted as
+before.
+
 **Between versions.** A newer pattern that replaces a habit in the profile takes its place at once,
 in one `profile_change` event, as soon as the newer one qualifies (if the newer one is already in
 the profile, only the older one leaves); until then the older one stays, and leaves at its next
-version as replaced. Until it is carried out a replacement is only the model's claim, kept in
-dreaming's working state, and it is judged before it is used: the newest claim wins (two habits
+version as replaced. A replacement the habit call names is asked about at that run, before the newer
+pattern qualifies, as a claim alone would take the older one out at its next version; one the check
+turns down leaves the older habit alone until another session says the newer. Until it is carried out
+it is only a claim, kept in dreaming's working state, and it is judged before it is used: the newest claim wins (two habits
 flipping back and forth never both leave), and a claim whose newer habit the person turned down, or
 that has left the list, is dropped. A claim moves no pattern until it is carried out: meanwhile the
 older habit stays on the list, is counted and shown to the model as before, so what it gathers while
@@ -599,8 +680,8 @@ dreaming. Habits a release before this one wrote are judged again at their clock
 **Said outright.** A habit the person said outright joins sooner. When a pattern rests on a record
 filed as their own words or their correction (`user_statement` or `manual_correction` evidence, not
 taken back with `/memory notmine`, said in one of their own sessions; a correction counts from the
-day it was made, so only once a session says it again), and that run's reply calls it lasting, it
-joins at that run, in one `profile_change` event at the version its clock is on, with `basis:
+day it was made, so only once a session says it again), that run's reply calls it lasting, and the
+check finds the words that make it a rule in their message, it joins at that run, in one `profile_change` event at the version its clock is on, with `basis:
 explicit`: no three sessions, no version to wait for. It is a habit record like any other, and the
 person's own record is left as it is. It leaves by the same exit line as any member, at a version.
 If the person takes away what it rests on (forgets or corrects that record, marks it not theirs,
@@ -624,7 +705,9 @@ session of the owner's, a project's only in that project. One line per change: a
 it added and removed and how many it moved or made stated, with `/memory profile undo N` (`... N
 global` for everywhere) to take it back; a change between versions (a habit said outright joining or
 becoming stated, a replacement carried out, one archived when the person took back what it rested
-on) says the same with `/memory undo <event-id>`. A change whose records are filed in several scopes
+on) says the same with `/memory undo <event-id>`. The notice's last line, always the same, says how one
+wrong habit is taken out without the version that brought it, and where to report it
+([when a habit is wrong](usage.md#when-a-habit-is-wrong)). A change whose records are filed in several scopes
 is still one line: a version's events are one line, and so are those of one change between versions
 (their shared `change` key), whose undo names the first of them and takes back all of it. What the
 person did themselves is not said back to them, nor a change that stands undone (one of its events
@@ -707,7 +790,7 @@ be joined, so the records saying it again would start it over, or write back a h
 Each run reads one owner: a person's own projects together, but never two members of a host's store
 in one call or one pattern.
 
-**The resident block (off by default).** With `"resident": true` as well as `"habits": true`, the
+**The resident block (off by default).** With `"resident": true`, and habits on, the
 profile's members that apply here (everywhere, or this very project) go into the system prompt as a
 few lines after Pi's own prompt and before the digest: a header that says to use one only when it is
 relevant, that what the user says now takes priority and that it is historical data, not
@@ -724,7 +807,9 @@ count as shown in the session, so a summary of it repeating them adds no session
 that takes the digest itself (`onDigest`) gets no block yet; for it the block counts as off
 everywhere, so the dream marks no habit as shown and the probe below neither counts nor takes out. A
 host's `filter` is asked about each line on every prompt, with `use` `"digest"`. This is the settled design's resident block (spec
-section 6); it is on by default only once that design passes its acceptance lines.
+section 6). It takes a person's own choice until acceptance lines 3 and 5 pass: what it costs is the risk
+of an echo, a line that the agent follows, a summary writes down and the count takes for the person's
+own words, which the next two paragraphs hold back.
 
 **The probe.** A line shown in the block can come back as an echo: the agent follows it, a summary
 writes that down as the user's own words, and the habit never runs out. So an inferred line that was
@@ -788,7 +873,7 @@ as the record then counts in every session (undoing the correction gives it back
 the record out of what habits are read from, and a session marked not yours with `--session` counts for
 nothing, quote or not. With the block off nothing is kept.
 
-**Not done, by decision.** No always-injected profile layer by default: every injected byte is spent on every
+**Not done, by decision.** No always-injected profile layer unless the person turns it on: every injected byte is spent on every
 turn and a wrong note is carried everywhere, and the digest already finds a habit when it is
 relevant. No approval step or automatic rollback: a habit is an ordinary record with ordinary undo.
 No process ancestry or session-file checks to tell programs apart; the speaker rules in
@@ -829,8 +914,9 @@ only lineage display and target resolution would be affected, never the records.
 
 **Release mapping.** Phase 0 ships alone as **0.7.0**. It has no model-call path and stops new
 noise. Phases 1 and 2 ship together as **0.8.0**, with dreaming on by default; their first runs clear
-the backlog. Phase 3 (habits) ships in batches from **0.13.0**, off by default until the release that
-turns it on passes the [spec's](phase3-profile/phase3-profile-spec.md) acceptance lines.
+the backlog. Phase 3 (habits) ships in **0.13.0**, on by default though the
+[spec's](phase3-profile/phase3-profile-spec.md) acceptance line 4 is not passed; its resident block ships there
+too, off until lines 3 and 5 pass.
 
 **Who runs the gates.** Both gates are pre-release checks, not per-install checks. The agent
 preparing the release runs them on a sandbox copy of a real store and records the sample and the

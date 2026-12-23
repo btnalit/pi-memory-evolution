@@ -4,6 +4,7 @@
 //   node scripts/eval-model/line3/score.ts --dir <new run dir>     # docs/phase3-profile/data/t12/line3-result.json
 // That last line holds at 4a34c8b, before F17. Since F17 every call still replays (the run gives no branch, so
 // learning is asked the same), but dreaming holds back what the block may have echoed: see RESULTS-line3.md.
+// Up to 8910ac3 only: the dreaming prompt has since gained a sentence, so newer code stops at the first dream.
 // The replies are the subagents' text exactly as written (`accept`); calls.jsonl is the log of their hashes.
 // `--pack <run dir>` goes the other way: writes the repo's two files from a finished run.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";

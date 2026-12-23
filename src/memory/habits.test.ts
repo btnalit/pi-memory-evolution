@@ -7,9 +7,11 @@ import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { MemoryStore, type DurableMemory, type Source } from './memory-store.ts';
 import { DEFAULT_DREAM_POLICY } from './dream-policy.ts';
 
-// Habits are off by default (until the settled Phase 3 design lands); these tests turn them on.
+// These tests say what they need of the policy, whatever its defaults are.
 const HABITS = { ...DEFAULT_DREAM_POLICY, habits: true };
 import { runDream, summarize } from './dream.ts';
+import { ENTRY_PROMPT } from './entry.ts';
+import { passEntries } from '../../scripts/eval-profile/passed.ts';
 import { emptyHabitState, HABIT_PROMPT, habitId, parseHabitState } from './patterns.ts';
 import { member, planProfile, PROBE_WHY } from './profile.ts';
 import { dayBook } from './data-days.ts';
@@ -35,6 +37,7 @@ type Group = { statement: string; match: RegExp; same?: string; replaces?: strin
 function grouping(groups: Group[], assistant: RegExp = /^$/u): CompleteMemory & { inputs: { habits?: { id: string; statement: string }[]; records: { id: string; content: string }[] }[] } {
 	const inputs: { habits?: { id: string; statement: string }[]; records: { id: string; content: string }[] }[] = [];
 	const complete: CompleteMemory = async (_ctx, system, input) => {
+		if (system === ENTRY_PROMPT) return { model: 'fake/model', text: passEntries(input, groups.map((g) => g.match)) };
 		if (system !== HABIT_PROMPT) return { model: 'fake/model', text: JSON.stringify({ operations: [] }) };
 		const sent = JSON.parse(input) as (typeof inputs)[number];
 		inputs.push(sent);
@@ -78,7 +81,7 @@ test('a habit said in four sessions over three weeks is written once, as a prefe
 	assert.equal(habit!.id, habitId('local', parseHabitState(s.habitState())!.patterns.find((p) => p.statement === CHECK.statement)!.key));
 	assert.equal(habit!.kind, 'preference'); assert.equal(habit!.content, CHECK.statement);
 	assert.equal(habit!.habit!.sessions, 4); assert.equal(habit!.habit!.days, 21);
-	assert.deepEqual(report.habits, { read: 5, patterns: 2, added: 1, updated: 0, retired: 0, versions: 2 }, 'everywhere and /p each settle a version');
+	assert.deepEqual(report.habits, { read: 5, patterns: 2, added: 1, updated: 0, retired: 0, versions: 2, checked: 1 }, 'everywhere and /p each settle a version');
 	assert.deepEqual(habit!.profile, { basis: 'inferred', applies: '/p', version: 1, since: habit!.createdAt }, 'a member of the profile, in /p');
 	const found = retrieveMemories(s.readMemories(), 'what do I do before opening a pull request', 5).selected.map((m) => m.id);
 	assert.ok(found.includes(habit!.id), 'reaches the agent the way every record does');
@@ -401,7 +404,7 @@ test('a version whose records changed meanwhile is not written at all, and its c
 	state.patterns[0]!.cites.push(s.readMemories().find((m) => m.content === 'Run the check before a PR (s4).')!.id);
 	const notOwn = s.notOwnSessions(), memories = s.readMemories();
 	const plans = planProfile(state, new Map(), { byId: new Map(memories.map((m) => [m.id, m])), notOwn, book: dayBook(s.sourceDays(), notOwn), now: Date.now(),
-		runId: 'abcdef12', blocked: () => false, reverted: () => false, join: true, clocks: (o, a) => s.profileState().state.clocks[o]?.[a] });
+		runId: 'abcdef12', blocked: () => false, reverted: () => false, join: true, clocks: (o, a) => s.profileState().state.clocks[o]?.[a], entry: null });
 	const version = plans.find((p) => p.header.applies === '/p')!;
 	assert.equal(version.header.version, 2);
 	// The person pins it before the plan is written: nothing of the version is written, and the clock waits.

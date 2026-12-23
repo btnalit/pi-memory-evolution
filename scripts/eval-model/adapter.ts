@@ -9,7 +9,7 @@ import { join } from "node:path";
 import type { CompleteMemory } from "../../src/adapter/pi-api.ts";
 
 /** What a call is for, so the log and the report can count them. */
-export type Purpose = "assistant" | "summary" | "learning" | "habits" | "dream" | "answer";
+export type Purpose = "assistant" | "summary" | "learning" | "habits" | "entry" | "dream" | "answer";
 
 /** Thrown when a call has no reply on file: the run stops for this person until it has one. */
 export class Pending extends Error {
@@ -20,6 +20,9 @@ export class Pending extends Error {
 
 export interface Call { key: string; purpose: Purpose; system: string; input: string }
 export interface Reply { key: string; purpose: Purpose; model: string; text: string; tokens?: number }
+/** Where a reply's model name comes from: "log", the session's event log named it; "dispatch", the log could
+ * not be read and this is the model the agent definition asks for, not checked. */
+export type ModelFrom = "log" | "dispatch";
 
 export const sha256 = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
 /** A call is named by its exact text: the same prompt always gets the same reply. */
@@ -84,16 +87,17 @@ const textOf = (content: unknown): string => typeof content === "string" ? conte
 
 const PURPOSES: [RegExp, Purpose][] = [
 	[/^You read a user's memory records and find their standing habits\./u, "habits"],
+	[/^You check habits before they enter a user's profile\./u, "entry"],
 	[/^You are tidying a small memory store offline/u, "dream"],
 ];
-/** Which of the extension's prompts this is: the habit call, the tidying call, else learning. */
+/** Which of the extension's prompts this is: the habit call, the entry check, the tidying call, else learning. */
 export const purposeOf = (system: string): Purpose => PURPOSES.find(([re]) => re.test(system))?.[1] ?? "learning";
 
 /** Takes a subagent's reply file into the run: the text exactly as written, and one line in calls.jsonl. */
-export function accept(dir: string, call: Call, text: string, model: string, tokens?: number): Reply {
+export function accept(dir: string, call: Call, text: string, model: string, tokens?: number, from: { modelFrom?: ModelFrom; agent?: string; client?: string } = {}): Reply {
 	const reply: Reply = { key: call.key, purpose: call.purpose, model, text, ...(tokens === undefined ? {} : { tokens }) };
 	writeFileSync(join(dir, "replies", `${call.key}.json`), JSON.stringify(reply));
 	appendFileSync(join(dir, "calls.jsonl"), `${JSON.stringify({ key: call.key, purpose: call.purpose, system: sha256(call.system), input: sha256(call.input),
-		reply: sha256(text), model, ...(tokens === undefined ? {} : { tokens }) })}\n`);
+		reply: sha256(text), model, ...(tokens === undefined ? {} : { tokens }), ...from })}\n`);
 	return reply;
 }

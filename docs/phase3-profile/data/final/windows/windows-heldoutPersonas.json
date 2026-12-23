@@ -1,0 +1,117 @@
+{
+	"rules": "C",
+	"gaps": [
+		5,
+		6
+	],
+	"users": 3000,
+	"results": {
+		"heldoutPersonas": {
+			"sparse": {
+				"lastingOut": {
+					"values": [
+						0.064,
+						0.064
+					],
+					"difference": 0,
+					"ci": [
+						0,
+						0
+					]
+				},
+				"lastingExits": {
+					"values": [
+						0.056,
+						0.056
+					],
+					"difference": 0,
+					"ci": [
+						0,
+						0
+					]
+				},
+				"stoppedIn": {
+					"values": [
+						0.007,
+						0.008
+					],
+					"difference": 0.001,
+					"ci": [
+						0,
+						0.002
+					]
+				}
+			},
+			"normal": {
+				"lastingOut": {
+					"values": [
+						0.758,
+						0.694
+					],
+					"difference": -0.065,
+					"ci": [
+						-0.075,
+						-0.054
+					]
+				},
+				"lastingExits": {
+					"values": [
+						0.524,
+						0.48
+					],
+					"difference": -0.044,
+					"ci": [
+						-0.052,
+						-0.037
+					]
+				},
+				"stoppedIn": {
+					"values": [
+						0.141,
+						0.151
+					],
+					"difference": 0.01,
+					"ci": [
+						0.006,
+						0.016
+					]
+				}
+			},
+			"heavy": {
+				"lastingOut": {
+					"values": [
+						1.479,
+						1.35
+					],
+					"difference": -0.13,
+					"ci": [
+						-0.145,
+						-0.116
+					]
+				},
+				"lastingExits": {
+					"values": [
+						1.002,
+						0.916
+					],
+					"difference": -0.085,
+					"ci": [
+						-0.096,
+						-0.075
+					]
+				},
+				"stoppedIn": {
+					"values": [
+						0.29,
+						0.291
+					],
+					"difference": 0.001,
+					"ci": [
+						0,
+						0.003
+					]
+				}
+			}
+		}
+	}
+}

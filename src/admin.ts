@@ -83,8 +83,9 @@ export interface MemoryAdmin {
 	/** One record with its evidence and history, or undefined. */
 	get(id: string): AdminMemoryDetail | undefined;
 	/** Preferences, the records about the person rather than the work: not forgotten, newest change first.
-	 * Each carries its provenance, evidence and `learnedAt`, and is edited with `correct`, `confirm` or `forget`. */
-	profile(): AdminMemory[];
+	 * Each carries its provenance, evidence and `learnedAt`, and is edited with `correct`, `confirm` or `forget`.
+	 * Habits in the person's profile are preferences and in here too, but this is not the list of its members. */
+	preferences(): AdminMemory[];
 	/** Every conflicted record, and every record a conflicted record contradicts, newest change first. */
 	conflicts(): AdminMemory[];
 	correct(id: string, content: string): { eventId: string };
@@ -215,7 +216,7 @@ export function openMemoryAdmin(options: MemoryAdminOptions): MemoryAdmin {
 			const records = store.readMemories(bound);
 			return show(selectRelevantMemories(records, recallQuery(query), limit, Date.now(), { includeDormant: true }), partnerIndex(records));
 		},
-		profile() {
+		preferences() {
 			const records = store.readMemories(bound);
 			return show(records.filter((m) => m.kind === "preference" && m.status !== "forgotten").sort(newestFirst), partnerIndex(records));
 		},

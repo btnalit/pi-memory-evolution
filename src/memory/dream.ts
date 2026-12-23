@@ -10,10 +10,11 @@ import { failureCode, EvolutionError, type FailureCode } from "./recovery.ts";
 import type { Diagnostic } from "./diagnostics.ts";
 import { contextFor, modelKey, routeCandidates, siblingEligible } from "./scheduler.ts";
 import { callTimeoutMs } from "./locality.ts";
-import { packGroups, planHygiene, reverted, selectGroups, type HygieneRule } from "./dream-select.ts";
+import { active, packGroups, planHygiene, reverted, selectGroups, type HygieneRule } from "./dream-select.ts";
 import { DREAM_PROMPT, dreamPayload, judgeDream } from "./dream-contract.ts";
-import { emptyHabitState, habitId, HABIT_INPUT_BYTES, habitInput, habitMaterial, HABIT_PROMPT, joinFound, judgeHabits, listOrder, ownerOf, parseHabitState, restorePatterns } from "./patterns.ts";
-import { member, onProbe, planProfile, PROBE_WHY, recoverClock, type ProbeOut, type ProfilePlan } from "./profile.ts";
+import { emptyHabitState, habitId, HABIT_INPUT_BYTES, habitInput, habitMaterial, HABIT_PROMPT, joinFound, judgeHabits, listOrder, ownerOf, parseHabitState, restorePatterns, splitReplaced, type HabitState } from "./patterns.ts";
+import { member, onProbe, planProfile, PROBE_WHY, recoverClock, type Asked, type ProbeOut, type ProfilePlan } from "./profile.ts";
+import { askNow, ENTRY_PROMPT, entryCall, failed, judgeEntries, markWaiting, settleEntries, type Refused, type Settling } from "./entry.ts";
 import { quotesOf } from "./quality.ts";
 import { seenOf } from "./seen.ts";
 import { dayBook } from "./data-days.ts";
@@ -44,11 +45,15 @@ export interface DreamReport {
 	/** Operations the host set aside, and why, by rule. */
 	setAside: Record<string, number>;
 	/** Habits (patterns.ts): records read, patterns known after the run, habit records written.
-	 * `notCompared`: statements kept unchecked, as no record they cite shares a script with them. */
-	habits: { read: number; patterns: number; added: number; updated: number; retired: number; versions: number; notCompared?: number };
+	 * `notCompared`: statements kept unchecked, as no record they cite shares a script with them. `checked`: the
+	 * patterns the entry check was asked about (F20). */
+	habits: { read: number; patterns: number; added: number; updated: number; retired: number; versions: number; notCompared?: number; checked?: number };
 	/** Each member the run's versions took out on probe, and why (F17 convention 12 ②, rev 179): no event says
 	 * so, so this is where it is told. Present only when one went out. */
 	outOnProbe?: ProbeOut[];
+	/** Each line said outright the entry check worded as another line, which the host does not take (F20): what was
+	 * asked about, and the wording given. Present only when there was one. */
+	refused?: Refused[];
 }
 const emptyReport = (runId: string, manual: boolean): DreamReport => ({ runId, manual, hygiene: { duplicates: 0, contained: 0, fragments: 0, conflicts: 0 },
 	groups: 0, merged: 0, mergedAway: 0, retired: 0, rewritten: 0, calls: 0, usd: 0, waiting: 0, models: [], failures: [], events: 0, setAside: {},
@@ -61,10 +66,12 @@ export function summarize(r: DreamReport): string {
 		+ `hygiene retired ${hygiene} (duplicates ${r.hygiene.duplicates}, contained ${r.hygiene.contained}, fragments ${r.hygiene.fragments}, stale conflicts ${r.hygiene.conflicts ?? 0}); `
 		+ (r.habits && (r.habits.read || r.habits.added || r.habits.updated || r.habits.retired || r.habits.versions)
 			? `habits: read ${r.habits.read}, ${r.habits.patterns} pattern(s), added ${r.habits.added}, updated ${r.habits.updated}, retired ${r.habits.retired}`
-				+ `${r.habits.versions ? `, ${r.habits.versions} profile version(s)` : ""}${r.habits.notCompared ? `, ${r.habits.notCompared} statement(s) not compared` : ""}; ` : "")
+				+ `${r.habits.checked ? `, checked ${r.habits.checked}` : ""}${r.habits.versions ? `, ${r.habits.versions} profile version(s)` : ""}${r.habits.notCompared ? `, ${r.habits.notCompared} statement(s) not compared` : ""}; ` : "")
 		+ `${r.calls} call(s)${r.usd ? `, $${r.usd.toFixed(2)} reported` : ""}${r.failures.length ? `; failed: ${r.failures.join(", ")}` : ""}`
 		+ (Object.keys(r.setAside ?? {}).length ? `; set aside: ${Object.entries(r.setAside).map(([k, n]) => `${n}× ${k}`).join(", ")}` : "")
-		+ outOnProbe(r);
+		+ outOnProbe(r)
+		+ (Array.isArray(r.refused) ? r.refused.filter((x) => typeof x?.given === "string" && typeof x.worded === "string")
+			.map((x) => `; said outright, not taken as worded: ${x.id} "${x.given}" => "${x.worded}"`).join("") : "");
 }
 /** The members a run took out on probe, each by id, its clock and version, grouped by why. Read wide: a stored
  * report from an older release has none, and an entry out of shape is left out. */
@@ -225,12 +232,15 @@ export async function runDream(store: MemoryStore, ctx: ExtensionContext, signal
 	}
 }
 
-/** At most one call: the records of one owner that changed since it was last read (all of them the
- * first time), beside the patterns found so far. Then every pattern is counted again, free and local,
- * and the habit records follow the count. With `habits` off nothing is read and no habit is added,
- * but the ones there are still counted, and retired when they no longer pass. */
+/** At most two calls (I15). One finds habits: the records of one owner that changed since it was last read
+ * (all of them the first time), beside the patterns found so far. Then every pattern is counted again, free
+ * and local, and the habit records follow the count. The other is made only when something would come into the
+ * profile, or replace a line of it: the entry check (entry.ts), which reads what each session really said.
+ * With `habits` off nothing is read or asked and no habit is added, but the ones there are still counted,
+ * and retired when they no longer pass. */
 async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Model | undefined, signal: AbortSignal, options: DreamOptions, report: DreamReport): Promise<void> {
-	const saved = store.habitState(), parsed = parseHabitState(saved), state = parsed ?? emptyHabitState();
+	const saved = store.habitState(), parsed = parseHabitState(saved);
+	let state = parsed ?? emptyHabitState();
 	// Patterns whose list was lost come back from the members that carry their key, before any model
 	// call, so the members keep their ids (rather than leaving as orphans and joining again anew).
 	const restored = restorePatterns(state, store.readMemories());
@@ -283,7 +293,7 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 					const judged = judgeHabits(reply.text, { ...call, quoted: new Set(fresh.filter((m) => quotesOf(m)?.length).map((m) => m.id)) });
 					for (const [why, n] of Object.entries(judged.setAside)) report.setAside[`habits: ${why}`] = (report.setAside[`habits: ${why}`] ?? 0) + n;
 					if (judged.notCompared) report.habits.notCompared = (report.habits.notCompared ?? 0) + judged.notCompared;
-					for (const [older, by] of joinFound(state, owner, judged.found, lasting)) replaced.set(older, { owner, by });
+					for (const [older, by] of joinFound(state, owner, judged.found, lasting, byId, report.setAside)) replaced.set(older, { owner, by });
 					state.read[owner] = { watermark, backlog: call.left };
 					report.habits.read += call.sent.length;
 				} catch (error) {
@@ -298,11 +308,39 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 	const versions = store.profileVersions();
 	// A state that cannot be read: each clock goes on from its newest version event, so no version is numbered twice.
 	if (lost) report.failures.push("profile: state unreadable, clocks recovered from history");
-	const plans = planProfile(state, replaced, { byId: new Map(memories.map((m) => [m.id, m])), notOwn, disowned: store.disownedSessions(), book: dayBook(store.sourceDays(), notOwn),
-		now: Date.now(), runId: report.runId, blocked: (scope, text) => store.textBlocked(scope, text), reverted: (m) => reverted(m, dctx),
-		join: options.policy.habits, clocks: (owner, applies) => clocks.clocks[owner]?.[applies] ?? recoverClock(versions, owner, applies),
-		warn: (line) => report.failures.push(line), lasting, probeEvery, shown: store.residentShown() }, report.setAside);
-	for (const plan of plans) {
+	const byId = new Map(memories.map((m) => [m.id, m])), book = dayBook(store.sourceDays(), notOwn);
+	splitReplaced(state, byId);
+	// What an earlier run had no answer for is asked again as it was found then (F20 convention 4). A claim is
+	// dropped once the older line is gone.
+	for (const p of state.patterns) {
+		if (p.check?.asks?.lasting) lasting.add(p.key);
+		for (const older of Object.keys(p.check?.claims ?? {})) {
+			const m = byId.get(habitId(p.owner, older));
+			if (!m || !active(m) || !m.habit) delete p.check!.claims![older];
+			else if (!replaced.has(older)) replaced.set(older, { owner: p.owner, by: p.key });
+		}
+	}
+	const disownedAt = store.disownedSessions(), shown = store.residentShown(), confirmed = new Set<string>(), now = Date.now();
+	/** The plans for a list of patterns, what in it waits for the entry check, and what the run has to say of them. */
+	const plan = (from: HabitState) => {
+		const waiting: Asked[] = [], aside: Record<string, number> = {}, warned: string[] = [];
+		const plans = planProfile(from, replaced, { byId, notOwn, disowned: disownedAt, book,
+			now, runId: report.runId, blocked: (scope, text) => store.textBlocked(scope, text), reverted: (m) => reverted(m, dctx),
+			join: options.policy.habits, clocks: (owner, applies) => clocks.clocks[owner]?.[applies] ?? recoverClock(versions, owner, applies),
+			warn: (line) => warned.push(line), lasting, probeEvery, shown, entry: { ask: (a) => waiting.push(a), confirmed } }, aside);
+		return { plans, waiting, aside, warned };
+	};
+	// Planned on a copy first. Only when something waits is a call made, and the profile planned again with its answer.
+	const trial = structuredClone(state);
+	let planned = plan(trial);
+	if (planned.waiting.length && primary && options.policy.habits && !signal.aborted) {
+		await checkEntries(store, ctx, primary, signal, options, report, { state, byId, notOwn, book, replaced, confirmed, lasting }, planned.waiting);
+		planned = plan(state);
+	} else state = trial;
+	markWaiting(state, planned.waiting);
+	for (const [why, n] of Object.entries(planned.aside)) report.setAside[why] = (report.setAside[why] ?? 0) + n;
+	report.failures.push(...planned.warned);
+	for (const plan of planned.plans) {
 		const what = plan.kind === "profile_version" ? `version ${plan.header.version} of ${plan.header.applies}` : "change";
 		let events: string[] | undefined, out: ProbeOut[] = [];
 		// Each plan is written all or nothing, and one that cannot be written never stops the others or
@@ -329,6 +367,41 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 	store.setHabitState(state);
 	// A member out on probe said again since: back in the block from the next session (T8 convention 3).
 	if (probeEvery) try { store.endProbe(); } catch (error) { report.failures.push(`profile: probe not checked (${error instanceof Error ? error.message : String(error)})`); }
+}
+
+/** The entry check (F20, entry.ts): one call about what waits, for one owner, and what it answers goes onto the
+ * patterns. Whatever gets no usable answer still waits, and the next run asks again. */
+async function checkEntries(store: MemoryStore, ctx: ExtensionContext, primary: Model, signal: AbortSignal, options: DreamOptions, report: DreamReport,
+	c: Omit<Settling, "aside" | "refused">, waiting: readonly Asked[]): Promise<void> {
+	// Told on a copy of the list: the patterns themselves carry the answer.
+	const real = new Map(c.state.patterns.map((p) => [p.key, p]));
+	const all = waiting.flatMap((a) => { const pattern = real.get(a.pattern.key); return pattern ? [{ ...a, pattern }] : []; });
+	// A host's members are never asked about together; the one with the most waiting goes first.
+	const owners = new Map<string, Asked[]>();
+	for (const a of all) (owners.get(a.pattern.owner) ?? owners.set(a.pattern.owner, []).get(a.pattern.owner)!).push(a);
+	const asked = [...owners].map(([, list]) => askNow(list)).sort((a, b) => b.length - a.length)[0] ?? [];
+	if (!asked.length) return;
+	const aside = (why: string) => { report.setAside[why] = (report.setAside[why] ?? 0) + 1; };
+	const call = entryCall(store, asked, c, aside);
+	if (!call) return;
+	store.dreamLease(report.runId);
+	const reply = await routedCall(store, ctx, primary, ENTRY_PROMPT, call.input, signal, options, report, true);
+	if (reply === "stop") return;
+	const giveUp = (a: Asked, why: string) => {
+		const id = habitId(a.pattern.owner, a.pattern.key);
+		if (failed(a)) report.failures.push(`entry check: ${id} set down until another session says it (${why})`);
+	};
+	if (!reply) { for (const { asked: a } of call.candidates.values()) giveUp(a, "no answer"); return; }
+	report.habits.checked = call.candidates.size;
+	let verdicts: ReturnType<typeof judgeEntries>;
+	try { verdicts = judgeEntries(reply.text, call); }
+	catch (error) {
+		report.failures.push(`${reply.model}: entry check ${failureCode(error)}`);
+		for (const { asked: a } of call.candidates.values()) giveUp(a, "no answer");
+		return;
+	}
+	for (const [label, v] of verdicts) if (typeof v === "string") { aside(`entry check: ${v}`); giveUp(call.candidates.get(label)!.asked, v); }
+	settleEntries(call, verdicts, { ...c, aside, refused: (r) => (report.refused ??= []).push(r) });
 }
 
 /** What a profile event says it did, for the person reading history. */
