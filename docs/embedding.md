@@ -332,8 +332,8 @@ one, or a recall query with no searchable words. A record it does not return `tr
 for, including when it throws, is treated as absent for that use: it is not shown and does not
 take a place another record could have had. The filter must be synchronous: a promise is not
 `true`, so each record the filter returns a promise for is hidden (an async filter hides
-everything), and the extension then warns once and says so in
-`/memory status`. The filter can only remove records; it cannot add or
+everything), and the extension then warns once (`host_error`, with
+[`onNotice`](#what-memory-tells-the-person)) and says so in `/memory status`. The filter can only remove records; it cannot add or
 change one (it receives a frozen copy of each record, the same object again until the store
 next changes), and filtering changes nothing in the store.
 `/memory explain` reports how many records the filter hid from the last automatic recall as
@@ -343,7 +343,7 @@ empty prompt, one with no searchable words and no earlier topic in the session t
 one that only switches topic),
 because the filter was not asked then. `/memory` commands are the user's own view
 and are not filtered; a host that does not want the agent's user to see a record should not expose
-those commands for that user.
+those commands for that user ([`commands: false`](#doing-without-the-memory-command)).
 
 The filter governs what the agent sees, not what the background learning and dreaming models
 read. Those still work over the whole store, and dreaming may merge a hidden record with a
@@ -352,6 +352,87 @@ on its own. A habit dreaming writes from several records is a record of its own 
 the filter judges it without its records. One habit call reads one owner's records: the members
 of a store are never sent together or counted together. A host that must keep a record away from
 every model should keep it in another store.
+
+## What memory tells the person
+
+Memory now and then says something nobody asked for: that dreaming changed the person's profile or
+tidied records, that learning failed or stands paused, that a background call used another model. A
+standalone install says it in Pi's UI. A host that does not pass Pi's notifications on would lose it, because
+what was said once is not said again. It takes the notices itself instead:
+
+```ts
+export default createMemoryEvolution({
+	stateDir,
+	onNotice: async (notice) => {
+		if (notice.kind === 'host_error') { log.error(notice.text); return; }   // our own bug, not the member's news
+		await inbox.upsert(notice.id, notice);   // a rejection means: not received
+	},
+});
+```
+
+With `onNotice` none of these goes to Pi's UI, and it makes no difference whether there is one. The replies to a
+person's own `/memory` command are not notices and stay where they are.
+
+| Field | Meaning |
+|---|---|
+| `id` | the same when the same notice is given again, so a host can drop one it already has |
+| `kind` | `profile`, `dream`, `learning_failed`, `learning_paused`, `fallback`, `fallback_remote` or `host_error`, below |
+| `level` | `"info"` or `"warning"` |
+| `text` | the notice for a person to read, in English, with recognized secrets taken out |
+| `ids` | for `profile` and `dream`, the records it is about; empty for the others |
+| `changes` | for `profile`, each change to the profile, oldest first per place, for a host that words it itself |
+| `runId` | for `dream`, the run, which the admin's `undoDream(runId)` takes back |
+| `sourceId` | the captured source learning was at, when there is one |
+
+| `kind` | When |
+|---|---|
+| `profile` | at the first prompt of the next session it applies to, after dreaming changed the person's habits ([being told](dreaming.md#phase-3--habits)) |
+| `dream` | when an automatic run that changed records ends |
+| `learning_failed` | when learning from a source failed; it tries again by itself. Without a `sourceId`, when another memory operation did, such as opening the store. Nothing stored is lost |
+| `learning_paused` | when learning from some sources no longer tries again by itself: at a session's first prompt, and when more join them during a session |
+| `fallback` | when a background call used another model than the session's |
+| `fallback_remote` | just before learning or dreaming sends its input from a local model to a hosted one that `fallbackModels` does not list ([recovery](recovery.md)) |
+| `host_error` | once per load, when the host's own code is wrong: its `filter` or `requestHeaders` returned a promise. For the host's developer, not for the person |
+
+Each entry of `changes` has `applies` (`"global"`, or a project's path), `version` (missing for a
+change made between two versions), `eventIds`, and five lists of record ids: `added`, `removed`,
+`moved`, `rebased` (now resting on the person's own words) and `replaced` (of `removed`, those a new habit took the
+place of). The text says at most the 3 newest changes per place and counts the rest; `changes` has them all. To take a
+change back, `undo` each of its `eventIds` with the admin. There is one for each scope it was filed in, so a host with one
+`scope` has one. A habit and the one that took its place come back together, so the event of the other may then
+answer that it is already undone.
+
+**Received, or given again.** Nothing waits for `onNotice`: the prompt and the model call go on. A notice is received
+when the call returns, or its promise fulfils, within 5 seconds with anything but `false`. One that throws, rejects,
+returns `false` or answers later is not, and `/memory status` counts it. Then:
+
+- a `profile` change, a `dream`'s result (the 20 newest runs) and `learning_paused` are given again at the first prompt of the
+  next session, until they are received. Within one session they are not repeated. A change or a run the person has
+  undone meanwhile is left out;
+- the others are given again when they happen again, as they are about that moment.
+
+What was received is not given again. A failure or a fallback that goes on happening is told once an hour at most, each
+hour under a new `id`. The same notice can still come twice, when two processes start a session together, or when the host's yes came
+too late or as the session closed: compare the `id`. A `profile` notice that has gained a newer change since is
+another notice, with another `id`.
+
+`onNotice` runs in the middle of a prompt or of background work, so it should hand the notice over and return.
+The text of a `profile` notice quotes habits, whatever the host's `filter` hides from the agent: it is for the person,
+like the `/memory` commands. It names `/memory` commands unless the host turned them off, and leaves out the line a
+standalone install ends with, which names this project's issue tracker.
+
+## Doing without the /memory command
+
+```ts
+export default createMemoryEvolution({ stateDir, commands: false });
+```
+
+The `/memory` command can correct, forget, import, export and back up, and what it does does not pass through the host. A host
+with its own page for all that sets `commands: false`: the command is not registered, and no notice or
+`memory_recall` error names it. The `memory_recall` tool stays. The host's page uses the
+[admin interface](#managing-a-users-memory-from-the-host). The default is `true`.
+
+Without the command `/memory status` is not there either, so the counts this page says it shows are not visible.
 
 ## Telling background calls apart
 

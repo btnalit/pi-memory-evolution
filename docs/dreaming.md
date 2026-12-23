@@ -489,8 +489,8 @@ The default is automatic with occasional observation, so everything a person nee
 
 - `/memory status`: `Dreaming: last run <date> — 4 groups, merged 9→4, retired 6, rewritten 2,
   $0.21; next after 24h and 5 sessions or 40 changes; about 70 groups waiting`.
-- One notice per run that changed something: `Memory dreaming tidied 4 groups; /memory dream undo
-  reverts this run`.
+- One notice per automatic run that changed something: `Memory dreaming tidied 4 groups; /memory dream undo
+  reverts this run`. A host with `onNotice` gets it instead; until it has, the run's row carries `untold`.
 - `/memory dream preview`: selection only, with no model call. It lists the groups that would be
   sent, with their debt reasons and short excerpts.
 - `/memory dream undo [run-id]`: undoes the run's events, newest first. Without an id it takes
@@ -733,7 +733,8 @@ is still one line: a version's events are one line, and so are those of one chan
 (their shared `change` key), whose undo names the first of them and takes back all of it. What the
 person did themselves is not said back to them, nor a change that stands undone (one of its events
 undone is all of it). At most the 3 newest lines per place are said; older ones are counted and are
-in `/memory history`. Without a UI nothing is said and nothing is marked said. Nor while habits are
+in `/memory history`. A host with `onNotice` is given all of it instead, as data, with a UI or without, and it is marked said
+once the host has it ([embedding](embedding.md#what-memory-tells-the-person)). Otherwise, without a UI nothing is said and nothing is marked said. Nor while habits are
 off: versions still settle then and members still leave at their line, but none of it is said or
 marked said, so the first session after habits are turned on again says the newest 3 lines per place
 and counts the rest. What was said is kept per owner and place as the last event said (metadata

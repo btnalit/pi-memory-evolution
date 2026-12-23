@@ -16,7 +16,7 @@ import { isPathScope } from "./origin.ts";
 import { rejection, salvageable, type DroppedClaim, type RecordAliases, type RecordQuote } from './output.ts';
 import { modelLabel, OUTPUT_PROTOCOL_VERSION, parseDiagnostic, validDiagnostic, type Diagnostic, type DiagnosticReason } from './diagnostics.ts';
 import { SCHEMA_VERSION, SUPPORTED_SCHEMAS } from './limits.ts';
-import { budgetUntil, reserveCall, finishCall, takeNotice, routeUntil, routeCode, estimatedCost, type CallOptions } from './processing-state.ts';
+import { budgetUntil, reserveCall, finishCall, takeNotice, noticeTaken, routeUntil, routeCode, estimatedCost, type CallOptions } from './processing-state.ts';
 import { emptyUntil, reliability, routeRecords, routeYields, seedFromHistory, unreliable, EMPTY_MIN_CHARS, ROUTE_STATS_HALF_LIFE_MS, type RouteRecord, type RouteYield } from './route-stats.ts';
 import { loadRoutingPolicy, type RoutingPolicy } from './routing-policy.ts';
 import { MAX_ANCESTORS, versionDrafts } from './versions.ts';
@@ -203,6 +203,8 @@ export function aliasRequests(run: Pick<EvolutionRun, "source" | "candidates" | 
 /** Records changed this recently may be in flight in another process; dreaming leaves them for later. */
 const DREAM_SETTLE_MS = 10 * 60_000;
 const DREAM_LEASE_MS = 15 * 60_000;
+/** Dream results a host has not taken that are given again at a session's first prompt, the newest ones. */
+const UNTOLD_RUNS = 20;
 
 export interface DreamState { lastRunAt?: string; watermark: number; waiting: number }
 /** Content-addressed: the same claim of the same kind in the same origin is one record. */
@@ -1094,9 +1096,11 @@ export class MemoryStore {
 	pausedJobs(): number {
 		return Number(this.db.prepare(`SELECT COUNT(*) AS n FROM sources WHERE state IN ('pending','failed') AND ${pausedSQL(this.policy)}`).get()!.n);
 	}
-	takeNotice(identity: string, now = Date.now()): boolean {
-		return this.transaction(() => takeNotice(this.db, identity, now));
+	takeNotice(identity: string, now = Date.now(), keepMs?: number): boolean {
+		return this.transaction(() => takeNotice(this.db, identity, now, keepMs));
 	}
+	/** Whether `takeNotice` would say no, without marking anything: a host's notice is marked only once it is taken. */
+	noticeTaken(identity: string, now = Date.now()): boolean { return noticeTaken(this.db, identity, now); }
 	jobNoticeKey(id: string): string {
 		const row = this.db.prepare(`SELECT last_error,diagnostic,${pausedSQL(this.policy)} AS paused FROM sources WHERE id=?`).get(id);
 		return JSON.stringify([id, row?.last_error, row ? parseDiagnostic(row.diagnostic).reason : '', !!row?.paused]);
@@ -1451,8 +1455,9 @@ export class MemoryStore {
 	 * newest last, at most `NOTICE_LINES` per place with the rest counted; and marked said, in the same
 	 * transaction, so two processes starting a session together say it once. Events the person wrote, ones
 	 * that stand undone and ones that changed nothing are passed over. An unreadable record of what was said
-	 * is set to now, saying nothing older (`reset`). */
-	takeProfileNotices(owner: string, places: readonly string[]): { clocks: NoticeClock[]; reset: boolean } {
+	 * is set to now, saying nothing older (`reset`). `later`: a place with something to say is not marked;
+	 * `profileNoticesTaken` does that with `top` once a host has it, so it may be given twice, never lost. */
+	takeProfileNotices(owner: string, places: readonly string[], later = false): { clocks: NoticeClock[]; reset: boolean; top: number } {
 		return this.transaction(() => {
 			const row = this.db.prepare("SELECT value FROM metadata WHERE key='profile_notice'").get();
 			let value: unknown;
@@ -1479,11 +1484,28 @@ export class MemoryStore {
 				}
 				// Merged first, then judged: a unit that says nothing or stands undone is passed over.
 				const events = [...units.values()].filter((u) => !u.undone).map((u) => mergeNotice(u.events)).filter((e) => saysSomething(e.header));
-				clocks.push({ applies, events: events.slice(-NOTICE_LINES), more: Math.max(0, events.length - NOTICE_LINES), turnedDown: events.length ? this.turnedDown(owner, applies) : 0 });
-				(marks.seen[owner] ??= {})[applies] = top;
+				clocks.push({ applies, events: events.slice(-NOTICE_LINES), more: Math.max(0, events.length - NOTICE_LINES), turnedDown: events.length ? this.turnedDown(owner, applies) : 0,
+					...(events.length > NOTICE_LINES ? { older: events.slice(0, -NOTICE_LINES) } : {}) });
+				if (!later || !events.length) (marks.seen[owner] ??= {})[applies] = top;
 			}
-			this.db.prepare("INSERT INTO metadata VALUES ('profile_notice',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(marks));
-			return { clocks, reset };
+			this.writeNoticeMarks(marks);
+			return { clocks, reset, top };
+		});
+	}
+	private writeNoticeMarks(marks: NoticeMarks): void {
+		this.db.prepare("INSERT INTO metadata VALUES ('profile_notice',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(marks));
+	}
+	/** A host took what `takeProfileNotices` read for it: said there up to `top`, and no further back than
+	 * what another process marked meanwhile. */
+	profileNoticesTaken(owner: string, places: readonly string[], top: number): void {
+		this.transaction(() => {
+			const row = this.db.prepare("SELECT value FROM metadata WHERE key='profile_notice'").get();
+			let marks: NoticeMarks | undefined;
+			try { marks = row && parseNoticeMarks(JSON.parse(String(row.value))); } catch { /* unreadable: the next read resets it */ }
+			if (!marks) return;
+			const seen = marks.seen[owner] ??= {};
+			for (const applies of places) seen[applies] = Math.max(seen[applies] ?? 0, top);
+			this.writeNoticeMarks(marks);
 		});
 	}
 	/** Where the owner's profile stands in each of `places`, for /memory status (T9 convention 7). */
@@ -1590,6 +1612,27 @@ export class MemoryStore {
 	dreamRuns(limit = 1): { id: string; startedAt: number; finishedAt: number; data: Record<string, unknown> }[] {
 		return this.db.prepare("SELECT id,started_at,finished_at,data FROM dream_runs ORDER BY started_at DESC, rowid DESC LIMIT ?").all(limit)
 			.map((r) => ({ id: String(r.id), startedAt: Number(r.started_at), finishedAt: Number(r.finished_at), data: JSON.parse(String(r.data)) }));
+	}
+	/** The finished automatic runs whose result the host has not taken (`untold`, dream.ts), oldest first, at
+	 * most the newest `limit`. One the person has undone since has nothing to tell and is let go. */
+	untoldDreamRuns(limit = UNTOLD_RUNS): Record<string, unknown>[] {
+		return this.transaction(() => {
+			const runs = this.db.prepare("SELECT id,data FROM dream_runs WHERE json_extract(data,'$.untold')=1 ORDER BY started_at DESC, rowid DESC LIMIT ?").all(limit).reverse();
+			return runs.filter((r) => {
+				if (this.dreamRunEvents(String(r.id)).some((e) => !this.undoneNow(e.id))) return true;
+				this.dreamRunTold(String(r.id));
+				return false;
+			}).map((r) => JSON.parse(String(r.data)));
+		});
+	}
+	/** A host took the run's result. */
+	dreamRunTold(id: string): void { this.db.prepare("UPDATE dream_runs SET data=json_remove(data,'$.untold') WHERE id=?").run(id); }
+	/** Every record a run changed. */
+	dreamRunRecords(id: string): string[] {
+		return [...new Set(this.dreamRunEvents(id).flatMap((e) => (JSON.parse(e.data) as Event).after.flatMap((m) => (m ? [m.id] : []))))];
+	}
+	private dreamRunEvents(id: string): { id: string; data: string }[] {
+		return this.db.prepare("SELECT id,data FROM events WHERE json_extract(data,'$.reason') LIKE ? ORDER BY rowid").all(`Dream ${id} %`).map((r) => ({ id: String(r.id), data: String(r.data) }));
 	}
 	/** Undo one run, newest change first. A group whose records changed since is reported, not forced;
 	 * a change to the profile is undone record by record, and `skipped` counts the records it left. */

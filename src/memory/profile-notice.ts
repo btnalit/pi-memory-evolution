@@ -40,10 +40,28 @@ export function parseNoticeMarks(value: unknown): NoticeMarks | undefined {
 	return { version: 1, floor: v.floor, seen };
 }
 
-/** One event to say: its id, kind, header and the records as it left them. */
-export interface NoticeEvent { id: string; kind: "profile_version" | "profile_change"; header: ProfileHeader; after: DurableMemory[] }
-/** A clock's events to say, newest last, with how many older ones were left unsaid, and its D. */
-export interface NoticeClock { applies: string; events: NoticeEvent[]; more: number; turnedDown: number }
+/** One event to say: its id, kind, header and the records as it left them; `ids`, when it is several as
+ * one (`mergeNotice`), the ids of them all. */
+export interface NoticeEvent { id: string; kind: "profile_version" | "profile_change"; header: ProfileHeader; after: DurableMemory[]; ids?: string[] }
+/** A clock's events to say, newest last, with how many older ones were left unsaid, and its D. `older` are
+ * those older ones, oldest first: a person is told how many, a host gets them (`noticeChanges`). */
+export interface NoticeClock { applies: string; events: NoticeEvent[]; more: number; turnedDown: number; older?: NoticeEvent[] }
+/** One change to the profile, for a host's `onNotice`: a version, or a change made between versions. The
+ * lists hold record ids. */
+export interface HostNoticeChange {
+	/** Where these habits apply: `global`, or a project's path. */
+	applies: string;
+	/** The version, for a version; a change between versions has none. */
+	version?: number;
+	/** The events it was written as, one for each scope its records are filed in; undoing them all takes the
+	 * change back, and undoing one takes back its own records (a replacement whole, wherever it is filed). */
+	eventIds: string[];
+	added: string[]; removed: string[]; moved: string[];
+	/** Now resting on the person's own words rather than inferred. */
+	rebased: string[];
+	/** Of `removed`, the ones a new habit took the place of. */
+	replaced: string[];
+}
 
 /** Changed something a person would see: an event with nothing in its lists is not said. */
 export const saysSomething = (h: ProfileHeader): boolean =>
@@ -61,7 +79,7 @@ export function mergeNotice(events: readonly NoticeEvent[]): NoticeEvent {
 	const rebased = union((h) => h.rebased), replaced = union((h) => h.replaced);
 	if (rebased.length) header.rebased = rebased; else delete header.rebased;
 	if (replaced.length) header.replaced = replaced; else delete header.replaced;
-	return { id: first.id, kind: first.kind, header, after: events.flatMap((e) => e.after) };
+	return { id: first.id, kind: first.kind, header, after: events.flatMap((e) => e.after), ids: events.map((e) => e.id) };
 }
 
 const where = (applies: string) => (applies === GLOBAL ? "everywhere" : "this project");
@@ -78,8 +96,8 @@ function named(ids: readonly string[], byId: ReadonlyMap<string, DurableMemory>,
 
 /** One event as a line: what it added, removed, moved and made stated, then how to undo it. A version is
  * undone by number, with `global` for everywhere's clock (T6 convention 8: written out in full, so it
- * undoes the right clock); a change between versions by its event id. */
-export function noticeLine(e: NoticeEvent): string {
+ * undoes the right clock); a change between versions by its event id. `commands`: there is a /memory to name. */
+export function noticeLine(e: NoticeEvent, commands = true): string {
 	const h = e.header, byId = new Map(e.after.map((m) => [m.id, m]));
 	const stated = (m: DurableMemory) => (m.profile?.basis === "explicit" ? " (stated)" : "");
 	const parts: string[] = [];
@@ -88,26 +106,33 @@ export function noticeLine(e: NoticeEvent): string {
 		if (h.removed.length) parts.push(`removed ${named(h.removed, byId)}`);
 		if (h.moved.length) parts.push(`${h.moved.length} moved`);
 		if (h.rebased?.length) parts.push(`${h.rebased.length} now stated`);
-		return `Profile version ${h.version} (${where(h.applies)}): ${parts.join("; ")}. Undo: /memory profile undo ${h.version}${h.applies === GLOBAL ? " global" : ""}`;
+		return `Profile version ${h.version} (${where(h.applies)}): ${parts.join("; ")}.${commands ? ` Undo: /memory profile undo ${h.version}${h.applies === GLOBAL ? " global" : ""}` : ""}`;
 	}
 	if (h.added.length) parts.push(`added ${named(h.added, byId, stated)}`);
 	if (h.rebased?.length) parts.push(`${named(h.rebased, byId)} now stated`);
 	if (h.removed.length) parts.push(`removed ${named(h.removed, byId)}`);
 	if (h.moved.length) parts.push(`${h.moved.length} moved`);
-	return `Profile (${where(h.applies)}): ${parts.join("; ")}. Undo: /memory undo ${e.id}`;
+	return `Profile (${where(h.applies)}): ${parts.join("; ")}.${commands ? ` Undo: /memory undo ${e.id}` : ""}`;
 }
 
 /** D, said after a clock's newest line when it is above 0 (spec, noise section (c)). */
-export const turnedDownText = (n: number): string =>
-	`${n} inferred habit${n === 1 ? "" : "s"} turned down in the last ${TURNED_DOWN_VERSIONS} versions (/memory status).`;
+export const turnedDownText = (n: number, commands = true): string =>
+	`${n} inferred habit${n === 1 ? "" : "s"} turned down in the last ${TURNED_DOWN_VERSIONS} versions${commands ? " (/memory status)" : ""}.`;
 
-/** The whole notice, or nothing to say. */
-export function noticeText(clocks: readonly NoticeClock[]): string | undefined {
+/** The whole notice, or nothing to say. Without `commands` it names no /memory command. `help`: with the last
+ * line, which a host's `onNotice` does not get: it names our issue tracker, and a host has its own. */
+export function noticeText(clocks: readonly NoticeClock[], { commands = true, help = commands }: { commands?: boolean; help?: boolean } = {}): string | undefined {
 	const lines: string[] = [];
 	for (const c of clocks) {
 		if (!c.events.length) continue;
-		if (c.more) lines.push(`Profile (${where(c.applies)}): ${c.more} earlier change${c.more === 1 ? "" : "s"}, see /memory history.`);
-		c.events.forEach((e, i) => lines.push(`${noticeLine(e)}${i === c.events.length - 1 && c.turnedDown > 0 ? ` ${turnedDownText(c.turnedDown)}` : ""}`));
+		if (c.more) lines.push(`Profile (${where(c.applies)}): ${c.more} earlier change${c.more === 1 ? "" : "s"}${commands ? ", see /memory history" : ""}.`);
+		c.events.forEach((e, i) => lines.push(`${noticeLine(e, commands)}${i === c.events.length - 1 && c.turnedDown > 0 ? ` ${turnedDownText(c.turnedDown, commands)}` : ""}`));
 	}
-	return lines.length ? [...lines, NOTICE_HELP].join("\n") : undefined;
+	return lines.length ? [...lines, ...(help ? [NOTICE_HELP] : [])].join("\n") : undefined;
 }
+
+/** Every change of these clocks, the ones the text only counts included, for a host. */
+export const noticeChanges = (clocks: readonly NoticeClock[]): HostNoticeChange[] => clocks.flatMap((c) => [...(c.older ?? []), ...c.events].map((e) => ({
+	applies: c.applies, ...(e.kind === "profile_version" ? { version: e.header.version } : {}), eventIds: [...(e.ids ?? [e.id])],
+	added: [...e.header.added], removed: [...e.header.removed], moved: [...e.header.moved], rebased: [...(e.header.rebased ?? [])], replaced: [...(e.header.replaced ?? [])],
+})));

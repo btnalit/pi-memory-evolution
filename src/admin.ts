@@ -262,7 +262,7 @@ export function openMemoryAdmin(options: MemoryAdminOptions): MemoryAdmin {
 			return { changed, skipped: skipped.map(([session, reason]) => ({ session, reason })) };
 		},
 		dreamRuns: (limit = 10) => store.dreamRuns(limit).map((r) => ({ id: r.id, startedAt: new Date(r.startedAt).toISOString(),
-			finishedAt: new Date(r.finishedAt).toISOString(), summary: r.data })),
+			finishedAt: new Date(r.finishedAt).toISOString(), summary: Object.fromEntries(Object.entries(r.data).filter(([key]) => key !== "untold")) })),
 		undoDream: (runId) => storeWide(() => store.undoDreamRun(runId)),
 		close: () => store.close(),
 	};
