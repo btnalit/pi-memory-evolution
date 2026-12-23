@@ -12,6 +12,11 @@ install can also set, see [usage](usage.md#local-storage-and-provenance)), the o
 The digest and `memory_recall` keep their evidence labels too (`summary/local`); only an embedded
 extension words them by provenance (`inferred/local`), see [core quality](core-quality.md).
 
+Embedding supports **Pi 0.85+**, as a standalone install does. Every change runs a host extension
+of the kind described here in a real Pi, on that oldest version and on the development one
+([testing](testing.md#real-host-with-a-simulated-model)). The peer dependency is `*` and sets no upper
+bound, so a host pins the Pi version it has tested.
+
 An extension created with `createMemoryEvolution()` is *embedded*: it always runs with a host
 policy (`{}` when none is given), imports no old JSONL ledgers on its own, and removes a host's
 routing marker from each message. The sections below say what each of these means.
@@ -230,8 +235,9 @@ digests up by one, starting at 1 each time the extension is loaded (a new sessio
 within one), so it orders the digests of one load only; `signal` alone decides whether to place one. Shutdown also ends
 the wait at once.
 
-Where the text goes is up to the host; if the callback throws or its promise rejects, the turn
-goes on without memory. `memory_recall` answers as a tool result and is not affected by the
+Where the text goes is up to the host. A handler of Pi's `context` event can add it to the messages of
+the coming model call: that leaves the system prompt alone, and Pi does not write it to the session
+file. If the callback throws or its promise rejects, the turn goes on without memory. `memory_recall` answers as a tool result and is not affected by the
 callback.
 
 In an embedded extension, each line of the digest and of `memory_recall` has an `evidence` label

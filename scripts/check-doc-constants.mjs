@@ -376,10 +376,10 @@ assert.ok(MAX_QUERY_BYTES > MAX_HISTORY_TURN_BYTES, 'the live-prompt budget must
 	for (const [file, body] of read) {
 		for (const line of body.split('\n')) {
 			// Requirement statements only; "on Pi 1.8+ this also ..." describes a newer host's extra, not the floor.
-			for (const m of line.matchAll(/(?:\bRequires|\bUse|需要)\s*\**Pi (\d+\.\d+)\+/gu)) { claims++; check(file, line, m[1], minimum, 'minimum Pi host (ci.yml integration_min_host)'); }
+			for (const m of line.matchAll(/(?:\bRequires|\bUse|\bsupports|需要)\s*\**Pi (\d+\.\d+)\+/gu)) { claims++; check(file, line, m[1], minimum, 'minimum Pi host (ci.yml integration_min_host)'); }
 		}
 	}
-	assert.ok(claims >= 4, 'README.md, README.cn.md, docs/usage.md and docs/testing.md must state the minimum Pi host ("Requires Pi X.Y+")');
+	assert.ok(claims >= 5, 'README.md, README.cn.md, docs/usage.md, docs/testing.md and docs/embedding.md must state the minimum Pi host ("Requires Pi X.Y+")');
 }
 
 if (failures.length) {

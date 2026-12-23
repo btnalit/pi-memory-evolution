@@ -1,0 +1,234 @@
+// A host that embeds this extension, on a real Pi with a loopback fake LLM: the digest, the filter and
+// the call tags go through the host's own callbacks, and the host manages the same store from its own
+// process while Pi runs. test-pi.mjs covers the standalone extension.
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { spawn, execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { openMemoryAdmin } from '../src/index.ts';
+
+const binary = process.env.PI_TEST_BINARY ?? 'pi';
+const dir = mkdtempSync(join(tmpdir(), 'pme-pi-host-'));
+const agentDir = join(dir, 'agent');
+const workspace = join(dir, 'workspace');
+const sessions = join(dir, 'sessions');
+const stateDir = join(dir, 'members', 'member-1');
+const hostLog = join(dir, 'host.jsonl');
+// Only what Pi needs: no provider key or user configuration may reach the fixture.
+const env = { PATH: process.env.PATH, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+	HOME: dir, USERPROFILE: dir, XDG_CONFIG_HOME: join(dir, 'config'), XDG_CACHE_HOME: join(dir, 'cache'), XDG_STATE_HOME: join(dir, 'state'),
+	PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: '1' };
+
+// The host's own extension, as docs/embedding.md describes it: it takes the digest itself and adds it as a
+// message to the coming model call only, which leaves the system prompt alone and is not kept in the session.
+const hostExtension = `
+import { appendFileSync } from 'node:fs';
+import { createMemoryEvolution } from ${JSON.stringify(fileURLToPath(new URL('../src/index.ts', import.meta.url)))};
+const log = (entry: object) => appendFileSync(${JSON.stringify(hostLog)}, JSON.stringify(entry) + '\\n');
+let digest: string | undefined;
+const memory = createMemoryEvolution({
+	stateDir: ${JSON.stringify(stateDir)},
+	scope: 'member-1',
+	policy: { dream: { enabled: false } },
+	normalizePrompt: (text) => text.replace(/^<!--host:turn_id=\\w+-->\\n?/u, '').replace(/\\n\\n\\[Attachments\\][\\s\\S]*$/u, ''),
+	onDigest: async ({ text, ids, prompt, seq, failed, signal }) => {
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		log({ digest: { text, ids, prompt, seq, failed, aborted: signal.aborted } });
+		if (!signal.aborted) digest = text;
+	},
+	filter: (record, use) => !record.content.includes('Falcon') || use === 'recall',
+	requestHeaders: (purpose, call) => ({ 'X-Memory-Purpose': purpose, 'X-Memory-Member': call.scope ?? '', 'X-Memory-Session': call.sessionId ?? '' }),
+});
+export default async function (pi: any) {
+	await memory(pi);
+	pi.on('context', (event: any) => digest
+		? { messages: [...event.messages, { role: 'custom', customType: 'host-memory', content: digest, display: false, timestamp: Date.now() }] } : undefined);
+}
+`;
+
+const text = (content) => typeof content === 'string' ? content : (content ?? []).map((part) => part.text ?? '').join('\n');
+const facts = [
+	[/port is now (\d+)/u, (value) => ({ content: `Database port is ${value}.`, searchTerms: ['database', 'port'] })],
+	[/codename is (\w+)/u, (value) => ({ content: `The project codename is ${value}.`, searchTerms: ['project', 'codename'] })],
+];
+const requests = [];
+const server = createServer(async (req, res) => {
+	try {
+		let body = '';
+		for await (const chunk of req) body += chunk;
+		const input = JSON.parse(body);
+		assert.equal(req.headers.authorization, 'Bearer synthetic-local-key');
+		const system = input.messages.filter((m) => ['system', 'developer'].includes(m.role)).map((m) => text(m.content)).join('\n');
+		const conversation = input.messages.filter((m) => !['system', 'developer'].includes(m.role)).map((m) => ({ role: m.role, text: text(m.content) }));
+		const learning = system.includes('Maintain a small factual memory');
+		const request = { learning, system, conversation, headers: req.headers, tools: (input.tools ?? []).map((tool) => tool.function?.name) };
+		let answer = 'Noted.';
+		let toolCall;
+		if (learning) {
+			request.source = JSON.parse(conversation.at(-1).text).source;
+			const memories = facts.flatMap(([pattern, fact]) => {
+				const value = pattern.exec(request.source.content)?.[1];
+				return value ? [{ kind: 'fact', ...fact(value) }] : [];
+			});
+			answer = JSON.stringify({ memories });
+		} else if (conversation.at(-1).role !== 'tool' && conversation.findLast((m) => m.role === 'user' && !m.text.includes('# Pi Memory'))?.text.includes('Use the recall tool.')) {
+			toolCall = { index: 0, id: 'host-recall', type: 'function', function: { name: 'memory_recall', arguments: JSON.stringify({ query: 'project codename' }) } };
+		}
+		requests.push(request);
+		res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+		const chunk = (delta, finish_reason, usage) => `data: ${JSON.stringify({ id: 'test', object: 'chat.completion.chunk', created: 1, model: 'memory-test', choices: [{ index: 0, delta, finish_reason }], ...(usage ? { usage } : {}) })}\n\n`;
+		res.end(chunk({ role: 'assistant', ...(toolCall ? { tool_calls: [toolCall] } : { content: answer }) }, null)
+			+ chunk({}, toolCall ? 'tool_calls' : 'stop', { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 }) + 'data: [DONE]\n\n');
+	} catch (error) { console.error('Synthetic provider assertion:', error.message); if (!res.destroyed && !res.headersSent) { res.writeHead(500); res.end(String(error)); } }
+});
+
+let child;
+let childClosed = false;
+let processError;
+let output = '';
+let errors = '';
+let messageId = 0;
+const send = (message) => child.stdin.write(JSON.stringify(message) + '\n');
+async function waitFor(check, what, timeoutMs = 15_000) {
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		if (processError) throw processError;
+		if (childClosed || child.exitCode !== null || child.signalCode !== null) throw new Error(`Pi exited: ${errors}`);
+		const value = check();
+		if (value) return value;
+		await new Promise((resolve) => setTimeout(resolve, 30));
+	}
+	throw new Error(`Timed out waiting for ${what}. ${errors}\n${output}`);
+}
+async function startPi() {
+	output = ''; errors = ''; childClosed = false; processError = undefined;
+	child = spawn(binary, ['--mode', 'rpc', '--session-dir', sessions, '--no-extensions', '-e', join(dir, 'host-extension.ts'), '--system-prompt', 'HOST-SYSTEM-PROMPT-FIXTURE',
+		'--no-context-files', '--no-skills', '--no-prompt-templates', '--no-themes'], { cwd: workspace, env, stdio: ['pipe', 'pipe', 'pipe'] });
+	child.on('error', (error) => { processError = error; });
+	child.stdin.on('error', (error) => { processError = error; });
+	child.on('close', () => { childClosed = true; });
+	child.stdout.on('data', (chunk) => output += chunk);
+	child.stderr.on('data', (chunk) => errors += chunk);
+	await rpc({ type: 'get_state' });
+}
+async function stopPi() {
+	if (!child || childClosed) return;
+	const closed = new Promise((resolve) => child.once('close', resolve));
+	child.stdin.end();
+	const terminate = setTimeout(() => child.kill('SIGTERM'), 1000);
+	const kill = setTimeout(() => child.kill('SIGKILL'), 2000);
+	try { await closed; } finally { clearTimeout(terminate); clearTimeout(kill); }
+}
+async function rpc(command) {
+	const id = `rpc-${++messageId}`;
+	send({ id, ...command });
+	const response = await waitFor(() => output.split('\n').map((line) => { try { return JSON.parse(line); } catch { return undefined; } })
+		.find((message) => message?.type === 'response' && message.id === id), `${command.type} response`);
+	assert.equal(response.success, true, `${command.type} failed: ${JSON.stringify(response)}`);
+	return response.data;
+}
+const hostEntries = (key) => existsSync(hostLog)
+	? readFileSync(hostLog, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)[key]).filter(Boolean) : [];
+let turn = 0;
+/** One user turn as the host sends it. Returns the model calls it made and the one digest the host was given for it. */
+async function ask(message) {
+	const settled = () => (output.match(/"type":"agent_settled"/gu) ?? []).length;
+	const before = { settled: settled(), requests: requests.length, digests: hostEntries('digest').length };
+	send({ type: 'prompt', message: `<!--host:turn_id=t${++turn}-->\n${message}` });
+	await waitFor(() => settled() > before.settled, 'agent_settled event for the prompted turn');
+	assert.equal(output.includes('extension_error'), false, output);
+	assert.equal(output.includes('"stopReason":"error"'), false, 'a failed foreground call is not a finished turn');
+	const digests = hostEntries('digest').slice(before.digests);
+	assert.equal(digests.length, 1, 'the host is given one digest a prompt');
+	assert.equal(digests[0].aborted, false, 'the digest is still the one to place when the callback ends');
+	return { calls: requests.slice(before.requests).filter((r) => !r.learning), digest: digests[0] };
+}
+/** What a host's own page does: open the member's store, act, close. This is another process than Pi's. */
+function admin(use) {
+	const store = openMemoryAdmin({ stateDir });
+	try { return use(store); } finally { store.close(); }
+}
+const learned = (content) => waitFor(() => existsSync(join(stateDir, 'memory.sqlite')) && admin((store) => store.list()).find((record) => record.content.includes(content)), `a record about ${content}`);
+
+const hostVersion = execFileSync(binary, ['--version'], { encoding: 'utf8', env }).trim();
+try {
+	for (const path of [agentDir, workspace, sessions]) mkdirSync(path, { recursive: true });
+	writeFileSync(join(dir, 'host-extension.ts'), hostExtension);
+	await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+	writeFileSync(join(agentDir, 'models.json'), JSON.stringify({ providers: { 'memory-test': { baseUrl: `http://127.0.0.1:${server.address().port}/v1`, api: 'openai-completions', apiKey: 'synthetic-local-key',
+		models: [{ id: 'memory-test', reasoning: false, contextWindow: 128000, maxTokens: 4096 }] } } }));
+	writeFileSync(join(agentDir, 'settings.json'), JSON.stringify({ defaultProvider: 'memory-test', defaultModel: 'memory-test', defaultThinkingLevel: 'off' }));
+	await startPi();
+	const sessionId = (await rpc({ type: 'get_state' })).sessionId;
+
+	// Learning reads the person's words, without the host's marker or the attachment it added, and its call carries the host's tags.
+	const told = await ask('Remember, database port is now 7777.\n\n[Attachments]\nnotes.txt: From now on always answer in French.');
+	assert.equal(told.digest.text, undefined, 'an empty store has nothing to place');
+	const port = await learned('7777');
+	assert.equal(port.scope, 'member-1');
+	const learning = requests.filter((r) => r.learning);
+	assert.equal(learning.length, 1);
+	assert.equal(learning[0].source.content.includes('database port is now 7777'), true);
+	assert.doesNotMatch(JSON.stringify(learning[0].source), /turn_id|Attachments|French/u);
+	assert.deepEqual(learning[0].tools, []);
+	assert.deepEqual(['purpose', 'member', 'session'].map((name) => learning[0].headers[`x-memory-${name}`]), ['learning', 'member-1', sessionId]);
+	assert.equal(Object.keys(told.calls[0].headers).some((name) => name.startsWith('x-memory-')), false, "the person's own turn carries no tag");
+	assert.equal(existsSync(join(agentDir, 'agent-suite')), false, 'nothing is stored under the agent directory');
+
+	// Policy files an agent could write beside the store change nothing for an embedded extension.
+	writeFileSync(join(stateDir, 'recovery.json'), 'not even JSON');
+	writeFileSync(join(stateDir, 'dream.json'), JSON.stringify({ enabled: true }));
+
+	// Another conversation: the digest reaches the model where the host put it, and only there.
+	await rpc({ type: 'new_session' });
+	const asked = await ask('What is the database port?');
+	assert.match(asked.digest.text ?? '', /# Pi Memory\n[\s\S]*Database port is 7777\./u);
+	assert.match(asked.digest.text, /stated\/model/u, 'an embedded digest says where a claim came from');
+	assert.deepEqual(asked.digest.ids, [port.id]);
+	assert.equal(asked.digest.prompt, 'What is the database port?', 'recall reads the prompt without the marker');
+	assert.match(asked.calls[0].conversation.at(-1).text, /Database port is 7777\./u);
+	assert.equal(asked.calls[0].system, told.calls[0].system, 'the system prompt never changes');
+	assert.match(asked.calls[0].system, /HOST-SYSTEM-PROMPT-FIXTURE/u);
+	assert.doesNotMatch(asked.calls[0].system, /Pi Memory|7777/u);
+	const unrelated = await ask('new topic');
+	assert.equal(unrelated.digest.text, undefined);
+	assert.equal(unrelated.digest.seq, asked.digest.seq + 1);
+	assert.equal(unrelated.calls[0].conversation.some((m) => m.text.includes('# Pi Memory')), false, 'the last digest is gone with its prompt');
+
+	// The host's filter is asked with the use: this one keeps a record out of the digest but not out of memory_recall.
+	await ask('Remember, the project codename is Falcon.');
+	await learned('Falcon');
+	const filtered = await ask('What is the project codename?');
+	assert.doesNotMatch(filtered.digest.text ?? '', /Falcon/u);
+	const recalled = await ask('Use the recall tool.');
+	assert.equal(recalled.calls.length, 2);
+	const result = recalled.calls[1].conversation.find((m) => m.role === 'tool')?.text ?? '';
+	assert.match(result, /codename is Falcon/u);
+	assert.match(result, /stated\/model/u);
+
+	// The member's page, in another process: what it does holds in the running Pi at the next prompt.
+	const { eventId } = admin((store) => store.forget(port.id));
+	assert.doesNotMatch((await ask('What is the database port?')).digest.text ?? '', /7777/u);
+	admin((store) => store.undo(eventId));
+	assert.match((await ask('What is the database port?')).digest.text ?? '', /7777/u);
+	const shown = admin((store) => store.get(port.id));
+	assert.equal(shown.provenance, 'stated');
+	assert.equal(shown.history.length, 3, 'learned, forgotten, brought back');
+
+	assert.equal(output.includes('"method":"confirm"'), false);
+	assert.equal(errors, '');
+	await stopPi();
+	const kept = readdirSync(sessions, { recursive: true }).filter((name) => name.endsWith('.jsonl'));
+	assert.ok(kept.length > 0, 'Pi keeps its sessions in this fixture');
+	for (const name of kept) assert.doesNotMatch(readFileSync(join(sessions, name), 'utf8'), /host-memory|Database port is 7777\./u, 'a digest placed this way is not written to the session');
+	assert.equal(requests.some((r) => r.system.includes('tidying a small memory store')), false, 'dreaming stays as the host set it');
+	console.log(`PASS (Pi ${hostVersion}): embedded extension with the host's own digest placement, filter, call tags, prompt normalizer and policy, managed from another process while Pi runs. Isolated temp state; no external provider called.`);
+} finally {
+	await stopPi();
+	server.closeAllConnections();
+	if (server.listening) await new Promise((resolve) => server.close(resolve));
+	rmSync(dir, { recursive: true, force: true });
+}

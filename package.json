@@ -51,7 +51,7 @@
 	"scripts": {
 		"test": "node --test \"src/**/*.test.ts\" \"scripts/*.test.mjs\"",
 		"typecheck": "tsc --noEmit",
-		"test:pi": "node scripts/test-pi.mjs",
+		"test:pi": "node scripts/test-pi.mjs && node scripts/test-pi-host.mjs",
 		"test:install": "node scripts/test-install.mjs",
 		"test:downgrade": "node scripts/test-downgrade.mjs",
 		"check": "npm run typecheck && npm test && npm run check:package && npm run check:docs && npm run check:automation",
