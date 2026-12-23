@@ -1,5 +1,6 @@
 import type { DurableMemory } from "./memory-store.ts";
 import { containment, features } from "./search.ts";
+import { leftOut, normalized, particulars, type Particulars } from "./restatement.ts";
 import { evidencePriority } from "./quality.ts";
 import { criticalTokens, heuristicDraft, openWork, statesToken, statusTag } from "./versions.ts";
 import { isPlaceholder } from "./extractor.ts";
@@ -23,9 +24,6 @@ export function survivorOrder(a: DurableMemory, b: DurableMemory): number {
 	return Number(isProtected(b)) - Number(isProtected(a)) || priority(b) - priority(a) || evidenceAt(b) - evidenceAt(a)
 		|| Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id);
 }
-/** Case, spacing and punctuation folded; punctuation inside a token ("0.4.2", "a/b") is kept. */
-export const normalized = (text: string): string => text.normalize("NFKC").toLowerCase()
-	.replace(/(?<![\p{L}\p{N}])[\p{P}\p{S}]+|[\p{P}\p{S}]+(?![\p{L}\p{N}])/gu, " ").replace(/\s+/gu, " ").trim();
 const sessionOf = (m: DurableMemory): string | undefined => m.sourceEntryId.startsWith("compact:") ? m.sourceEntryId.split(":")[1] : undefined;
 const NEIGHBOUR_CONTAINMENT = 0.6;
 
@@ -84,7 +82,7 @@ export function planHygiene(memories: readonly DurableMemory[], ctx: DreamContex
 			for (const r of kept) gone.add(r.id);
 			if (kept.length) plans.push({ scope, rule, retire: kept });
 		};
-		// 1. The same claim twice, up to case, spacing and punctuation.
+		// 1. The same claim twice, up to case, spacing and the punctuation of prose.
 		const groups = new Map<string, DurableMemory[]>();
 		for (const m of records) {
 			const key = `${m.kind}\u0000${normalized(m.content)}`;
@@ -99,6 +97,12 @@ export function planHygiene(memories: readonly DurableMemory[], ctx: DreamContex
 		take("duplicates", duplicates);
 		// 2. A record whose every word, number, version, path and negation another record already says.
 		const vocab = new Map(records.map((m) => [m.id, features(m.content)]));
+		const details = new Map<string, Particulars>();
+		const read = (m: DurableMemory): Particulars => {
+			let result = details.get(m.id);
+			if (!result) details.set(m.id, result = particulars(m.content));
+			return result;
+		};
 		const contained: { id: string; by: string }[] = [];
 		for (const a of records) {
 			if (!movable(a)) continue;
@@ -107,9 +111,10 @@ export function planHygiene(memories: readonly DurableMemory[], ctx: DreamContex
 			const tokens = criticalTokens(a.content), negated = negates(a.content), tag = statusTag(a.content);
 			const cover = records.filter((b) => b.id !== a.id && !gone.has(b.id) && !contained.some((c) => c.id === b.id)
 				&& (b.kind === a.kind || heuristicDraft(a)) && priority(b, a.kind) >= priority(a)
-				&& vocab.get(b.id)!.size > fa.size && containment(vocab.get(b.id)!, fa) >= 0.95
+				&& vocab.get(b.id)!.size > fa.size && containment(vocab.get(b.id)!, fa) === 1
 				&& (!tag || statusTag(b.content) === tag) && (!negated || negates(b.content))
-				&& [...tokens].every((t) => statesToken(b.content.toLowerCase(), t))).sort(survivorOrder)[0];
+				&& [...tokens].every((t) => statesToken(b.content.toLowerCase(), t))
+				&& leftOut(read(a), read(b)).next().done).sort(survivorOrder)[0];
 			if (cover) contained.push({ id: a.id, by: cover.id });
 		}
 		take("contained", contained);
