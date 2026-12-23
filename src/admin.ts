@@ -13,10 +13,11 @@ import { hostDreamPolicy, type DreamPolicy } from "./memory/dream-policy.ts";
 import { hostRoutingPolicy, type HostRoutingPolicy } from "./memory/routing-policy.ts";
 import { provenanceOf, type Provenance } from "./memory/provenance.ts";
 import { recallQuery, selectRelevantMemories } from "./memory/retriever.ts";
+import type { Erased } from "./memory/erase.ts";
 
 export { CommandError as MemoryAdminError };
 export { provenanceOf, type Provenance };
-export type { Habit as AdminHabit, MemoryExport, Profile as AdminProfile, ProfileEventKind, ProfileHeader as AdminProfileChange };
+export type { Erased as AdminErased, Habit as AdminHabit, MemoryExport, Profile as AdminProfile, ProfileEventKind, ProfileHeader as AdminProfileChange };
 
 export interface AdminQuality {
 	/** 0–1; how much age has discounted the record. Pinned records stay at 1. */
@@ -148,8 +149,15 @@ export interface MemoryAdmin {
 	pin(id: string): { eventId: string };
 	unpin(id: string): { eventId: string };
 	/** Forget everything (or one scope). One event per scope, each undoable with `undo`. A tombstone,
-	 * like `forget`: to erase content for good, delete the state directory. */
+	 * like `forget`: the text stays in history. `erase` takes it out for good. */
 	clear(options?: { scope?: string }): { eventIds: string[]; forgotten: number };
+	/** Erase the whole memory for good: records, history, sources, the profile, what is waiting to be learned.
+	 * It cannot be undone, so ask the person first. Safe beside running Pi processes: each notices at its next
+	 * event, and nothing said before `at` is learned again, in old conversations either. `files` in the
+	 * store's directory hold old content and are left to the host. With `scrubbed` false, old text may still
+	 * be in free parts of the database file: call it again, or leave it to the next process that opens the
+	 * store. When it throws, nothing was deleted. Not for an admin bound to one scope. */
+	erase(): Erased;
 	/** Revert one event: any of the above, or a change the automatic loop made. `skipped`: the records of a
 	 * change to the profile that were left as they are, because they changed since (empty for any other
 	 * event, which is undone whole or refused). Refused when nothing of it can be undone. */
@@ -314,6 +322,7 @@ export function openMemoryAdmin(options: MemoryAdminOptions): MemoryAdmin {
 			const forgotten = store.readMemories(scope).filter((m) => m.status !== "forgotten").length;
 			return { eventIds: store.forgetAll(scope), forgotten };
 		},
+		erase: () => storeWide(() => store.erase()),
 		undo(eventId) {
 			if (bound !== undefined && store.eventScope(eventId) !== bound) throw new CommandError("Unknown event id");
 			const { event, skipped } = store.undoChanges(eventId);

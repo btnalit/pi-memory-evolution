@@ -605,6 +605,18 @@ Undo never reopens jobs. It keeps what the event suppressed suppressed and block
 event brought in; a record whose text the event left alone gets no new block, and one taken back
 out of a conflict has its block lifted (rules in `docs/embedding.md`). Forget/undo is not secure erasure.
 
+`MemoryAdmin.erase()` is. One write transaction with `secure_delete` empties every table and metadata key but a
+short list (`KEPT_TABLES`, `KEPT_METADATA` in `src/memory/erase.ts`; a test names every table and key, so a new one has
+to be decided on) and writes a mark `{ id, at, scrubbed }` under the metadata key `erased`. `VACUUM` and a truncated WAL
+then take the old text out of the files; when a reader is in the way the mark keeps `scrubbed: false`, and the next
+open makes up for it, waiting 100 ms at most. The mark is how everything already under way finds out:
+
+- learning and notices write through a view of the store bound to the mark (`sinceNow`), and dreaming through one
+  bound to its lease (`dreaming`), which the erase deletes. Each of their transactions checks first, and ends with
+  `Overtaken`, which is not a failure. A dream whose lease ran out and was taken by another process ends the same way;
+- capture refuses, in its own transaction, what goes back to before `at`;
+- a running extension compares the mark at each event, and drops what it holds in memory.
+
 ## Existing data and commands
 
 Earlier 0.2 SQLite records, IDs, histories and origin labels stay intact and become
@@ -660,7 +672,8 @@ Cross-origin semantic identity is not
 inferred reliably; subdirectories and worktrees of one repository are separate origins (see the
 [origin identity note](origin-identity.md)). This is
 one user's agent database, not a multi-user access-control boundary. Raw evidence/history
-grows until deliberately managed; no automatic purge or physical secret erasure is claimed.
+grows until deliberately managed; there is no automatic purge, and only `MemoryAdmin.erase()`, which takes the whole
+store, removes text physically.
 Background model usage counts in Pi's session totals only on hosts with `pi.appendUsage` (Pi
 1.8+); older hosts show it in `/memory status` alone.
 

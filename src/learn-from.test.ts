@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
@@ -33,17 +33,17 @@ class Conversation {
 type Call = { source: { id: string; content: string; turns?: string[] }; existing: unknown[] };
 /** The extension running on one conversation. The model keeps every "always …" sentence it is shown. */
 async function boot(conversation: Conversation, stateDir: string, options: Partial<MemoryEvolutionDependencies> = {}) {
-	const hooks = new Map<string, any>(), calls: Call[] = [], notes: string[] = []; let command: any;
-	const pi = { on: (e: string, h: any) => hooks.set(e, h), registerTool() {}, registerCommand: (_n: string, o: any) => { command = o.handler; } } as unknown as ExtensionAPI;
+	const hooks = new Map<string, any>(), calls: Call[] = [], notes: string[] = []; let command: any, tool: any;
+	const pi = { on: (e: string, h: any) => hooks.set(e, h), registerTool: (t: any) => { tool = t; }, registerCommand: (_n: string, o: any) => { command = o.handler; } } as unknown as ExtensionAPI;
 	const model = { provider: 'p', id: 'main', input: ['text'], contextWindow: 128000, maxTokens: 4096, api: 'openai-completions' };
 	const ctx = { hasUI: true, mode: 'rpc', cwd: '/tmp', ui: { notify: (text: string) => notes.push(text) }, isIdle: () => true, model, modelRegistry: { getAvailable: () => [model] },
 		sessionManager: { getSessionId: () => conversation.id, getBranch: () => conversation.branch, getEntries: () => conversation.branch, buildContextEntries: () => conversation.branch } } as unknown as ExtensionContext;
-	await memoryEvolution(pi, { host: true, stateDir, scope: 'member', normalizePrompt, pollMs: 10, idlePollMs: 5, env: {}, ...options,
+	await memoryEvolution(pi, { host: true, stateDir, scope: 'member', normalizePrompt, pollMs: 10, idlePollMs: 5, env: {},
 		complete: async (_c, _p, input) => {
 			const data = JSON.parse(input) as Call; calls.push(data);
 			const rules = [...new Set(data.source.content.match(/always [^.\n]+/giu) ?? [])].filter(() => !data.existing.length);
 			return { model: 'p/main', text: JSON.stringify({ memories: rules.map((rule) => ({ kind: 'preference', content: `The user wants: ${rule}.` })) }) };
-		} });
+		}, ...options });
 	const fire = (event: string, value: object = {}) => hooks.get(event)?.(value, ctx);
 	await fire('session_start');
 	const settled = async () => { for (let i = 0, seen = -1; i < 200 && seen !== calls.length + pending(stateDir); i++) { seen = calls.length + pending(stateDir); await new Promise((r) => setTimeout(r, 40)); if (!pending(stateDir)) break; } };
@@ -56,7 +56,8 @@ async function boot(conversation: Conversation, stateDir: string, options: Parti
 		messages.push(conversation.add({ role: 'assistant', content: [{ type: 'text', text: reply }], stopReason: 'stop' }));
 		await fire('agent_end', { messages }); await fire('agent_settled');
 	};
-	return { ctx, calls, notes, fire, turn, settled, run: async (args: string) => { await command(args, ctx); return notes.at(-1)!; },
+	const recall = async (query: string): Promise<string> => (await tool.execute('id', { query }, undefined, undefined, ctx)).content[0].text;
+	return { ctx, calls, notes, fire, turn, settled, recall, run: async (args: string) => { await command(args, ctx); return notes.at(-1)!; },
 		compact: async (summary: string) => { await fire('session_compact', { compactionEntry: conversation.compact(summary) }); }, stop: () => fire('session_shutdown', { reason: 'quit' }) };
 }
 const rows = (stateDir: string, sql: string) => { const db = openDatabase(join(stateDir, 'memory.sqlite')); try { return db.prepare(sql).all(); } finally { db.close(); } };
@@ -242,6 +243,141 @@ test('a host that cannot show the conversation keeps only what the person states
 		await p.settled(); await p.stop();
 		assert.deepEqual(sources(stateDir).map((s) => s.kind), kinds);
 	}
+}));
+
+test('what is said at the very time is learned from', () => erased(async ({ stateDir, next }) => {
+	const chat = next('fresh'), p = await boot(chat, stateDir, { learnFrom: chat.now + 1000 });
+	await p.turn('Remember, staging uses port 8443.', 12);
+	await p.settled(); await p.stop();
+	assert.deepEqual(sources(stateDir).map((s) => s.id.split(':')[0]), ['user', 'tail'], 'the whole conversation is from then on');
+}));
+
+// The host's page erases the memory beside a running Pi (`MemoryAdmin.erase`). No `learnFrom` is needed: the store
+// keeps the time itself, for an install with no host as well.
+const HOSTED = {}, ALONE = { host: false } as const;
+const page = <T>(stateDir: string, use: (admin: ReturnType<typeof openMemoryAdmin>) => T): T => { const admin = openMemoryAdmin({ stateDir }); try { return use(admin); } finally { admin.close(); } };
+/** A running Pi, an hour into a conversation in which the rule was learned. */
+async function running(options: Partial<MemoryEvolutionDependencies>, fn: (f: { stateDir: string; chat: Conversation; p: Awaited<ReturnType<typeof boot>>; erase: () => number }) => Promise<void>) {
+	const dir = mkdtempSync(join(tmpdir(), 'pme-erased-')), stateDir = join(dir, 'state');
+	try {
+		const chat = new Conversation('old', Date.now() - 3_600_000), p = await boot(chat, stateDir, options);
+		await p.turn(RULE, 2, ECHO); await p.settled();
+		assert.match(whole(stateDir), new RegExp(OLD, 'u'), 'fixture: learned');
+		await fn({ stateDir, chat, p, erase: () => { const at = Date.parse(page(stateDir, (admin) => admin.erase()).at); chat.now = Math.max(chat.now, at); return at; } });
+	} finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+test('a running extension has nothing left to show from its next event on: not in the digest, a recall, or its diagnostics', () => running(HOSTED, async ({ stateDir, p, erase }) => {
+	const digest = async (prompt: string) => (await p.fire('before_agent_start', { prompt, systemPrompt: 'S' }))?.systemPrompt as string | undefined;
+	assert.match(await digest('How do we deploy, blue-green or not?') ?? '', new RegExp(OLD, 'u'), 'fixture');
+	assert.match(await p.recall('blue-green deploy'), new RegExp(OLD, 'u'), 'fixture');
+	const event = page(stateDir, (admin) => admin.get(admin.list()[0]!.id)!.history[0]!.id);
+	const at = erase();
+	assert.match(await p.run('explain'), /No automatic recall attempt/u, 'the last recall listed records');
+	assert.match(await p.run('learning'), /No learning capture attempt/u);
+	assert.equal(await digest('How do we deploy, blue-green or not?'), undefined);
+	assert.doesNotMatch(await p.recall('blue-green deploy'), new RegExp(OLD, 'u'));
+	assert.match(await p.run('list'), /No matching memories/u);
+	assert.match(await p.run('status'), new RegExp(`^0 memories; [\\s\\S]*\\nMemory erased: ${new Date(at).toISOString()}; nothing said before that is learned again$`, 'um'));
+	page(stateDir, (admin) => {
+		assert.deepEqual([admin.list({ include: 'all' }), admin.profile(), admin.dreamRuns(), admin.disownedSessions()], [[], [], [], []]);
+		assert.throws(() => admin.undo(event), /Unknown/u);
+	});
+	await p.stop();
+}));
+
+test('going on with a conversation from before the erase brings nothing back: a turn under way, two compactions, the end, a restart', async () => {
+	for (const [who, options] of [['a host', HOSTED], ['a plain install', ALONE], ['a host with an older learnFrom', { learnFrom: 0 }]] as const) await running(options, async ({ stateDir, chat, p, erase }) => {
+		// Typed before, answered after.
+		const typed = chat.add({ role: 'user', content: `Remember, ${RULE}` });
+		await p.fire('before_agent_start', { prompt: `Remember, ${RULE}`, systemPrompt: 'S' });
+		erase();
+		await p.fire('agent_end', { messages: [typed, chat.add({ role: 'assistant', content: [{ type: 'text', text: ECHO }], stopReason: 'stop' })] }); await p.fire('agent_settled');
+		assert.deepEqual(sources(stateDir), [], `${who}: the turn under way`);
+		await p.turn('Which files changed?', 2, ECHO);
+		await p.compact(SUMMARY);
+		await p.turn('Always run the linter first. Then go on.', 12, ECHO);
+		await p.compact(`${SUMMARY}\n- Always run the linter first.`);
+		await p.turn('Restart staging too.', 12, ECHO);
+		await p.settled(); await p.stop();
+		const again = await boot(chat, stateDir, options);
+		await again.turn('And the footer.', 12, ECHO);
+		await again.settled(); await again.stop();
+		const last = await boot(new Conversation('another', chat.now + 1000), stateDir, options); await last.settled(); await last.stop();
+		clean(stateDir, [...p.calls.slice(1), ...again.calls, ...last.calls], who);
+		assert.deepEqual(sources(stateDir).filter((s) => s.kind === 'summary').map(said), [['U: Which files changed?'], ['U: Always run the linter first. Then go on.'], ['U: Restart staging too.'], ['U: And the footer.']], `${who}: what the person said since is there, once`);
+		assert.equal(page(stateDir, (admin) => admin.list().some((m) => /run the linter first/iu.test(m.content))), true, `${who}: and learned`);
+		assert.deepEqual(p.notes.concat(again.notes, last.notes).filter((note) => /failed|paused/u.test(note)), [], who);
+	});
+});
+
+test('the same words said again are learned again, in the old conversation and in a new one', () => running(HOSTED, async ({ stateDir, chat, p, erase }) => {
+	page(stateDir, (admin) => admin.clear());
+	erase();
+	await p.turn(RULE, 0, ECHO); await p.settled();
+	assert.deepEqual(sources(stateDir).map((s) => s.content), [RULE]);
+	assert.ok(page(stateDir, (admin) => admin.list()).some((m) => m.content.includes(OLD)), 'forgotten before the erase, and not held back by it');
+	erase();
+	const other = new Conversation('new', chat.now);
+	await p.stop();
+	const q = await boot(other, stateDir);
+	await q.turn(RULE, 12, ECHO); await q.settled();
+	assert.doesNotMatch(await q.run('learning'), /No learning capture attempt/u, 'an erase from before it started is nothing new to it');
+	await q.stop();
+	assert.deepEqual(sources(stateDir).map((s) => s.id.split(':')[0]), ['user', 'tail'], 'a conversation begun since is learned from as any other');
+}));
+
+test('the later of the erase and the host\'s learnFrom holds', async () => {
+	for (const later of [false, true]) {
+		let from = 0;
+		await running({ learnFrom: () => from }, async ({ stateDir, chat, p, erase }) => {
+			from = erase() + (later ? 60_000 : -60_000);
+			await p.turn('Remember, staging uses port 8443.');
+			chat.now += 120_000;
+			await p.turn('Remember, the codename is Falcon.');
+			await p.settled(); await p.stop();
+			assert.deepEqual(sources(stateDir).map((s) => s.content), [...later ? [] : ['Remember, staging uses port 8443.'], 'Remember, the codename is Falcon.']);
+		});
+	}
+});
+
+test('learning that waits for the model when the memory is erased ends without a word, answered or failed; what comes after it is learned', async () => {
+	for (const failing of [false, true]) await running(HOSTED, async ({ stateDir }) => {
+		let end: (() => void) | undefined; const notices: HostNotice[] = [];
+		const reply = (content: string) => ({ model: 'p/main', text: JSON.stringify({ memories: [{ kind: 'preference', content }] }) });
+		const complete: MemoryEvolutionDependencies['complete'] = async (_c, _p, input) => {
+			if (!input.includes(PERSON)) return reply('The user wants tabs in Go code.');
+			await new Promise<void>((resolve, reject) => { end = () => failing ? reject(new Error('503 overloaded')) : resolve(); });
+			return reply(`The contact is ${PERSON}.`);
+		};
+		const chat = new Conversation('second', Date.now() - 60_000), p = await boot(chat, stateDir, { complete, onNotice: (notice) => { notices.push(notice); } });
+		await p.turn(`Remember, the contact is ${PERSON}.`);
+		const { id } = sources(stateDir).find((s) => s.id.startsWith('user:second:'))!;
+		for (let i = 0; i < 400 && !end; i++) await new Promise((r) => setTimeout(r, 5));
+		const at = Date.parse(page(stateDir, (admin) => admin.erase()).at); chat.now = Math.max(chat.now, at);
+		// Another process has a source of the same name since, and learns from it.
+		const store = new MemoryStore(stateDir);
+		try { store.capture({ id, scope: 'member', kind: 'user', content: 'Remember, something else.', createdAt: new Date(at).toISOString() }); assert.ok(store.beginEvolution(id)); } finally { store.close(); }
+		const evolve = p.run('evolve'); // waits for the learning under way
+		await new Promise((r) => setTimeout(r, 5));
+		end!();
+		assert.match(await evolve, /^No update applied here/u);
+		assert.deepEqual(rows(stateDir, 'SELECT state,attempt FROM sources').map((r) => [r.state, r.attempt]), [['running', 1]], 'left to the process that has it');
+		rows(stateDir, 'DELETE FROM sources');
+		await p.turn('Remember, tabs in Go code.'); await p.settled();
+		assert.match(await p.run('status'), /^1 memories; done=1; SQLite ok/u, 'only the new one');
+		await p.stop();
+		assert.deepEqual(sources(stateDir).map((s) => s.content), ['Remember, tabs in Go code.']);
+		assert.doesNotMatch(whole(stateDir), new RegExp(`${OLD}|${PERSON}`, 'u'));
+		assert.deepEqual(notices, []);
+	});
+});
+
+test('a session with nothing said makes no store, not even to ask it for an erase', () => erased(async ({ stateDir }) => {
+	const hooks = new Map<string, any>();
+	await memoryEvolution({ on: (e: string, h: any) => hooks.set(e, h), registerTool() {}, registerCommand() {} } as unknown as ExtensionAPI, { host: true, stateDir, env: {} });
+	await hooks.get('session_shutdown')({ reason: 'quit' }, { cwd: '/tmp', hasUI: true, sessionManager: { getSessionId: () => 's', getBranch: () => [] } });
+	assert.equal(existsSync(stateDir), false);
 }));
 
 test('createMemoryEvolution refuses a fixed learnFrom that names no time, and passes a good one on', async () => {

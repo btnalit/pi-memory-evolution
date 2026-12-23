@@ -259,7 +259,8 @@ tick, and the tick does nothing else while learning work is pending.
    minutes have passed since this process's last run. A host without `isIdle` falls back to this
    process's own view: no run between `agent_start` and `agent_end`.
 8. A SQLite lease is free. It is a metadata row holding the owner and expiry (15 minutes, renewed per
-   group), so only one Pi process dreams at a time. A crashed owner's lease simply expires.
+   group), so only one Pi process dreams at a time. A crashed owner's lease simply expires. A run that lost its lease
+   (another process took it, or the memory was erased) stops at its next write.
 
 `/memory dream` runs now. It skips conditions 3–5 and 7, but not the budgets, the lease or the
 queue rule.
@@ -928,7 +929,7 @@ only lineage display and target resolution would be affected, never the records.
 | A merge invents or loses a detail | Critical-token and vocabulary-support checks, the status-tag rule, and same-basis merges only. The evaluation gate below |
 | Over-deletion | `retire` requires `by` unless it is a fragment. Group and run caps |
 | A pending progress update loses its target | Nominated records are excluded. Targets resolve through `supersededBy` |
-| Two Pi processes dream at once | SQLite lease with expiry |
+| Two Pi processes dream at once | SQLite lease with expiry; every write of a run checks it is still its own |
 | Dreaming starves learning | Runs only with the queue empty. Half-budget rule. Yields to new work |
 | A wrong run is noticed late | Per-group events and run undo. Undo refuses only for records changed since, as today |
 | Cost surprise | Debt threshold, packing, per-run caps, shared ceilings, usage in session totals |

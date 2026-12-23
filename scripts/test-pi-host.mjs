@@ -232,7 +232,7 @@ try {
 	assert.match(asked.calls[0].conversation.at(-1).text, /Database port is 7777\./u);
 	assert.equal(asked.calls[0].system, told.calls[0].system, 'the system prompt never changes');
 	assert.match(asked.calls[0].system, /HOST-SYSTEM-PROMPT-FIXTURE/u);
-	assert.doesNotMatch(asked.calls[0].system, /Pi Memory|7777/u);
+	assert.doesNotMatch(asked.calls[0].system, /Pi Memory|port is 7777/u);
 	const unrelated = await ask('new topic');
 	assert.equal(unrelated.digest.text, undefined);
 	assert.equal(unrelated.digest.seq, asked.digest.seq + 1);
@@ -251,7 +251,7 @@ try {
 
 	// The member's page, in another process: what it does holds in the running Pi at the next prompt.
 	const { eventId } = admin((store) => store.forget(port.id));
-	assert.doesNotMatch((await ask('What is the database port?')).digest.text ?? '', /7777/u);
+	assert.doesNotMatch((await ask('What is the database port?')).digest.text ?? '', /port is 7777/u);
 	admin((store) => store.undo(eventId));
 	assert.match((await ask('What is the database port?')).digest.text ?? '', /7777/u);
 	const shown = admin((store) => store.get(port.id));
@@ -367,11 +367,44 @@ try {
 	for (const text of [JSON.stringify(since), written]) assert.doesNotMatch(text, /Osprey|French/u, 'nothing said before, whoever repeats it, and nothing attached');
 	assert.equal(errors, '');
 
+	// The same from the host's page, beside the running Pi, with `erase`: the host need not keep the time. The old
+	// conversation goes on in the same process, with a block fixed at its first prompt.
+	const erasing = join(dir, 'host-erasing.ts');
+	writeFileSync(erasing, readFileSync(withBlock, 'utf8').replaceAll('member-2', 'member-5'));
+	await withHabit('member-5', line);
+	const by5 = (use) => admin(use, 'member-5'), listed = (content) => waitFor(() => by5((store) => store.list()).some((record) => record.content.includes(content)), `member-5's record about ${content}`);
+	await startPi(erasing);
+	await ask('Remember, the project codename is Osprey.');
+	await listed('Osprey');
+	const had = await ask('What is the project codename?');
+	assert.match(had.digest.text ?? '', /Osprey/u);
+	assert.equal(had.blocks[0].lines.length, 1);
+	const erased = by5((store) => store.erase());
+	assert.ok(erased.memories >= 2 && erased.events >= 1 && erased.sources >= 1);
+	assert.equal(erased.scrubbed, true, 'a running Pi does not keep the file busy');
+	const learnedFrom = requests.filter((r) => r.learning).length;
+	const empty = await ask('What is the project codename?');
+	assert.deepEqual([empty.digest.text, empty.blocks], [undefined, [{ lines: [] }]]);
+	assert.ok(empty.calls[0].conversation.some((m) => m.text.includes('Osprey')), 'fixture: the conversation still has it');
+	const none = await ask('Use the recall tool.');
+	assert.match(none.calls[1].conversation.findLast((m) => m.role === 'tool').text, /No matching/u);
+	await rpc({ type: 'compact' });
+	await ask('Remember, database port is now 7666.');
+	await rpc({ type: 'compact' });
+	await listed('7666');
+	await waitFor(() => by5((store) => store.exportData().sources).filter((source) => source.state === 'done').length === 3, 'both stretches and the statement to be learned from');
+	assert.equal(errors, '');
+	await stopPi();
+	const rest = by5((store) => store.exportData());
+	assert.deepEqual([rest.memories.length, rest.sources.map((source) => source.id.split(':')[0])], [1, ['tail', 'user', 'tail']]);
+	const files = readdirSync(stateOf('member-5')).filter((name) => name.startsWith('memory.sqlite')).map((name) => readFileSync(join(stateOf('member-5'), name), 'latin1')).join('');
+	for (const text of [JSON.stringify(requests.filter((r) => r.learning).slice(learnedFrom)), files]) assert.doesNotMatch(text, /Osprey|full check/u, 'nothing of it learned again or left in the database files');
+
 	const kept = readdirSync(sessions, { recursive: true }).filter((name) => name.endsWith('.jsonl'));
 	assert.ok(kept.length > 0, 'Pi keeps its sessions in this fixture');
 	for (const name of kept) assert.doesNotMatch(readFileSync(join(sessions, name), 'utf8'), /host-memory|Database port is 7777\.|Pi Memory: habits/u, 'what is placed this way is not written to the session');
 	assert.equal(requests.some((r) => r.system.includes('tidying a small memory store')), false, 'dreaming stays as the host set it');
-	console.log(`PASS (Pi ${hostVersion}): embedded extension with the host's own placement of the digest and the resident block, notices, no command, a time to learn from, filter, call tags, prompt normalizer and policy, managed from another process while Pi runs. Isolated temp state; no external provider called.`);
+	console.log(`PASS (Pi ${hostVersion}): embedded extension with the host's own placement of the digest and the resident block, notices, no command, a time to learn from, an erase, filter, call tags, prompt normalizer and policy, managed from another process while Pi runs. Isolated temp state; no external provider called.`);
 } finally {
 	await stopPi();
 	server.closeAllConnections();

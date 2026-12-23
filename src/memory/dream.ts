@@ -19,6 +19,7 @@ import { quotesOf } from "./quality.ts";
 import { seenOf } from "./seen.ts";
 import { dayBook } from "./data-days.ts";
 import { blockOn } from "./resident.ts";
+import { Overtaken } from "./erase.ts";
 
 /** A run never retires more than this, merges' absorbed records included; the rest waits. */
 export const MAX_RUN_RETIREMENTS = 60;
@@ -139,17 +140,22 @@ export interface DreamOptions {
  * One run: deterministic hygiene, then model operations over the groups worth a call, each group
  * applied as one undoable event. Learning keeps priority: an automatic run stops when learning has
  * work, and every call is reserved under the shared hourly and daily ceilings.
+ *
+ * Every write of the run checks first that the run still has the lease (`MemoryStore.dreaming`). It is gone
+ * when the memory was erased meanwhile: what the run read is not there any more, and must not come back
+ * with what it writes. Then the run ends at its next write, before another call is made.
  */
-export async function runDream(store: MemoryStore, ctx: ExtensionContext, signal: AbortSignal, options: DreamOptions): Promise<DreamReport> {
+export async function runDream(base: MemoryStore, ctx: ExtensionContext, signal: AbortSignal, options: DreamOptions): Promise<DreamReport> {
 	const runId = randomUUID().replace(/-/gu, "").slice(0, 8);
 	const manual = !!options.manual;
 	const report = emptyReport(runId, manual);
-	if (!store.dreamLease(runId)) return { ...report, skipped: "another Pi process is dreaming" };
+	if (!base.dreamLease(runId)) return { ...report, skipped: "another Pi process is dreaming" };
 	if (options.warning) report.failures.push(`dream.json: ${options.warning}`);
 	const startedAt = new Date().toISOString();
-	const watermark = store.historyWatermark();
-	store.startDreamRun(runId, { manual });
-	try {
+	const watermark = base.historyWatermark();
+	const store = base.dreaming(runId);
+	const phases = async (): Promise<void> => {
+		store.startDreamRun(runId, { manual });
 		// Phase 1: free and deterministic.
 		const before = store.readMemories();
 		const byIdBefore = new Map(before.map((m) => [m.id, m]));
@@ -178,12 +184,12 @@ export async function runDream(store: MemoryStore, ctx: ExtensionContext, signal
 			report.skipped = "no model selected";
 			// Counting habits again is free: one that no longer passes is still retired.
 			if (!signal.aborted) await findHabits(store, ctx, undefined, signal, options, report);
-			return report;
+			return;
 		}
 		let removed = 0, processed = 0;
 		for (const call of packGroups(selection.groups, byId).slice(0, options.policy.callsPerRun)) {
 			if (signal.aborted || (!manual && store.learningBusy())) break;
-			store.dreamLease(runId);
+			store.renewDream(runId);
 			const { input, labels, support } = dreamPayload(call, byId, dctx, ((budget) => (m: DurableMemory) => {
 				if (budget <= 0) return undefined;
 				const text = excerptFor(store, m);
@@ -228,11 +234,18 @@ export async function runDream(store: MemoryStore, ctx: ExtensionContext, signal
 		report.waiting = Math.max(0, selection.waiting - processed);
 		// Phase 3: habits, after the merges so it reads the records as they now stand.
 		if (!signal.aborted && (manual || !store.learningBusy())) await findHabits(store, ctx, primary, signal, options, report);
-		return report;
+	};
+	let kept = false;
+	try { await phases(); }
+	catch (error) {
+		if (!(error instanceof Overtaken)) throw error;
+		report.failures.push("ended early, another Pi process took over");
 	} finally {
-		store.finishDreamRun(runId, options.tellHost && !manual && changedSomething(report) ? { ...report, untold: true } : report, startedAt, watermark, report.waiting);
-		store.dreamLease(runId, Date.now(), true);
+		kept = base.finishDreamRun(runId, options.tellHost && !manual && changedSomething(report) ? { ...report, untold: true } : report, startedAt, watermark, report.waiting);
+		base.dreamLease(runId, Date.now(), true);
 	}
+	// Erased while it ran: nothing it did is left, and there is nothing to tell of it.
+	return kept ? report : { ...emptyReport(runId, manual), skipped: "the memory was erased meanwhile" };
 }
 
 /** At most two calls (I15). One finds habits: the records of one owner that changed since it was last read
@@ -282,7 +295,7 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 			if (unread.length > fresh.length) { owner = o; fresh = unread; }
 		}
 		if (owner && fresh.length) {
-			store.dreamLease(report.runId);
+			store.renewDream(report.runId);
 			// The habits in the resident block now are marked, so the model can tell the assistant following one from the
 			// person saying it: none while the block is off, and not those out on probe (T5 convention 11, T8 convention 6).
 			const byId = new Map(all.map((m) => [m.id, m]));
@@ -350,6 +363,7 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 		// the run: it is reported, and a version is tried again next run.
 		try { events = store.applyProfileChange(plan, `Dream ${report.runId} ${profileReason(plan)}`, (members) => { out = members; }); }
 		catch (error) {
+			if (error instanceof Overtaken) throw error;
 			report.failures.push(`profile: ${what} not written (${error instanceof Error ? error.message : String(error)})`);
 			continue;
 		}
@@ -369,7 +383,7 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 	report.habits.patterns = state.patterns.length;
 	store.setHabitState(state);
 	// A member out on probe said again since: back in the block from the next session (T8 convention 3).
-	if (probeEvery) try { store.endProbe(); } catch (error) { report.failures.push(`profile: probe not checked (${error instanceof Error ? error.message : String(error)})`); }
+	if (probeEvery) try { store.endProbe(); } catch (error) { if (error instanceof Overtaken) throw error; report.failures.push(`profile: probe not checked (${error instanceof Error ? error.message : String(error)})`); }
 }
 
 /** The entry check (F20, entry.ts): one call about what waits, for one owner, and what it answers goes onto the
@@ -387,7 +401,7 @@ async function checkEntries(store: MemoryStore, ctx: ExtensionContext, primary: 
 	const aside = (why: string) => { report.setAside[why] = (report.setAside[why] ?? 0) + 1; };
 	const call = entryCall(store, asked, c, aside);
 	if (!call) return;
-	store.dreamLease(report.runId);
+	store.renewDream(report.runId);
 	const reply = await routedCall(store, ctx, primary, ENTRY_PROMPT, call.input, signal, options, report, true);
 	if (reply === "stop") return;
 	const giveUp = (a: Asked, why: string) => {

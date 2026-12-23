@@ -147,14 +147,14 @@ test('a vague follow-up after compaction still inherits the topic from the summa
 		{type:'compaction',id:'cmp',summary:'Kubernetes networking',firstKeptEntryId:'cmp'}];
 	ctx.sessionManager.buildContextEntries=()=>[branch[2]];
 	const lost=(await call('before_agent_start',{prompt:'端口呢？',systemPrompt:'Base'}))?.systemPrompt??'';
-	assert.ok(!(lost.includes('5432')&&!lost.includes('6379')),'without the branch the SQLite topic is lost, as before');
+	assert.ok(!(lost.includes('port is 5432')&&!lost.includes('port is 6379')),'without the branch the SQLite topic is lost, as before');
 	ctx.sessionManager.getBranch=()=>branch;
 	const kept=(await call('before_agent_start',{prompt:'端口呢？',systemPrompt:'Base'})).systemPrompt;
-	assert.match(kept,/5432/);assert.doesNotMatch(kept,/6379/);
+	assert.match(kept,/port is 5432/);assert.doesNotMatch(kept,/port is 6379/); // the whole sentence: a record's id may hold the digits
 	// The summary never stands in for a user turn: a summary-only topic is not inherited.
 	branch[0]={type:'message',id:'u1',message:{role:'user',content:'Hello.'}};branch[2].summary='SQLite database';
 	const summaryOnly=(await call('before_agent_start',{prompt:'端口呢？',systemPrompt:'Base'}))?.systemPrompt??'';
-	assert.ok(!(summaryOnly.includes('5432')&&!summaryOnly.includes('6379')));
+	assert.ok(!(summaryOnly.includes('port is 5432')&&!summaryOnly.includes('port is 6379')));
 }));
 test('global search/list/history and exact-ID actions do not depend on the caller directory',()=>fixture(async({call,ctx,stateDir,command,notifications})=>{
 	await call('session_compact',compact());ctx.cwd='/other-place';

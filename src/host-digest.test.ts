@@ -210,8 +210,8 @@ test('the host filter removes records from the digest and from memory_recall, ne
 	const f = await load({ filter: (m, use) => { uses.push(use); return !m.content.includes('5432'); } });
 	try {
 		const digest = (await f.prompt('SQLite 数据库端口和认证？'))?.systemPrompt ?? '';
-		assert.doesNotMatch(digest, /5432/u);
-		assert.doesNotMatch(await f.recall('SQLite port 端口'), /5432/u);
+		assert.doesNotMatch(digest, /端口是 5432/u);
+		assert.doesNotMatch(await f.recall('SQLite port 端口'), /端口是 5432/u);
 		assert.match(await f.recall('SQLite 认证'), /本地凭据/u, 'records the filter keeps are still found');
 		assert.ok(uses.includes('digest') && uses.includes('recall'));
 		assert.match(await f.explain(), /"hostHiddenRecords": 1/u);
@@ -223,7 +223,7 @@ test('the host filter removes records from the digest and from memory_recall, ne
 		const g = await load({ filter });
 		try {
 			assert.equal(await g.prompt('SQLite 数据库端口是多少？'), undefined);
-			assert.doesNotMatch(await g.recall('SQLite port'), /5432/u);
+			assert.doesNotMatch(await g.recall('SQLite port'), /端口是 5432/u);
 		} finally { await g.close(); }
 	}
 });
@@ -238,7 +238,7 @@ test('an async onDigest is awaited before the model call, and an async rejection
 	const h = await load({ filter: (async () => { throw new Error('host async filter'); }) as unknown as () => boolean }, true);
 	try {
 		assert.equal(await h.prompt('SQLite 数据库端口是多少？'), undefined);
-		assert.doesNotMatch(await h.recall('SQLite port'), /5432/u);
+		assert.doesNotMatch(await h.recall('SQLite port'), /端口是 5432/u);
 		await new Promise((r) => setTimeout(r, 20));
 		// The host is told once, not on every record or prompt, and status keeps saying it.
 		assert.equal(h.notes.filter((t) => /filter returned a promise/u.test(t)).length, 1);
@@ -247,7 +247,7 @@ test('an async onDigest is awaited before the model call, and an async rejection
 	// A promise for one record hides that record only: the others the filter returned `true` for stay.
 	const k = await load({ filter: ((m: DurableMemory) => m.content.includes('5432') ? Promise.resolve(true) : true) as unknown as () => boolean }, true);
 	try {
-		assert.doesNotMatch(await k.recall('SQLite port'), /5432/u);
+		assert.doesNotMatch(await k.recall('SQLite port'), /端口是 5432/u);
 		assert.match(await k.recall('SQLite 数据库认证'), /本地凭据/u);
 		assert.deepEqual(k.notes.filter((t) => /filter returned a promise/u.test(t)), ["The host's memory filter returned a promise; each record it did so for is hidden. A filter must return true or false synchronously."]);
 		assert.match(await k.status(), /Host filter: returned a promise at least once; the records it did so for were hidden/u);
@@ -380,7 +380,7 @@ test('a record the filter hides from the digest alone still comes back from memo
 	const f = await load({ filter, onDigest: (d) => seen.push(d) });
 	try {
 		await f.prompt('SQLite 数据库端口是多少？');
-		assert.doesNotMatch(seen[0]!.text ?? '', /5432/u, 'hidden from the digest');
+		assert.doesNotMatch(seen[0]!.text ?? '', /端口是 5432/u, 'hidden from the digest');
 		assert.match(await f.recall('SQLite port'), /5432/u, 'returned by recall');
 	} finally { await f.close(); }
 });

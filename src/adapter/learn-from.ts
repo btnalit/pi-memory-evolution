@@ -25,21 +25,28 @@ interface Entry { type: string; timestamp?: string; message?: { timestamp?: numb
 
 /** Whether a conversation reaches back before `start`. The assistant still has all of it before it, and
  * repeats it in replies and compaction summaries written long after: so what may be learned from is
- * decided for the conversation, not message by message. The whole session counts, not only the branch it
- * is on: the summary of a branch left behind is written now, from what was said then. An entry with no
- * time, or a host that does not show the session's entries, counts as reaching back. */
-export function reachesBack(ctx: ExtensionContext, start: number): boolean {
+ * decided for the conversation, not message by message. */
+export function reachesBack(ctx: ExtensionContext, start: number): boolean { return earliest(ctx) < start; }
+
+/** The time of the oldest thing in a conversation, `Infinity` when it is empty. The whole session counts,
+ * not only the branch it is on: the summary of a branch left behind is written now, from what was said
+ * then. With an entry that has no time, or on a host that does not show the entries, nothing is known to
+ * be new: `-Infinity`. */
+export function earliest(ctx: ExtensionContext): number {
 	try {
 		const manager = ctx.sessionManager as { getBranch?: () => Entry[]; getEntries?: () => Entry[] };
-		if (typeof manager.getBranch !== "function") return true;
+		if (typeof manager.getBranch !== "function") return -Infinity;
 		const branch = manager.getBranch(), session = typeof manager.getEntries === "function" ? manager.getEntries() : branch;
 		// A summary with nothing before it tells of messages this host no longer shows, whatever its own time.
 		const first = session.find((entry) => !SILENT.has(entry.type));
-		if (first?.type === "compaction" || first?.type === "branch_summary") return true;
-		return [...branch, ...session].some((entry) => {
-			if (SILENT.has(entry.type)) return false;
-			const times = [entry.message?.timestamp, entry.timestamp === undefined ? undefined : Date.parse(entry.timestamp)].filter((t) => t !== undefined);
-			return !times.length || times.some((t) => !(Number(t) >= start));
-		});
-	} catch { return true; }
+		if (first?.type === "compaction" || first?.type === "branch_summary") return -Infinity;
+		let oldest = Infinity;
+		for (const entry of [...branch, ...session]) {
+			if (SILENT.has(entry.type)) continue;
+			const times = [entry.message?.timestamp, entry.timestamp === undefined ? undefined : Date.parse(entry.timestamp)].filter((t) => t !== undefined).map(Number);
+			if (!times.length || !times.every(Number.isFinite)) return -Infinity;
+			oldest = Math.min(oldest, ...times);
+		}
+		return oldest;
+	} catch { return -Infinity; }
 }
