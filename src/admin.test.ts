@@ -754,3 +754,35 @@ test('sessions marked not the person\'s: listed, marked and taken back, within a
 		assert.throws(() => f.admin.disownSessions('sa' as unknown as string[]), MemoryAdminError);
 	} finally { f.close(); }
 });
+
+test('erase takes everything out for good: nothing to list, undo or read back, and later work on the store starts anew', () => {
+	const f = fixture(['/project-a', '/project-b']);
+	try {
+		const id = f.admin.list().find((m) => m.content.includes('5432'))!.id, event = f.admin.forget(id).eventId;
+		mkdirSync(join(f.stateDir, 'backups'), { recursive: true });
+		writeFileSync(join(f.stateDir, 'backups', 'memory-1.sqlite'), 'old');
+		const before = Date.now(), done = f.admin.erase();
+		assert.ok(Date.parse(done.at) >= before && Date.parse(done.at) <= Date.now());
+		assert.deepEqual({ ...done, at: '' }, { at: '', memories: 6, events: 3, sources: 2, scrubbed: true, files: [join(f.stateDir, 'backups', 'memory-1.sqlite')] });
+		assert.deepEqual(JSON.parse(JSON.stringify(done)), done);
+		assert.deepEqual([f.admin.list({ include: 'all' }), f.admin.search('database port'), f.admin.preferences(), f.admin.profile(), f.admin.dreamRuns(), f.admin.disownedSessions()], [[], [], [], [], [], []]);
+		assert.equal(f.admin.get(id), undefined);
+		assert.throws(() => f.admin.undo(event), MemoryAdminError);
+		assert.deepEqual([f.admin.exportData().memories, f.admin.exportData().events], [[], []]);
+		assert.doesNotMatch(readFileSync(join(f.stateDir, 'memory.sqlite')).toString('latin1'), /port is 5432|staging cluster/u);
+		assert.ok(existsSync(join(f.stateDir, 'backups', 'memory-1.sqlite')), 'named, and left to the host');
+		// A second time there is nothing left to take, and it is a new erase all the same.
+		const again = f.admin.erase();
+		assert.deepEqual([again.memories, again.events, again.sources], [0, 0, 0]);
+		assert.ok(Date.parse(again.at) >= Date.parse(done.at));
+	} finally { f.close(); }
+});
+
+test('an admin bound to a scope cannot erase the store it shares with others', () => {
+	const f = fixture(['/project-a', '/project-b']);
+	const bound = openMemoryAdmin({ stateDir: f.stateDir, scope: '/project-a' });
+	try {
+		assert.throws(() => bound.erase(), MemoryAdminError);
+		assert.equal(f.admin.list().length, 6);
+	} finally { bound.close(); f.close(); }
+});

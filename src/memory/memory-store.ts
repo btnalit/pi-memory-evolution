@@ -1,6 +1,6 @@
 import { openDatabase, type Database } from "./sqlite.ts";
 import { containment, features, mentions } from "./search.ts";
-import { MAX_ALIAS_RECORDS, MAX_CANDIDATES, MAX_CLAIMS, RELATED_CONTAINMENT } from "./limits.ts";
+import { BUSY_TIMEOUT_MS, MAX_ALIAS_RECORDS, MAX_CANDIDATES, MAX_CLAIMS, RELATED_CONTAINMENT } from "./limits.ts";
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -28,6 +28,7 @@ import { habitId, ownerOf, parseHabitState, sessionDays } from './patterns.ts';
 import { mergeNotice, NOTICE_LINES, parseNoticeMarks, saysSomething, TURNED_DOWN_VERSIONS, type NoticeClock, type NoticeEvent, type NoticeMarks } from './profile-notice.ts';
 import { dayBook, type SourceDay } from './data-days.ts';
 import { appliesHere } from './resident.ts';
+import { copiesIn, KEPT_METADATA, KEPT_TABLES, Overtaken, parseEraseMark, type Erased, type EraseMark } from './erase.ts';
 
 export type RetryMode = boolean | 'auto' | 'fallback';
 const pausedSQL = (p: RoutingPolicy) => `(${PAUSED_SQL} OR calls>=${p.sourceCalls} OR call_ms>=${p.sourceTimeMs})`;
@@ -218,6 +219,8 @@ export function aliasRequests(run: Pick<EvolutionRun, "source" | "candidates" | 
 /** Records changed this recently may be in flight in another process; dreaming leaves them for later. */
 const DREAM_SETTLE_MS = 10 * 60_000;
 const DREAM_LEASE_MS = 15 * 60_000;
+/** How long opening a store waits for other processes to finish an erase they kept from the file. */
+const SCRUB_ON_OPEN_MS = 100;
 /** Whether an event stands undone: it was undone, and that undo was not itself undone, and so on.
  * `undoneBy` gives the newest event that undid one. */
 function standsUndone(id: string, undoneBy: (id: string) => string | undefined): boolean {
@@ -246,6 +249,8 @@ export class MemoryStore {
 	private readonly autoImport: boolean;
 	/** A host set the routing policy, so recovery.json is not read and messages must not point to it. */
 	private readonly hostPolicy: boolean;
+	/** On a view for one piece of work (`guarded`): run first in each of its transactions, and refuses by throwing. */
+	private check?: () => void;
 	/** `policy`: a host-set routing policy (routing-policy.ts `hostRoutingPolicy`). Given, recovery.json
 	 * and locality.json are not read. Absent, the files apply as they always have.
 	 * `legacyImport: false`: JSONL ledgers found in the store directory are never imported
@@ -354,6 +359,8 @@ export class MemoryStore {
 			if (this.autoImport && this.importState().state === 'pending') {
 				try { this.importLegacy(); } catch { /* Persisted failure blocks learning but leaves status/repair commands available. */ }
 			}
+			const erased = this.eraseMark();
+			if (erased && !erased.scrubbed) this.scrub(erased.id, SCRUB_ON_OPEN_MS);
 		} catch (error) { this.db.close(); throw error; }
 	}
 	close(): void { this.db.close(); }
@@ -449,10 +456,79 @@ export class MemoryStore {
 		const setAside = !this.autoImport && ['pending', 'failed'].includes(state.state);
 		return `Legacy import: ${state.state}${state.count === undefined ? '' : `; imported=${state.count}`}. ${setAside ? `Set aside while embedded: ${state.state === 'failed' ? 'not retried automatically' : 'not run'}, learning goes on; ` : state.state === 'failed' ? 'Learning blocked until repaired; ' : ''}/memory import [directory] imports one ledger set, never replays a completed import.\nLegacy inactive files: ${obsolete.join(', ') || 'none'}; never executed/imported. /memory archive-legacy creates a copy-only backup.`;
 	}
-	private transaction<T>(fn: () => T): T {
+	/** `always`: not for the view's check to refuse. */
+	private transaction<T>(fn: () => T, always = false): T {
 		this.db.exec("BEGIN IMMEDIATE");
-		try { const value = fn(); this.db.exec("COMMIT"); this.cache.clear(); return value; }
+		try { if (!always) this.check?.(); const value = fn(); this.db.exec("COMMIT"); this.cache.clear(); return value; }
 		catch (error) { this.db.exec("ROLLBACK"); this.cache.clear(); throw error; }
+	}
+	/** This same store, for one piece of work that must not write once what it was made for is over. Reading
+	 * is as ever; each transaction runs `check` first, so nothing can come between the two. */
+	private guarded(check: () => void): MemoryStore {
+		return Object.create(this, { check: { value: check } }) as MemoryStore;
+	}
+	/** The store for work that begins now from what is in it, or for a notice about it: refused (`Overtaken`)
+	 * once the memory was erased, whatever has been learned since under the same id or number. */
+	sinceNow(): MemoryStore {
+		const id = this.eraseMark()?.id;
+		return this.guarded(() => { if (this.eraseMark()?.id !== id) throw new Overtaken("The memory was erased meanwhile"); });
+	}
+	/** The store for one dream run: refused (`Overtaken`) once the run does not hold the lease any more. */
+	dreaming(owner: string): MemoryStore {
+		return this.guarded(() => { if (this.leaseHolder()?.owner !== owner) throw new Overtaken("The dream's lease is gone"); });
+	}
+	/** When the memory was last erased; undefined when it never was. */
+	eraseMark(): EraseMark | undefined {
+		const row = this.db.prepare("SELECT value FROM metadata WHERE key='erased'").get();
+		return row ? parseEraseMark(row.value) : undefined;
+	}
+	private writeEraseMark(mark: EraseMark): void {
+		this.db.prepare("INSERT INTO metadata VALUES ('erased',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(mark));
+	}
+	/** Takes everything out for good, records, history, sources and what dreaming knows: it cannot be undone.
+	 * Left are the store's own versions, what calls cost and which routes rest (`KEPT_TABLES`), and the time,
+	 * before which nothing is learned again (`capture`). Then the file is rewritten without the old bytes. */
+	erase(): Erased {
+		const id = randomUUID(), secure = Number(this.db.prepare('PRAGMA secure_delete').get()?.secure_delete ?? 0);
+		this.db.exec('PRAGMA secure_delete=ON');
+		let done: Omit<Erased, "scrubbed" | "files">;
+		try {
+			done = this.transaction(() => {
+				const count = (table: string) => Number(this.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()!.n);
+				const now = Date.now(), at = Math.max(now, this.eraseMark()?.at ?? 0);
+				const counted = { at: new Date(at).toISOString(), memories: count("memories"), events: count("events"), sources: count("sources") };
+				for (const { name } of this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'").all())
+					if (!KEPT_TABLES.has(String(name))) this.db.exec(`DELETE FROM "${String(name).replaceAll('"', '""')}"`);
+				for (const { key } of this.db.prepare("SELECT key FROM metadata").all())
+					if (!KEPT_METADATA.has(String(key))) this.db.prepare("DELETE FROM metadata WHERE key=?").run(key!);
+				this.setImportState({ state: 'not_found' });
+				// A call still out is counted at what was reserved for it: its source is gone, so nothing will finish it.
+				this.db.prepare("UPDATE model_calls SET outcome='cancelled',code='cancelled',finished_at=? WHERE outcome='running'").run(now);
+				for (const { source_id: source } of this.db.prepare("SELECT DISTINCT source_id FROM model_calls").all())
+					this.db.prepare("UPDATE model_calls SET source_id=? WHERE source_id=?").run(`${String(source).startsWith("dream:") ? "dream:" : ""}erased:${randomUUID()}`, source!);
+				this.writeEraseMark({ id, at, scrubbed: false });
+				return counted;
+			});
+		} catch { throw new CommandError("The memory could not be erased; nothing was deleted. Try again"); }
+		finally { this.db.exec(`PRAGMA secure_delete=${secure ? 'ON' : 'OFF'}`); }
+		return { ...done, scrubbed: this.scrub(id), files: copiesIn(this.stateDir) };
+	}
+	/** The second half of the erase `id`: the file rewritten without its free pages, and the log emptied into it.
+	 * A process that is reading keeps the log from being emptied; then this is false, and is made up for later.
+	 * Rowids stay: events are never deleted one by one, so they still count from 1 without a gap. */
+	private scrub(id: string, waitMs?: number): boolean {
+		try {
+			if (waitMs !== undefined) this.db.exec(`PRAGMA busy_timeout=${waitMs}`);
+			this.db.exec("VACUUM");
+			if (Number(this.db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get()?.busy ?? 1) !== 0) return false;
+			return this.transaction(() => {
+				const mark = this.eraseMark();
+				if (mark?.id !== id) return false; // erased again meanwhile, and that one is not scrubbed yet
+				this.writeEraseMark({ ...mark, scrubbed: true });
+				return true;
+			});
+		} catch { return false; }
+		finally { if (waitMs !== undefined) this.db.exec(`PRAGMA busy_timeout=${BUSY_TIMEOUT_MS}`); }
 	}
 	readMemories(scope?: string): DurableMemory[] {
 		return this.cached(scope).memories.map((m) => structuredClone(m));
@@ -564,13 +640,14 @@ export class MemoryStore {
 	 * record that stands. No event, like `restate`; an undo of the retirement brings the duplicate back
 	 * with its own sessions, and counting distinct sessions over both is unchanged by the overlap. */
 	addSeen(id: string, pairs: readonly SeenPair[]): void {
-		const memory = this.get(id);
-		if (!memory || !active(memory) || memory.habit || !pairs.length) return;
-		const next = withSeen(memory, mergeSeen(seenOf(memory), pairs));
-		if (JSON.stringify(next) === JSON.stringify(memory)) return;
-		if (!isMemory(next)) throw new Error("Invalid memory update");
-		this.db.prepare("UPDATE memories SET data=? WHERE id=?").run(JSON.stringify(next), id);
-		this.cache.clear();
+		this.transaction(() => {
+			const memory = this.get(id);
+			if (!memory || !active(memory) || memory.habit || !pairs.length) return;
+			const next = withSeen(memory, mergeSeen(seenOf(memory), pairs));
+			if (JSON.stringify(next) === JSON.stringify(memory)) return;
+			if (!isMemory(next)) throw new Error("Invalid memory update");
+			this.db.prepare("UPDATE memories SET data=? WHERE id=?").run(JSON.stringify(next), id);
+		});
 	}
 	private record(actor: string, reason: string, after: DurableMemory[], scope: string, profile?: { kind: ProfileEventKind; profile: ProfileHeader; undoes?: string }): string {
 		after = this.followReplacements(after);
@@ -684,8 +761,9 @@ export class MemoryStore {
 	/** Persist raw evidence + bounded local claims once, atomically. Raw sources are never recalled.
 	 * `ancestors` names the earlier compaction summaries of this session on the active branch: their
 	 * heading-heuristic state drafts are earlier versions of this summary's (see versions.ts). Without
-	 * it - a host with no branch to read - nothing is versioned, because branches cannot be told apart. */
-	capture(input: Source, options: { ancestors?: readonly string[]; shown?: Iterable<string>; turns?: readonly string[] } = {}): boolean {
+	 * it - a host with no branch to read - nothing is versioned, because branches cannot be told apart.
+	 * `earliest`: the time of the oldest thing the source tells of, when that is not its own time. */
+	capture(input: Source, options: { ancestors?: readonly string[]; shown?: Iterable<string>; turns?: readonly string[]; earliest?: () => number } = {}): boolean {
 		this.assertLearningReady();
 		if (!isSource(input)) throw new Error("Invalid memory source");
 		const ancestors = input.kind === "summary" && Array.isArray(options.ancestors)
@@ -693,6 +771,9 @@ export class MemoryStore {
 		const { turns: _given, ...rest } = input;
 		const source: Source = { ...rest, createdAt: new Date(input.createdAt).toISOString(), content: clipBytes(redact(input.content), 32_000) };
 		return this.transaction(() => {
+			// Whoever still has it in hand, nothing from before an erase comes in again.
+			const erased = this.eraseMark();
+			if (erased && !(Math.min(Date.parse(source.createdAt), options.earliest?.() ?? Infinity) >= erased.at)) return false;
 			// F17 convention 7: the person's turns are kept only with a summary of a session that showed the
 			// block (one with a trace), so learning's quotes can be checked; nowhere else, and not for long.
 			const session = sessionOfSource(source.id);
@@ -1220,15 +1301,28 @@ export class MemoryStore {
 	learningBusy(now = Date.now()): boolean {
 		return !!this.db.prepare("SELECT 1 FROM sources WHERE state IN ('pending','running') LIMIT 1").get() || this.pending(undefined, "auto", now) !== undefined;
 	}
+	private leaseHolder(): { owner: string; until: number } | undefined {
+		const row = this.db.prepare("SELECT value FROM metadata WHERE key='dream_lease'").get();
+		return row ? JSON.parse(String(row.value)) as { owner: string; until: number } : undefined;
+	}
+	private writeLease(owner: string, now: number): void {
+		this.db.prepare("INSERT INTO metadata VALUES ('dream_lease',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({ owner, until: now + DREAM_LEASE_MS }));
+	}
 	/** One dreaming Pi process at a time; a crashed owner's lease simply expires. */
 	dreamLease(owner: string, now = Date.now(), release = false): boolean {
 		return this.transaction(() => {
-			const row = this.db.prepare("SELECT value FROM metadata WHERE key='dream_lease'").get();
-			const lease = row ? JSON.parse(String(row.value)) as { owner: string; until: number } : undefined;
+			const lease = this.leaseHolder();
 			if (release) { if (lease?.owner === owner) this.db.prepare("DELETE FROM metadata WHERE key='dream_lease'").run(); return true; }
 			if (lease && lease.owner !== owner && lease.until > now) return false;
-			this.db.prepare("INSERT INTO metadata VALUES ('dream_lease',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({ owner, until: now + DREAM_LEASE_MS }));
+			this.writeLease(owner, now);
 			return true;
+		});
+	}
+	/** The run that holds the lease goes on with it. It never takes one: an erase deletes the lease to end the run. */
+	renewDream(owner: string, now = Date.now()): void {
+		this.transaction(() => {
+			if (this.leaseHolder()?.owner !== owner) throw new Overtaken("The dream's lease is gone");
+			this.writeLease(owner, now);
 		});
 	}
 	dreamState(): DreamState {
@@ -1284,8 +1378,9 @@ export class MemoryStore {
 			return true;
 		});
 	}
+	/** Written whoever holds the lease: the call was made, and is counted. */
 	finishDreamCall(callId: string, outcome: "done" | "failed" | "cancelled", code: FailureCode | "" = "", diagnostic: Diagnostic = {}, now = Date.now()): void {
-		this.transaction(() => finishCall(this.db, callId, 1, outcome, now, code, diagnostic, null));
+		this.transaction(() => finishCall(this.db, callId, 1, outcome, now, code, diagnostic, null), true);
 	}
 	/** The entry each filed session tail ends at, whichever session filed it: a /clone copies its
 	 * parent's entries, ids included, and must not file the parent's last stretch again. */
@@ -1421,7 +1516,8 @@ export class MemoryStore {
 		const row = this.db.prepare("SELECT value FROM metadata WHERE key='dream_habits'").get();
 		try { return row ? JSON.parse(String(row.value)) : undefined; } catch { return null; }
 	}
-	setHabitState(value: object): void {
+	setHabitState(value: object): void { this.transaction(() => this.writeHabitState(value)); }
+	private writeHabitState(value: object): void {
 		this.db.prepare("INSERT INTO metadata VALUES ('dream_habits',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(value));
 	}
 	/** Where each profile clock stands (profile.ts): metadata `profile_state`. `lost` when it is there
@@ -1622,7 +1718,7 @@ export class MemoryStore {
 	/** Whether a text is blocked where a record of `scope` would be written. */
 	textBlocked(scope: string, content: string): boolean { return this.isBlocked(scope, fingerprint(content)); }
 	startDreamRun(id: string, data: object, now = Date.now()): void {
-		this.db.prepare("INSERT INTO dream_runs(id,started_at,data) VALUES (?,?,?)").run(id, now, JSON.stringify(data));
+		this.transaction(() => this.db.prepare("INSERT INTO dream_runs(id,started_at,data) VALUES (?,?,?)").run(id, now, JSON.stringify(data)));
 	}
 	/** The newest event at selection time: the next run's "new material" counts from here. */
 	historyWatermark(): number { return Number(this.db.prepare("SELECT COALESCE(MAX(rowid),0) AS n FROM events").get()!.n); }
@@ -1636,10 +1732,15 @@ export class MemoryStore {
 			for (const m of (JSON.parse(String(row.data)) as Event).after ?? []) if (m?.id && wanted.has(m.id)) found.add(m.id);
 		return found;
 	}
-	finishDreamRun(id: string, data: object, startedAt: string, watermark: number, waiting: number, now = Date.now()): void {
-		this.transaction(() => {
-			this.db.prepare("UPDATE dream_runs SET finished_at=?,data=? WHERE id=?").run(now, JSON.stringify(data), id);
+	/** Closes a run's row. False, and nothing written, when the row is gone: the memory was erased while it ran.
+	 * Where the next run goes on from is not for a run that another process took the lease from. */
+	finishDreamRun(id: string, data: object, startedAt: string, watermark: number, waiting: number, now = Date.now()): boolean {
+		return this.transaction(() => {
+			if (!this.db.prepare("UPDATE dream_runs SET finished_at=?,data=? WHERE id=?").run(now, JSON.stringify(data), id).changes) return false;
+			const lease = this.leaseHolder();
+			if (lease && lease.owner !== id) return true;
 			this.db.prepare("INSERT INTO metadata VALUES ('dream',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({ lastRunAt: startedAt, watermark, waiting }));
+			return true;
 		});
 	}
 	dreamRuns(limit = 1): { id: string; startedAt: number; finishedAt: number; data: Record<string, unknown> }[] {
@@ -2213,7 +2314,7 @@ export class MemoryStore {
 				p.state = "dismissed"; p.dismissedOn = (heldAt ?? new Date().toISOString()).slice(0, 10); changed = true;
 				delete p.check; delete p.holds;
 			}
-			if (changed) this.setHabitState(state);
+			if (changed) this.writeHabitState(state);
 		}
 		return { event: events[0], events, undone: now.map((m) => m.id), skipped, covered };
 	}

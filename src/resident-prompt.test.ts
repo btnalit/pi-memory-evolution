@@ -4,7 +4,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
-import memoryEvolution, { createMemoryEvolution, type HostDigest, type HostResident, type MemoryEvolutionDependencies } from './index.ts';
+import memoryEvolution, { createMemoryEvolution, openMemoryAdmin, type HostDigest, type HostResident, type MemoryEvolutionDependencies } from './index.ts';
 import { MemoryStore, type Source } from './memory/memory-store.ts';
 import { DEFAULT_DREAM_POLICY } from './memory/dream-policy.ts';
 import { runDream } from './memory/dream.ts';
@@ -539,4 +539,33 @@ test('F17: a compaction in a session that showed the block keeps what the person
 			assert.deepEqual(JSON.parse(String(row.data)).turns, ['Please always run the check before a PR.']);
 		});
 	} finally { await f.close(); }
+});
+
+// U4 (design doc, same section): the memory is erased beside a session that has the block (`MemoryAdmin.erase`).
+test('erased: the block is empty from the next prompt on and is not put together again, in the system prompt or at the host', async () => {
+	for (const placed of [true, false]) {
+		const host = taking(), f = await load({ habits: true, resident: true }, placed ? { ...ON, ...host.callbacks } : {});
+		try {
+			const line = async (text: string) => { const out = await f.prompt(text); return placed ? host.resident.at(-1)!.text : out; };
+			assert.match((await line('How do I open a pull request?'))!, /Run the full check/u, 'fixture');
+			const admin = openMemoryAdmin({ stateDir: join(f.project, 'state') });
+			try { admin.erase(); } finally { admin.close(); }
+			// The same habit, made anew before the session's next prompt. Its fixture is dated weeks back, so the erase is dated further back.
+			const db = openDatabase(join(f.project, 'state', 'memory.sqlite'));
+			try { db.exec("UPDATE metadata SET value=json_set(value,'$.at',1) WHERE key='erased'"); } finally { db.close(); }
+			await f.store(async (s) => {
+				work(s, f.project, 96, 7);
+				for (const [session, d] of [['s1', 50], ['s2', 42], ['s3', 35]] as const) s.capture(said(f.project, session, d, `Run the check before a PR (${session}).`));
+				await dreamWith(s, [CHECK]);
+				assert.ok(s.readMemories().some((m) => m.habit && m.profile), 'fixture: in the profile again');
+			});
+			assert.equal(await line('hello'), undefined);
+			if (placed) assert.deepEqual([host.resident.at(-1)!.lines, host.digest.at(-1)!.text], [[], undefined]);
+			await f.run('status');
+			assert.match(f.notes.at(-1)!, /\nResident block this session: 0 line\(s\)/u);
+			assert.equal(await line('hello again'), undefined, 'fixed for the session, empty');
+			f.newSession('s-next');
+			assert.match((await line('hello'))!, /Run the full check/u, 'a session begun since has the new one');
+		} finally { await f.close(); }
+	}
 });

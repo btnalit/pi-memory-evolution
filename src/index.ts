@@ -1,5 +1,5 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Type } from "typebox";
 import { memoryQuality, type FeedbackVerdict } from "./memory/quality.ts";
@@ -18,7 +18,7 @@ import { buildRuntimeDigest, type EvidenceWords } from "./injector/digest.ts";
 import { recall } from "./memory/recall-tool.ts";
 import { inactiveBranch } from "./adapter/branch.ts";
 import { ownWordsTail, sessionTail, type OwnWords } from "./adapter/session-tail.ts";
-import { learningTime, reachesBack, type LearnFrom } from "./adapter/learn-from.ts";
+import { earliest, learningTime, reachesBack, type LearnFrom } from "./adapter/learn-from.ts";
 import { evolveRouted, routeCandidates, modelKey } from './memory/scheduler.ts';
 import { localityOf } from "./memory/locality.ts";
 import { clipBytes, fingerprint, redact } from "./memory/privacy.ts";
@@ -27,6 +27,7 @@ import { NOTICE_COOLDOWN_MS, RECOVERY_POLL_MS, EvolutionError, failureCode } fro
 import { modelLabel } from './memory/diagnostics.ts';
 import { INVALID_POLICY_MESSAGE } from './memory/routing-policy.ts';
 import { archiveLegacyFiles } from './memory/legacy-files.ts';
+import { Overtaken } from './memory/erase.ts';
 import { CommandError } from './memory/command-error.ts';
 import { hostDreamPolicy, loadDreamPolicy, type DreamPolicy } from './memory/dream-policy.ts';
 import { hostRoutingPolicy, type HostRoutingPolicy } from './memory/routing-policy.ts';
@@ -37,7 +38,7 @@ import { blockOn, residentDropped, residentRows, residentText, withoutBlock, typ
 import { noticeChanges, noticeText, type HostNoticeChange } from './memory/profile-notice.ts';
 import { member, onProbe } from './memory/profile.ts';
 
-export { openMemoryAdmin, provenanceOf, confidenceOf, MemoryAdminError, type MemoryAdmin, type MemoryAdminOptions, type AdminMemory, type AdminMemoryDetail, type AdminEvent, type AdminChange, type AdminQuality, type AdminProfile, type AdminHabit, type AdminProfileMember, type AdminProfileChange, type AdminSkipped, type MemoryExport, type Provenance } from "./admin.ts";
+export { openMemoryAdmin, provenanceOf, confidenceOf, MemoryAdminError, type MemoryAdmin, type MemoryAdminOptions, type AdminMemory, type AdminMemoryDetail, type AdminEvent, type AdminChange, type AdminQuality, type AdminProfile, type AdminHabit, type AdminProfileMember, type AdminProfileChange, type AdminErased, type AdminSkipped, type MemoryExport, type Provenance } from "./admin.ts";
 
 /** The `kind` of the session usage entries background learning calls are recorded under. */
 export const USAGE_KIND = "memory-evolution";
@@ -523,7 +524,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		if (!onNotice && !ctx.hasUI) return;
 		try {
 			if (!dreamPolicy().policy.habits) return;
-			const scope = scopeOf(ctx), owner = ownerOf(scope), places = placesOf(scope), taken = getStore().takeProfileNotices(owner, places, !!onNotice);
+			const scope = scopeOf(ctx), owner = ownerOf(scope), places = placesOf(scope), current = getStore().sinceNow(), taken = current.takeProfileNotices(owner, places, !!onNotice);
 			if (taken.reset) noticeReset = true;
 			const text = noticeText(taken.clocks, { commands, help: commands && !onNotice });
 			if (!text) return;
@@ -531,7 +532,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			const changes = noticeChanges(taken.clocks);
 			// Named by its events: with a newer change added it is another notice, and a host that dropped it by id would miss that one.
 			give({ id: `profile:${fingerprint(changes.flatMap((c) => c.eventIds).sort().join(" "))}`, kind: "profile", level: "info", text,
-				ids: [...new Set(changes.flatMap((c) => [...c.added, ...c.removed, ...c.moved, ...c.rebased]))], changes }, (s) => s.profileNoticesTaken(owner, places, taken.top));
+				ids: [...new Set(changes.flatMap((c) => [...c.added, ...c.removed, ...c.moved, ...c.rebased]))], changes }, () => current.profileNoticesTaken(owner, places, taken.top));
 		} catch (error) { report(ctx, error); }
 	};
 	/** At a session's first prompt, what a host has not taken yet of what does not come up again by itself:
@@ -644,8 +645,28 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	let store: MemoryStore | undefined;
 	// Embedded, old JSONL ledgers in the store directory are not imported on first open: a file planted
 	// there must not become a confirmed memory, nor a malformed one block learning. `/memory import` stays.
-	const getStore = () => store ??= new MemoryStore(stateDir, { ...(hostRouting ? { policy: hostRouting } : {}), ...(hosted ? { legacyImport: false } : {}),
-		...(hostScope !== undefined ? { sharedBlocks: true } : {}) });
+	const getStore = (): MemoryStore => {
+		if (!store) {
+			store = new MemoryStore(stateDir, { ...(hostRouting ? { policy: hostRouting } : {}), ...(hosted ? { legacyImport: false } : {}),
+				...(hostScope !== undefined ? { sharedBlocks: true } : {}) });
+			erased = store.eraseMark()?.id;
+		}
+		return store;
+	};
+	/** The erase this instance goes by (`MemoryStore.erase`, run from the host's page or another process). */
+	let erased: string | undefined;
+	/** First thing in each event: once the memory was erased, what this instance keeps of it in hand goes too.
+	 * A session's block is empty from its next prompt on, and is not put together again. */
+	const takeInErase = (): void => {
+		if (!store) return; // nothing was read yet
+		let mark: string | undefined;
+		try { mark = store.eraseMark()?.id; } catch { return; } // what needs the store reports it
+		if (mark === erased) return;
+		erased = mark;
+		for (const entry of residentIn.values()) entry.rows = [];
+		shownIn.clear(); pausedGiven.clear();
+		lastRecall = NO_RECALL; lastLearning = NO_LEARNING; lastError = ""; lastErrorSource = undefined;
+	};
 	const lifetime = new AbortController();
 	let work = Promise.resolve();
 	let queued = 0;
@@ -657,8 +678,8 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	let lastError = "";
 	let lastErrorSource: string | undefined;
 	// Bounded, sanitized diagnostics for the last automatic turn; no database/session log.
-	let lastRecall = "No automatic recall attempt in this extension instance.";
-	let lastLearning = "No learning capture attempt in this extension instance.";
+	const NO_RECALL = "No automatic recall attempt in this extension instance.", NO_LEARNING = "No learning capture attempt in this extension instance.";
+	let lastRecall = NO_RECALL, lastLearning = NO_LEARNING;
 	let localWarning = false; // Last resort when the store itself is unavailable.
 	const notify = (ctx: ExtensionContext, text: string, type: "info" | "warning") => {
 		try { ctx.ui.notify(redact(text), type); } catch { /* UI failure does not undo a committed update. */ }
@@ -666,9 +687,11 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	/** The notices the host has now and has not answered, by id. */
 	const giving = new Set<string>();
 	/** Gives the host one notice and goes on: nothing waits for it. `taken` runs once the host has it, which it
-	 * must say in time; a late yes changes nothing, as the notice may have been given again by then. After
+	 * must say in time; a late yes changes nothing, as the notice may have been given again by then. It writes
+	 * through the view the notice was read from (`sinceNow`), so a yes that comes after the memory was erased
+	 * changes nothing either: what it was about is gone, and events are counted from 1 again. After
 	 * shutdown nothing is marked: the store is closed, and the next session gives it again. */
-	const give = (notice: HostNotice, taken?: (store: MemoryStore) => void): void => {
+	const give = (notice: HostNotice, taken?: () => void): void => {
 		if (!onNotice || lifetime.signal.aborted || giving.has(notice.id)) return;
 		giving.add(notice.id);
 		let timer: ReturnType<typeof setTimeout> | undefined;
@@ -681,14 +704,15 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			clearTimeout(timer);
 			giving.delete(notice.id);
 			if (!yes) noticesMissed++;
-			else if (store) taken?.(store);
+			else if (store) taken?.();
 		}).catch(() => { /* could not be marked: given again */ });
 	};
 	/** Says something of the moment, to the host or in Pi's UI: again only when it happens again and an hour has
 	 * passed. `key` is what it is about; a host's id names the hour too, so it does not drop next week's as a repeat. */
 	const say = (ctx: ExtensionContext, key: string, notice: Omit<HostNotice, "id" | "ids">): void => {
 		if (!onNotice) { if (ctx.hasUI && getStore().takeNotice(key)) notify(ctx, notice.text, notice.level); return; }
-		if (!getStore().noticeTaken(key)) give({ id: noticeId(notice.kind, `${key}:${Math.floor(Date.now() / NOTICE_COOLDOWN_MS)}`), ids: [], ...notice }, (s) => { s.takeNotice(key); });
+		const current = getStore().sinceNow();
+		if (!current.noticeTaken(key)) give({ id: noticeId(notice.kind, `${key}:${Math.floor(Date.now() / NOTICE_COOLDOWN_MS)}`), ids: [], ...notice }, () => { current.takeNotice(key); });
 	};
 	const noticeId = (kind: HostNotice["kind"], key: string): string => `${kind}:${fingerprint(key)}`;
 	/** The host's own code is wrong. Said once per load. */
@@ -700,6 +724,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	// generic advice points at /memory status, which fails identically. Name the file instead.
 	const policyFailure = (error: unknown) => error instanceof Error && error.message === INVALID_POLICY_MESSAGE;
 	const report = (ctx: ExtensionContext, error?: unknown, sourceId?: string, announce = true) => {
+		if (error instanceof Overtaken) return;
 		// Never expose raw exceptions. Safe rule/path metadata is enough to identify the failed contract.
 		const detail = error instanceof EvolutionError ? error.diagnostic : {};
 		const reason = detail.reason ? `/${detail.reason}${detail.field ? ` at ${detail.field}` : ''}` : '';
@@ -721,7 +746,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	};
 	const guard = <T, R>(fn: (event: T, ctx: ExtensionContext) => R | Promise<R>) => async (event: T, ctx: ExtensionContext): Promise<R | undefined> => {
 		if (lifetime.signal.aborted) return;
-		try { return await fn(event, ctx); } catch (error) { report(ctx, error); return; }
+		try { takeInErase(); return await fn(event, ctx); } catch (error) { report(ctx, error); return; }
 	};
 	// Background calls are real spend by this Pi session; without this, the footer and /session totals
 	// silently left them out. Pi 0.85 has no usage entries, so older hosts keep the old behavior. The
@@ -752,11 +777,13 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	};
 	/** Times the host's `learnFrom` gave no usable time, so nothing was kept for learning. */
 	let learnFromErrors = 0;
-	/** Where learning starts from, in /memory status, for a host that says so. */
-	const learnFromStatus = (): string => {
-		if (dependencies.learnFrom === undefined) return "";
+	/** When the memory was erased, and where learning starts from for a host that says so, in /memory status. */
+	const learnFromStatus = (current: MemoryStore): string => {
+		const mark = current.eraseMark();
+		const line = mark ? `\nMemory erased: ${new Date(mark.at).toISOString()}; nothing said before that is learned again${mark.scrubbed ? "" : ". The database file may still hold old text: another process kept it busy, and the next start tries again"}` : "";
+		if (dependencies.learnFrom === undefined) return line;
 		const at = hostStart();
-		return `\nLearning starts from: ${at === undefined ? "no usable time given by the host, so nothing is kept for learning" : `${at ? new Date(at).toISOString() : "the beginning"} (set by the host)`}`
+		return `${line}\nLearning starts from: ${at === undefined ? "no usable time given by the host, so nothing is kept for learning" : `${at ? new Date(at).toISOString() : "the beginning"} (set by the host)`}`
 			+ (learnFromErrors ? `; no usable time ${learnFromErrors} time(s)` : "");
 	};
 	/** What went wrong handing the host its block, digest and notices, in /memory status. */
@@ -830,7 +857,8 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				const primary = primaryModel ? modelKey(primaryModel) : undefined;
 				const complete = tagged(dependencies.complete ?? completeMemory, "learning", id);
 				const onUsage = sessionUsage(ctx, id);
-				const applied = await evolveRouted(getStore(), id, ctx, signal,
+				// Bound to now: what it learned from may be erased while the model answers, and must not come back.
+				const applied = await evolveRouted(getStore().sinceNow(), id, ctx, signal,
 					onUsage ? (c, prompt, input, s) => complete(c, prompt, input, s, onUsage) : complete, retry, timeoutMs, announceRoute(ctx, "learning", id));
 				if (!applied) return "skipped";
 				probeAfterCapture(ctx);
@@ -842,7 +870,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				if (lastErrorSource === id) { lastError = ''; lastErrorSource = undefined; }
 				return "completed";
 			} catch (error) {
-				if (lifetime.signal.aborted) return "skipped";
+				if (lifetime.signal.aborted || error instanceof Overtaken) return "skipped";
 				report(ctx, error, id);
 				return "failed";
 			} finally { queued--; }
@@ -888,12 +916,18 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		if (typeof (given as { then?: unknown } | null | undefined)?.then === "function") (given as Promise<unknown>).then(undefined, () => {});
 		return learningTime(given);
 	};
-	/** The time learning starts from, asked anew each time something is about to be kept: undefined when
-	 * there is none, `false` when the host gave none that can be used, and then nothing is kept. */
+	/** When the memory was erased, if it was. A store that is not there has nothing to say, and is not made
+	 * for this question; one that does not open is reported where it is needed. */
+	const erasedAt = (): number | undefined => {
+		try { return store || existsSync(join(stateDir, "memory.sqlite")) ? getStore().eraseMark()?.at : undefined; } catch { return undefined; }
+	};
+	/** The time learning starts from, asked anew each time something is about to be kept, the later of the
+	 * host's and the last erase: undefined when there is none, `false` when the host gave none that can be
+	 * used, and then nothing is kept. */
 	const learningStart = (ctx: ExtensionContext): number | undefined | false => {
-		if (dependencies.learnFrom === undefined) return undefined;
+		if (dependencies.learnFrom === undefined) return erasedAt();
 		const at = hostStart();
-		if (at !== undefined) return at || undefined; // 0: no limit
+		if (at !== undefined) return Math.max(at, erasedAt() ?? 0) || undefined; // 0: no limit
 		if (!learnFromErrors++) hostError(ctx, "learnFrom", "The host's learnFrom threw or gave no usable time, so nothing said now is learned from. It must return milliseconds since 1970 or an ISO time with its offset, synchronously.");
 		return false;
 	};
@@ -902,7 +936,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	const fileOwnWords = (ctx: ExtensionContext, start: number, compaction?: string): string | undefined => {
 		const words = ownWords(ctx, start);
 		const tail = ownWordsTail(ctx, () => getStore().tailAnchors(), words, start, compaction);
-		return tail && getStore().capture({ ...tail, scope: scopeOf(ctx), kind: "summary", ...(automated(ctx) ? { automated: true as const } : {}) }, { shown: shownTo(ctx), turns: words.map((w) => w.text) }) ? tail.id : undefined;
+		return tail && getStore().capture({ ...tail, scope: scopeOf(ctx), kind: "summary", ...(automated(ctx) ? { automated: true as const } : {}) }, { shown: shownTo(ctx), turns: words.map((w) => w.text), earliest: () => start }) ? tail.id : undefined;
 	};
 	const learnFromTurn = (ctx: ExtensionContext, collected: readonly TurnMessage[], prompt?: { text: string; at: number }) => {
 		const start = learningStart(ctx);
@@ -952,7 +986,8 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			lastLearning = diagnosticText({ ...capture, stage: 'no-update-targets', nomination: nomination.diagnostics }); return;
 		}
 		const { id, kind, content, createdAt } = observed;
-		const captured = getStore().capture({ id, kind, content, createdAt, scope, targets: nomination.targets, ...(automated(ctx) ? { automated: true as const } : {}) });
+		const captured = getStore().capture({ id, kind, content, createdAt, scope, targets: nomination.targets, ...(automated(ctx) ? { automated: true as const } : {}) },
+			{ earliest: () => Math.min(earliest(ctx), ...messages.map((m) => Number(m.timestamp))) });
 		lastLearning = diagnosticText({ ...capture, stage: captured ? 'progress-captured' : 'already-captured', source: id, nomination: nomination.diagnostics });
 		if (captured) void enqueue(id, ctx);
 	};
@@ -989,7 +1024,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	const announceDream = (ctx: ExtensionContext, result: DreamReport, records?: string[]): void => {
 		const text = `Memory dreaming (run ${result.runId}) tidied ${result.groups} group(s): merged ${result.merged + result.mergedAway}→${result.merged}, retired ${result.retired}, rewritten ${result.rewritten}, retired ${result.hygiene.duplicates + result.hygiene.contained + result.hygiene.fragments} duplicate/contained/fragment record(s), and closed ${result.hygiene.conflicts} conflict(s) unresolved for 30 days.${advice("/memory dream undo reverts the whole run; /memory history lists each change.")}`;
 		const key = `dream:${result.runId}`;
-		if (onNotice) give({ id: key, kind: "dream", level: "info", text, ids: records ?? getStore().dreamRunRecords(result.runId), runId: result.runId }, (s) => s.dreamRunTold(result.runId));
+		if (onNotice) give({ id: key, kind: "dream", level: "info", text, ids: records ?? getStore().dreamRunRecords(result.runId), runId: result.runId }, () => getStore().dreamRunTold(result.runId));
 		else if (ctx.hasUI && getStore().takeNotice(key)) notify(ctx, text, "info");
 	};
 	/** Learning that no longer retries by itself. A host is given it at a session's first prompt and when
@@ -998,14 +1033,14 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	let prompted = false;
 	const pausedGiven = new Set<string>();
 	const announcePaused = (ctx: ExtensionContext, first = false): void => {
-		const paused = getStore().pausedJobs();
+		const current = getStore().sinceNow(), paused = current.pausedJobs();
 		if (!paused || !(onNotice ? prompted : ctx.hasUI)) return;
-		const key = `paused:${getStore().pausedNoticeKey()}`;
+		const key = `paused:${current.pausedNoticeKey()}`;
 		const text = `Memory automatic recovery paused for ${paused} source(s); records retained.${advice("/memory status shows reasons; /memory evolve <source-id> retries one source.")}`;
-		if (!onNotice) { if (getStore().takeNotice(key)) notify(ctx, text, 'warning'); return; }
-		if ((!first && pausedGiven.has(key)) || getStore().noticeTaken(key)) return;
+		if (!onNotice) { if (current.takeNotice(key)) notify(ctx, text, 'warning'); return; }
+		if ((!first && pausedGiven.has(key)) || current.noticeTaken(key)) return;
 		pausedGiven.add(key);
-		give({ id: noticeId("learning_paused", key), kind: "learning_paused", level: "warning", text, ids: [] }, (s) => { s.takeNotice(key, Date.now(), PAUSED_NOTICE_MS); });
+		give({ id: noticeId("learning_paused", key), kind: "learning_paused", level: "warning", text, ids: [] }, () => { current.takeNotice(key, Date.now(), PAUSED_NOTICE_MS); });
 	};
 	const maybeDream = async (ctx: ExtensionContext): Promise<void> => {
 		const now = Date.now();
@@ -1049,7 +1084,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		if (start !== undefined && reachesBack(ctx, start)) {
 			// The summary carries the conversation from its beginning; what the person typed since does not.
 			const own = fileOwnWords(ctx, start, entry.id);
-			if (own) { probeAfterCapture(ctx); void enqueue(own, ctx); }
+			if (own) void enqueue(own, ctx); // it files no record itself: a probe is looked at once it is learned
 			return;
 		}
 		const session = ctx.sessionManager.getSessionId();
@@ -1062,7 +1097,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			if (typeof manager.getBranch === "function")
 				ancestors = manager.getBranch().filter((e) => e.type === "compaction" && e.id !== entry.id).map((e) => `compact:${session}:${e.id}`);
 		} catch { ancestors = undefined; }
-		if (getStore().capture({ id, scope: scopeOf(ctx), kind: "summary", content: entry.summary, createdAt: entry.timestamp, ...(automated(ctx) ? { automated: true as const } : {}) }, { ancestors, shown: shownTo(ctx), turns: personTurns(ctx) })) {
+		if (getStore().capture({ id, scope: scopeOf(ctx), kind: "summary", content: entry.summary, createdAt: entry.timestamp, ...(automated(ctx) ? { automated: true as const } : {}) }, { ancestors, shown: shownTo(ctx), turns: personTurns(ctx), earliest: () => earliest(ctx) })) {
 			probeAfterCapture(ctx);
 			void enqueue(id, ctx);
 		}
@@ -1167,7 +1202,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			const start = learningStart(ctx), own = start !== undefined && start !== false && reachesBack(ctx, start);
 			if (own) fileOwnWords(ctx, start);
 			const tail = own || start === false ? undefined : sessionTail(ctx, () => getStore().tailAnchors(), normalize);
-			if (tail) getStore().capture({ ...tail, scope: scopeOf(ctx), kind: "summary", ...(automated(ctx) ? { automated: true as const } : {}) }, { shown: shownTo(ctx), turns: personTurns(ctx) });
+			if (tail) getStore().capture({ ...tail, scope: scopeOf(ctx), kind: "summary", ...(automated(ctx) ? { automated: true as const } : {}) }, { shown: shownTo(ctx), turns: personTurns(ctx), earliest: () => earliest(ctx) });
 		} catch { /* shutdown proceeds */ }
 		currentDigest?.abort();
 		lifetime.abort();
@@ -1202,12 +1237,13 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			try {
 				const [, operation = "list", id, value = ""] = args.trim().match(/^(\S+)(?:\s+(\S+))?(?:\s+([\s\S]*))?$/u) ?? [];
 				const current = getStore();
+				takeInErase();
 				const scope = scopeOf(ctx);
 				let text: string;
 				if (operation === "status") {
 					// No model is not a route: captured sources wait, unclaimed, until Pi has one selected.
 					const model = ctx.model ? modelLabel(`${ctx.model.provider}/${ctx.model.id}`) : undefined;
-					text = `${current.status()}\nCurrent model: ${model ?? 'none selected; captured sources wait until one is'}\nRoutes: ${standIns(ctx, current)} (at most ${current.policy.sourceModels} models per source)\n${model ? current.budgetStatus(model, Date.now(), { provider: ctx.model!.provider, pricing: ctx.model!.cost }) : 'Shared model budget: no model selected.'}\n${dreamStatus(current)}${profileStatus(current, ctx)}${current.disownedSessions().size ? `\nSessions marked not yours: ${current.disownedSessions().size}; no habit counts them (/memory notmine --session lists them)` : ""}\nCapture origin: ${scope}${hostScope ? ' (set by the host)' : ''}\nRecall: all origins, topic-based${hosted ? `\nHost prompt normalizer: ${dependencies.normalizePrompt ? 'host function' : 'leading HTML comments removed'}${normalizeFailed ? '; the host function failed at least once, the default was used' : ''}` : ''}\nRecovery polling: every ${(dependencies.pollMs ?? RECOVERY_POLL_MS) / 1000}s while Pi is running${hostRouting ? "\nPolicy: set by the host; recovery.json, locality.json and dream.json are not read" : ""}${asyncFilter ? "\nHost filter: returned a promise at least once; the records it did so for were hidden" : ""}${learnFromStatus()}${callbackStatus()}${reservedHeaders.size ? `\nHost request headers: ${[...reservedHeaders].sort().join(", ")} dropped; those names are reserved for credentials, framing or the provider's protocol` : ""}${presentHeaders.size ? `\nHost request headers: ${[...presentHeaders].sort().join(", ")} skipped; Pi's session or the model's configuration already sets them` : ""}${longHeaders.size ? `\nHost request headers: ${[...longHeaders].sort().join(", ")} dropped; a value may be at most ${MAX_TAG_VALUE_LENGTH} characters and all tags together ${MAX_TAGS_LENGTH}` : ""}${asyncHeaders ? "\nHost request headers: the callback returned a promise, so background calls go untagged" : ""}`;
+					text = `${current.status()}\nCurrent model: ${model ?? 'none selected; captured sources wait until one is'}\nRoutes: ${standIns(ctx, current)} (at most ${current.policy.sourceModels} models per source)\n${model ? current.budgetStatus(model, Date.now(), { provider: ctx.model!.provider, pricing: ctx.model!.cost }) : 'Shared model budget: no model selected.'}\n${dreamStatus(current)}${profileStatus(current, ctx)}${current.disownedSessions().size ? `\nSessions marked not yours: ${current.disownedSessions().size}; no habit counts them (/memory notmine --session lists them)` : ""}\nCapture origin: ${scope}${hostScope ? ' (set by the host)' : ''}\nRecall: all origins, topic-based${hosted ? `\nHost prompt normalizer: ${dependencies.normalizePrompt ? 'host function' : 'leading HTML comments removed'}${normalizeFailed ? '; the host function failed at least once, the default was used' : ''}` : ''}\nRecovery polling: every ${(dependencies.pollMs ?? RECOVERY_POLL_MS) / 1000}s while Pi is running${hostRouting ? "\nPolicy: set by the host; recovery.json, locality.json and dream.json are not read" : ""}${asyncFilter ? "\nHost filter: returned a promise at least once; the records it did so for were hidden" : ""}${learnFromStatus(current)}${callbackStatus()}${reservedHeaders.size ? `\nHost request headers: ${[...reservedHeaders].sort().join(", ")} dropped; those names are reserved for credentials, framing or the provider's protocol` : ""}${presentHeaders.size ? `\nHost request headers: ${[...presentHeaders].sort().join(", ")} skipped; Pi's session or the model's configuration already sets them` : ""}${longHeaders.size ? `\nHost request headers: ${[...longHeaders].sort().join(", ")} dropped; a value may be at most ${MAX_TAG_VALUE_LENGTH} characters and all tags together ${MAX_TAGS_LENGTH}` : ""}${asyncHeaders ? "\nHost request headers: the callback returned a promise, so background calls go untagged" : ""}`;
 				}
 				else if (operation === "learning") text = `Last learning capture (transient, not proof of updates):\n${lastLearning}\n${current.processingStatus()}`;
 				else if (operation === "explain") {

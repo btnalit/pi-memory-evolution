@@ -2,7 +2,7 @@
 // Phase 3 adds record fields (`seen`, `habit`, `profile`), metadata (`dream_habits`, F20's `check` in it, `disowned_sessions`,
 // `profile_state`), event fields (`kind`, `profile`, `undoes` on a `profile_undo`), F17's `quotes` on a record, `turns` on a
 // source and the `resident_shown` table, and keeps #120's `notMine`; an older release must
-// neither refuse the store nor drop what it does not know.
+// neither refuse the store nor drop what it does not know. A store that was erased (metadata `erased`) opens there too.
 // Downloads the old release from the npm registry (`npm pack`), so it needs the network; run it in CI.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -159,8 +159,23 @@ try {
 		await runDream(s, { model: { provider: 'fake', id: 'model' } }, AbortSignal.timeout(10_000), { policy: { ...DEFAULT_DREAM_POLICY, habits: true }, manual: true,
 			complete: async () => ({ model: 'fake/model', text: JSON.stringify({ operations: [], patterns: [], single: [] }) }) });
 		assert.equal(s.readMemories().find((m) => m.id === ids.habit).status, 'forgotten', 'the habit forgotten there is not written again');
+		assert.equal(s.erase().scrubbed, true);
 	} finally { s.close(); }
-	console.log(`PASS: a store with seen, habit, profile, notMine, quotes, turns, resident_shown, dream_habits, disowned_sessions, profile_state and profile events survives ${OLD} reading and editing it.`);
+
+	// Erased here, the old release finds an empty store it can work on, and the time of the erase survives it.
+	const emptied = new OldStore(stateDir);
+	try {
+		assert.deepEqual([emptied.readMemories(), emptied.history(), emptied.dreamState().watermark], [[], [], 0]);
+		assert.match(emptied.status(), /^0 memories; no sources; SQLite ok/u);
+		emptied.capture(said('s10', 0, 'Run the check before a PR (s1).'));
+		assert.equal(emptied.readMemories().length, 1, `${OLD} learns into it, also what was once forgotten`);
+	} finally { emptied.close(); }
+	s = new MemoryStore(stateDir, { legacyImport: false });
+	try {
+		assert.equal(s.readMemories().length, 1);
+		assert.equal(s.eraseMark()?.scrubbed, true, 'the time of the erase is still there');
+	} finally { s.close(); }
+	console.log(`PASS: a store with seen, habit, profile, notMine, quotes, turns, resident_shown, dream_habits, disowned_sessions, profile_state and profile events survives ${OLD} reading and editing it, and opens there once erased.`);
 } finally {
 	rmSync(dir, { recursive: true, force: true });
 }

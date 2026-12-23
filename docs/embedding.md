@@ -43,10 +43,9 @@ outside a temporary agent directory is what makes memory outlive a session. The 
 holds one SQLite database (WAL mode), safe for several Pi processes at once. Give each user
 their own directory: there is no per-user partition inside one database. Pass an absolute
 path: a relative one, like the environment variable, is resolved once when the extension loads,
-against the working directory of the Pi process, which changes with the project the user opens. Deleting a user's
-directory erases the store, but not their conversations: one that is opened again is learned from again unless
-[`learnFrom`](#learning-only-from-a-point-in-time) says otherwise. `/memory forget` retires a record but keeps it in
-history.
+against the working directory of the Pi process, which changes with the project the user opens. To empty a user's
+memory, [erase it](#erasing-a-users-memory) through the admin: that works beside running Pi processes, and old
+conversations do not bring it back. `/memory forget` retires a record but keeps it in history.
 
 Embedded, a new store does not import `memories.jsonl` or `memory-actions.jsonl` found in its
 directory, as a standalone store does on first open: a ledger placed there by anything that can
@@ -124,9 +123,10 @@ them from the raw messages, and may now and then quote a marker in one.
 
 ## Learning only from a point in time
 
-A user who had their memory erased, or turned it off for a while, does not expect what they said before to
-come back. It would: the conversations are still there, and going on with an old one has it learned from
-again. `learnFrom` sets the time learning starts from:
+A user who turned memory off for a while, or whose store directory was deleted, does not expect what they said
+before to be learned. It would be: the conversations are still there, and going on with an old one has it learned from
+again. `learnFrom` sets the time learning starts from. (`erase()` keeps its own time in the store, and needs no
+`learnFrom`; where a store has both, the later one holds.)
 
 ```ts
 createMemoryEvolution({ learnFrom: () => settings.learnFrom });   // milliseconds, or "2026-12-23T09:00:00Z"
@@ -576,6 +576,7 @@ it through a TypeScript loader ([below](#loading-the-package-outside-pi)).
 | `conflict(id, otherId)` | `{ eventId }`: the user says two records contradict each other |
 | `resolve(keepId)` | `{ eventId }`: `keepId` is right; the records it conflicts with are forgotten |
 | `clear({ scope? })` | `{ eventIds, forgotten }`: every record forgotten, one event per scope |
+| `erase()` | `{ at, memories, events, sources, scrubbed, files }`: the whole memory gone for good ([below](#erasing-a-users-memory)) |
 | `undo(eventId)` | `{ eventId, skipped }`: reverts one event, including one the automatic loop recorded; `skipped` is empty but for a change to the profile ([below](#a-members-profile)) |
 | `exportData()` | every record, the whole history and the state of each source as one object, content filtered as `/memory show` does |
 | `export(target?)` | the same object in a private JSON file, as `/memory export` |
@@ -670,21 +671,52 @@ since with a `scope` a blocked text is blocked in the whole store. A host that k
 projects in one store and acts for one of them opens the admin with that scope,
 `openMemoryAdmin({ stateDir, scope })`. Then `list`, `search`, `clear` and the session marks see only that scope,
 ids and event ids from another scope read as unknown, `profile` lists only habits filed in it, `undoProfile`
-refuses a version that also changed records elsewhere, and the store-wide `export`, `exportData` and `undoDream`
-throw. `dreamRuns` stays store-wide; it returns run times, counts, cost, models and failure
+refuses a version that also changed records elsewhere, and the store-wide `export`, `exportData`, `undoDream` and
+`erase` throw. `dreamRuns` stays store-wide; it returns run times, counts, cost, models and failure
 codes, not record text. Without `scope` nothing changes.
 
 `clear` is `forget` for every record: it also stops pending learning of those texts and keeps the
 same texts from being learned again in that scope. `undo` brings the records back, not the learning
-that was stopped. For a fresh start, delete the store directory instead.
+that was stopped. For a fresh start, `erase()` instead.
 
 A refused operation (an unknown id, a correction that is too short or too long, an undo of a
 record that changed since) throws `MemoryAdminError` with a message that can be shown to the
-user. `forget` and `clear` retire records; the text stays in history and backups. To erase a
-user's memory for good, delete their store directory while no Pi process is using it, and set
-[`learnFrom`](#learning-only-from-a-point-in-time) to that time, or an old conversation brings it back.
+user. `forget` and `clear` retire records; the text stays in history and backups.
 
 The host `filter` does not apply here: this is the host's own view.
+
+### Erasing a user's memory
+
+```ts
+const { at, memories, scrubbed, files } = admin.erase();   // no undo: ask the user first
+```
+
+`erase()` empties the store for good: the records, the history, the profile and the habits under it, the sources
+and what is waiting to be learned, dreaming's run log. It cannot be undone, and **asking the user first is the host's part**: there is
+no question here, no `/memory` command for it and no tool the agent could call. When it throws, nothing was deleted.
+
+- **It may run beside Pi.** A running Pi notices at its next event. From its next prompt on the digest and the block
+  are empty (`onDigest` and `onResident` are given `text: undefined`), and `memory_recall` finds nothing. Learning or
+  dreaming that was waiting for its model writes nothing any more, which is not reported as a failure. A
+  [notice](#what-memory-tells-the-person) the host has not answered yet is void.
+- **Old conversations do not bring it back.** Nothing said before `at` is learned again, whichever conversation is gone on with
+  and however often it is compacted: the rules are those of [`learnFrom`](#learning-only-from-a-point-in-time). What the user says
+  again afterwards is learned, also what they once had forgotten: the block on it is gone too.
+- **What stays** is what model calls cost and which models are resting, or erasing would be a way around the call
+  limits; no text, and nothing that tells what a call was about. The time of the erase stays, and `/memory status` shows it.
+- **`scrubbed`** says whether the database file is clean too. When it is `false`, another process was reading: the
+  records are gone and nothing can read them back through memory, but old text may still be in free parts of the file.
+  Whoever opens the store next cleans it, a Pi process or `openMemoryAdmin()`; `/memory status` says so until then.
+  A second `erase()` does it as well, but also takes what was learned in the meantime.
+- **`files`** lists the paths of the copies in the store's directory: backups, exports and old ledgers. They are files the user
+  asked for, so they are left; delete them if the user means those too. Copies written elsewhere are not known here.
+- **What it does not reach.** Requests already sent to a model cannot be called back. The conversations themselves, and
+  what a host kept of the digest or the block in them, are the host's data.
+- **Every process on the store must know about it.** One that runs 0.13.1 or an older release does not notice: it
+  writes back what it has in hand and learns from old conversations. Upgrade them all before offering this.
+
+Deleting the directory instead is safe only while no process is using it, and then
+[`learnFrom`](#learning-only-from-a-point-in-time) has to be set to that time, or an old conversation brings it back.
 
 ### A member's profile
 
