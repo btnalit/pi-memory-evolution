@@ -1125,7 +1125,10 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 					// Only these two read a second argument. Adopt takes the current origin, so a typed
 					// path would otherwise be accepted and thrown away without a word.
 					if (value && !["correct", "conflict"].includes(operation)) throw new CommandError(`Usage: /memory ${operation} <id>`);
-					text = `Update recorded: ${current.act(id, operation as MemoryAction, operation === "adopt" ? scope : value)}`;
+					const habit = operation === "correct" && current.readMemories().some((m) => m.id === id && member(m));
+					text = `Update recorded. Undo: /memory undo ${current.act(id, operation as MemoryAction, operation === "adopt" ? scope : value)}`
+						// It leaves /memory profile with this (memory-store.ts `act`); unsaid, that reads as lost.
+						+ (habit ? "\nThat was a habit. It is now your own preference: still recalled, no longer listed in /memory profile." : "");
 				} else throw new CommandError("Unknown operation. Use /memory list|show|search|explain|learning|status|history|evolve|dream|export|backup|undo|profile|feedback|correct|forget|notmine|pin|unpin|conflict|resolve|adopt");
 				notify(ctx, text, "info");
 			} catch (error) {

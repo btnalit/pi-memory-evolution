@@ -204,6 +204,31 @@ test('what was said, unreadable, is set to now: nothing older is said, and statu
 	} finally { f.close(); }
 });
 
+test('a change by hand answers with the command that takes it back; correcting a habit says where it went', async () => {
+	const f = await load();
+	const e = await f.extension();
+	const reply = async (args: string) => { await e.run(args); return e.notes.at(-1)!.split('\n'); };
+	const undo = (line: string) => /^Update recorded\. Undo: \/memory (undo \S+)$/u.exec(line)?.[1] ?? assert.fail(line);
+	const listed = async () => (await reply('profile')).slice(1).map((line) => line.split(' ')[1]!);
+	try {
+		const [id] = await listed();
+		const corrected = await reply(`correct ${id} Run the full check before a release`);
+		assert.deepEqual(corrected.slice(1), ['That was a habit. It is now your own preference: still recalled, no longer listed in /memory profile.']);
+		assert.deepEqual(await listed(), [], 'and it is not listed');
+		await e.run('search full check before a release');
+		assert.match(e.notes.at(-1)!, new RegExp(`^${id} .*Run the full check before a release`, 'mu'), 'still recalled');
+		await reply(undo(corrected[0]!));
+		assert.deepEqual(await listed(), [id], 'taken back: a habit again');
+		const forgotten = await reply(`forget ${id}`);
+		assert.equal(forgotten.length, 1);
+		assert.deepEqual(await listed(), []);
+		await reply(undo(forgotten[0]!));
+		assert.deepEqual(await listed(), [id]);
+		await reply(`correct ${id} Run the full check before a release`);
+		assert.equal((await reply(`correct ${id} Run the full check before every release`)).length, 1, 'no habit any more: nothing to say about it');
+	} finally { await e.shutdown(); f.close(); }
+});
+
 test('/memory status shows the profile that applies here, with D and the session\'s block; /memory profile lists it with when each was last said', async () => {
 	const f = await load(true);
 	try {

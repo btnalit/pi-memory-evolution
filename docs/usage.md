@@ -372,8 +372,7 @@ applies here with its id, whether you stated it or it was inferred, and when you
 notice says nothing about a habit that stays too long, so look there at the ones last said long ago.
 `/memory show <id>` shows what one rests on.
 
-**Fix it.** Each of these works at once. Each can be taken back: it prints the command for that, or an
-event id for `/memory undo <event-id>`.
+**Fix it.** Each of these works at once, and prints the command that takes it back:
 
 | Command | What it does |
 | --- | --- |
