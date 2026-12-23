@@ -478,7 +478,8 @@ Every set-aside operation is counted by rule in the run report.
     next run asks again. A refusal ends a merge call the same way.
   - Before the second send the run checks that it still holds its lease, that no learning waits (for
     an automatic run), that a call is left this hour, and that the person has forgotten or corrected
-    none of the records in it. Else the question waits for the next run.
+    no record since the question was put together: it also carries lines of the profile. Else the
+    question waits for the next run.
   - The entry check that no model answered counts once, however many were asked.
 - **A time limit is the run's own.** A call that reaches it is recorded as `timeout`, and the run goes on
   even if the provider ignores the cancellation; what it still sends is dropped.

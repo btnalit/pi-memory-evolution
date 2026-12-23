@@ -327,7 +327,7 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 			const resident = new Set(on ? all.filter((m) => member(m) && m.habit?.key && ownerOf(m.scope) === owner && !out.has(m.id)).map((m) => m.habit!.key!) : []);
 			const call = habitInput(fresh, listOrder(state.patterns.filter((p) => p.owner === owner), new Map(all.map((m) => [m.id, m]))), HABIT_INPUT_BYTES, resident);
 			// One answer a run, never two models' groupings joined: only a call that brought none goes to a stand-in.
-			const once: OneAnswer = { what: "habits", still: () => unchanged(store, call.sent, byId), tried: [] };
+			const once: OneAnswer = { what: "habits", still: () => unchanged(store, byId), tried: [] };
 			const reply = await routedCall(store, ctx, primary, HABIT_PROMPT, call.input, signal, options, report, once);
 			if ((!reply || reply === "stop") && once.tried.length && !once.held && !signal.aborted) report.habits.unanswered = once.tried;
 			if (reply && reply !== "stop") {
@@ -430,7 +430,7 @@ async function checkEntries(store: MemoryStore, ctx: ExtensionContext, primary: 
 	if (!call) return;
 	store.renewDream(report.runId);
 	const reply = await routedCall(store, ctx, primary, ENTRY_PROMPT, call.input, signal, options, report,
-		{ what: "entry check", still: () => unchanged(store, asked.flatMap((a) => a.pattern.cites), c.byId), tried: [] });
+		{ what: "entry check", still: () => unchanged(store, c.byId), tried: [] });
 	if (reply === "stop") return;
 	const giveUp = (a: Asked, why: string) => {
 		const id = habitId(a.pattern.owner, a.pattern.key);
@@ -457,11 +457,12 @@ function profileReason(plan: ProfilePlan): string {
 		+ `${h.rebased?.length ? ` said-outright=${h.rebased.length}` : ""}`;
 }
 
-/** Whether the records a call was made of still read as they did: one the person forgot or corrected while the
- * first model was asked is not sent to a second. */
-function unchanged(store: MemoryStore, ids: readonly string[], as: ReadonlyMap<string, DurableMemory>): boolean {
+/** Whether every record read before a call was made still reads as it did: what the person forgot or corrected while
+ * the first model was asked is not sent to a second. All of them, not only the ones the call is about: it carries
+ * the lines of the profile and the habits found so far too. */
+function unchanged(store: MemoryStore, as: ReadonlyMap<string, DurableMemory>): boolean {
 	const now = new Map(store.readMemories().map((m) => [m.id, m]));
-	return ids.every((id) => { const a = as.get(id), b = now.get(id); return !a || (!!b && a.content === b.content && active(a) === active(b)); });
+	return [...as].every(([id, a]) => { const b = now.get(id); return !!b && a.content === b.content && active(a) === active(b); });
 }
 
 /** A call a run wants one answer to, whichever model gives it: the habits and the entry check. */
@@ -481,8 +482,8 @@ const NO_SECOND: readonly FailureCode[] = ["invalid_output", "output_limit", "un
 /** The session model first; one stand-in chosen by the failure, as learning chooses one. "stop" ends
  * the run (budget or no route left); undefined is a failed call whose groups wait for a later run.
  * With `once`, a stand-in is asked only when no answer came at all, and only while nothing speaks against
- * sending the same records again: the run still holds its lease (after an erase it does not), learning is not
- * waiting for its turn, and the person has not forgotten or corrected one of them meanwhile. Else it waits for
+ * sending the same text again: the run still holds its lease (after an erase it does not), learning is not
+ * waiting for its turn, and the person has not forgotten or corrected any record meanwhile. Else it waits for
  * the next run, as "stop". A refusal is never taken to another model. */
 async function routedCall(store: MemoryStore, ctx: ExtensionContext, primary: Model, prompt: string, input: string, signal: AbortSignal,
 	options: DreamOptions, report: DreamReport, once?: OneAnswer): Promise<{ text: string; model: string } | "stop" | undefined> {

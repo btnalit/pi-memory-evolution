@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -28,20 +28,24 @@ const said = (session: string, daysAgo: number, line: string): Source =>
 /** Every source learned, so that learning is not waiting for its turn. */
 const learned = (s: MemoryStore) => { for (let id; (id = s.pending(undefined, true)); ) s.finishEvolution(s.beginEvolution(id, true)!, [], 'primary/model'); };
 type Kind = 'habits' | 'entry' | 'merge';
-/** A dreaming model: what `on` returns or throws for a call, else a fair answer. `asked` is every call, in order. */
+const CHECK = 'Run the full check before opening a pull request', MOOD = 'Write commit messages in the imperative mood';
+/** A dreaming model: what `on` returns or throws for a call, else a fair answer. `asked` is every call, in order,
+ * and `inputs` what each was sent. */
 function fake(on: (kind: Kind, model: string, signal: AbortSignal) => unknown) {
-	const asked: string[] = [];
+	const asked: string[] = [], inputs: string[] = [];
 	const complete = async (c: ExtensionContext, system: string, input: string, signal: AbortSignal) => {
 		const kind: Kind = system === HABIT_PROMPT ? 'habits' : system === ENTRY_PROMPT ? 'entry' : 'merge', name = modelKey(c.model!);
-		asked.push(`${kind} ${c.model!.provider}`);
+		asked.push(`${kind} ${c.model!.provider}`); inputs.push(input);
 		const own = await on(kind, c.model!.provider, signal);
 		if (typeof own === 'string') return { model: name, text: own };
 		if (kind === 'entry') return { model: name, text: passEntries(input) };
 		if (kind === 'merge') return { model: name, text: '{"operations":[]}' };
 		const { records } = JSON.parse(input) as { records: { id: string; content: string }[] };
-		return { model: name, text: JSON.stringify({ single: [], patterns: [{ statement: 'Run the full check before opening a pull request', same: null, category: 'process', assistantSaid: [], replaces: null, cites: records.filter((r) => /check/u.test(r.content)).map((r) => r.id) }] }) };
+		const patterns = ([[CHECK, /check/u], [MOOD, /imperative/u]] as const).map(([statement, about]) =>
+			({ statement, same: null, category: 'process', assistantSaid: [], replaces: null, cites: records.filter((r) => about.test(r.content)).map((r) => r.id) }));
+		return { model: name, text: JSON.stringify({ single: [], patterns: patterns.filter((p) => p.cites.length) }) };
 	};
-	return { asked, complete };
+	return { asked, inputs, complete };
 }
 const fails = (code: FailureCode) => { throw new EvolutionError(code); };
 async function using(fn: (s: MemoryStore, dir: string) => Promise<void>, policy?: object) {
@@ -145,6 +149,46 @@ test('the second send waits for the next run when learning has work, the lease i
 		assert.deepEqual(f.asked.filter((x) => x.startsWith('habits')), ['habits primary', 'habits backup']);
 	});
 });
+
+test('a line of the profile forgotten or corrected while the first model is asked is not sent to a second, about habits or at the entry check', async () => {
+	const start = Date.now(), acts: Record<string, (s: MemoryStore, id: string) => void> = {
+		forgotten: (s, id) => { s.act(id, 'forget'); }, corrected: (s, id) => { s.act(id, 'correct', 'Open pull requests as drafts'); }, untouched: () => {},
+	};
+	mock.timers.enable({ apis: ['Date'], now: start });
+	try {
+		for (const kind of ['habits', 'entry'] as const) for (const [what, act] of Object.entries(acts)) await using(async (s) => {
+			await dream(s, fake(() => undefined));
+			const line = s.profileMembers()[0]!.memory;
+			assert.equal(line.content, CHECK);
+			// A month on, something else was said in four sessions: none of its records is the line, which goes along.
+			mock.timers.setTime(start + 30 * 86_400_000);
+			for (let d = 20; d > 5; d--) s.capture({ id: `user:v${d}:x`, scope: '/p', kind: 'user', content: 'go on', createdAt: ago(d) });
+			for (const [i, d] of [24, 17, 10, 3].entries()) s.capture(said(`t${i}`, d, `Write commit messages in the imperative mood for change ${i}`));
+			learned(s);
+			const f = fake((k, provider) => { if (k === kind && provider === 'primary') { act(s, line.id); fails('timeout'); } });
+			await dream(s, f);
+			const sent = f.asked.flatMap((x, i) => (x.startsWith(kind) ? [[x, f.inputs[i]!.includes(CHECK)]] : []));
+			assert.deepEqual(sent, [[`${kind} primary`, true], ...(what === 'untouched' ? [[`${kind} backup`, true]] : [])], `${kind}: ${what}`);
+			mock.timers.setTime(start);
+		});
+	} finally { mock.timers.reset(); }
+});
+
+test('the lease is renewed before the second send: a long wait for the first model does not let another process in', () => using(async (s, dir) => {
+	const metadata = (sql: string, ...values: string[]) => { const db = openDatabase(join(dir, 'memory.sqlite')); try { return db.prepare(sql).get(...values); } finally { db.close(); } };
+	const lease = () => JSON.parse(String(metadata("SELECT value FROM metadata WHERE key='dream_lease'")!.value)) as { owner: string; until: number };
+	const left: number[] = [];
+	const f = fake((kind, provider) => {
+		if (kind !== 'habits') return;
+		left.push(lease().until - Date.now());
+		if (provider !== 'primary') return;
+		metadata("UPDATE metadata SET value=? WHERE key='dream_lease' RETURNING key", JSON.stringify({ ...lease(), until: Date.now() + 1000 }));
+		fails('timeout');
+	});
+	await dream(s, f);
+	assert.equal(left.length, 2);
+	assert.ok(left[1]! > 60_000, `renewed, ${left[1]} ms left`);
+}));
 
 test('the memory erased while the first model is asked: nothing is sent to a second, and nothing is said of the models', async () => {
 	await using(async (s) => {
