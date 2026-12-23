@@ -93,18 +93,26 @@ test('a record is not taken for one that says the opposite, either way round', (
 
 /** One thing, said to be done, not to be done, not done yet, done, and planned. Long enough (5 features) to be tidied. */
 const MANNERS: Record<'due' | 'denied' | 'undone' | 'done' | 'planned', string[]>[] = [
-	{ due: ['支付数据库的备份索引和日志迁移到新机房', '支付数据库的备份索引和日志要迁移到新机房'], denied: ['不要', '别', '不能', '不许', '禁止', '不再', '不', '不可以'].map((no) => `支付数据库的备份索引和日志${no}迁移到新机房`),
-		undone: ['还没', '没有', '尚未', '没', '并未', '从未'].map((no) => `支付数据库的备份索引和日志${no}迁移到新机房`), done: ['支付数据库的备份索引和日志已迁移到新机房', '支付数据库的备份索引和日志已经迁移到新机房', '支付数据库的备份索引和日志迁移到新机房了'],
+	{ due: ['支付数据库的备份索引和日志迁移到新机房', '支付数据库的备份索引和日志要迁移到新机房'], denied: ['不要', '别', '不能', '不许', '禁止', '不再', '不', '不可以', '用不着', '忘了', '推迟', '暂缓', '不一定'].map((no) => `支付数据库的备份索引和日志${no}迁移到新机房`),
+		undone: ['还没', '没有', '尚未', '没', '并未', '从未', '从来没'].map((no) => `支付数据库的备份索引和日志${no}迁移到新机房`), done: ['支付数据库的备份索引和日志已迁移到新机房', '支付数据库的备份索引和日志已经迁移到新机房', '支付数据库的备份索引和日志迁移到新机房了'],
 		planned: ['计划', '准备', '可能', '下周要', '应该'].map((plan) => `支付数据库的备份索引和日志${plan}迁移到新机房`) },
 	// 重启 and 网关 are cut into single characters.
-	{ due: ['周末晚上值班同事重启支付网关服务器', '周末晚上值班同事要重启支付网关服务器'], denied: ['不要', '别', '不得', '不', '从不', '不需要'].map((no) => `周末晚上值班同事${no}重启支付网关服务器`),
+	{ due: ['周末晚上值班同事重启支付网关服务器', '周末晚上值班同事要重启支付网关服务器'], denied: ['不要', '别', '不得', '不', '从不', '不需要', '放弃', '再也不'].map((no) => `周末晚上值班同事${no}重启支付网关服务器`),
 		undone: ['还没', '没有', '尚未', '未'].map((no) => `周末晚上值班同事${no}重启支付网关服务器`), done: ['周末晚上值班同事已重启支付网关服务器', '周末晚上值班同事重启支付网关服务器了'],
 		planned: ['打算', '考虑', '将'].map((plan) => `周末晚上值班同事${plan}重启支付网关服务器`) },
-	{ due: ['The night shift sends the weekly report to the finance team'], denied: ['does not send', 'must not send', 'cannot send', "doesn't send", 'never sends'].map((verb) => `The night shift ${verb} the weekly report to the finance team`),
-		undone: ['has not sent', "hasn't sent", 'has never sent'].map((verb) => `The night shift ${verb} the weekly report to the finance team`), done: ['has sent', 'sent'].map((verb) => `The night shift ${verb} the weekly report to the finance team`),
+	{ due: ['The night shift sends the weekly report to the finance team'], denied: ['does not send', 'must not send', 'cannot send', "doesn't send", 'never sends', 'failed to send', 'rarely sends', 'almost never sends'].map((verb) => `The night shift ${verb} the weekly report to the finance team`),
+		undone: ['has not sent', "hasn't sent", 'has never sent', 'has yet to send'].map((verb) => `The night shift ${verb} the weekly report to the finance team`), done: ['has sent', 'sent'].map((verb) => `The night shift ${verb} the weekly report to the finance team`),
 		planned: ['should send', 'will send', 'plans to send', 'might send'].map((verb) => `The night shift ${verb} the weekly report to the finance team`) },
 	{ due: ['The payment database is moved to the new rack in March'], denied: ['The payment database must not be moved to the new rack in March'], undone: ['The payment database was not moved to the new rack in March', 'The payment database has not been moved to the new rack in March'],
 		done: ['The payment database was moved to the new rack in March', 'The payment database has been moved to the new rack in March'], planned: ['should be', 'could be', 'would be', 'will be', 'is to be'].map((plan) => `The payment database ${plan} moved to the new rack in March`) },
+	// Deeds that deny what comes after them are done, planned and denied like any other.
+	...['停止', '撤销', '推迟'].map((deed) => {
+		const said = (...ways: string[]) => ways.map((way) => `外包同事的生产环境访问权限和测试账号由运维${way}${deed}分配`);
+		return { due: said('', '要'), denied: said('不要', '不要再', '不要随便'), undone: said('没有', '尚未'), done: said('已', '已经'), planned: said('计划', '考虑') };
+	}),
+	{ due: ['The night crew must stop exporting the payment ledger to the client'], denied: ['must not stop', 'never stops', 'does not stop'].map((verb) => `The night crew ${verb} exporting the payment ledger to the client`),
+		undone: ['has not stopped', 'has yet to stop'].map((verb) => `The night crew ${verb} exporting the payment ledger to the client`), done: ['stopped', 'has stopped'].map((verb) => `The night crew ${verb} exporting the payment ledger to the client`),
+		planned: ['plans to stop', 'might stop'].map((verb) => `The night crew ${verb} exporting the payment ledger to the client`) },
 ];
 test('what is not to be done, or not done yet, never goes for what is, and what is done never for a plan', () => {
 	// Each longer record also denies, reports and plans something else.
@@ -144,10 +152,13 @@ test('each word is compared in the manner it is said in', () => {
 		['The report was sent to the client', 'The report will have been sent to the client'], ['The report was sent to the client', 'The report might have been sent to the client'],
 		// "不得不" and "不要停止" deny nothing.
 		['网关服务器不要重启', '网关服务器不得不重启，不要通知客户'], ['停止备份数据库', '不要停止备份数据库'],
+		['不要备份旧的数据库', '不要停止备份旧的数据库'], ['不要备份旧的数据库', '不要再停止备份旧的数据库'], ['不要重启、停止旧的服务器', '停止旧的服务器，不要重启'], ['已停掉旧的数据库备份', '计划停掉旧的数据库备份'],
+		['The ledger is to be moved to the new rack', 'The ledger is not yet to be moved to the new rack'], ['The ledger is to be moved to the new rack', 'The ledger has yet to be moved to the new rack'],
 	] as const) assert.notDeepEqual(missing(a, b), [], `${a} | ${b}`);
 	for (const [a, b] of [
 		['网关服务器要重启', '网关服务器不得不重启'], ['上线时跳过回归测试', '上线时要跳过回归测试'], ['周日晚上由用户自己定下周的学习计划', '下周的学习计划由用户自己在周日晚上定'],
 		['先给提示、不直接给答案', '先给提示，不直接给答案'], ['不要重启数据库但重启缓存服务器', '重启缓存服务器，不要重启数据库'], ['铃铛旁边显示未读数', '未读数每分钟刷新，铃铛旁边显示数字'], ['[done] 不要重启网关服务器', '[done] 检查网关服务器，不要重启网关服务器'],
+		['上传日志、停止备份数据库', '停止备份数据库，上传日志'], ['[pending] The ledger is to be moved', '[pending] The ledger has yet to be moved'],
 		['已做数据库迁移的演练', '已做完数据库迁移的演练'], ['未来三天不同机房轮流值班', '机房不同，未来三天轮流值班'],
 	] as const) assert.deepEqual(missing(a, b), [], `${a} | ${b}`);
 });

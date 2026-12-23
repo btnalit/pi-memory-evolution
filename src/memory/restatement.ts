@@ -71,10 +71,13 @@ const AT_HEAD: Partial<Record<Manner, readonly Manner[]>> = { denied: ["denied"]
 /** All the same of work that is still to do: "尚未运行", "要运行", "计划运行" and "运行". */
 const TO_DO: ReadonlySet<Manner> = new Set(["said", "is", "beside", "undone", "due", "open"]);
 const list = (words: string): ReadonlySet<string> => new Set(words.split(/\s+/u));
-const DENIAL = /^(?:[也都还并从绝决再才就而我先暂]|仍然?|至今)?([不没未无别勿莫甭])(?:再?[要能会可得许准必用该宜应想是有曾经需须敢肯愿法权]|再|需要|必要|可能)?$|^(?:尚[未无]|禁止|严禁|杜绝|拒绝|谢绝|避免|停止|暂停|暂缓|取消|not|no|never|nobody|nothing|none|without|cannot|nor|neither|avoid|avoids|stop|stops|stopped|refuse|refuses|forbidden|unable|[a-z]+n['’]t)$/u;
+/** Words of denial. A list like the others: "假装" or "反对" are read as any other word. */
+const DENIAL = /^(?:[也都还并从绝决再才就而我先暂]|从来|再也|仍然?|至今)?([不没未无别勿莫甭])(?:再?[要能会可得许准必用该宜应想是有曾经需须敢肯愿法权]|再|需要|必要|可能)?$|^(?:尚[未无]|不一定|[用犯]不着|免得|差点|懒得|难以|not|no|never|hardly|barely|rarely|seldom|almost|nobody|nothing|none|without|cannot|nor|neither|forbidden|unable|[a-z]+n['’]t)$/u;
+/** Deeds that deny what comes after them, and are done, planned or denied themselves: "已撤销权限", "不要推迟发布". */
+const REFUSAL = list("禁止 严禁 杜绝 拒绝 谢绝 避免 停止 暂停 中止 叫停 取消 撤销 放弃 搁置 推迟 延后 忘了 忘记 avoid avoids stop stops stopped refuse refuses fail fails failed");
 /** The segmenter takes "不看" and "没给" for one word; the ones listed are. */
 const GLUED = /^([不没未别])(\p{Script=Han}{1,2})$/u, WHOLE = list(`不得不 不能不 不可不 不同 不仅 不仅是 不但 不只 不只是 不过 不论 不论是 不管 不管是 不如 不然 不然就 不及 不便 不利 不多 不少 不大 不小 不好
- 不错 不断 不停 不久 不久就 不起 不安 不安定 不明 不一 不一定 不至于 不下于 不足 不法 不等 不巧 没用 没错 没准 没事 未来 未必 未免 未读 未知 别人 别的 别处 别名 别墅`);
+ 不错 不断 不停 不久 不久就 不起 不安 不安定 不明 不一 不至于 不下于 不足 不法 不等 不巧 没用 没错 没准 没事 未来 未必 未免 未读 未知 别人 别的 别处 别名 别墅`);
 const DONE = list("已 已经 早已 均已 都已 刚 刚刚"), PAST = list("了 完 完了 完成 完毕 好了 过"), IS = list("is are was were been has have had");
 const DUE = list("要 将 将要 即将 应 应该 应当 需 需要 必须 不得不 不能不 不可不 会 得 must shall will");
 const OPEN_ENDED = list("准备 打算 计划 待 等 等待 等到 考虑 可能 也许 拟 想 预计 争取 如果 若 假如 一旦 是否 能否 would should could might may can if once when unless until before after whether being");
@@ -122,13 +125,15 @@ function manners(prose: string): { said: Map<string, Set<Manner>>; heads: Map<st
 	};
 	for (const [i, word] of segments.entries()) {
 		if (word.endsWith("在")) at = clause.length;
-		const next = segments[i + 1] ?? "", denial = DENIAL.exec(word), denying = ahead === "denied" || ahead === "undone";
-		if (CLAUSE.test(word) || (word === "、" && DENIAL.test(next))) end();
-		else if (denial) {
+		const next = segments[i + 1] ?? "", denying = ahead === "denied" || ahead === "undone";
+		const denial = DENIAL.exec(word), refusal = REFUSAL.has(word), yet = word === "yet" && next === "to" && !denying;
+		if (CLAUSE.test(word) || (word === "、" && (DENIAL.test(next) || (REFUSAL.has(next) && !denying)))) end();
+		else if (denial || refusal || yet) {
 			change(["said"], "beside");
-			// "不得不重启" and "不要停止备份" deny nothing.
-			if (denying && from === i - 1) turn("said", i);
-			else turn(/[没未]/u.test(denial[1] ?? "") || word.startsWith("尚") ? "undone" : "denied", i);
+			if (refusal) clause.push({ word, manner: ahead, from });
+			// "不得不重启" and "不要再停止备份" deny nothing, "almost never" does.
+			if (denying && (refusal || (from === i - 1 && segments[from] !== "almost"))) turn("said", i);
+			else turn(yet || /[没未]/u.test(denial?.[1] ?? "") || word.startsWith("尚") ? "undone" : "denied", i);
 			held = HELD.has(next);
 		} else if (WHEN.has(word) || TURN.has(word)) {
 			if (held) continue;
@@ -166,8 +171,8 @@ export function particulars(content: string): Particulars {
 	const lower = text.toLowerCase();
 	// "用英文写" is "用英文", "以后再推送" is "以后推送" and 读取 is 读; anywhere else 写, 再 and 取 say something.
 	const words = new Set([...WORDS.segment(lower.replace(/(?<=\p{Script=Han}[文语])写(?!\p{Script=Han})|(?<=后)再|(?<=读)取/gu, " "))].filter((w) => w.isWordLike).map((w) => w.segment));
-	// A status tag is compared by dream-select, and an unread count (未读数) denies nothing.
-	return { text: lower, words, capitals, names, signs, ...manners(lower.replace(/^\s*\[[^\]]*\]|未读(?=数|消息|邮件|的)/gu, " ")), open: openWork(content) };
+	// A status tag is compared by dream-select, an unread count (未读数) denies nothing, and the segmenter cuts 暂缓 in two.
+	return { text: lower, words, capitals, names, signs, ...manners(lower.replace(/^\s*\[[^\]]*\]|未读(?=数|消息|邮件|的)/gu, " ").replace(/暂缓|停掉|免于/gu, "停止")), open: openWork(content) };
 }
 
 /** What `of` says beside the words `features` holds, and `by` does not say or says in another manner. One at a

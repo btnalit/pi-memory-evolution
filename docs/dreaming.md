@@ -184,8 +184,9 @@ These rules run first in every dream run. They need no model call and are record
    - **B says each of these words in the same manner**: to be done, not to be done, not done yet,
      done, or only planned. "不要重启网关" does not go for "重启网关", nor "已迁移" for "要迁移" or
      "should be moved", also when B denies or reports something else. A denial or a plan is read up to
-     the next comma, or a word such as 但 and 之后. Records of open work are read more loosely: there
-     "尚未运行" and "要运行" are the same news;
+     the next comma, or a word such as 但 and 之后. Words that deny are a list ("不要", "忘了", "推迟",
+     "failed to", "has yet to"): one that is not on it, such as "假装" or "反对", is not seen as a denial.
+     Records of open work are read more loosely: there "尚未运行" and "要运行" are the same news;
    - **every critical token of A** appears in B: numbers, versions, hashes, PR and run numbers,
      paths, URLs, package specs. A single digit counts ("chapter 3" is not "chapter 5", "第3章" is
      not "第5章"), a leading minus is part of the number ("-5" is not "5"), "1,200" is one number,
