@@ -96,6 +96,26 @@ request phrased another way still counts as a subject. `find the …` and `give 
 on purpose, because in a coding session they ask for work at least as often. Where the segmenter reads
 across the request (`查下车险` as `下车` + `险`), the question is left as it was.
 
+A name in mixed case is split where the case changes, in the question and in the record: `WireGuard` is
+`wire` + `guard`, `getUserName` is `get` + `name`. That is how `needle` finds `camelNeedleCase`, but
+`wireguard` shared no word with `WireGuard`, and `MySQL` and `PostgreSQL` were both `sql`, so one was
+taken for the other. Recall therefore reads a record by the names in it:
+
+- The whole name, in lower case, is a word of the record too, beside its pieces, so any spelling of the
+  case finds it. A number at its end is part of it, and the name is also there without it (`PostgreSQL16`).
+- A question with a name in mixed case still asks for its pieces, as before, and a record that states the
+  name in any case has all of them. So a record that writes it apart (`Claude Code`) or in part (`Postgres`)
+  is found as it was.
+- A piece of one name is not evidence for another: `sql` in `PostgreSQL` does not answer a question about
+  `MySQL`. It counts again when the record or the question also has it as a word of its own, or when one name
+  contains the other (`getUser`, `getUserName`).
+
+The thresholds and the way a word is weighed stay as they were: a word left out of a record still counts for how
+common it is, and a name does not make a record longer. `features()` and `queryFeatures()` give the same words
+as before to every other caller (deduplication, versions, dream contracts, progress targets), so there
+`MySQL 端口是 3306` and `NoSQL 端口是 3306` still look alike. A name typed in lower case is not taken apart:
+`claudecode` does not find `Claude Code`.
+
 The live current-turn prompt is not a REPLAYED history turn and is bounded separately: up to
 65,536 UTF-8 bytes reach feature extraction, not the 2,048-byte-per-turn budget above. A real
 task description routinely runs past one turn's bound — a pasted stack trace, diff or spec

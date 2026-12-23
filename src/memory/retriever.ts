@@ -1,7 +1,7 @@
 import type { DurableMemory } from "./memory-store.ts";
 import { isPathScope } from "./origin.ts";
 import { clipBytes, fingerprint, redact } from "./privacy.ts";
-import { features, featureOffset } from "./search.ts";
+import { features, featureOffset, foldPlural, MIXED_CASE } from "./search.ts";
 import { entityKeys, hubLimit, type EntityKey } from "./entities.ts";
 import { memoryQuality } from "./quality.ts";
 import { MIN_FOCUS_COVERAGE } from "./limits.ts";
@@ -14,7 +14,7 @@ const QUESTION_WORDS = new Set(['时候', '几点', '几号', '几月', '哪天'
 	'when', 'where', 'how', 'much', 'time']);
 
 function overlap(text: string, query: Set<string>): number {
-	const tokens = features(text, false, true);
+	const tokens = features(text, false, 'both');
 	return [...query].filter((word) => tokens.has(word)).length;
 }
 
@@ -42,12 +42,18 @@ export interface RecallDiagnostics {
 }
 
 // Shared across calls, so read-only: a caller that mutated one would corrupt every later recall.
-type DocumentFeatures = { readonly body: ReadonlySet<string>; readonly mentions: ReadonlySet<string>; readonly aliases: ReadonlySet<string>; readonly origin: ReadonlySet<string>; readonly entities: ReadonlySet<EntityKey> };
+type DocumentFeatures = { readonly body: ReadonlySet<string>; readonly mentions: ReadonlySet<string>; readonly aliases: ReadonlySet<string>; readonly origin: ReadonlySet<string>; readonly entities: ReadonlySet<EntityKey>;
+	/** the names in mixed case it states, and the words it has only as pieces of them: `mysql` and `sql` */
+	readonly names: readonly string[]; readonly pieces: ReadonlySet<string>;
+	/** how many words the body says: a name does not count again beside its pieces */
+	readonly length: number };
 /** Above this many records the cache is dropped and rebuilt; a store this size is far past any measured one. */
 export const DOCUMENT_CACHE_LIMIT = 50_000;
 const documentCache = new Map<string, { content: string; terms: string; scope: string; features: DocumentFeatures }>();
 /** Test hook: the cache is a pure function of the record text, so clearing it changes no result. */
 export function documentCacheSize(clear = false): number { if (clear) documentCache.clear(); return documentCache.size; }
+/** The names in mixed case in a text, in lower case, each with the words it is split into. */
+const namesIn = (text: string) => new Map([...text.matchAll(MIXED_CASE)].map(([name]) => [foldPlural(name.toLowerCase()), [...features(name, false, true)]] as const));
 /** A record's search features. `features()` is a pure function of its text, so the result is kept
  * per record id for the life of the process and reused while the content, aliases and scope are the
  * same strings - checked on every read, so an edit, a rewrite, a dream merge or another store's
@@ -61,24 +67,52 @@ function documentFeatures(memory: DurableMemory): DocumentFeatures {
 	const local = new Map<string, Set<string>>();
 	const tokenize = (text: string) => {
 		let result = local.get(text);
-		if (!result) { result = features(text, false, true); local.set(text, result); }
+		if (!result) { result = features(text, false, 'both'); local.set(text, result); }
 		return result;
 	};
-	const mentions = tokenize(memory.content);
+	const mentions = tokenize(memory.content), aliases = tokenize(terms);
+	const names = [...namesIn(`${memory.content}\n${terms}`).keys()];
+	const alone = new Set(names.length ? [memory.content, terms].flatMap((text) => [...features(text, false, 'whole')]) : []);
+	// A quoted question in an incident/replay note is a mention, not its answer.
+	const said = memory.content.replace(/“[^”\n]*[?？]”|「[^」\n]*[?？]」|"[^"\n]*[?？]"/gu, ' '), body = tokenize(said);
 	const computed: DocumentFeatures = {
-		// A quoted question in an incident/replay note is a mention, not its answer.
-		body: tokenize(memory.content.replace(/“[^”\n]*[?？]”|「[^」\n]*[?？]」|"[^"\n]*[?？]"/gu, ' ')),
+		body,
 		mentions,
-		aliases: tokenize(terms),
+		aliases,
 		// Only a working-directory path says anything about a topic; an opaque host label (one per user,
 		// the same on every record) or `legacy` would only match prompts that happen to name it.
 		origin: new Set(!isPathScope(memory.scope) ? [] : [...tokenize(memory.scope),
 			...tokenize(memory.scope.split(/[\\/]/u).at(-1) ?? "")].filter((word) => !word.startsWith("concept:"))),
 		entities: entityKeys(memory, mentions),
+		names,
+		pieces: new Set(names.length ? [...mentions, ...aliases].filter((word) => !alone.has(word)) : []),
+		length: names.length ? features(said, false, true).size : body.size,
 	};
 	if (documentCache.size >= DOCUMENT_CACHE_LIMIT) documentCache.clear();
 	documentCache.set(memory.id, { content: memory.content, terms, scope: memory.scope, features: computed });
 	return computed;
+}
+
+/** Reads the records for a question that states names in mixed case. The question holds such a name only as
+ * the words it is split into (GitHub: `git`, `hub`), so two things about each record are settled here:
+ * - one that states the name in any case ("github") has all of those words;
+ * - a word it has only as a piece of another name is not one of them: `git` in GitLab, `sql` in PostgreSQL
+ *   when MySQL is asked for. A name around the asked one or inside it is not another (getUser, getUserName). */
+function readerFor(text: string): (d: Document) => Document {
+	const names = [...namesIn(text)];
+	if (!names.length) return (d) => d;
+	const typedAlone = queryFeatures(text, 'whole');
+	const pieces = names.flatMap(([, words]) => words).filter((word) => !typedAlone.has(word));
+	return (d) => {
+		const stated = names.filter(([name]) => d.mentions.has(name) || d.aliases.has(name));
+		const kin = names.filter(([name]) => d.names.some((other) => other.includes(name) || name.includes(other)));
+		const own = new Set([...stated, ...kin].flatMap(([, words]) => words));
+		const foreign = new Set(pieces.filter((word) => d.pieces.has(word) && !own.has(word)));
+		if (!stated.length && !foreign.size) return d;
+		const read = (words: ReadonlySet<string>) => new Set([...words, ...stated.filter(([name]) => words.has(name)).flatMap(([, parts]) => parts)]
+			.filter((word) => !foreign.has(word)));
+		return { ...d, body: read(d.body), mentions: read(d.mentions), aliases: read(d.aliases), foreign };
+	};
 }
 
 /** A short question of its own, not a task prompt or a follow-up: "车保养做了吗？", "did the car service happen?". */
@@ -119,15 +153,18 @@ function evaluateOnce(memories: readonly DurableMemory[], prompt: RecallInput, n
 	// record, every prompt), so it is cached across calls - see documentFeatures. Queries are never cached.
 	// The second pass is the first pass's store plus the dormant states, so it reuses what the first pass
 	// counted and only reads the dormant states: on a large store, counting again is most of its cost.
-	const added = options.revive ? active.filter(revivable).map((memory) => ({ memory, ...documentFeatures(memory) })) : [];
-	const documents = options.base ? [...options.base.documents, ...added] : active.map((memory) => ({ memory, ...documentFeatures(memory) }));
+	const read = readerFor(`${plan.query}\n${plan.context ?? ''}`);
+	const added = options.revive ? active.filter(revivable).map((memory) => read({ memory, ...documentFeatures(memory) })) : [];
+	const documents = options.base ? [...options.base.documents, ...added] : active.map((memory) => read({ memory, ...documentFeatures(memory) }));
 	const unknown = new Set<string>();
 	const frequency = new Map<string, number>();
 	const weights = new Map([...query, ...context].map((word) => {
 		const has = (d: Document) => d.mentions.has(word) || d.aliases.has(word) || d.origin.has(word);
-		const df = options.base?.frequency.has(word) ? options.base.frequency.get(word)! + added.filter(has).length : documents.filter(has).length;
+		const counted = (d: Document) => has(d) || !!d.foreign?.has(word);
+		// Words left out of a record (see readerFor) still count for how common they are, so no weight moves.
+		const df = options.base?.frequency.has(word) ? options.base.frequency.get(word)! + added.filter(counted).length : documents.filter(counted).length;
 		frequency.set(word, df);
-		if (!df) unknown.add(word);
+		if (!documents.some(has)) unknown.add(word);
 		// No evidence is not rare evidence: unseen question words must not receive
 		// the largest IDF. Exact resource constraints and thin-match gates still apply.
 		return [word, (word.startsWith("literal:") ? 2 : 1) * (df ? 1 + Math.log((documents.length + 1) / (df + 1)) : 1)];
@@ -188,7 +225,7 @@ function evaluateOnce(memories: readonly DurableMemory[], prompt: RecallInput, n
 	// a word with the question; the rest would score nothing. The weights above still count the whole
 	// store, so a word is exactly as rare as it would be if every record were scored.
 	const shares = (d: Document) => [...weights.keys()].some(word => d.body.has(word) || d.aliases.has(word) || d.mentions.has(word) || d.origin.has(word));
-	const evaluated: RankedMemory[] = (options.revive ? added.filter(shares) : documents).map(({ memory, body, mentions, aliases, origin }) => {
+	const evaluated: RankedMemory[] = (options.revive ? added.filter(shares) : documents).map(({ memory, body, mentions, aliases, origin, length }) => {
 		let score = 0, covered = 0, focusMatches = 0, evidenceMatches = 0, topicMatches = 0;
 		const matches: string[] = [];
 		for (const [word, weight] of weights) {
@@ -209,7 +246,7 @@ function evaluateOnce(memories: readonly DurableMemory[], prompt: RecallInput, n
 		}
 		// Mild length normalization rewards focused evidence without erasing useful
 		// long claims or letting brevity overcome a missing subject/constraint.
-		score *= 0.8 + 0.2 * Math.min(1, 12 / Math.max(1, body.size));
+		score *= 0.8 + 0.2 * Math.min(1, 12 / Math.max(1, length));
 		// A single Han character that is half of a Han pair this record matched is part of that word
 		// (车险 asked as 车, 险, 车险), not a second subject the record failed to cover.
 		const halves = new Set(matches.filter(word => /^\p{Script=Han}{2}$/u.test(word) && query.has(word)).flatMap(word => [...word]));
@@ -270,7 +307,7 @@ function evaluateOnce(memories: readonly DurableMemory[], prompt: RecallInput, n
 	// word with is not run: on a large store it would re-weigh every
 	// record for nothing on each question the store cannot answer.
 	const canRevive = !ranked.length && !options.revive && askedDirectly && askedSubjects.length > 0 && memories.some(m => m.kind === 'project_state' && qualities.get(m.id)!.dormant
-		&& !excludedState(m) && (({ body, mentions, aliases, origin }) => askedSubjects.some(word => body.has(word) || aliases.has(word) || mentions.has(word) || origin.has(word)))(documentFeatures(m)));
+		&& !excludedState(m) && (({ body, mentions, aliases, origin }) => askedSubjects.some(word => body.has(word) || aliases.has(word) || mentions.has(word) || origin.has(word)))(read({ memory: m, ...documentFeatures(m) })));
 	return { ranked, diagnostics, documents: documents.filter(d => !revivable(d.memory)), query, unknown, evaluated, canRevive, shortened, frequency, qualities };
 }
 function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: number, options: RecallOptions) {
@@ -288,7 +325,9 @@ function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: 
 	}
 	return { ...first, revived: false };
 }
-type Document = { memory: DurableMemory } & DocumentFeatures;
+type Document = { memory: DurableMemory } & DocumentFeatures & {
+	/** words left out of this record for the question at hand: pieces of another name, see readerFor */
+	foreign?: ReadonlySet<string> };
 
 /**
  * One hop through a shared name, for a question the selected records answer only in part.
@@ -443,8 +482,8 @@ export function excerpt(content: string, prompt: RecallInput, budget = 400): str
 	const clean = redact(content).trim();
 	if (Buffer.byteLength(clean) <= budget) return clean;
 	if (budget <= 3) return clipBytes(clean, Math.max(0, budget));
-	const query = queryFeatures(withoutRequests(typeof prompt === 'string' ? prompt : prompt.query), true);
-	const context = queryFeatures(withoutRequests(typeof prompt === 'string' ? '' : prompt.context ?? ''), true);
+	const query = queryFeatures(withoutRequests(typeof prompt === 'string' ? prompt : prompt.query), 'both');
+	const context = queryFeatures(withoutRequests(typeof prompt === 'string' ? '' : prompt.context ?? ''), 'both');
 	const sentences = clean.split(/(?<=[。！？!?])\s*|(?<=\.)\s+|\n+/u).filter(Boolean);
 	const order = sentences.map((_, i) => i).sort((a,b) => overlap(sentences[b], query)-overlap(sentences[a], query) || overlap(sentences[b], context)-overlap(sentences[a], context) || a-b);
 	const top = order[0] ?? 0;
