@@ -19,8 +19,8 @@ async function until(what: string, done: () => unknown): Promise<void> {
 	while (!done()) { if (Date.now() > deadline) assert.fail(`waited in vain for ${what}`); await wait(5); }
 }
 /** A store directory, sessions of the embedded extension on it, and the notices its host was given. */
-function place() {
-	const dir = mkdtempSync(join(tmpdir(), 'pme-host-notice-')), stateDir = join(dir, 'state');
+function place(name = 'state') {
+	const dir = mkdtempSync(join(tmpdir(), 'pme-host-notice-')), stateDir = join(dir, name);
 	const store = <T>(fn: (s: MemoryStore) => T): T => { const s = new MemoryStore(stateDir); try { return fn(s); } finally { s.close(); } };
 	const session = async (options: Partial<MemoryEvolutionDependencies> = {}, { answer, ui = true, model }: { answer?: Answer; ui?: boolean; model?: object } = {}) => {
 		const hooks = new Map<string, any>(), tools = new Map<string, any>(), commands = new Map<string, any>(), said: string[] = [], given: HostNotice[] = [];
@@ -144,12 +144,12 @@ test('a host is not told of a run the person has undone, and gets the newest run
 				assert.ok(s.applyDream([m], new Map(), 'local', `Dream ${id} test`));
 				s.finishDreamRun(id, { runId: id, events: 1, untold: true }, new Date().toISOString(), 0, 0, 1000 + i);
 			}
-			assert.deepEqual(s.untoldDreamRuns().map((r) => r.runId), Array.from({ length: 20 }, (_, i) => (i + 5).toString(16).padStart(8, '0')));
+			assert.deepEqual(s.untoldDreamRuns().map((r) => [r.data.runId, r.records]), Array.from({ length: 20 }, (_, i) => [(i + 5).toString(16).padStart(8, '0'), [`m${i + 5}`]]));
 			s.undoDreamRun('00000018');
-			assert.ok(!s.untoldDreamRuns().some((r) => r.runId === '00000018'), 'undone: nothing to tell');
+			assert.ok(!s.untoldDreamRuns().some((r) => r.data.runId === '00000018'), 'undone: nothing to tell');
 			assert.ok(s.dreamRuns(25).find((r) => r.id === '00000018')!.data.untold === undefined, 'and let go');
 			s.dreamRunTold('00000017');
-			assert.ok(!s.untoldDreamRuns().some((r) => r.runId === '00000017'));
+			assert.ok(!s.untoldDreamRuns().some((r) => r.data.runId === '00000017'));
 			assert.deepEqual(s.dreamRunRecords('00000003'), ['m3']);
 		});
 	} finally { f.close(); }
@@ -193,6 +193,23 @@ test('the same fallback on another day is another notice, so a host that drops r
 		assert.notEqual(e.of('fallback')[0]!.id, e.of('fallback')[1]!.id);
 		await e.close();
 	} finally { t.mock.timers.reset(); f.close(); }
+});
+
+test('a secret in a notice is taken out before the host has it, as before Pi\'s UI shows it', async () => {
+	// What a notice is made of is filtered where it is read; the path of a policy file is not, and shows that
+	// the whole text is filtered once more on its way out. A host's own policy reads no file: `host: false`.
+	for (const hosted of [true, false]) {
+		const f = place(`sk-ant-api03-${'a1B2'.repeat(12)}`);
+		try {
+			mkdirSync(f.stateDir, { recursive: true }); writeFileSync(join(f.stateDir, 'recovery.json'), '{');
+			const e = await f.session({ host: false }, hosted ? { answer: () => true } : {});
+			await e.prompt(); await wait(20);
+			const [text] = hosted ? e.given.map((n) => n.text) : e.said;
+			assert.match(text!, /REDACTED/u);
+			assert.doesNotMatch(JSON.stringify([e.given, e.said]), /sk-ant-api03/u);
+			await e.close();
+		} finally { f.close(); }
+	}
 });
 
 test('learning that stands paused is given at the first prompt, not before and not on every poll; again in the next session unless taken', async () => {
@@ -370,6 +387,6 @@ test('with commands: false there is no /memory, no text names it, and memory_rec
 test('onNotice and commands are checked at load', () => {
 	assert.throws(() => createMemoryEvolution({ onNotice: 'yes' } as never), /createMemoryEvolution: onNotice must be a function/u);
 	for (const bad of ['false', 0, null]) assert.throws(() => createMemoryEvolution({ commands: bad } as never), /createMemoryEvolution: commands must be true or false/u);
-	assert.throws(() => createMemoryEvolution({ command: false } as never), /Unknown createMemoryEvolution option: command \(expected .*onNotice, commands\)/u);
+	assert.throws(() => createMemoryEvolution({ command: false } as never), /Unknown createMemoryEvolution option: command \(expected .*onNotice, commands, learnFrom\)/u);
 	assert.throws(() => createMemoryEvolution({ onNotices: () => {} } as never), /Unknown createMemoryEvolution option: onNotices/u);
 });

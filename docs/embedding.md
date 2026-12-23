@@ -44,7 +44,8 @@ holds one SQLite database (WAL mode), safe for several Pi processes at once. Giv
 their own directory: there is no per-user partition inside one database. Pass an absolute
 path: a relative one, like the environment variable, is resolved once when the extension loads,
 against the working directory of the Pi process, which changes with the project the user opens. Deleting a user's
-directory erases their memory entirely; `/memory forget` retires a record but keeps it in
+directory erases the store, but not their conversations: one that is opened again is learned from again unless
+[`learnFrom`](#learning-only-from-a-point-in-time) says otherwise. `/memory forget` retires a record but keeps it in
 history.
 
 Embedded, a new store does not import `memories.jsonl` or `memory-actions.jsonl` found in its
@@ -121,6 +122,44 @@ A function that throws or returns something other than a string falls back to th
 only memory's reading of it changes. Compaction summaries are not normalized: Pi's model writes
 them from the raw messages, and may now and then quote a marker in one.
 
+## Learning only from a point in time
+
+A user who had their memory erased, or turned it off for a while, does not expect what they said before to
+come back. It would: the conversations are still there, and going on with an old one has it learned from
+again. `learnFrom` sets the time learning starts from:
+
+```ts
+createMemoryEvolution({ learnFrom: () => settings.learnFrom });   // milliseconds, or "2026-12-23T09:00:00Z"
+```
+
+Leaving out the older messages would not be enough. The assistant still has the whole conversation before it, and
+repeats it in replies and compaction summaries written today. So the conversation decides, not only the message:
+
+| Conversation | Learned from |
+| --- | --- |
+| began after the time | everything, as without the option |
+| has anything older in it | only what the user typed since: their statements as always and, where a compaction summary or the [end of a session](usage.md#local-storage-and-provenance) is learned from otherwise, their own messages and nothing else. No reply, compaction summary, tool result or progress of work |
+| has anything older in it, and the user has typed nothing since | nothing |
+
+A conversation that goes back stays so, whatever is compacted. So does one whose messages carry no time, or whose
+session manager has no `getBranch` or shows a summary with nothing before it. A user who keeps one conversation for good
+still has new things learned, and habits counted; what only the assistant concluded there is not. New conversations are
+not affected.
+
+- **The value** is milliseconds since 1970 (`Date.now()`, not seconds; `0` is no limit), an ISO date-time with its offset
+  (`Z` or `+08:00`), or an ISO date alone, its midnight in UTC. A fixed value that is none of these throws when
+  `createMemoryEvolution` is called.
+- **A function** is asked each time something is about to be kept, so a new time holds in running sessions from the next turn. It
+  answers at once: a promise is not waited for. When it throws or gives no usable time, nothing said in that
+  turn is learned from. The host gets one `host_error` [notice](#what-memory-tells-the-person) per load, and `/memory status` counts the times.
+- **What it does not touch.** Records, and sources already waiting to be learned from: they were allowed when they
+  were kept. The digest and recall are not affected.
+- **`normalizePrompt` runs first.** The user's own messages, in the summary too, go through it before anything is cut
+  (each at 1,500 bytes) and stored. A host that adds the text of attachments to a message takes it out there, or it
+  is kept as the user's words.
+- **Old text in a new conversation is the host's to prevent.** When a host starts a new conversation and pastes an old one
+  or its summary into it, memory sees it as said now.
+
 ## Host-set policy
 
 ```ts
@@ -184,7 +223,7 @@ through. A record the person kept by an undo also carries `profile.heldAt` or
 An invalid `policy`, `scope` or `normalizePrompt` throws when the extension loads. Pi reports
 that on stderr and runs the session without memory, so a host should check its startup output
 rather than expect a crash; it never runs with a policy it did not intend. Options that are not an
-object, an unknown option, or an `onDigest`, `onResident`, `filter` or `requestHeaders` that is not a function,
+object, an unknown option, a fixed `learnFrom` that names no time, or an `onDigest`, `onResident`, `filter`, `requestHeaders` or `onNotice` that is not a function,
 makes `createMemoryEvolution` throw as soon as it is called: in the host's own code when it embeds
 Pi through the SDK, or while Pi imports a `pi.extensions` file, which Pi reports as a failed load in
 the same way.
@@ -393,7 +432,7 @@ person's own `/memory` command are not notices and stay where they are.
 | `learning_paused` | when learning from some sources no longer tries again by itself: at a session's first prompt, and when more join them during a session |
 | `fallback` | when a background call used another model than the session's |
 | `fallback_remote` | just before learning or dreaming sends its input from a local model to a hosted one that `fallbackModels` does not list ([recovery](recovery.md)) |
-| `host_error` | once per load, when the host's own code is wrong: its `filter` or `requestHeaders` returned a promise. For the host's developer, not for the person |
+| `host_error` | once per load, when the host's own code is wrong: its `filter` or `requestHeaders` returned a promise, or its `learnFrom` gave no usable time. For the host's developer, not for the person |
 
 Each entry of `changes` has `applies` (`"global"`, or a project's path), `version` (missing for a
 change made between two versions), `eventIds`, and five lists of record ids: `added`, `removed`,
@@ -413,7 +452,7 @@ returns `false` or answers later is not, and `/memory status` counts it. Then:
   undone meanwhile is left out;
 - the others are given again when they happen again, as they are about that moment.
 
-What was received is not given again. A failure or a fallback that goes on happening is told once an hour at most, each
+What was received is not given again, except that learning which stays paused is told once more after 90 days. A failure or a fallback that goes on happening is told once an hour at most, each
 hour under a new `id`. The same notice can still come twice, when two processes start a session together, or when the host's yes came
 too late or as the session closed: compare the `id`. A `profile` notice that has gained a newer change since is
 another notice, with another `id`.
@@ -642,7 +681,8 @@ that was stopped. For a fresh start, delete the store directory instead.
 A refused operation (an unknown id, a correction that is too short or too long, an undo of a
 record that changed since) throws `MemoryAdminError` with a message that can be shown to the
 user. `forget` and `clear` retire records; the text stays in history and backups. To erase a
-user's memory for good, delete their store directory while no Pi process is using it.
+user's memory for good, delete their store directory while no Pi process is using it, and set
+[`learnFrom`](#learning-only-from-a-point-in-time) to that time, or an old conversation brings it back.
 
 The host `filter` does not apply here: this is the host's own view.
 

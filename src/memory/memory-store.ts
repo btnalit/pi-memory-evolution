@@ -218,6 +218,13 @@ export function aliasRequests(run: Pick<EvolutionRun, "source" | "candidates" | 
 /** Records changed this recently may be in flight in another process; dreaming leaves them for later. */
 const DREAM_SETTLE_MS = 10 * 60_000;
 const DREAM_LEASE_MS = 15 * 60_000;
+/** Whether an event stands undone: it was undone, and that undo was not itself undone, and so on.
+ * `undoneBy` gives the newest event that undid one. */
+function standsUndone(id: string, undoneBy: (id: string) => string | undefined): boolean {
+	let undone = false;
+	for (let at = undoneBy(id), n = 0; at !== undefined && n < 64; at = undoneBy(at), n++) undone = !undone;
+	return undone;
+}
 /** Dream results a host has not taken that are given again at a session's first prompt, the newest ones. */
 const UNTOLD_RUNS = 20;
 
@@ -1640,25 +1647,36 @@ export class MemoryStore {
 			.map((r) => ({ id: String(r.id), startedAt: Number(r.started_at), finishedAt: Number(r.finished_at), data: JSON.parse(String(r.data)) }));
 	}
 	/** The finished automatic runs whose result the host has not taken (`untold`, dream.ts), oldest first, at
-	 * most the newest `limit`. One the person has undone since has nothing to tell and is let go. */
-	untoldDreamRuns(limit = UNTOLD_RUNS): Record<string, unknown>[] {
+	 * most the newest `limit`, each with the records it changed. One the person has undone since has nothing
+	 * to tell and is let go. */
+	untoldDreamRuns(limit = UNTOLD_RUNS): { data: Record<string, unknown>; records: string[] }[] {
 		return this.transaction(() => {
 			const runs = this.db.prepare("SELECT id,data FROM dream_runs WHERE json_extract(data,'$.untold')=1 ORDER BY started_at DESC, rowid DESC LIMIT ?").all(limit).reverse();
-			return runs.filter((r) => {
-				if (this.dreamRunEvents(String(r.id)).some((e) => !this.undoneNow(e.id))) return true;
+			const changed = this.dreamRunChanges(runs.map((r) => String(r.id))), undone = runs.length ? this.undoneIn() : () => false;
+			return runs.flatMap((r) => {
+				const run = changed.get(String(r.id));
+				if (run?.events.some((id) => !undone(id))) return [{ data: JSON.parse(String(r.data)), records: run.records }];
 				this.dreamRunTold(String(r.id));
-				return false;
-			}).map((r) => JSON.parse(String(r.data)));
+				return [];
+			});
 		});
 	}
 	/** A host took the run's result. */
 	dreamRunTold(id: string): void { this.db.prepare("UPDATE dream_runs SET data=json_remove(data,'$.untold') WHERE id=?").run(id); }
 	/** Every record a run changed. */
-	dreamRunRecords(id: string): string[] {
-		return [...new Set(this.dreamRunEvents(id).flatMap((e) => (JSON.parse(e.data) as Event).after.flatMap((m) => (m ? [m.id] : []))))];
-	}
-	private dreamRunEvents(id: string): { id: string; data: string }[] {
-		return this.db.prepare("SELECT id,data FROM events WHERE json_extract(data,'$.reason') LIKE ? ORDER BY rowid").all(`Dream ${id} %`).map((r) => ({ id: String(r.id), data: String(r.data) }));
+	dreamRunRecords(id: string): string[] { return this.dreamRunChanges([id]).get(id)?.records ?? []; }
+	/** The events of runs and the records they changed, by run. The log is read once for all of them: a host
+	 * that has missed many runs waits for this at a session's first prompt. */
+	private dreamRunChanges(ids: readonly string[]): Map<string, { events: string[]; records: string[] }> {
+		const runs = new Map<string, { events: string[]; records: string[] }>();
+		if (!ids.length) return runs;
+		for (const row of this.db.prepare("SELECT id,data,substr(json_extract(data,'$.reason'),7,8) AS run FROM events WHERE json_extract(data,'$.reason') LIKE 'Dream ________ %' AND run IN (SELECT value FROM json_each(?)) ORDER BY rowid").all(JSON.stringify(ids))) {
+			const run = runs.get(String(row.run)) ?? { events: [], records: [] };
+			runs.set(String(row.run), run);
+			run.events.push(String(row.id));
+			for (const m of (JSON.parse(String(row.data)) as Event).after) if (m && !run.records.includes(m.id)) run.records.push(m.id);
+		}
+		return runs;
 	}
 	/** Undo one run, newest change first. A group whose records changed since is reported, not forced;
 	 * a change to the profile is undone record by record, and `skipped` counts the records it left. */
@@ -2057,16 +2075,14 @@ export class MemoryStore {
 		}
 		return undefined;
 	}
-	/** Whether an event stands undone: it was undone, and that undo was not itself undone, and so on. */
 	private undoneNow(id: string): boolean {
 		const next = this.db.prepare("SELECT id FROM events WHERE json_extract(data,'$.undoes')=? ORDER BY rowid DESC LIMIT 1");
-		let undone = false;
-		for (let at = id, n = 0; n < 64; n++) {
-			const row = next.get(at);
-			if (!row) break;
-			undone = !undone; at = String(row.id);
-		}
-		return undone;
+		return standsUndone(id, (at) => { const row = next.get(at); return row && String(row.id); });
+	}
+	/** The same for many events, the log read once. */
+	private undoneIn(): (id: string) => boolean {
+		const by = new Map(this.db.prepare("SELECT id,json_extract(data,'$.undoes') AS undoes FROM events WHERE json_extract(data,'$.undoes') IS NOT NULL ORDER BY rowid").all().map((r) => [String(r.undoes), String(r.id)]));
+		return (id) => standsUndone(id, (at) => by.get(at));
 	}
 	private undoOne(id: string): ProfileUndo & { covered: string[] } {
 		const row = this.db.prepare("SELECT scope,data FROM events WHERE id=?").get(id);
