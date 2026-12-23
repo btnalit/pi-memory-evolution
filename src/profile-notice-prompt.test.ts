@@ -267,7 +267,7 @@ test('/memory status shows the profile that applies here, with D and the session
 	try {
 		const e = await h.extension();
 		await e.run('status');
-		assert.match(e.notes.at(-1)!, /\nProfile: habits on; resident block off \(the host takes the digest itself\)\n/u);
+		assert.match(e.notes.at(-1)!, /\nProfile: habits on; resident block off \(the host takes the digest itself and has no onResident\)\n/u);
 		await e.shutdown();
 	} finally { h.close(); }
 });

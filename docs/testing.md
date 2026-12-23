@@ -131,8 +131,8 @@ times are accelerated.
 
 A second script, `scripts/test-pi-host.mjs`, runs with the same command and plays the part of an
 [embedding host](embedding.md). Its extension calls `createMemoryEvolution()` with its own
-store, scope, policy, prompt normalizer, `onDigest`, `filter` and `requestHeaders`, and places the digest in
-a message of the model call. The script checks what the model receives, that the system prompt stays the
+store, scope, policy, prompt normalizer, `onDigest`, `onResident`, `filter` and `requestHeaders`, and places
+the digest and the resident block in messages of the model call. The script checks what the model receives, that the system prompt stays the
 same, and that a forget and an undo made through `openMemoryAdmin()` in another process hold in
 the running Pi. A new host option adds its own steps there.
 

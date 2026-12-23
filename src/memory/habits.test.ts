@@ -642,12 +642,12 @@ test('with a host that takes the digest itself there is no block: the dream mark
 		const probe = () => s.profileState().state.clocks.local?.['/p'];
 		settled(s);
 		for (const [session, d] of [['s1', 88], ['s2', 81], ['s3', 74]] as const) s.capture(said(session, d, `Run the check before a PR (${session}).`));
-		await runDream(s, host, AbortSignal.timeout(5000), { policy: PROBE, manual: true, complete, takesDigest: true });
+		await runDream(s, host, AbortSignal.timeout(5000), { policy: PROBE, manual: true, complete, blockPlaced: false });
 		assert.ok(member(habits(s)[0]!), 'fixture: a member from the first version');
 		for (const [v, from] of [[2, 73], [3, 66], [4, 59], [5, 52], [6, 45]] as const) {
 			s.capture(said(`r${v}`, from, `Run the check before a PR (r${v}).`));
 			work(s, days(from - 1, 6));
-			await runDream(s, host, AbortSignal.timeout(5000), { policy: PROBE, manual: true, complete, takesDigest: true });
+			await runDream(s, host, AbortSignal.timeout(5000), { policy: PROBE, manual: true, complete, blockPlaced: false });
 			assert.equal(probe()?.version, v, `fixture: version ${v}`);
 			assert.deepEqual([probe()?.streak, probe()?.probing], [undefined, undefined], `version ${v}: nothing counted, nothing out`);
 			assert.deepEqual(complete.inputs.at(-1)!.habits, [{ id: 'h1', statement: CHECK.statement }], `version ${v}: not marked`);

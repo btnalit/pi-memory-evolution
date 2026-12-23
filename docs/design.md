@@ -267,9 +267,10 @@ Revisit only with a measurement: on an Anthropic or OpenAI Responses model, comp
 it is adopted later, it should be opt-in, limited to models that report the capability, and
 keep other projects' records out of the persisted section.
 
-A host application that embeds the extension can take the digest through `onDigest` and keep the
-system prompt unchanged ([embedding](embedding.md#where-the-digest-goes)); where it puts the
-digest, and what that persists, is then the host's decision.
+A host application that embeds the extension can take the digest through `onDigest`, and the resident
+block through `onResident`, and keep the system prompt unchanged
+([embedding](embedding.md#where-the-digest-goes)); where it puts them, and what that persists, is then
+the host's decision.
 
 A record captured on a `/tree` branch of the current session that is not the active one is
 labeled `"branch":"inactive (left via /tree)"`. The anchor is read from the source ID it already
@@ -674,6 +675,6 @@ it was said in, and a summary of another session that restates it word for word 
 instead of being dropped (not a project state, whose seven-day cap nothing but a replacement
 resets). The resident block, a few fixed lines from the person's profile placed at the start of
 every session, is off by default: dream.json `"resident": true` turns it on, with `habits` on,
-and a host that takes the digest itself gets none. See the
+and a host that takes the digest itself gets it through `onResident`. See the
 [Phase 3 profile spec](phase3-profile/phase3-profile-spec.md) and the
 [dreaming design and delivery plan](dreaming.md).

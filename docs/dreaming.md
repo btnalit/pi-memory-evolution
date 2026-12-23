@@ -825,7 +825,8 @@ all the words one said outright rests on; a member a version took out or added s
 session. Turning `habits` or `resident` off empties the block from the next prompt for the rest of
 the session; turning it on waits for the next session. The digest does not repeat a line, nor the person's words a stated line rests on, and those
 count as shown in the session, so a summary of it repeating them adds no session to them. A host
-that takes the digest itself (`onDigest`) gets no block yet; for it the block counts as off
+can take the block itself, with `onResident` ([embedding](embedding.md#where-the-resident-block-goes)); everything here holds for it too. For one that takes the
+digest itself (`onDigest`) and gives no `onResident`, the block counts as off
 everywhere, so the dream marks no habit as shown and the probe below neither counts nor takes out. A
 host's `filter` is asked about each line on every prompt, with `use` `"digest"`. This is the settled design's resident block (spec
 section 6). It takes a person's own choice until acceptance lines 3 and 5 pass: what it costs is the risk
