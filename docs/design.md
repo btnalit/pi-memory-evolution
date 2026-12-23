@@ -643,7 +643,11 @@ and distinguishes synthetic/real-host checks from real-data read-only replay.
 Model inference and sanitization are not perfect. Provisional labels, pin/correct/undo
 are recovery controls, not proof of truth. Lexical matching can miss semantic or cross-
 language equivalence. A vague follow-up whose topic was named only in a compaction summary, or
-beyond the six-turn/4096-message bounds, stays unresolved. Cross-origin semantic identity is not
+beyond the six-turn/4096-message bounds, stays unresolved. The first question after a start reads every
+record's words once: 0.07 to 0.27 s longer than the ones after it on a store of 2,000 records. A question
+about one property of a thing ("数据库版本") also brings records of that thing that do not state the
+property: asking for the word itself would lose answers that never spell it out ("数据库是 PostgreSQL 16.2").
+Cross-origin semantic identity is not
 inferred reliably; subdirectories and worktrees of one repository are separate origins (see the
 [origin identity note](origin-identity.md)). This is
 one user's agent database, not a multi-user access-control boundary. Raw evidence/history

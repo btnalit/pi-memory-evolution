@@ -2236,7 +2236,8 @@ export class MemoryStore {
 	}
 	/** Readable JSON of every memory (all statuses) and the whole event history, from one read snapshot.
 	 * Content is passed through the same secret filter as display. Sources contribute identity and job
-	 * state only, never their evidence text: that is what `backup` is for. */
+	 * state only, never their evidence text nor the person's turns kept with a summary not learned from yet
+	 * (F17 convention 7): those are what `backup` is for. */
 	export(target?: string): { file: string; memories: number; events: number; sources: number } {
 		const visible = ({ suppressedHashes: _hashes, ...memory }: DurableMemory) => ({ ...memory, content: redact(memory.content) });
 		this.db.exec("BEGIN");
@@ -2254,7 +2255,7 @@ export class MemoryStore {
 				return { ...rest, reason: redact(event.reason), before: event.before.map((m) => m && visible(m)), after: event.after.map(visible) };
 			});
 			const sources = this.db.prepare("SELECT data,state FROM sources ORDER BY rowid").all().map((row) => {
-				const { content: _content, ...source } = parseSource(row.data);
+				const { content: _content, turns: _turns, ...source } = parseSource(row.data);
 				return { ...source, state: String(row.state) };
 			});
 			snapshot = { format: "pi-memory-evolution/export", version: 1, schema: SCHEMA_VERSION, exportedAt: new Date().toISOString(),
