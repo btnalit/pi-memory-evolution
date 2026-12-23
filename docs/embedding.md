@@ -153,10 +153,9 @@ turns them on: `crossProviderFallback` is `false`, so learning uses only the act
 ([dreaming](dreaming.md#phase-3--habits)); and `dream.resident` is `false`, so the system prompt
 gains no resident block. In the standalone defaults habits are on and the block is off; the host
 defaults are `false` for both whatever the standalone ones are. A host that turns the
-block on gets it in the system prompt, each line asked of its `filter` with `use` `"digest"` on every
-prompt; a host with `onDigest` gets no block yet, and its system prompt is never changed: for such
-a host the block is off everywhere, so the dream marks no habit as shown and the probe stays idle. The
-block also needs a session manager with `getBranch`, which gives the session's own turns: they tell the
+block on gets it in the system prompt, or through `onResident`
+([below](#where-the-resident-block-goes)), each line asked of its `filter` with `use` `"digest"` on every
+prompt; for a host with `onDigest` and no `onResident` the block is off. The block also needs a session manager with `getBranch`, which gives the session's own turns: they tell the
 person's words from the block's echo, and without them the block stays off and `/memory status` says so. The
 block's probe (`dream.probeEvery`, [dreaming](dreaming.md#phase-3--habits)) defaults to 4 for a host
 as it does standalone; a value outside 0 or 3 to 8 throws at load, as any other bound does. A host that wants fallback to approved models only sets
@@ -184,7 +183,7 @@ unknown ones through. A record the person kept by an undo also carries `profile.
 An invalid `policy`, `scope` or `normalizePrompt` throws when the extension loads. Pi reports
 that on stderr and runs the session without memory, so a host should check its startup output
 rather than expect a crash; it never runs with a policy it did not intend. Options that are not an
-object, an unknown option, or an `onDigest`, `filter` or `requestHeaders` that is not a function,
+object, an unknown option, or an `onDigest`, `onResident`, `filter` or `requestHeaders` that is not a function,
 makes `createMemoryEvolution` throw as soon as it is called: in the host's own code when it embeds
 Pi through the SDK, or while Pi imports a `pi.extensions` file, which Pi reports as a failed load in
 the same way.
@@ -210,6 +209,7 @@ prompts, so a host that relies on prompt caching can take it instead:
 export default createMemoryEvolution({
 	stateDir,
 	onDigest: async ({ text, ids, prompt, signal }) => {
+		/* first drop the text placed for the last prompt */
 		// ...any await...
 		if (signal.aborted) return; // a newer prompt, a timeout or shutdown came first
 		/* place text where the host wants it, without awaiting after the check */
@@ -230,15 +230,18 @@ without waiting, and `/memory status` counts the prompts that timed out. The cal
 not cancelled, so it can still finish after its turn has started or after the next prompt has
 delivered a newer digest. `signal` tells it: it is aborted once the digest is no longer the one to
 place, when the wait runs out, the next prompt starts (empty or not) or the session shuts down. A
-callback that awaits anything checks it before it places the text, as above. `seq` counts the
+callback that awaits anything drops the previous digest before it waits, so that a wait that runs out does not send
+the last prompt's digest with this one, and checks `signal` before it places the text, as above. `seq` counts the
 digests up by one, starting at 1 each time the extension is loaded (a new session, or a `/reload`
 within one), so it orders the digests of one load only; `signal` alone decides whether to place one. Shutdown also ends
 the wait at once.
 
 Where the text goes is up to the host. A handler of Pi's `context` event can add it to the messages of
 the coming model call: that leaves the system prompt alone, and Pi does not write it to the session
-file. If the callback throws or its promise rejects, the turn goes on without memory. `memory_recall` answers as a tool result and is not affected by the
-callback.
+file. Do not join it to the person's own message: learning would read it as their words, unless the
+host's `normalizePrompt` takes it out again. If the callback throws or its promise rejects, the turn
+goes on without memory, and `/memory status` counts it. `memory_recall` answers as a tool result and
+is not affected by the callback.
 
 In an embedded extension, each line of the digest and of `memory_recall` has an `evidence` label
 that starts with the record's provenance (a standalone install shows the stored basis instead):
@@ -246,6 +249,69 @@ that starts with the record's provenance (a standalone install shows the stored 
 tool result), `corrected` (the user corrected it) or `unknown`, then how it was extracted, as in
 `inferred/local` or `stated/model` (the user said it, and a learning model wrote it down). A host
 that shows the digest can mark inferred lines from it without a lookup.
+
+## Where the resident block goes
+
+The [resident block](dreaming.md#phase-3--habits) is a few lines of the person's profile that stand in front of every
+session. By default it goes into the system prompt. A host that keeps the system prompt fixed takes
+it with `onResident`:
+
+```ts
+let block: string | undefined, digest: string | undefined;
+const memory = createMemoryEvolution({
+	stateDir,
+	policy: { dream: { enabled: true, habits: true, resident: true } },
+	onResident: ({ text }) => { block = text; }, // nothing is awaited, so neither can be late
+	onDigest: ({ text }) => { digest = text; },
+});
+export default async function (pi) {
+	await memory(pi);
+	const message = (content) => content ? [{ role: 'custom', customType: 'memory', content, display: false, timestamp: Date.now() }] : [];
+	// The block rarely changes, so it stands before the conversation and stays cached; the digest comes last.
+	pi.on('context', (event) => ({ messages: [...message(block), ...event.messages, ...message(digest)] }));
+}
+```
+
+The block needs all three settings of `policy.dream`: `habits` and `resident` turn it on, and
+`enabled` lets dreaming build the profile it shows. With any other setting `onResident` is still
+called, with `text` undefined. A host that gives `onDigest` and no `onResident` has no block at all, whatever
+`resident` says: the dream then marks no habit as shown and the probe stays idle.
+
+`onResident` runs once per prompt, an empty one included, before `onDigest`:
+
+| Field | Meaning |
+|---|---|
+| `text` | what a standalone install puts in the system prompt, with its header; undefined when there is no block now, so drop the one placed before |
+| `hash` | the text's fingerprint: the same for the same text, in another session or after a restart too |
+| `lines` | one entry a line, in order: `id` of the habit record, `line`, and `basis`, `"explicit"` (the person said it outright) or `"inferred"` (from their sessions) |
+| `signal` | the same signal as this prompt's digest has |
+
+Each call gives the block as it is to stand now, not what changed, so a host that missed one is right again at
+the next prompt. The block is put together at a session's first prompt. Within the session lines only
+leave it: one the person forgets, corrects or undoes is gone at the next prompt. The host's `filter` is asked
+about each line on every prompt, and a line it hides comes back when it no longer does. A new
+version of the profile and the [probe](dreaming.md#phase-3--habits) show from the next session on. When the
+block cannot be read, `text` is undefined for that prompt, because an earlier text may hold a line the
+person has just turned down, and `/memory status` counts it.
+
+A prompt waits for both callbacks together, at most 5 seconds in all. One that is late or throws does
+not stop the turn or the other callback, and `/memory status` counts both cases for each. With `onResident` and no `onDigest`, the digest still
+goes into the system prompt and the block goes to the host.
+
+What the host has to do:
+
+- In a callback that awaits anything, first drop the block placed for the last prompt, and check `signal`
+  before placing the new one. If the wait runs out, that prompt goes without a block. Keeping the last
+  one would save the prompt cache, but it may hold a line the person has just turned down.
+- Place the text it is given, in the same place each time and as it is. The lines handed over are not said
+  again in the digest, and count as shown to the agent in that session, whether or not the host placed them.
+- Keep it out of the session file, as the `context` handler above does.
+- Keep it out of the person's own message. If it is joined to one all the same, memory recognizes the
+  block and leaves it out before it reads the message, so a line does not become the person's own words. A wrapper around
+  it is the host's to remove, in `normalizePrompt`.
+- Tell its users: in a session that showed the block, what they typed is kept in the store until the
+  summary of that session is learned from, to tell their words from an echo of the block
+  ([dreaming](dreaming.md#phase-3--habits)).
 
 ## Filtering what the agent sees
 

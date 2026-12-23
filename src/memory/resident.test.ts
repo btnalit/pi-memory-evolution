@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DurableMemory } from './memory-store.ts';
 import { habitId } from './patterns.ts';
-import { RESIDENT_BYTES, RESIDENT_HEADER, RESIDENT_LINE_BYTES, RESIDENT_LINES, residentDropped, residentRows, residentText, takenBack, type ResidentInput } from './resident.ts';
+import { RESIDENT_BYTES, RESIDENT_HEADER, RESIDENT_LINE_BYTES, RESIDENT_LINES, residentDropped, residentRows, residentText, takenBack, withoutBlock, type ResidentInput } from './resident.ts';
 
 // T7: the resident block (design doc "T7 实现约定" 1–8). Pure: the profile's members that apply here,
 // said outright first, cut at 20 lines or 3 KB; within a session lines only leave.
@@ -114,4 +114,21 @@ test('within a session lines only leave: when the person changed the record and 
 	assert.deepEqual([...residentDropped(rows, get, new Set([b.id, d.id]), '/a', new Set(), new Map())], [b.id], 'd changed by the person and still a member here: stays');
 	now.set(own.id, { ...own, status: 'forgotten', updatedAt: ago(0) });
 	assert.deepEqual([...residentDropped(rows, get, new Set(), '/a', new Set(), new Map())], [d.id], 'its words forgotten: out at once, without dreaming');
+});
+
+test('withoutBlock: a message without the block in it, wherever a host put it; anything else is left as it is', () => {
+	const rows = [{ id: 'a', line: '- Use pnpm (stated)', stated: true, basis: [] }, { id: 'b', line: '- Ask (twice) before a push (inferred)', stated: false, basis: [] }];
+	const block = residentText(rows)!, said = 'Fix the login page.\n\n- first (stated by QA)\n- then the footer';
+	for (const [message, expected] of [
+		[block, ''],
+		[`${block}\n\n${said}`, said],
+		[`${block}\n${said}`, said],
+		[`${said}\n\n${block}`, said],
+		[`${said}${block}`, said],
+		[`${block}${said}`, said],
+		[`Before.\n\n${block}\n\nAfter.`, 'Before.\nAfter.'],
+		[`${block}\n\n${said}\n\n${residentText(rows.slice(1))}`, said],
+		[`<!--host:turn_id=t1-->\n${block}\n\n${said}`, `<!--host:turn_id=t1-->\n${said}`],
+	] as const) assert.equal(withoutBlock(message), expected, JSON.stringify(message));
+	for (const message of ['', ' two spaces ', said, '# Pi Memory: habits\n- Use pnpm (stated)', '- Use pnpm (stated)']) assert.equal(withoutBlock(message), message, 'no block: unchanged');
 });

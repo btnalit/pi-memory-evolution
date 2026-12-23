@@ -127,8 +127,8 @@ export interface DreamOptions {
 	onRoute?: (model: Model) => void;
 	/** What reading dream.json found and read differently, said in the run's report. */
 	warning?: string;
-	/** The host takes the digest itself (`HostOptions.onDigest`), so no resident block is placed (`blockOn`). */
-	takesDigest?: boolean;
+	/** The resident block has a place to go (`blockOn`); missing: it has. */
+	blockPlaced?: boolean;
 	/** The host can give a session's own turns (`blockOn`, F17 convention 5); missing: it can. */
 	hasTurns?: boolean;
 }
@@ -258,7 +258,7 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 	const replaced = new Map<string, { owner: string; by: string }>(), lasting = new Set<string>();
 	// The probe counts and takes members out only while the block they are taken out of is on (T8 convention 2),
 	// and the habits are marked as in it only then (F13): one test, `blockOn`.
-	const on = blockOn(options.policy, !!options.takesDigest, options.hasTurns ?? true);
+	const on = blockOn(options.policy, options.blockPlaced ?? true, options.hasTurns ?? true);
 	const probeEvery = on ? options.policy.probeEvery : 0;
 	if (options.policy.habits && primary) {
 		const watermark = store.historyWatermark();
