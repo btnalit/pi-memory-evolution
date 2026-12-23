@@ -15,6 +15,42 @@ const FILLER = /为什么|什么|多少|这个|那个|这些|那些|这里|那�
 // These express the act of asking, not a subject. Query-only: stored evidence is intact.
 const DISCOURSE = new Set(`有 无 还 好 也 能 会 要 是 很 都 请 先 再 与 就 对 嗯 哦 啊 说 相关 有关 还有 其他 这里 那里 自动 不会 能够 不能 系统 具体 详细 详情 信息 内容 记录 历史 当时 最近 previously recently still related relevant regarding discussion discussed conversation conversations talked talking said remind reminder reminders details detail information history historical matter matters earlier already exactly know known tell us let's lets please could would does did can you our your about`.split(/\s+/u));
 const WEAK = new Set(['配置', '设置', 'config', 'configuration', 'settings', 'setup']);
+// Asking for something ("帮我查一下…", "告诉我…", "…来着", "look up … for me") is not naming it. Left in,
+// 查 or `up` counted as a second subject the record had to state, so "帮我查一下数据库端口" missed the
+// record that "数据库端口" finds. Whole phrases, never a lone word: 查 in 查重 or 审查 is the subject.
+// A courtesy (帮忙, 麻烦你) counts only right in front of what it asks for.
+const COURTESY = String.raw`(?:(?:帮(?:我们?|个?忙)|[给替]我们?|麻烦[你您]?|劳驾|请[你您]?)\s*)`;
+const REQUEST = new RegExp([
+ // 查一下, 看下, 找一找: the softener makes it a request. The lookbehinds name longer verbs the segmenter splits (排查, 试讲).
+ String.raw`(${COURTESY}{0,4})(?:(?<![排自盘筛倒督联反])查(?:[询找看阅]?(?:一下|一眼|下)|一?查)|(?<![试照翻围])看(?:一下|一眼|下|一?看)|找(?:一下|下|一?找)|搜(?:索?(?:一下|下)|一?搜)|问(?:一下|下|一?问)|说(?:一下|下|一?说)|(?<![主试开串])讲(?:一下|下|一?讲))`,
+ String.raw`${COURTESY}{1,4}查[询找看阅]?`,
+ String.raw`(?<!别|不要|不用|没|谁)${COURTESY}{0,4}告诉(?:一下|下)?我们?(?:一下)?`,
+ String.raw`[跟和]我们?(?:说一?说|讲一?讲|[说讲](?:一下|下)?(?!过))`,
+ String.raw`请问|请教(?:一下)?|(?<!不)想(?:知道|了解(?:一下)?|问(?:一下|下|问)?)`,
+ String.raw`来着(?![\p{L}\p{N}])`,
+ String.raw`\blook(?:ing)?\s+(?:(?:it|this|that|these|those|them)\s+)?up\b|\blet\s+(?:me|us)\s+know\b|\b(?:want|like)\s+to\s+know\b`,
+].join('|'), 'giu');
+const WORDS = new Intl.Segmenter('zh', { granularity: 'word' });
+// 查 with one of these is the subject (查重, 查账), though the segmenter splits it.
+const AFTER_CHECK = new Set('重账岗杀验处');
+/** The question without the words that only ask for it: for recall and its follow-ups. A request is
+ * left out only as whole words, so 请教 stays in 申请教室. Records, features() and queryFeatures()
+ * never leave anything out. */
+export function withoutRequests(text: string): string {
+ return transformProse(text, prose => {
+  let words: Intl.Segments | undefined;
+  const wordAt = (at: number) => (words ??= WORDS.segment(prose)).containing(at);
+  const starts = (at: number) => at === prose.length || wordAt(at)?.index === at;
+  return prose.replace(REQUEST, (request: string, courtesy: string | undefined, offset: number) => {
+   const end = offset + request.length;
+   // 我想知道 and 你讲讲 are cut as 我想 + 知道 and 你讲 + 讲.
+   if (!starts(offset) && !/[我你您]/u.test(prose[offset - 1])) return request;
+   if (starts(end)) return request.endsWith('查') && AFTER_CHECK.has(wordAt(end)?.segment ?? '') ? request : ' ';
+   // 下 opens the next word in 帮我查下载目录.
+   return courtesy && request.endsWith('下') && starts(end - 1) ? ' 下' : request;
+  });
+ });
+}
 // The same words as the recall-side features() spells them (plurals folded).
 const DISCOURSE_RECALL = new Set([...DISCOURSE].map(foldPlural)), WEAK_RECALL = new Set([...WEAK].map(foldPlural));
 // Facets can refine an established subject; they cannot make a new named subject inherit
@@ -101,7 +137,7 @@ export function pastedLiterals(text: string): Set<string> {
 }
 
 function advance(current: string, previous?: RecallQuery): RecallQuery {
- const terms = queryFeatures(current);
+ const terms = queryFeatures(withoutRequests(current));
  if (RESET.test(current)) return { query: terms.size ? current : '', mode: 'reset' };
  if (!terms.size) return previous?.query ? { ...previous, mode: 'followup' } : { query: '', mode: 'empty' };
  if (previous?.query && FOLLOWUP.test(current)) {
