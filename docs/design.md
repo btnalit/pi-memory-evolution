@@ -644,9 +644,12 @@ Model inference and sanitization are not perfect. Provisional labels, pin/correc
 are recovery controls, not proof of truth. Lexical matching can miss semantic or cross-
 language equivalence. A vague follow-up whose topic was named only in a compaction summary, or
 beyond the six-turn/4096-message bounds, stays unresolved. The first question after a start reads every
-record's words once: 0.07 to 0.27 s longer than the ones after it on a store of 2,000 records. A question
-about one property of a thing ("数据库版本") also brings records of that thing that do not state the
-property: asking for the word itself would lose answers that never spell it out ("数据库是 PostgreSQL 16.2").
+record's words once, and takes longer than in 0.13.0 where records hold names in mixed case (`userOrderCache`):
+on a store of 2,000 records 0.71 to 0.84 s instead of 0.30 to 0.39 s with two such names in each, 1.60 to
+1.71 s instead of 0.47 to 0.60 s with eight, and no longer (0.25 to 0.31 s) with none. The questions after it
+take about 20 ms. A question about one property of a thing ("数据库版本") also brings records of that thing
+that do not state the property: asking for the word itself would lose answers that never spell it out
+("数据库是 PostgreSQL 16.2").
 Cross-origin semantic identity is not
 inferred reliably; subdirectories and worktrees of one repository are separate origins (see the
 [origin identity note](origin-identity.md)). This is
