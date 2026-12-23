@@ -15,22 +15,24 @@ export interface DreamPolicy {
 	callsPerRun: number;
 	/** Whether a run also looks for habits: two more calls at most, one that groups the person's
 	 * preferences and decisions by what they say and one that checks a wording before it comes in
-	 * (entry.ts); a habit is kept once it was said in enough sessions (patterns.ts). Off by default:
-	 * acceptance line 4, no wrong line in the profile (docs/phase3-profile), is not passed. A person may
-	 * turn it on. Releases before 0.13.0 reject this key, and an invalid dream.json turns dreaming off. */
+	 * (entry.ts); a habit is kept once it was said in enough sessions (patterns.ts). On by default
+	 * for a standalone install, so that real use shows what is wrong: acceptance line 4, no wrong line in
+	 * the profile (docs/phase3-profile), is not passed. A host's own default stays off
+	 * (`HOST_DREAM_DEFAULTS`). Releases before 0.13.0 reject this key, and an invalid dream.json turns
+	 * dreaming off. */
 	habits: boolean;
 	/** Whether the profile's members that apply here go into the system prompt at the front, as a few
 	 * fixed lines a session (resident.ts), ahead of the digest. Only with `habits` on too: with it off,
-	 * the profile is not kept up to date. Off by default, as habits are, and until acceptance lines 3,
-	 * its echo, and 5, how much it helps, pass too (docs/phase3-profile). Releases before 0.13.0 reject
-	 * the key, and an invalid dream.json turns dreaming off. */
+	 * the profile is not kept up to date. Off by default until acceptance lines 3, its echo, and 5,
+	 * how much it helps, pass (docs/phase3-profile). Releases before 0.13.0 reject the key, and an
+	 * invalid dream.json turns dreaming off. */
 	resident: boolean;
 	/** The probe (T8): an inferred member in the resident block this many versions in a row is taken out of
 	 * it for a while, and back as soon as the person says it again in a session of their own; 0 turns
 	 * the probe off, else 3 to 8. A value outside that is read as 4, with a warning. */
 	probeEvery: number;
 }
-export const DEFAULT_DREAM_POLICY: DreamPolicy = { enabled: true, minHours: 24, minSessions: 5, minChanges: 40, groupsPerRun: 24, callsPerRun: 6, habits: false, resident: false, probeEvery: 4 };
+export const DEFAULT_DREAM_POLICY: DreamPolicy = { enabled: true, minHours: 24, minSessions: 5, minChanges: 40, groupsPerRun: 24, callsPerRun: 6, habits: true, resident: false, probeEvery: 4 };
 const BOUNDS: Record<Exclude<keyof DreamPolicy, "enabled" | "habits" | "resident" | "probeEvery">, [number, number]> = {
 	minHours: [1, 720], minSessions: [1, 100], minChanges: [1, 10_000], groupsPerRun: [1, 100], callsPerRun: [1, 20],
 };

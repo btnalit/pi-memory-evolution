@@ -46,8 +46,11 @@ test('dream.json: missing means defaults; anything malformed turns dreaming off 
 		writeFileSync(join(dir, 'dream.json'), '{"callsPerRun":2,"enabled":true}');
 		assert.equal(loadDreamPolicy(dir).policy.callsPerRun, 2);
 		assert.equal(DEFAULT_DREAM_POLICY.resident, false, 'the resident block is off by default');
-		writeFileSync(join(dir, 'dream.json'), '{"habits":true,"resident":true}');
+		assert.equal(DEFAULT_DREAM_POLICY.habits, true, 'habits are on by default');
+		writeFileSync(join(dir, 'dream.json'), '{"resident":true}');
 		assert.deepEqual([loadDreamPolicy(dir).policy.habits, loadDreamPolicy(dir).policy.resident], [true, true]);
+		writeFileSync(join(dir, 'dream.json'), '{"habits":false}');
+		assert.deepEqual([loadDreamPolicy(dir).policy.habits, loadDreamPolicy(dir).policy.resident], [false, false]);
 		// The probe (T8 convention 7): on by default, every 4 versions; 0 turns it off; out of range reads as 4, said.
 		assert.equal(DEFAULT_DREAM_POLICY.probeEvery, 4);
 		for (const every of [0, 3, 8]) {
@@ -384,10 +387,10 @@ test('one dreamer at a time; an automatic run yields to learning; the trigger wa
 
 // With habits on, a quiet user still gets a run each week they work: without it a habit said in three
 // of their sessions waited weeks for the 5-session gate (measured: 30-day habit recall 0.775 -> 0.794 on
-// the sweep). With habits off (the default) nothing waits on it, so the thresholds stand.
+// the sweep). With habits off nothing waits on it, so the thresholds stand.
 test('the trigger waits for 5 sessions, or with habits on a week and one new session', using(async (s) => {
-	const HABITS = { ...DEFAULT_DREAM_POLICY, habits: true };
-	await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete: replying(() => []) });
+	const HABITS = DEFAULT_DREAM_POLICY, OFF = { ...DEFAULT_DREAM_POLICY, habits: false };
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: OFF, manual: true, complete: replying(() => []) });
 	const ran = Date.parse(s.dreamState().lastRunAt!), day = 86_400_000;
 	assert.match(dreamDue(s, HABITS, ran + 8 * day).why, /^waiting for 5 sessions/u, 'a week, but nothing new');
 	const work = (n: number, at: number) => {
@@ -399,8 +402,7 @@ test('the trigger waits for 5 sessions, or with habits on a week and one new ses
 	assert.match(dreamDue(s, HABITS, ran + 3 * day).why, /^waiting for 5 sessions or 40 changes \(now 1 /u, 'one session in three days');
 	assert.equal(dreamDue(s, HABITS, ran + 7 * day).due, true, 'one session in a week');
 	assert.match(dreamDue(s, { ...HABITS, minHours: 24 * 8 }, ran + 7 * day).why, /^next after /u, 'never sooner than minHours');
-	assert.equal(DEFAULT_DREAM_POLICY.habits, false, 'habits are off by default');
-	assert.match(dreamDue(s, DEFAULT_DREAM_POLICY, ran + 7 * day).why, /^waiting for 5 sessions or 40 changes \(now 1 /u, 'habits off: no weekly run');
+	assert.match(dreamDue(s, OFF, ran + 7 * day).why, /^waiting for 5 sessions or 40 changes \(now 1 /u, 'habits off: no weekly run');
 }));
 
 // An undo is the user saying no. Without this the next idle run would redo the same changes.

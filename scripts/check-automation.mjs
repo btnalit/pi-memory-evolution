@@ -52,6 +52,9 @@ assert.equal(release.jobs.publish.environment, 'npm');
 assert.deepEqual(release.jobs.publish.needs, ['plan', 'verify']);
 assert.equal(release.jobs.verify.uses, './.github/workflows/ci.yml');
 assert.ok(release.jobs.plan.steps.some(step => step.with?.script?.includes('createWorkflowDispatch')), 'Bot PRs need explicit CI dispatch when using GITHUB_TOKEN');
+// GitHub drops a form it cannot read without a word.
+assert.ok(parse(read('.github/ISSUE_TEMPLATE/habit.yml')).body.length, 'the habit issue form');
+
 const dependabot = parse(read('.github/dependabot.yml'));
 assert.deepEqual(dependabot.updates.map(update => update['package-ecosystem']).sort(), ['github-actions', 'npm']);
 assert.deepEqual(dependabot.updates.find(update => update['package-ecosystem'] === 'npm').groups['pi-host']?.patterns, ['@earendil-works/*'], 'Pi host updates must arrive as their own group');
