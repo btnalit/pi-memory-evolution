@@ -19,7 +19,15 @@
 		"node": ">=22.19"
 	},
 	"type": "module",
-	"main": "./src/index.ts",
+	"main": "./lib/index.js",
+	"types": "./lib/index.d.ts",
+	"exports": {
+		".": {
+			"types": "./lib/index.d.ts",
+			"default": "./lib/index.js"
+		},
+		"./package.json": "./package.json"
+	},
 	"keywords": [
 		"pi-package",
 		"pi",
@@ -30,6 +38,8 @@
 	"files": [
 		"src/**/*.ts",
 		"!src/**/*.test.ts",
+		"lib/**/*.js",
+		"lib/**/*.d.ts",
 		"docs",
 		"README.md",
 		"README.cn.md",
@@ -56,6 +66,7 @@
 		"test:downgrade": "node scripts/test-downgrade.mjs",
 		"check": "npm run typecheck && npm test && npm run check:package && npm run check:docs && npm run check:automation",
 		"check:automation": "node scripts/check-automation.mjs",
+		"compile": "node scripts/compile.mjs",
 		"build": "node scripts/build-package.mjs",
 		"check:docs": "node scripts/check-doc-constants.mjs",
 		"check:package": "node scripts/check-package.mjs"

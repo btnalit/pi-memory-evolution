@@ -1,14 +1,15 @@
 // A host that embeds this extension, on a real Pi with a loopback fake LLM: the digest, the resident block,
 // the filter, the call tags and what the person is told go through the host's own callbacks, there need be no
-// /memory command, and the host manages the same store from its own process while Pi runs. test-pi.mjs covers the standalone extension.
+// /memory command, and the host manages the same store from its own process while Pi runs. Both import the package by
+// name, which gives them its compiled files. test-pi.mjs covers the standalone extension, which Pi loads from source.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openMemoryAdmin } from '../src/index.ts';
+import './compile.mjs';
 import { DEFAULT_DREAM_POLICY } from '../src/memory/dream-policy.ts';
 import { runDream } from '../src/memory/dream.ts';
 import { ENTRY_PROMPT } from '../src/memory/entry.ts';
@@ -16,6 +17,7 @@ import { MemoryStore } from '../src/memory/memory-store.ts';
 import { RESIDENT_HEADER } from '../src/memory/resident.ts';
 import { passEntries } from './eval-profile/passed.ts';
 
+const { openMemoryAdmin } = await import('pi-memory-evolution'); // not a static import: it is compiled first
 const binary = process.env.PI_TEST_BINARY ?? 'pi';
 const dir = mkdtempSync(join(tmpdir(), 'pme-pi-host-'));
 const agentDir = join(dir, 'agent');
@@ -35,7 +37,7 @@ const env = { PATH: process.env.PATH, ...(process.env.SystemRoot ? { SystemRoot:
 // the session: the block, which rarely changes, in front of the conversation, the digest behind it.
 const hostExtension = (member, options) => `
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
-import { createMemoryEvolution } from ${JSON.stringify(fileURLToPath(new URL('../src/index.ts', import.meta.url)))};
+import { createMemoryEvolution } from 'pi-memory-evolution';
 const log = (entry: object) => appendFileSync(${JSON.stringify(hostLog)}, JSON.stringify(entry) + '\\n');
 let digest: string | undefined, block: string | undefined;
 const memory = createMemoryEvolution({
@@ -189,6 +191,8 @@ async function withHabit(member, habit) {
 const hostVersion = execFileSync(binary, ['--version'], { encoding: 'utf8', env }).trim();
 try {
 	for (const path of [agentDir, workspace, sessions]) mkdirSync(path, { recursive: true });
+	// Installed next to the host's extension, without the source: only the compiled files can answer to the name.
+	for (const path of ['package.json', 'lib']) cpSync(fileURLToPath(new URL(`../${path}`, import.meta.url)), join(dir, 'node_modules', 'pi-memory-evolution', path), { recursive: true });
 	const plain = join(dir, 'host-extension.ts'), withBlock = join(dir, 'host-with-block.ts'), ownPages = join(dir, 'host-own-pages.ts');
 	writeFileSync(plain, hostExtension('member-1', 'policy: { dream: { enabled: false } },'));
 	writeFileSync(withBlock, hostExtension('member-2', `policy: { dream: { enabled: true, habits: true, resident: true } },
@@ -413,7 +417,7 @@ try {
 	assert.ok(kept.length > 0, 'Pi keeps its sessions in this fixture');
 	for (const name of kept) assert.doesNotMatch(readFileSync(join(sessions, name), 'utf8'), /host-memory|Database port is 7777\.|Pi Memory: habits/u, 'what is placed this way is not written to the session');
 	assert.equal(requests.some((r) => r.system.includes('tidying a small memory store')), false, 'dreaming stays as the host set it');
-	console.log(`PASS (Pi ${hostVersion}): embedded extension with the host's own placement of the digest and the resident block, notices, no command, a time to learn from, an erase, its status, filter, call tags, prompt normalizer and policy, managed from another process while Pi runs. Isolated temp state; no external provider called.`);
+	console.log(`PASS (Pi ${hostVersion}): embedded extension, imported by package name, with the host's own placement of the digest and the resident block, notices, no command, a time to learn from, an erase, its status, filter, call tags, prompt normalizer and policy, managed from another process while Pi runs. Isolated temp state; no external provider called.`);
 } finally {
 	await stopPi();
 	server.closeAllConnections();
