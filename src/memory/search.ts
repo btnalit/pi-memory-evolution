@@ -42,7 +42,8 @@ const CONCEPTS: [string, RegExp][] = [
 	["connection", /连接|\bconnect(?:ion|ions|ed|ing)?\b/giu],
 	["performance", /性能|\bperformance\b/giu],
 ];
-const STOP = new Set(`的 了 是 在 有 没有 现在 目前 当前 这个 那个 这些 那些 什么 哪些 哪个 为什么 怎样 如何 怎么 是否 可以 需要 问题 看看 一下 我们 你们 然后 但是 以及 关于 帮我 谢谢 应该 还是 继续 之前 上次 修复 修改 检查 处理 记住
+/** Words that cannot tell two subjects apart, left out of `features`. */
+export const STOP = new Set(`的 了 是 在 有 没有 现在 目前 当前 这个 那个 这些 那些 什么 哪些 哪个 为什么 怎样 如何 怎么 是否 可以 需要 问题 看看 一下 我们 你们 然后 但是 以及 关于 帮我 谢谢 应该 还是 继续 之前 上次 修复 修改 检查 处理 记住
  the and for with continue resume previous this that these those it its they them their we our you your i me my a an of to in on at is are was were be been do does did has have had no not without now current currently what which who how why can could should would please help check look see any there here also just again about other anything something else one problem problems issue issues wrong broken use used using work home src tmp user users fix change changes need remember discuss show describe explain tell where`.split(/\s+/u));
 const WORDS = new Intl.Segmenter("zh", { granularity: "word" });
 // Paths and filenames are an exact-literal channel. Their components must not turn a

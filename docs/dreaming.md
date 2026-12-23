@@ -167,13 +167,21 @@ These rules run first in every dream run. They need no model call and are record
 `local`, one event per origin and rule. Each one is conservative: when in doubt the record stays.
 
 1. **Normalized duplicates.** Two records with the same origin, the same kind, and the same text
-   after case folding and removing whitespace and punctuation. The survivor is chosen by highest
+   after folding case, whitespace, Markdown marks and the punctuation of prose at the edge of a word
+   (comma, full stop, colon, quotes, brackets). Every other sign stays, a question mark too: "C++" is
+   not "C#", "-5" not "5", ">200ms" not "<200ms", ".env" not "env". The survivor is chosen by highest
    evidence priority, then newest evidence, then oldest id. The others are retired with `supersededBy`.
 2. **Strict containment.** Record A is retired in favour of B when all of these hold:
    - the same origin;
    - A is not protected;
    - B's evidence priority for A's kind is at least A's;
-   - at least 0.95 of A's vocabulary is in B, and A has at least 5 features;
+   - all of A's vocabulary is in B, and A has at least 5 features;
+   - **what that vocabulary leaves out is in B too**: single characters (王磊 is not 李娜), common
+     words (the home router is not the work router, before is not after), names in mixed case (MySQL
+     is not PostgreSQL), a capital on its own (Server A is not Server B) and signs. A short list of
+     words that only hold a sentence together may be missing, and a few may be said another way
+     ("改完后才提交" and "改完再提交");
+   - B does not say the opposite of a word A states ("can approve", "cannot approve");
    - **every critical token of A** appears in B: numbers, versions, hashes, PR and run numbers,
      paths, URLs, package specs. A single digit counts ("chapter 3" is not "chapter 5", "第3章" is
      not "第5章"), a leading minus is part of the number ("-5" is not "5"), "1,200" is one number,
@@ -191,6 +199,12 @@ These rules run first in every dream run. They need no model call and are record
 
    A record that adds only "0.4.3" to an otherwise contained text therefore stays. That is the
    lossy case.
+
+   The order of words is not compared: "从上海到北京" and "从北京到上海" have the same words, and the
+   shorter of two such records is still retired. Through 0.13.0 the vocabulary alone was compared, at
+   0.95, so a record about another person, system or side could be retired for a longer one that says
+   the same of something else. Such a record does not come back by itself: `/memory history` lists what
+   was retired, and `/memory undo <event-id>` restores it.
 3. **Colon fragments and empty-section placeholders.** Heuristic drafts ending in `:` or `：`
    are label bullets whose content was a sub-list; drafts that are only an empty section's
    placeholder (`[Blocked] (none)`, `None.`, `N/A`, `暂无`) say nothing at all. The extractor no
