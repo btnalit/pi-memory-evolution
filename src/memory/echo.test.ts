@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
@@ -112,23 +112,46 @@ test('the trace: what each session\'s block showed, written once, read by sessio
 	assert.deepEqual([...s.residentShown()].map(([k, v]) => [k, [...v].sort()]), [['s1', ['h1', 'h2', 'k1', 'k2']], ['s2', ['h2', 'k2']]]);
 }));
 
-test('how often the block was shown and the person\'s own words found: over their own sessions, another owner\'s apart', using((s) => {
-	assert.deepEqual(s.residentTally('local'), { shown: 0, learned: 0, quoted: 0 });
-	const line = [{ habit: 'h1', pattern: 'k1' }], turns = { turns: ['always run npm run check first'] };
-	const summary = (session: string, scope = '/p'): Source => ({ ...said(session, 3, 'Run npm run check first.'), scope });
-	for (const session of ['quoted', 'without', 'waiting', 'member']) s.traceResident(session, line);
+test('what the echo rule costs a person: how often a shown line came up again in the same session, and how often with their own words', using(async (s) => {
+	const none = { shown: 0, again: 0, own: 0 };
+	assert.deepEqual(s.residentTally('local'), none);
+	work(s, 96, 7);
+	for (const [session, d] of [['s1', 50], ['s2', 42], ['s3', 35]] as const) s.capture(said(session, d, `Run the check before a PR (${session}).`));
+	await dream(s);
+	assert.deepEqual(s.residentTally('local'), none, 'no session has shown a block');
+	const habit = checkHabit(s)!, line = [{ habit: habit.id, pattern: habit.habit!.key! }];
+	for (const session of ['quoted', 'echoed', 'aside']) s.traceResident(session, line);
+	s.traceResident('elsewhere', [{ habit: 'h2', pattern: 'k2' }]);
 	s.traceResident('nothing-captured', line);
-	for (const session of ['quoted', 'without', 'no-block']) s.capture(summary(session), turns);
-	learn(s, 'compact:quoted:3', 'always run npm run check');
-	learn(s, 'compact:without:3', 'words nobody typed');
-	learn(s, 'compact:no-block:3');
-	s.capture(summary('waiting'), turns);
-	s.capture(summary('member', 'host:a'), turns);
-	learn(s, 'compact:member:3', 'always run npm run check');
-	assert.deepEqual(s.residentTally('local'), { shown: 3, learned: 2, quoted: 1 });
-	assert.deepEqual(s.residentTally('host:a'), { shown: 1, learned: 1, quoted: 1 });
+	s.traceResident('member', line);
+	const turns = { turns: ['please run the check before a PR', 'please indent with tabs here'] };
+	s.capture(said('quoted', 9, 'Run the check before a PR (quoted).'), turns);
+	learn(s, 'compact:quoted:9', 'run the check before a PR');
+	s.capture(said('echoed', 8, 'Run the check before a PR (echoed).'), turns);
+	learn(s, 'compact:echoed:8', 'words nobody typed');
+	// Words of theirs found for something else in a session that showed the line say nothing of the line.
+	s.capture(said('aside', 7, 'The user indents with tabs.'), turns);
+	learn(s, 'compact:aside:7', 'indent with tabs here');
+	assert.equal(quotesOf(s.readMemories().find((m) => /tabs/u.test(m.content))!)?.length, 1, 'fixture: that quote is kept');
+	// Its block showed another line: this one could not have been an echo there.
+	s.capture(said('elsewhere', 6, 'Run the check before a PR (elsewhere).'), turns);
+	learn(s, 'compact:elsewhere:6', 'run the check before a PR');
+	s.capture({ ...said('member', 4, 'Run the check before a PR (member).'), scope: 'host:a' }, turns);
+	assert.deepEqual(s.residentTally('local'), { shown: 4, again: 0, own: 0 }, 'a session counts once a dream has read its records');
+	await dream(s);
+	assert.deepEqual(s.residentTally('local'), { shown: 4, again: 2, own: 1 }, 'again: quoted and echoed; own: quoted');
+	assert.deepEqual(s.residentTally('host:a'), { shown: 1, again: 0, own: 0 }, 'another owner\'s apart');
 	s.disownSessions(['quoted']);
-	assert.deepEqual(s.residentTally('local'), { shown: 2, learned: 1, quoted: 0 });
+	assert.deepEqual(s.residentTally('local'), { shown: 3, again: 1, own: 0 }, 'a session marked not theirs is left out');
+}));
+
+test('that habits now stand in front of every session is to be said once for the store, whichever process asks first', using((s) => {
+	const other = new MemoryStore(s.stateDir);
+	try {
+		assert.equal(s.takeResidentNotice(), true);
+		assert.equal(s.takeResidentNotice(), false);
+		assert.equal(other.takeResidentNotice(), false);
+	} finally { other.close(); }
 }));
 
 test('the person\'s turns are kept only with a summary of a session that showed the block, redacted, bounded, and only until learning is done', using((s) => {
@@ -150,6 +173,10 @@ test('the person\'s turns are kept only with a summary of a session that showed 
 	assert.ok(Buffer.byteLength(long.join('\n')) <= MAX_TURN_BYTES);
 	assert.match(long.at(-1)!, /^turn 39 /u, 'the newest kept');
 	assert.ok(long.length < 40);
+	// An export has no source text, and what the person typed is no less that than the summary (usage.md).
+	const exported = readFileSync(s.export().file, 'utf8');
+	assert.ok(!exported.includes('before every pull request') && !exported.includes('turn 39'), 'the turns stay out of an export');
+	assert.equal((JSON.parse(exported) as { sources: Record<string, unknown>[] }).sources.some((x) => 'turns' in x || 'content' in x), false);
 	learn(s, 'compact:s1:2');
 	assert.equal(stored(s, 'compact:s1:2').state, 'done');
 	assert.equal(stored(s, 'compact:s1:2').turns, undefined, 'dropped once learned');

@@ -12,6 +12,7 @@ import { HABIT_PROMPT } from './memory/patterns.ts';
 import { ENTRY_PROMPT } from './memory/entry.ts';
 import { passEntries } from '../scripts/eval-profile/passed.ts';
 import { RESIDENT_HEADER } from './memory/resident.ts';
+import { residentNoticeText } from './memory/profile-notice.ts';
 import { openDatabase } from './memory/sqlite.ts';
 import type { CompleteMemory } from './adapter/pi-api.ts';
 
@@ -72,7 +73,7 @@ async function load(dream: Partial<typeof DEFAULT_DREAM_POLICY> | undefined, opt
 	const prompt = async (text: string): Promise<string | undefined> => (await hooks.get('before_agent_start')({ prompt: text, systemPrompt: 'Base' }, ctx))?.systemPrompt;
 	const store = <T>(fn: (s: MemoryStore) => Promise<T> | T) => { const s = new MemoryStore(stateDir); return Promise.resolve(fn(s)).finally(() => s.close()); };
 	const compact = (summary: string) => hooks.get('session_compact')({ compactionEntry: { id: `c${Date.now()}`, summary, timestamp: new Date().toISOString() } }, ctx);
-	return { prompt, habit, project, store, notes, ctx, compact, run: (args: string) => command(args, ctx), newSession: (id: string) => { session = id; },
+	return { prompt, habit, project, stateDir, store, notes, ctx, compact, run: (args: string) => command(args, ctx), newSession: (id: string) => { session = id; },
 		hook: (name: string, event: object) => hooks.get(name)?.(event, ctx),
 		close: async () => { await hooks.get('session_shutdown')?.({}, ctx); rmSync(dir, { recursive: true, force: true }); } };
 }
@@ -84,6 +85,52 @@ test('on by default for a standalone install, with no dream.json or one that say
 		const f = await load(policy);
 		try { assert.equal(await f.prompt(''), `Base\n\n${RESIDENT_HEADER}${BLOCK_LINE}`, JSON.stringify(policy)); } finally { await f.close(); }
 	}
+});
+
+test('the first session that shows the block says so once: what is kept meanwhile, and how to turn it off, in one notification with the profile\'s news', async () => {
+	const f = await load(undefined);
+	const about = () => f.notes.filter((n) => n.includes('in front of every session'));
+	try {
+		// No UI: nobody to tell, so nothing is marked told.
+		(f.ctx as { hasUI: boolean }).hasUI = false;
+		assert.ok((await f.prompt('hello'))!.includes(BLOCK_LINE), 'shown there all the same');
+		assert.equal(f.notes.length, 0);
+		(f.ctx as { hasUI: boolean }).hasUI = true;
+		f.newSession('s-ui');
+		const out = await f.prompt('hello');
+		assert.equal(f.notes.length, 1, 'one notification: Pi shows a second one in a row in place of the first');
+		const [first, ...news] = f.notes[0]!.split('\n');
+		assert.equal(first, residentNoticeText(1, join(f.stateDir, 'dream.json')));
+		assert.match(first!, /^Your habits now stand in front of every session \(1 line here; \/memory profile lists them\)\. /u);
+		assert.ok(first!.endsWith(`{ "resident": false } in ${join(f.stateDir, 'dream.json')} turns this off.`), first);
+		assert.match(news[0]!, /^Profile version 1 \(this project\): added /u);
+		assert.ok(!out!.includes('in front of every session'), 'never to the model');
+		await f.prompt('and again');
+		f.newSession('s-later');
+		await f.prompt('hello');
+		assert.equal(about().length, 1, 'once');
+	} finally { await f.close(); }
+});
+
+test('it is not said where no line is shown, nor by a host, and neither marks it said', async () => {
+	const told = (f: { store: <T>(fn: (s: MemoryStore) => T) => Promise<T> }) => f.store((s) => !s.takeResidentNotice());
+	for (const [policy, options] of [[{ resident: false }], [{ habits: false }], [undefined, { policy: { dream: { habits: true, resident: true } } }], [undefined, { host: true }]] as [Partial<typeof DEFAULT_DREAM_POLICY> | undefined, Partial<MemoryEvolutionDependencies>?][]) {
+		const f = await load(policy, options);
+		try {
+			await f.prompt('hello');
+			assert.ok(!f.notes.some((n) => n.includes('in front of every session')), JSON.stringify([policy, options]));
+			assert.equal(await told(f), false, JSON.stringify([policy, options]));
+		} finally { await f.close(); }
+	}
+	// On, and nothing in the profile for this place: the block is empty.
+	const f = await load(undefined);
+	try {
+		await f.run(`forget ${f.habit}`);
+		const before = f.notes.length;
+		await f.prompt('hello');
+		assert.ok(!f.notes.slice(before).some((n) => n.includes('in front of every session')));
+		assert.equal(await told(f), false);
+	} finally { await f.close(); }
 });
 
 test('turned off, with habits off, or by a host\'s own default: the system prompt gains nothing', async () => {

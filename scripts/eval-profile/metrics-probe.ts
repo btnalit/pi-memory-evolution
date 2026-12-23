@@ -36,8 +36,12 @@ export interface ProbePerson {
 	low: Lasting;
 	/** Ended habits by the profile's list, not the block: one can be in the profile and out of the block. In it
 	 * at the version they stopped in, of them those with 4 more versions and those still in then, and the data days
-	 * from the stop to the version that took it out for good. */
-	listed: { ended: number; stillIn: number; measurable: number; lag: number[] };
+	 * from the stop to the version that took it out for good. `inBlock`: of the measurable ones, those in the block
+	 * 4 versions on, which `stillIn` above does not hold for one that was out on probe when it stopped and came
+	 * back. `later`: of those with 6 more versions, the ones in the block at any version from the 6th on. */
+	listed: { ended: number; stillIn: number; measurable: number; lag: number[]; inBlock: number; later: { of: number; inBlock: number } };
+	/** Of `listed`, the habits that had one unusually long break before they stopped (line 1's failing figure). */
+	paused: { measurable: number; stillIn: number; inBlock: number };
 }
 
 /** Is the item in this block (a habit kept as two patterns is in when either is)? */
@@ -48,7 +52,7 @@ export function scoreProbe(o: Observed, timeline: Timeline): ProbePerson {
 	const global = timeline.snapshots.filter((s) => s.scope === "global");
 	const versionOn = (day: number) => global.filter((s) => s.day <= day).length;
 	const p: ProbePerson = { ended: 0, stillIn: 0, measurable: 0, exitLag: [], long: 0, everIn: 0, days: 0, out: 0, outSaidAgain: 0, versions: 0, versionsOut: 0, exits: 0, probes: 0, low: { habits: 0, days: 0, out: 0, exits: 0 },
-		listed: { ended: 0, stillIn: 0, measurable: 0, lag: [] } };
+		listed: { ended: 0, stillIn: 0, measurable: 0, lag: [], inBlock: 0, later: { of: 0, inBlock: 0 } }, paused: { measurable: 0, stillIn: 0, inBlock: 0 } };
 	// The day's first session that an item can show in: its own project's, or any.
 	const firstOfDay = (item: Item): Block[] => {
 		const out: Block[] = [];
@@ -68,7 +72,13 @@ export function scoreProbe(o: Observed, timeline: Timeline): ProbePerson {
 			if (stopped >= 1 && shows(o, global[stopped - 1]!.members, item.id)) {
 				const later = global[stopped - 1 + 4], all = timeline.snapshots;
 				p.listed.ended++;
-				if (later) { p.listed.measurable++; if (shows(o, later.members, item.id)) p.listed.stillIn++; }
+				if (later) for (const into of item.kind === "pause" ? [p.listed, p.paused] : [p.listed]) {
+					into.measurable++;
+					if (shows(o, later.members, item.id)) into.stillIn++;
+					if (shows(o, later.resident ?? new Set(), item.id)) into.inBlock++;
+				}
+				const sixth = global.slice(stopped - 1 + 6);
+				if (sixth.length) { p.listed.later.of++; if (sixth.some((s) => shows(o, s.resident ?? new Set(), item.id))) p.listed.later.inBlock++; }
 				const out = all.findLastIndex((s) => shows(o, s.members, item.id)) + 1;
 				if (out < all.length) p.listed.lag.push(firstOfDay(item).filter((b) => b.day >= item.to && b.day <= all[out]!.day).length);
 			}
@@ -149,6 +159,13 @@ export function summaryProbe(people: ProbePerson[], detail = false) {
 			listedStillInMeasurable: ratio(sum(people, (p) => p.listed.stillIn), sum(people, (p) => p.listed.measurable)),
 			listedStillInMeasurableCI: interval(people, (p) => p.listed.stillIn, (p) => p.listed.measurable),
 			listedExitLagMedDataDays: median(people.flatMap((p) => p.listed.lag)),
+			// Every ended habit that was in the profile, whether the block showed it or it was out on probe when it
+			// stopped; the line's own figure (above) is over the ones the block showed then.
+			listedInBlock: { of: sum(people, (p) => p.listed.measurable), after4: ratio(sum(people, (p) => p.listed.inBlock), sum(people, (p) => p.listed.measurable)),
+				ci: interval(people, (p) => p.listed.inBlock, (p) => p.listed.measurable),
+				from6: { of: sum(people, (p) => p.listed.later.of), inBlock: sum(people, (p) => p.listed.later.inBlock) } },
+			paused: { of: sum(people, (p) => p.paused.measurable), listed: ratio(sum(people, (p) => p.paused.stillIn), sum(people, (p) => p.paused.measurable)),
+				inBlock: ratio(sum(people, (p) => p.paused.inBlock), sum(people, (p) => p.paused.measurable)) },
 		} : {}),
 	};
 }

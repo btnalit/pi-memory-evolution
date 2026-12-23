@@ -1371,20 +1371,36 @@ export class MemoryStore {
 		}
 		return shown;
 	}
-	/** How often the resident block was shown, and the person's own words found, over an owner's sessions: those
-	 * that showed it, those of them with a summary learned from, and those with a quote a record keeps. What F17
-	 * costs a real person rests on the last two. Sessions that are not the person's own are left out. */
-	residentTally(owner: string): { shown: number; learned: number; quoted: number } {
-		const traced = this.residentShown(), notOwn = this.notOwnSessions(), shown = new Set<string>(), learned = new Set<string>();
-		if (!traced.size) return { shown: 0, learned: 0, quoted: 0 };
-		for (const row of this.db.prepare("SELECT id, state, json_extract(data,'$.scope') AS scope, json_extract(data,'$.kind') AS kind FROM sources").all()) {
-			const session = sessionOfSource(String(row.id));
-			if (!session || !traced.has(session) || notOwn.has(session) || typeof row.scope !== "string" || ownerOf(row.scope) !== owner) continue;
-			shown.add(session);
-			if (row.kind === "summary" && row.state === "done") learned.add(session);
+	/** What telling the person's words from the block's echo costs this owner (F17), over their own sessions:
+	 * in how many the block was shown; how often a line it showed came up again in what the same session left
+	 * (`again`, a session once per line, as the pattern's evidence is counted); and how many of those count,
+	 * the person's own words being there (`own`, `countsIn`). An echo is in `again` too, so own/again is about
+	 * a lower bound on how often the words are found when the person did say it. Read from what dreaming has
+	 * grouped so far: a session counts once a dream has read its records. */
+	residentTally(owner: string): { shown: number; again: number; own: number } {
+		const traced = this.residentShown(), tally = { shown: 0, again: 0, own: 0 };
+		if (!traced.size) return tally;
+		const notOwn = this.notOwnSessions(), days = this.sourceDays(), book = dayBook(days, notOwn), byId = new Map(this.readMemories().map((m) => [m.id, m]));
+		tally.shown = new Set(days.filter((d) => traced.has(d.session) && !notOwn.has(d.session) && ownerOf(d.scope) === owner).map((d) => d.session)).size;
+		for (const p of parseHabitState(this.habitState())?.patterns ?? []) {
+			if (p.owner !== owner) continue;
+			const line = [p.key, habitId(owner, p.key)], counted = sessionDays(p.cites, owner, byId, notOwn, book, { shown: traced, key: p.key, owner }, p);
+			for (const session of sessionDays(p.cites, owner, byId, notOwn, book, undefined, p).keys()) {
+				if (!line.some((k) => traced.get(session)?.has(k))) continue;
+				tally.again++;
+				if (counted.has(session)) tally.own++;
+			}
 		}
-		const quoted = new Set(this.readMemories().filter((m) => ownerOf(m.scope) === owner).flatMap((m) => (quotesOf(m) ?? []).map((q) => q.session)));
-		return { shown: shown.size, learned: learned.size, quoted: [...learned].filter((s) => quoted.has(s)).length };
+		return tally;
+	}
+	/** Whether the person is still to be told that their habits now stand in front of every session: true once
+	 * for the store, whichever process asks first (metadata `resident_notice`: when). */
+	takeResidentNotice(): boolean {
+		return this.transaction(() => {
+			if (this.db.prepare("SELECT 1 FROM metadata WHERE key='resident_notice'").get()) return false;
+			this.db.prepare("INSERT INTO metadata VALUES ('resident_notice',?)").run(new Date().toISOString());
+			return true;
+		});
 	}
 	/** Every captured source as the habit clocks read it (data-days.ts): its session, scope and UTC day.
 	 * Sources are never deleted, so the clocks reach back to the first capture. One without a session
@@ -2251,7 +2267,8 @@ export class MemoryStore {
 	}
 	/** Readable JSON of every memory (all statuses) and the whole event history, from one read snapshot.
 	 * Content is passed through the same secret filter as display. Sources contribute identity and job
-	 * state only, never their evidence text: that is what `backup` is for. */
+	 * state only, never their evidence text nor the person's turns kept with a summary not learned from yet
+	 * (F17 convention 7): those are what `backup` is for. */
 	export(target?: string): { file: string; memories: number; events: number; sources: number } {
 		const visible = ({ suppressedHashes: _hashes, ...memory }: DurableMemory) => ({ ...memory, content: redact(memory.content) });
 		this.db.exec("BEGIN");
@@ -2269,7 +2286,7 @@ export class MemoryStore {
 				return { ...rest, reason: redact(event.reason), before: event.before.map((m) => m && visible(m)), after: event.after.map(visible) };
 			});
 			const sources = this.db.prepare("SELECT data,state FROM sources ORDER BY rowid").all().map((row) => {
-				const { content: _content, ...source } = parseSource(row.data);
+				const { content: _content, turns: _turns, ...source } = parseSource(row.data);
 				return { ...source, state: String(row.state) };
 			});
 			snapshot = { format: "pi-memory-evolution/export", version: 1, schema: SCHEMA_VERSION, exportedAt: new Date().toISOString(),

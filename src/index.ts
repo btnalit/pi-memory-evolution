@@ -33,7 +33,7 @@ import { checkHostScope, promptNormalizer, type NormalizePrompt } from './host-p
 import { changedSomething, dreamDue, runDream, summarize, type DreamReport } from './memory/dream.ts';
 import { planHygiene, selectGroups } from './memory/dream-select.ts';
 import { appliesHere, blockOn, residentDropped, residentRows, residentText, type ResidentRow } from './memory/resident.ts';
-import { noticeText } from './memory/profile-notice.ts';
+import { noticeText, residentNoticeText } from './memory/profile-notice.ts';
 import { member, onProbe } from './memory/profile.ts';
 
 export { openMemoryAdmin, provenanceOf, confidenceOf, MemoryAdminError, type MemoryAdmin, type MemoryAdminOptions, type AdminMemory, type AdminMemoryDetail, type AdminEvent, type AdminChange, type AdminQuality, type Provenance } from "./admin.ts";
@@ -422,19 +422,24 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	/** Where a habit can apply in this session: everywhere, and this project when it is one. */
 	const placesOf = (scope: string): string[] => (isPathScope(scope) ? ["global", scope] : ["global"]);
 	let noticeReset = false;
-	/** At a session's first prompt: what dreaming changed in the profile that applies here since it was last
-	 * said, once, to the person and never to the model (T9 conventions 1–5). Without a UI, or with habits
-	 * off, nothing is said and nothing is marked said: turned on again, the first session says the newest
-	 * lines of what changed meanwhile (T9 convention 3). */
-	const announceProfile = (ctx: ExtensionContext): void => {
+	/** What dreaming changed in the profile that applies here since it was last said, once, to the person and
+	 * never to the model (T9 conventions 1–5). With habits off nothing is said and nothing is marked said:
+	 * turned on again, the first session says the newest lines of what changed meanwhile (T9 convention 3). */
+	const profileNotice = (ctx: ExtensionContext): string | undefined => {
+		if (!dreamPolicy().policy.habits) return undefined;
+		const scope = scopeOf(ctx), taken = getStore().takeProfileNotices(ownerOf(scope), placesOf(scope));
+		if (taken.reset) noticeReset = true;
+		return noticeText(taken.clocks);
+	};
+	/** What a session's first prompt says to the person: once for the store, that their habits now stand in front
+	 * of every session (`lines`: this one's; a host tells its own users), and the profile's news. One notification
+	 * for both, as Pi shows a second one in a row in place of the first. Without a UI nothing is said or marked said. */
+	const announce = (ctx: ExtensionContext, lines: number): void => {
 		if (!ctx.hasUI) return;
-		try {
-			if (!dreamPolicy().policy.habits) return;
-			const scope = scopeOf(ctx), taken = getStore().takeProfileNotices(ownerOf(scope), placesOf(scope));
-			if (taken.reset) noticeReset = true;
-			const text = noticeText(taken.clocks);
-			if (text) notify(ctx, text, "info");
-		} catch (error) { report(ctx, error); }
+		const said: string[] = [];
+		try { if (lines && !hosted && getStore().takeResidentNotice()) said.push(residentNoticeText(lines, join(stateDir, "dream.json"))); } catch (error) { report(ctx, error); }
+		try { const news = profileNotice(ctx); if (news) said.push(news); } catch (error) { report(ctx, error); }
+		if (said.length) notify(ctx, said.join("\n"), "info");
 	};
 	const residentFor = (ctx: ExtensionContext): ResidentRow[] => {
 		const session = sessionOf(ctx) ?? "";
@@ -579,7 +584,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	};
 	/** The profile in /memory status (T9 convention 7): whether habits and the block are on, and where each
 	 * clock that applies here stands, with D; this session's block as it was fixed; and, once a session has
-	 * shown it, in how many it was and in how many of them the person's own words were found. */
+	 * shown it, in how many it was, how often its lines came up again there, and how many of those count. */
 	const profileStatus = (current: MemoryStore, ctx: ExtensionContext): string => {
 		const loaded = dreamPolicy();
 		if (loaded.error) return "";
@@ -597,7 +602,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				lines.push(entry ? `Resident block this session: ${entry.rows.length} line(s), ${text ? Buffer.byteLength(text) : 0} bytes` : "Resident block this session: not put together yet");
 			}
 			const tally = current.residentTally(ownerOf(scope));
-			if (tally.shown) lines.push(`Resident block so far: shown in ${tally.shown} session(s), ${tally.learned} of them learned from; your own words found in ${tally.quoted}`);
+			if (tally.shown) lines.push(`Resident block so far: shown in ${tally.shown} session(s); a line it showed came up again in the same session ${tally.again} time(s), your own words found in ${tally.own} of them`);
 			if (noticeReset) lines.push("Profile notices: their record could not be read and was reset; earlier changes are in /memory history");
 			return `\n${lines.join("\n")}`;
 		} catch (error) {
@@ -873,7 +878,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		let rows: ResidentRow[] = [];
 		const firstPrompt = !residentIn.has(sessionOf(ctx) ?? "");
 		try { rows = residentFor(ctx); } catch (error) { report(ctx, error); }
-		if (firstPrompt) announceProfile(ctx);
+		if (firstPrompt) announce(ctx, rows.length);
 		const block = residentText(rows);
 		// What the block says, the digest does not say again: its lines and, for one said outright, the person's words it rests on.
 		const inBlock = new Set(rows.flatMap((r) => [r.id, ...r.basis]));

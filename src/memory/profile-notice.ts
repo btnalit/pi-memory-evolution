@@ -111,3 +111,9 @@ export function noticeText(clocks: readonly NoticeClock[]): string | undefined {
 	}
 	return lines.length ? [...lines, NOTICE_HELP].join("\n") : undefined;
 }
+
+/** Said once for a store, at the first session whose block has a line (`MemoryStore.takeResidentNotice`):
+ * the system prompt changed and what the person types is kept for a while, which an upgrade alone would not
+ * tell them. `lines`: the block's; `file`: the dream.json that turns it off. */
+export const residentNoticeText = (lines: number, file: string): string =>
+	`Your habits now stand in front of every session (${lines} line${lines === 1 ? "" : "s"} here; /memory profile lists them). To tell your words from their echo, what you type in such a session is kept until its summary is learned from, with the secrets it recognizes taken out; a sentence that backs a habit stays with it as a quote. { "resident": false } in ${file} turns this off.`;

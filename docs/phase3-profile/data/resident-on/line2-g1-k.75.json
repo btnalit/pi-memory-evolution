@@ -10,7 +10,7 @@
   "speaker": 0.59
  },
  "users": 1000,
- "seconds": 232,
+ "seconds": 250,
  "results": {
   "train": {
    "sparse": {
@@ -52,6 +52,23 @@
      0.035
     ],
     "listedExitLagMedDataDays": 9,
+    "listedInBlock": {
+     "of": 984,
+     "after4": 0.008,
+     "ci": [
+      0.003,
+      0.014
+     ],
+     "from6": {
+      "of": 338,
+      "inBlock": 0
+     }
+    },
+    "paused": {
+     "of": 0,
+     "listed": null,
+     "inBlock": null
+    },
     "f18": {
      "out": 947,
      "putBack": 210,
@@ -97,6 +114,23 @@
      0.049
     ],
     "listedExitLagMedDataDays": 15,
+    "listedInBlock": {
+     "of": 1930,
+     "after4": 0.004,
+     "ci": [
+      0.002,
+      0.007
+     ],
+     "from6": {
+      "of": 1690,
+      "inBlock": 0
+     }
+    },
+    "paused": {
+     "of": 0,
+     "listed": null,
+     "inBlock": null
+    },
     "f18": {
      "out": 1619,
      "putBack": 416,
@@ -142,6 +176,23 @@
      0.097
     ],
     "listedExitLagMedDataDays": 17,
+    "listedInBlock": {
+     "of": 2000,
+     "after4": 0.002,
+     "ci": [
+      0,
+      0.004
+     ],
+     "from6": {
+      "of": 1983,
+      "inBlock": 0
+     }
+    },
+    "paused": {
+     "of": 0,
+     "listed": null,
+     "inBlock": null
+    },
     "f18": {
      "out": 1951,
      "putBack": 598,
@@ -189,6 +240,23 @@
      0.023
     ],
     "listedExitLagMedDataDays": 9,
+    "listedInBlock": {
+     "of": 915,
+     "after4": 0.001,
+     "ci": [
+      0,
+      0.003
+     ],
+     "from6": {
+      "of": 334,
+      "inBlock": 0
+     }
+    },
+    "paused": {
+     "of": 0,
+     "listed": null,
+     "inBlock": null
+    },
     "f18": {
      "out": 973,
      "putBack": 206,
@@ -234,6 +302,23 @@
      0.042
     ],
     "listedExitLagMedDataDays": 15,
+    "listedInBlock": {
+     "of": 1930,
+     "after4": 0.005,
+     "ci": [
+      0.002,
+      0.008
+     ],
+     "from6": {
+      "of": 1653,
+      "inBlock": 0
+     }
+    },
+    "paused": {
+     "of": 0,
+     "listed": null,
+     "inBlock": null
+    },
     "f18": {
      "out": 1561,
      "putBack": 394,
@@ -279,6 +364,23 @@
      0.09
     ],
     "listedExitLagMedDataDays": 17,
+    "listedInBlock": {
+     "of": 2000,
+     "after4": 0.003,
+     "ci": [
+      0.001,
+      0.005
+     ],
+     "from6": {
+      "of": 1985,
+      "inBlock": 0
+     }
+    },
+    "paused": {
+     "of": 0,
+     "listed": null,
+     "inBlock": null
+    },
     "f18": {
      "out": 1877,
      "putBack": 583,
@@ -326,6 +428,23 @@
      0.06
     ],
     "listedExitLagMedDataDays": 6,
+    "listedInBlock": {
+     "of": 83,
+     "after4": 0,
+     "ci": [
+      0,
+      0
+     ],
+     "from6": {
+      "of": 4,
+      "inBlock": 0
+     }
+    },
+    "paused": {
+     "of": 0,
+     "listed": null,
+     "inBlock": null
+    },
     "f18": {
      "out": 363,
      "putBack": 41,
@@ -371,6 +490,23 @@
      0.068
     ],
     "listedExitLagMedDataDays": 18,
+    "listedInBlock": {
+     "of": 1399,
+     "after4": 0.008,
+     "ci": [
+      0.004,
+      0.013
+     ],
+     "from6": {
+      "of": 966,
+      "inBlock": 0
+     }
+    },
+    "paused": {
+     "of": 0,
+     "listed": null,
+     "inBlock": null
+    },
     "f18": {
      "out": 1394,
      "putBack": 333,
@@ -416,6 +552,23 @@
      0.08
     ],
     "listedExitLagMedDataDays": 20,
+    "listedInBlock": {
+     "of": 1901,
+     "after4": 0.004,
+     "ci": [
+      0.001,
+      0.007
+     ],
+     "from6": {
+      "of": 1725,
+      "inBlock": 0
+     }
+    },
+    "paused": {
+     "of": 0,
+     "listed": null,
+     "inBlock": null
+    },
     "f18": {
      "out": 1760,
      "putBack": 431,
@@ -463,6 +616,23 @@
      0.156
     ],
     "listedExitLagMedDataDays": 10,
+    "listedInBlock": {
+     "of": 1173,
+     "after4": 0.031,
+     "ci": [
+      0.022,
+      0.041
+     ],
+     "from6": {
+      "of": 356,
+      "inBlock": 0
+     }
+    },
+    "paused": {
+     "of": 211,
+     "listed": 0.626,
+     "inBlock": 0.152
+    },
     "f18": {
      "out": 1239,
      "putBack": 345,
@@ -508,6 +678,23 @@
      0.103
     ],
     "listedExitLagMedDataDays": 19,
+    "listedInBlock": {
+     "of": 2787,
+     "after4": 0.006,
+     "ci": [
+      0.004,
+      0.01
+     ],
+     "from6": {
+      "of": 2286,
+      "inBlock": 0
+     }
+    },
+    "paused": {
+     "of": 852,
+     "listed": 0.214,
+     "inBlock": 0.008
+    },
     "f18": {
      "out": 2403,
      "putBack": 486,
@@ -553,6 +740,23 @@
      0.139
     ],
     "listedExitLagMedDataDays": 21,
+    "listedInBlock": {
+     "of": 2974,
+     "after4": 0.002,
+     "ci": [
+      0,
+      0.003
+     ],
+     "from6": {
+      "of": 2868,
+      "inBlock": 0
+     }
+    },
+    "paused": {
+     "of": 974,
+     "listed": 0.202,
+     "inBlock": 0.001
+    },
     "f18": {
      "out": 3060,
      "putBack": 570,

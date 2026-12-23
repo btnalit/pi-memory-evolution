@@ -537,8 +537,11 @@ habit the person dropped after one unusually long break is still in the profile 
 of cases for the people of middling use, and the line is .15 (.138 with the block off). The fewer of their
 words are found, the more often that is so, and the later real habits come in
 ([1](https://github.com/btnalit/pi-memory-evolution/blob/main/scripts/eval-profile/RESULTS.md),
-[2](https://github.com/btnalit/pi-memory-evolution/blob/main/scripts/eval-profile/RESULTS-probe.md)). In the
-profile is not in the block: there at most .035 of dropped habits were left by then.
+[2](https://github.com/btnalit/pi-memory-evolution/blob/main/scripts/eval-profile/RESULTS-probe.md)). That
+figure is mostly about the list in `/memory profile`: with the echo that line 3 measured, .026 of the same
+habits were still in the block by then. Of all habits dropped while in the profile, .061 to .093 were still
+in the block after four versions with heavy use and .035 at most with less, and none from the sixth version on.
+Line 2 counts only those the block showed when they were dropped: .036 at most, and its line is .05.
 Line 5, how much the block helps, was not run. `"resident": false` turns the block off and leaves habits
 on. `seen` is recorded either way. A host's default is off for both
 ([embedding](embedding.md#host-set-policy)).
@@ -730,6 +733,12 @@ and counts the rest. What was said is kept per owner and place as the last event
 `profile_notice`); if it cannot be read it is set to now and nothing older is said, and
 `/memory status` says so.
 
+**The block, said once.** An upgrade that turns the resident block on (below) changes the system prompt and
+keeps what the person types for a while, so the first session whose block has a line says so, in the same
+notification: how many lines, what is kept, and the setting that turns it off. Once for a store (metadata
+`resident_notice`). Without a UI, or with an empty block, nothing is said and nothing is marked said; a host
+tells its own users.
+
 **Turned down (D).** For each place, D is how many inferred members the person took out themselves
 (forget, correct, or undoing the version that put one in) within the last 8 versions of that place's
 clock, each habit once; a move, a habit said outright and one that left at a settlement do not
@@ -738,9 +747,12 @@ a reminder that the profile may be learning the wrong things, said after a place
 line when above 0 and always in `/memory status`, which shows per place the version, the members
 (stated and inferred), how many are out on probe, and D, whether habits and the resident block are
 on and why not, and this session's block (lines and bytes). Once a session has shown the block it also
-says in how many sessions it was shown, how many of those were learned from, and in how many of them the
-person's own words were found: numbers only, over the person's own sessions here. How the last two
-compare is what telling the person's words from the block's echo (below) costs this person.
+says in how many sessions it was shown, how often a line it showed came up again in what the same session
+left, and how many of those times count, the person's own words being there: numbers only, over the person's
+own sessions here, each session once per line and once a dream has read it. The times that do not count are
+what telling the person's words from the block's echo (below) costs this person. An echo is among them too,
+so the share that counts is roughly a lower bound on how often the words are found when the person did say
+it, not that chance itself.
 `/memory profile` lists the members that apply here, with how each got in, where it applies, the
 version it joined in, when it was last said (the first day of its newest evidence session) and
 whether it is out on probe.
@@ -879,14 +891,16 @@ and so it does once the block is turned off: what was held back stays held back,
 less in which to be said again.
 
 A dropped habit therefore leaves the block first and the profile's list later: with the echo measured in
-line 3 (.34), .09 to .30 of them are still listed four versions on, and .035 at most are still in the block.
+line 3 (.34), .09 to .30 of them are still listed four versions on and up to .09 still in the block, where
+none is left from the sixth version on.
 
 What is kept, and for how long: the trace holds ids only, kept like the sources it belongs to. The
 person's turns are kept only with a summary of a session that showed the block, redacted, at most 8 KB
 (the newest that fit), and dropped as soon as that summary is learned from; a summary whose learning keeps
 failing until it is paused, or that is not learned at all (learning off), keeps them until it is. A quote
-stays on its record while the record rests on that summary, and goes as its content does: forgetting the
-record takes it with it. When the person corrects the record or says it themselves, the quote is dropped,
+stays on its record while the record rests on that summary, and is kept as its content is: a forgotten record
+is no longer used, nor is its quote, and both stay in the history, as forgetting erases nothing. A backup
+holds the turns and the quotes, an export the quotes only. When the person corrects the record or says it themselves, the quote is dropped,
 as the record then counts in every session (undoing the correction gives it back). `/memory notmine` takes
 the record out of what habits are read from, and a session marked not yours with `--session` counts for
 nothing, quote or not. With the block off nothing is kept.
@@ -905,7 +919,7 @@ No process ancestry or session-file checks to tell programs apart; the speaker r
 | Memory fields `seen` (≤24 session/day pairs) and `habit` (cites and counts) | Ignored. A habit is an ordinary preference to them, kept until forgotten |
 | Events with actor `local` or `model` | Existing values |
 | Evidence `{basis, model}` on merged records | Existing combinations only |
-| Tables `dream_runs` and `dream_seen`; metadata `dream`, `dream_lease`, `dream_habits` | Ignored |
+| Tables `dream_runs` and `dream_seen`; metadata `dream`, `dream_lease`, `dream_habits`, `resident_notice` | Ignored |
 | Table `resident_shown`, a trigger dropping a learned source's `turns`, record field `quotes`, source field `turns` (F17) | Ignored; an older release learning a source that still holds turns sends them with it, and the trigger drops them once it is learned. An older release's correction carries a record's `quotes` through: read here, not counted, dropped at the next write of that record |
 | `dream.json` | Not read before 0.8.0; the `habits` key is rejected before 0.13.0, which turns dreaming off there |
 | Schema | Unchanged (7) |

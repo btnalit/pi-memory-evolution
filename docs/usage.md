@@ -411,16 +411,20 @@ model failed on its first design
 the fix is tested in code and in simulation, not again with a model. How much the lines help was not
 measured. A wrong habit costs more here than it did: the agent reads it in every session.
 
-**See it.** `/memory status` says whether it is on, how many lines this session has, in how many sessions it
-was shown, and in how many of those your own words were found.
+**See it.** The first session that shows them says so once, with what is kept and how to turn them off.
+`/memory profile` lists them. `/memory status` says whether they are on, how many this session has, and in how
+many sessions they were shown; then how often a line came up again in the same session that showed it, and how
+many of those times your own words were found there. Only those count for the habit.
 
 **What it stores.** For each session that showed the lines, which lines it showed (ids only, no text). With
 each summary of such a session, what you typed in it: with the secrets it recognizes taken out, the newest
-8 KB at most, never what a program or a tool wrote. That is there to tell your words from the agent's own echo; it is sent to the
-model that learns from the summary, with the summary, and deleted once that is done. A sentence of yours
-found there word for word stays with the record it backs, as a quote of at most 200 characters, and goes when
-you forget or correct that record. All of it stays in the
-[local database](#local-storage-and-provenance), in its backups and exports too.
+8 KB at most, never what a program or a tool wrote. That is there to tell your words from the agent's own
+echo; it is sent to the model that learns from the summary, with the summary, and deleted once that is done.
+A sentence of yours found there word for word stays with the record it backs, as a quote of at most 200
+characters. When you forget or correct that record the quote is no longer used, but it is not erased: like
+the rest of the record it stays in the history. All of this is in the
+[local database](#local-storage-and-provenance). A backup holds all of it; an export holds the quotes, and
+not what else you typed.
 
 **Turn it off.** Put `{ "resident": false }` in `dream.json` in the
 [state directory](#local-storage-and-provenance), or add the key to the file you have. The lines are gone
@@ -608,7 +612,7 @@ directory path receives that default name, and a file path must not exist yet. F
 created empty and private (`0600`) before anything is written. `export` reads one
 consistent snapshot into JSON — every memory including forgotten/conflicted ones, every
 history event with its before/after records, and each source's identity, origin, kind,
-creation time and job state, **without** its evidence text. Memory text passes the same
+creation time and job state, **without** its evidence text or what you typed beside it. Memory text passes the same
 secret filter as display, which is not complete DLP: treat the file as private. `backup`
 uses SQLite `VACUUM INTO` for an exact, compacted copy of the whole database, including raw
 source evidence, and is the one to use before an upgrade. Neither changes the store. To

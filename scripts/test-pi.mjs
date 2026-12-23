@@ -398,17 +398,19 @@ try {
 	for (const path of [blockAgent, projectC]) mkdirSync(path, { recursive: true });
 	for (const file of ['models.json', 'settings.json']) writeFileSync(join(blockAgent, file), readFileSync(join(agentDir, file)));
 	const habits = [{ statement: 'Run the full check before opening a pull request', match: /check/iu }, { statement: 'Use pnpm for installs', match: /pnpm/iu }];
+	const dreamBlock = (into) => runDream(into, { model: { provider: 'fake', id: 'model' } }, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete: async (_ctx, prompt, input) => {
+		if (prompt === ENTRY_PROMPT) return { model: 'fake/model', text: passEntries(input, habits.map((h) => h.match)) };
+		if (prompt !== HABIT_PROMPT) return { model: 'fake/model', text: '{"operations":[]}' };
+		const { records, habits: known = [] } = JSON.parse(input);
+		return { model: 'fake/model', text: JSON.stringify({ single: [], patterns: habits.map((h) => ({ statement: h.statement, same: known.find((k) => k.statement === h.statement)?.id ?? null,
+			cites: records.filter((r) => h.match.test(r.content)).map((r) => r.id), assistantSaid: [], replaces: null, category: 'process' })).filter((p) => p.cites.length) }) };
+	} });
 	const seedBlock = new MemoryStore(blockState);
 	try {
 		const scope = realpathSync(projectC), ago = (days) => new Date(Date.now() - days * 86_400_000).toISOString();
 		for (let d = 96; d > 89; d--) seedBlock.capture({ id: `user:w${d}:x`, scope, kind: 'user', content: 'go on', createdAt: ago(d) });
 		for (const [session, d] of [['s1', 50], ['s2', 42], ['s3', 35]]) seedBlock.capture({ id: `compact:${session}:${d}`, scope, kind: 'summary', content: `## Constraints & Preferences\n- Run the check before a PR (${session}).\n- Install with pnpm (${session}).`, createdAt: ago(d) });
-		await runDream(seedBlock, { model: { provider: 'fake', id: 'model' } }, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete: async (_ctx, prompt, input) => {
-			if (prompt === ENTRY_PROMPT) return { model: 'fake/model', text: passEntries(input, habits.map((h) => h.match)) };
-			if (prompt !== HABIT_PROMPT) return { model: 'fake/model', text: '{"operations":[]}' };
-			const records = JSON.parse(input).records;
-			return { model: 'fake/model', text: JSON.stringify({ single: [], patterns: habits.map((h) => ({ statement: h.statement, same: null, cites: records.filter((r) => h.match.test(r.content)).map((r) => r.id), assistantSaid: [], replaces: null, category: 'process' })) }) };
-		} });
+		await dreamBlock(seedBlock);
 		assert.equal(seedBlock.readMemories().filter((m) => m.profile).length, 2, 'fixture: two habits in the profile');
 	} finally { seedBlock.close(); }
 	const blockDb = (fn) => { const db = openDatabase(join(blockState, 'memory.sqlite')); try { return fn(db); } finally { db.close(); } };
@@ -436,10 +438,12 @@ try {
 		const quoted = (word) => blockStore.readMemories().find((m) => m.kind === 'preference' && !m.habit && m.content.startsWith('The user wants') && word.test(m.content))?.quotes?.map((q) => q.text);
 		assert.deepEqual(quoted(/full check/u), ['run the full check before opening the pull request'], 'said in this session: kept');
 		assert.equal(quoted(/pnpm/u), undefined, 'never said there: the model\'s quote is dropped');
+		await dreamBlock(blockStore);
 	} finally { blockStore.close(); }
 	assert.equal(blockDb((db) => Number(db.prepare("SELECT COUNT(*) AS n FROM sources WHERE json_extract(data,'$.turns') IS NOT NULL").get().n)), 0, 'the turns are gone once learned from');
 	send({ type: 'prompt', message: '/memory status' });
-	await waitFor(() => output.includes('Resident block so far: shown in 1 session(s), 1 of them learned from; your own words found in 1'), '/memory status line about the block');
+	await waitFor(() => output.includes('Resident block so far: shown in 1 session(s); a line it showed came up again in the same session 2 time(s), your own words found in 1 of them'), '/memory status line about the block');
+	assert.equal(output.split('Your habits now stand in front of every session (2 lines here').length, 2, 'said once, over three prompts');
 	assert.equal(output.includes('extension_error'), false);
 	console.log('PASS: the resident block on by default, in every prompt, with the person\'s own turns learned from after a compaction, background learning usage in session totals (Pi 1.8+), post-compaction follow-ups, summary versioning across real compactions, dreaming merge/undo/no-redo on a real host, export and backup from a running host, natural requirement capture, early commit/push evidence after 12 diagnostics, project-name update nomination, partial acceptance preserved, learning diagnostics, evidence labels, feedback/quarantine without paid learning, read-only memory_recall round trip, real Pi model/auth, cross-session recall, natural-language questions, multi-hop focus/subject matching, unknown-topic barriers, explain diagnostics, no recall-time learning calls, topic switch, provenance, forget, tool-backed progress update, failed push not called success, automatic startup/timer recovery, no approval.');
 } finally {

@@ -49,6 +49,8 @@ async function load(stated = false, options: Partial<MemoryEvolutionDependencies
 		work(seed, project, 96, 7);
 		for (const [session, d] of [['s1', 50], ['s2', 42], ['s3', 35]] as const) seed.capture(said(project, session, d, `Run the check before a PR (${session}).`));
 		await dream(seed, [CHECK]);
+		// Said once for a store (its own test below); told already, so what is under test here stands alone.
+		seed.takeResidentNotice();
 		if (stated) {
 			const id = 'user:u1:3';
 			seed.capture({ id, scope: project, kind: 'user', content: `${RULE} (said in u1)`, createdAt: ago(3) });
@@ -255,7 +257,7 @@ test('/memory status shows the profile that applies here, with D and the session
 		status = e.notes.at(-1)!;
 		assert.match(status, /\nProfile in this project: version 1, 1 member\(s\) \(1 stated, 0 inferred\), 0 out on probe; turned down in the last 8 versions: 1\n/u);
 		assert.match(status, /\nResident block this session: 1 line\(s\), \d+ bytes/u);
-		assert.match(status, /\nResident block so far: shown in 1 session\(s\), 0 of them learned from; your own words found in 0/u);
+		assert.match(status, /\nResident block so far: shown in 1 session\(s\); a line it showed came up again in the same session 0 time\(s\), your own words found in 0 of them/u);
 		await e.shutdown();
 	} finally { f.close(); }
 	const g = await load();

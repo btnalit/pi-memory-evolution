@@ -150,8 +150,9 @@ gains no resident block. In the standalone defaults habits are on, and so is the
 defaults are `false` for both whatever the standalone ones are. A host that turns the
 block on gets it in the system prompt, each line asked of its `filter` with `use` `"digest"` on every
 prompt; a host with `onDigest` gets no block yet, and its system prompt is never changed: for such
-a host the block is off everywhere, so the dream marks no habit as shown and the probe stays idle. The
-block also needs a session manager with `getBranch`, which gives the session's own turns: they tell the
+a host the block is off everywhere, so the dream marks no habit as shown and the probe stays idle. A
+standalone install tells its person once that the block is there and what is kept for it; a host that
+turns it on tells its own users. The block also needs a session manager with `getBranch`, which gives the session's own turns: they tell the
 person's words from the block's echo, and without them the block stays off and `/memory status` says so. The
 block's probe (`dream.probeEvery`, [dreaming](dreaming.md#phase-3--habits)) defaults to 4 for a host
 as it does standalone; a value outside 0 or 3 to 8 throws at load, as any other bound does. A host that wants fallback to approved models only sets

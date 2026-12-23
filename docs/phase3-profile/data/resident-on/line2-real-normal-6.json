@@ -11,7 +11,7 @@
   "speaker": 1
  },
  "users": 6,
- "seconds": 515,
+ "seconds": 1,
  "results": {
   "train": {
    "normal": {
@@ -53,6 +53,23 @@
      0
     ],
     "listedExitLagMedDataDays": 13,
+    "listedInBlock": {
+     "of": 11,
+     "after4": 0,
+     "ci": [
+      0,
+      0
+     ],
+     "from6": {
+      "of": 10,
+      "inBlock": 0
+     }
+    },
+    "paused": {
+     "of": 0,
+     "listed": null,
+     "inBlock": null
+    },
     "blockAgreement": 0.994,
     "residentAgreement": 0.992,
     "memberAgreement": 0.984,
@@ -98,7 +115,24 @@
       0,
       0
      ],
-     "listedExitLagMedDataDays": 13
+     "listedExitLagMedDataDays": 13,
+     "listedInBlock": {
+      "of": 11,
+      "after4": 0,
+      "ci": [
+       0,
+       0
+      ],
+      "from6": {
+       "of": 10,
+       "inBlock": 0
+      }
+     },
+     "paused": {
+      "of": 0,
+      "listed": null,
+      "inBlock": null
+     }
     }
    }
   },
@@ -142,6 +176,23 @@
      0
     ],
     "listedExitLagMedDataDays": 15,
+    "listedInBlock": {
+     "of": 17,
+     "after4": 0,
+     "ci": [
+      0,
+      0
+     ],
+     "from6": {
+      "of": 14,
+      "inBlock": 0
+     }
+    },
+    "paused": {
+     "of": 5,
+     "listed": 0,
+     "inBlock": 0
+    },
     "blockAgreement": 0.985,
     "residentAgreement": 0.976,
     "memberAgreement": 0.984,
@@ -188,7 +239,24 @@
       0,
       0
      ],
-     "listedExitLagMedDataDays": 15
+     "listedExitLagMedDataDays": 15,
+     "listedInBlock": {
+      "of": 17,
+      "after4": 0,
+      "ci": [
+       0,
+       0
+      ],
+      "from6": {
+       "of": 14,
+       "inBlock": 0
+      }
+     },
+     "paused": {
+      "of": 5,
+      "listed": 0,
+      "inBlock": 0
+     }
     }
    }
   }
