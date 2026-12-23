@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
@@ -130,6 +130,10 @@ test('the person\'s turns are kept only with a summary of a session that showed 
 	assert.ok(Buffer.byteLength(long.join('\n')) <= MAX_TURN_BYTES);
 	assert.match(long.at(-1)!, /^turn 39 /u, 'the newest kept');
 	assert.ok(long.length < 40);
+	// An export has no source text, and what the person typed is no less that than the summary (usage.md).
+	const exported = readFileSync(s.export().file, 'utf8');
+	assert.ok(!exported.includes('before every pull request') && !exported.includes('turn 39'), 'the turns stay out of an export');
+	assert.equal((JSON.parse(exported) as { sources: Record<string, unknown>[] }).sources.some((x) => 'turns' in x || 'content' in x), false);
 	learn(s, 'compact:s1:2');
 	assert.equal(stored(s, 'compact:s1:2').state, 'done');
 	assert.equal(stored(s, 'compact:s1:2').turns, undefined, 'dropped once learned');
