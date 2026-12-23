@@ -8,6 +8,7 @@ import memoryEvolution, { createMemoryEvolution, openMemoryAdmin, type HostNotic
 import { MemoryStore, type DurableMemory } from './memory/memory-store.ts';
 import { openDatabase } from './memory/sqlite.ts';
 import { EvolutionError } from './memory/recovery.ts';
+import { HABIT_PROMPT } from './memory/patterns.ts';
 
 // A host can take what memory says unprompted (`onNotice`) instead of having Pi's UI say it, and can do
 // without the /memory command (`commands: false`): docs/embedding.md, "What memory tells the person". The
@@ -284,6 +285,86 @@ test('a failure or a fallback is given as it happens, with its source, and again
 		assert.deepEqual([...e.said, ...g.said, ...h.said], []);
 		await h.close();
 	} finally { f.close(); }
+});
+
+test('habits that no model answers in two automatic runs in a row: said once, in Pi\'s UI or to the host, and again only after an answer', async () => {
+	const HABITS = { policy: { dream: { enabled: true, habits: true } } } as const;
+	const day = 86_400_000, ago = (days: number) => new Date(Date.now() - days * day).toISOString();
+	/** A finished run as the store keeps one, and the next one due. */
+	const ran = (s: MemoryStore, id: string, daysAgo: number, data: object) => {
+		s.startDreamRun(id, { manual: false }, Date.parse(ago(daysAgo)));
+		s.finishDreamRun(id, { runId: id, manual: false, ...data }, ago(daysAgo), 0, 1);
+	};
+	const failed = { habits: { read: 0, unanswered: ['test/m: timeout'] } }, read = { habits: { read: 4 } };
+	const seeded = (stateDir: string, runs: [string, number, object][]) => {
+		const s = new MemoryStore(stateDir);
+		try {
+			for (const [i, d] of [25, 18, 11, 9].entries()) s.capture({ id: `compact:s${i}:a`, scope: '/p', kind: 'summary', createdAt: ago(d), content: `## Constraints & Preferences\n- Run the full check before opening pull request number ${i}` });
+			for (let id; (id = s.pending(undefined, true)); ) s.finishEvolution(s.beginEvolution(id, true)!, [], 'test/m');
+			for (const [id, d, data] of runs) ran(s, id, d, data);
+		} finally { s.close(); }
+	};
+	const complete = async (_c: unknown, system: string) => { if (system === HABIT_PROMPT) throw new EvolutionError('timeout'); return { model: 'test/m', text: '{"operations":[]}' }; };
+	const runs = (f: ReturnType<typeof place>) => f.store((s) => s.dreamRuns(20)).filter((r) => r.finishedAt).length;
+	/** As if the runs so far were `n` days older: the next one is due, and a model that timed out no longer rests. */
+	const later = (f: ReturnType<typeof place>, n: number) => {
+		const db = openDatabase(join(f.stateDir, 'memory.sqlite'));
+		try {
+			db.exec(`UPDATE dream_runs SET started_at=started_at-${n * day}; DELETE FROM route_health; DELETE FROM model_calls`);
+			db.prepare("UPDATE metadata SET value=json_set(value,'$.lastRunAt',?,'$.waiting',1) WHERE key='dream'").run(ago(n));
+		} finally { db.close(); }
+	};
+	const model = { provider: 'test', id: 'm' }, TEXT = /^Memory dreaming got no usable answer about your habits in its last 2 automatic runs, so your profile is not being updated \(test\/m: timeout\)\. Records are kept, and the next run asks again\. If this model keeps failing, choose another one in Pi with \/model and run \/memory dream\.$/u;
+
+	// One such run says nothing; nor does one after an answer.
+	for (const [what, before] of [['the first', []], ['after an answer', [['old', 16, failed], ['answered', 8, read]]]] as [string, [string, number, object][]][]) {
+		const f = place();
+		try {
+			seeded(f.stateDir, before);
+			const e = await f.session({ ...HABITS, complete }, { model });
+			await e.start(); await until('the run', () => runs(f) > before.length); await wait(40);
+			assert.deepEqual(e.said, [], what);
+			await e.close();
+		} finally { f.close(); }
+	}
+	// The second in a row is said in Pi's UI, once; without a UI it is left for a run that has one.
+	const f = place();
+	try {
+		seeded(f.stateDir, [['first', 9, failed]]);
+		const quiet = await f.session({ ...HABITS, complete }, { model, ui: false });
+		await quiet.start(); await until('the run', () => runs(f) > 1); await wait(40); await quiet.close();
+		later(f, 7);
+		const e = await f.session({ ...HABITS, complete }, { model });
+		await e.start(); await until('the notice', () => e.said.length > 0);
+		assert.match(e.said[0]!.replace('last 3', 'last 2'), TEXT);
+		await e.close();
+		later(f, 1);
+		const next = await f.session({ ...HABITS, complete }, { model });
+		await next.start(); await until('the run', () => runs(f) > 3); await wait(40);
+		assert.deepEqual(next.said, [], 'said once');
+		assert.ok(f.store((s) => s.dreamRuns(20)).filter((r) => (r.data.habits as { unanswered?: string[] }).unanswered).length === 4, 'though that run got none either');
+		await next.close();
+		const admin = await openMemoryAdmin({ stateDir: f.stateDir });
+		try { assert.ok(admin.dreamRuns(20).every((r) => !('unansweredTold' in r.summary)), 'our own mark is no part of a run\'s summary'); } finally { admin.close(); }
+	} finally { f.close(); }
+	// A host is given it as learning_failed, about no source, after each such run until it takes it; the id is the row's.
+	const g = place();
+	try {
+		seeded(g.stateDir, [['first', 9, failed]]);
+		let taken = false;
+		const given: HostNotice[] = [];
+		for (let run = 1; run <= 3; run++) {
+			const e = await g.session({ ...HABITS, complete, commands: run > 1 }, { model, answer: () => taken });
+			await e.start(); await until('the run', () => runs(g) > run); await wait(60);
+			assert.deepEqual(e.said, []);
+			given.push(...e.of('learning_failed'));
+			await e.close(); later(g, 1); taken = true;
+		}
+		assert.equal(given.length, 2, 'refused, then taken, then quiet');
+		assert.equal(given[0]!.id, given[1]!.id);
+		assert.deepEqual({ ...given[0]!, id: '', text: '' }, { id: '', kind: 'learning_failed', level: 'warning', text: '', ids: [] });
+		assert.doesNotMatch(given[0]!.text, /\/model|\/memory/u, 'no commands, no advice that needs them');
+	} finally { g.close(); }
 });
 
 test('the host\'s own mistakes go to onNotice as host_error, once per load', async () => {

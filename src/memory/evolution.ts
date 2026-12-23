@@ -52,7 +52,7 @@ const CONTEXT_SLACK_TOKENS = 400;
  * (none configured yet, or an RPC client that has not chosen one), so the source stays pending for
  * the recovery timer to pick up once one exists. It is not the `unavailable` pause, which is for a
  * failed legacy import or a host without `registry.complete`, where waiting cannot help. */
-export async function evolve(store: MemoryStore, sourceId: string, ctx: ExtensionContext, signal: AbortSignal, complete: CompleteMemory = completeMemory, retry: RetryMode = false, timeoutMs?: number, onSend?: () => void): Promise<boolean> {
+export async function evolve(store: MemoryStore, sourceId: string, ctx: ExtensionContext, signal: AbortSignal, complete: CompleteMemory = completeMemory, retry: RetryMode = false, timeoutMs?: number, onSend?: () => void, selected = false): Promise<boolean> {
 	signal.throwIfAborted();
 	const selectedModel = ctx.model;
 	if (!selectedModel) return false;
@@ -70,7 +70,7 @@ export async function evolve(store: MemoryStore, sourceId: string, ctx: Extensio
 	// Without an explicit limit, the policy's ceiling for where this model runs applies (beginEvolution).
 	const run = store.beginEvolution(sourceId, retry, timeoutMs ?? Number.MAX_SAFE_INTEGER, Date.now(), model, {
 		local: localityOf(selectedModel, store.policy) === "local", provider: selectedModel.provider, pricing: selectedModel.cost,
-		outputTokens: answerReserve, aliasTokens: aliasReserve, promptBytes: Buffer.byteLength(PROMPT) + 1200,
+		outputTokens: answerReserve, aliasTokens: aliasReserve, promptBytes: Buffer.byteLength(PROMPT) + 1200, selected,
 	});
 	if (!run) return false;
 	// The call is claimed and will be sent: the host may now say where it is going.

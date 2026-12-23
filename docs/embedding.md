@@ -428,7 +428,7 @@ person's own `/memory` command are not notices and stay where they are.
 |---|---|
 | `profile` | at the first prompt of the next session it applies to, after dreaming changed the person's habits ([being told](dreaming.md#phase-3--habits)) |
 | `dream` | when an automatic run that changed records ends |
-| `learning_failed` | when learning from a source failed; it tries again by itself. Without a `sourceId`, when another memory operation did, such as opening the store. Nothing stored is lost |
+| `learning_failed` | when learning from a source failed; it tries again by itself. Without a `sourceId`, when another memory operation did, such as opening the store, or when no model has answered about habits in 2 automatic dreams in a row ([dreaming](dreaming.md#phase-3--habits)). Nothing stored is lost |
 | `learning_paused` | when learning from some sources no longer tries again by itself: at a session's first prompt, and when more join them during a session |
 | `fallback` | when a background call used another model than the session's |
 | `fallback_remote` | just before learning or dreaming sends its input from a local model to a hosted one that `fallbackModels` does not list ([recovery](recovery.md)) |
@@ -450,7 +450,9 @@ returns `false` or answers later is not, and `/memory status` counts it. Then:
 - a `profile` change, a `dream`'s result (the 20 newest runs) and `learning_paused` are given again at the first prompt of the
   next session, until they are received. Within one session they are not repeated. A change or a run the person has
   undone meanwhile is left out;
-- the others are given again when they happen again, as they are about that moment.
+- the others are given again when they happen again, as they are about that moment. The one about habits comes
+  after each further dream without an answer, under the same `id`, until it is received, and then not again before
+  habits have been answered once.
 
 What was received is not given again, except that learning which stays paused is told once more after 90 days. A failure or a fallback that goes on happening is told once an hour at most, each
 hour under a new `id`. The same notice can still come twice, when two processes start a session together, or when the host's yes came

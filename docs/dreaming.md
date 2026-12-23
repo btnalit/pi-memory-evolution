@@ -470,6 +470,18 @@ Every set-aside operation is counted by rule in the run report.
 - **Routing.** The session model first. On failure, stand-ins come from the same failure-class
   routing. Dream outcomes are **not** credited to the route ledger, because it is a different
   contract. Refusals and quota still rest a route, since those are provider facts.
+- **One answer, whichever model gives it.** The two questions of [Phase 3](#phase-3--habits), finding
+  habits and the entry check, take one answer a run each, and two models' answers are never joined.
+  - A model that gives none (timeout, outage, authentication, credit, rate limit, refused request,
+    too small a window) leaves the question to one stand-in, in the same run.
+  - An answer that cannot be used, and a refusal for safety, are not taken to another model: the
+    next run asks again. A refusal ends a merge call the same way.
+  - Before the second send the run checks that it still holds its lease, that no learning waits (for
+    an automatic run), that a call is left this hour, and that the person has forgotten or corrected
+    none of the records in it. Else the question waits for the next run.
+  - The entry check that no model answered counts once, however many were asked.
+- **A time limit is the run's own.** A call that reaches it is recorded as `timeout`, and the run goes on
+  even if the provider ignores the cancellation; what it still sends is dropped.
 - **Budget.** Every call is reserved in `model_calls` as `dream:<run>:<n>`, so `callsPerHour` and
   `dailyEstimatedUsd` apply unchanged.
   - A run starts only when at least half of the hourly reservations are free.
@@ -492,6 +504,15 @@ The default is automatic with occasional observation, so everything a person nee
   $0.21; next after 24h and 5 sessions or 40 changes; about 70 groups waiting`.
 - One notice per automatic run that changed something: `Memory dreaming tidied 4 groups; /memory dream undo
   reverts this run`. A host with `onNotice` gets it instead; until it has, the run's row carries `untold`.
+- One notice when no model gave a usable answer about habits in 2 automatic runs in a row, so that a
+  profile that stays empty has a reason: `Memory dreaming got no usable answer about your habits in its
+  last 2 automatic runs, so your profile is not being updated (<model>: timeout). ...`, and what to do.
+  A run writes the models it tried in `habits.unanswered`, one that rests after failing at other work
+  among them. Runs that had nothing to ask, runs whose second
+  call was held back, and the person's own `/memory dream` (which says it in its reply) are passed
+  over; an answer about habits, from any run, ends the row. It is said once a row, marked
+  `unansweredTold` on the newest run; without a UI it is not marked, and the next such run says it.
+  A host gets it as [`learning_failed`](embedding.md#what-memory-tells-the-person).
 - `/memory dream preview`: selection only, with no model call. It lists the groups that would be
   sent, with their debt reasons and short excerpts.
 - `/memory dream undo [run-id]`: undoes the run's events, newest first. Without an id it takes
@@ -517,7 +538,7 @@ memory. An invalid `dream.json` disables only dreaming, and status names the fil
 { "enabled": true, "minHours": 24, "minSessions": 5, "minChanges": 40, "groupsPerRun": 24, "callsPerRun": 6, "habits": true, "resident": false, "probeEvery": 4 }
 ```
 
-`habits` turns Phase 3's calls (at most two a run), and the weekly run for quiet users, on or off. It is on by
+`habits` turns Phase 3's questions (at most two a run), and the weekly run for quiet users, on or off. It is on by
 default (see [Phase 3](#phase-3--habits)); with it off, nothing new joins the profile, but
 the habits already in it are still counted, and leave at their next version when they no longer pass. Releases before 0.13.0 reject the key, so a
 `dream.json` that sets it turns dreaming off there; leave it out to keep the default. `resident`
@@ -560,7 +581,7 @@ other words. Before Phase 3 each wording was a separate preference, none stronge
 and a summary repeating one word for word was dropped as a duplicate, so the session it came from
 was lost too.
 
-**The model groups, the host counts.** Once per dreaming run, at most one call reads the person's
+**The model groups, the host counts.** Once per dreaming run, at most one answer is taken to one question: it reads the person's
 live `preference` and `decision` records and groups the ones that state the same standing habit,
 however each is worded. For each pattern it lists the records it rests on, marks the ones where the
 assistant, not the person, said it, and names any earlier habits the pattern replaces (a
@@ -960,4 +981,4 @@ again.
 | **T2.3** | Execution: routing reuse without ledger credit, reservations, accounting, per-group transactions with generation and revision checks, successor pointers, `mergedFrom` | Unit tests; concurrency test with a learning write between selection and apply; usage entries on Pi 1.8; nothing recorded on Pi 0.85 |
 | **T2.4** | Automatic trigger on the recovery tick: idle and queue gates, yield to learning | Integration test on a real host (`test:pi`): a run happens only when idle and drained, and stops when work arrives |
 | **T2.5** | Evaluation and docs: `usage.md`, `recovery.md`, `design.md`, README and README.cn; release 0.8.0 | **Gate for automatic default:** a full backlog run on a sandbox copy of a real store with its default model must show 0 protected-record edits, 0 invented critical tokens, ≥90% of ≥30 randomly sampled operations judged correct (no lost fact, no wrong merge), the recall regression suite passing, and cost within the estimate. Below the gate, tighten prompts and validators and re-run. Do not ship it off by default instead. **Result (2026-12-08, measured store, Opus 5.5):** the first full run fell short. Fourteen constraints were refiled as states, scoring 25/30. The kind rules and the per-group salvage bound above were added, and a second full run on a fresh copy passed. It drained the backlog in 6 runs and 32 calls for $2.00 reported: 840 → 583 active records. Measured over every change: 0 protected edits and 0 critical tokens absent from what was shown. A random sample scored 29/30; the one miss filed a user's own environment rule as a decision instead of a preference (about 1 in 137 refiles). Undo of whole runs restored every group, with the database intact |
-| **T3** | Habits: program text never the person's (Part 1), `seen` sessions and restatement refresh, one induction call a run, host counting, thresholds, replacement and expiry, `habits` policy key | Unit and end-to-end tests (incremental equals a full rebuild, one call, owners kept apart, undo and forget dismiss); a real-model sample, a simulated sweep with held-out personas and a sandbox copy of a real store, recorded in the PR |
+| **T3** | Habits: program text never the person's (Part 1), `seen` sessions and restatement refresh, one induction answer a run, host counting, thresholds, replacement and expiry, `habits` policy key | Unit and end-to-end tests (incremental equals a full rebuild, one call, owners kept apart, undo and forget dismiss); a real-model sample, a simulated sweep with held-out personas and a sandbox copy of a real store, recorded in the PR |

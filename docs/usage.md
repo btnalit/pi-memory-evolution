@@ -181,8 +181,10 @@ rename the tool to hide the conflict; an old installation would still run its ho
   - Last, with habits on (the default; `"habits": false` in `dream.json` turns them off),
     one call groups your `preference` and `decision` records into habits
     ([when one is wrong](#when-a-habit-is-wrong)). When one would come in, a second call checks its wording against
-    what each session said, so habits take at most two calls a run. The model only groups
-    and checks the wording; the host checks every record it cites and counts the sessions,
+    what each session said, so habits take at most two answers a run. When the model gives none (it
+    times out, or is out of credit), one [stand-in](recovery.md#adaptive-stand-ins) is asked instead.
+    When no model answers in two automatic runs in a row, a notice says so once, with the models
+    tried and why. The model only groups and checks the wording; the host checks every record it cites and counts the sessions,
     leaving out what the assistant said and sessions a program ran. Something you said in 3
     or more of your own sessions, started on 3 or more different days at least 7 days apart
     from first to last, qualifies as a habit, and joins your profile as one `preference`
@@ -258,13 +260,15 @@ rename the tool to hide the conflict; an old installation would still run its ho
 - Recovery is **error-specific**, with persisted source backoff, separate provider/model
   cooldowns, at most one output correction, and bounded cross-provider fallback. Generic
   backoff is 1 minute, 5 minutes, 15 minutes, then 1 hour, plus up to 20% jitter. Defaults
-  cap each source at **4 reserved calls / 2 models / 300 seconds**, and all models and
+  cap each source at **4 reserved calls / 2 models / 300 seconds** (the model you have selected is
+  always allowed), and all models and
   processes share **20 calls per rolling hour**. Three output failures or five generic
   failures also pause work; a write refused on the store's own authority (pinned, cross-origin,
   or a record already newer than the source) pauses immediately, while a model that breaks the
   output contract is corrected and retried like any other invalid output. `/memory status`
   explains routes, budgets and actual outcomes. `/memory evolve` overrides source limits
-  for one attempt, never shared ceilings or settled jobs. [Full policy/configuration](recovery.md).
+  for one attempt with the selected model, never shared ceilings or settled jobs. When that fails,
+  it names the model and suggests choosing another with `/model`. [Full policy/configuration](recovery.md).
 - A job lease lasts the call's deadline plus a 30-second grace: **150 seconds** for a
   hosted model, 330 for a local one. The timer
   detects expired running jobs and schedules them with the same bounded backoff. Shutdown/
