@@ -277,6 +277,18 @@ test('model hangs are bounded and no late commit occurs after shutdown',()=>fixt
 	await call('session_compact',compact());await new Promise((r)=>setTimeout(r,60));
 	const s=new MemoryStore(stateDir);try{assert.match(s.status(),/failed=1/);}finally{s.close();}
 },async()=>new Promise(()=>{})));
+// /memory evolve asks one model on purpose (docs/recovery.md). A failure therefore says which, and what to do.
+test('a failed /memory evolve names the one model it asked and how to try another; background learning and a refusal do not',async()=>{
+	for(const code of ['timeout','provider','auth','safety'] as const){
+		let calls=0;await fixture(async({call,command,notifications})=>{
+			await call('session_compact',compact());assert.equal(calls,1,'learning in the background');
+			assert.ok(!notifications.some((n:string)=>n.includes('was asked')),'which does go on to a stand-in');
+			await command('evolve');assert.equal(calls,2);
+			const text=`Memory operation failed (${code}); local records retained.${code==='safety'?'':' Only test/active was asked: /memory evolve tries one model. To try another, choose it in Pi with /model and run the command again.'} /memory status shows diagnostics, retry times and paused jobs.`;
+			assert.ok(notifications.includes(text),notifications.join('\n'));
+		},async()=>{calls++;throw new EvolutionError(code);});
+	}
+});
 test('evolve command retries a failed attempt once and then reports no eligible source',()=>{
 	let calls=0;return fixture(async({call,command,notifications})=>{
 		await call('session_compact',compact());await command('evolve');

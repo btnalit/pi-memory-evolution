@@ -914,7 +914,7 @@ export class MemoryStore {
 			}
 			if (model !== undefined) {
 				model = modelLabel(model);
-				if (retry !== true && !priorModels.includes(model) && priorModels.length >= this.policy.sourceModels) return undefined;
+				if (retry !== true && !call?.selected && !priorModels.includes(model) && priorModels.length >= this.policy.sourceModels) return undefined;
 				const provider = modelLabel(call?.provider ?? model.split('/')[0]);
 				if (retry !== true && routeUntil(this.db, model, provider, now) > now) return undefined;
 				const bytes = Buffer.byteLength(JSON.stringify(source)) + select().candidates
@@ -1747,6 +1747,14 @@ export class MemoryStore {
 		return this.db.prepare("SELECT id,started_at,finished_at,data FROM dream_runs ORDER BY started_at DESC, rowid DESC LIMIT ?").all(limit)
 			.map((r) => ({ id: String(r.id), startedAt: Number(r.started_at), finishedAt: Number(r.finished_at), data: JSON.parse(String(r.data)) }));
 	}
+	/** Every run, newest first, read one at a time: for a question the newest few mostly answer. */
+	*dreamRunsBack(): Generator<{ id: string; data: Record<string, unknown> }> {
+		for (const r of this.db.prepare("SELECT id,data FROM dream_runs ORDER BY started_at DESC, rowid DESC").iterate())
+			yield { id: String(r.id), data: JSON.parse(String(r.data)) };
+	}
+	/** The person, or a host, was told that habits get no answer (`habitsUnanswered`, dream.ts): kept with the run,
+	 * so it is said once until an answer comes. */
+	unansweredTold(id: string): void { this.db.prepare("UPDATE dream_runs SET data=json_set(data,'$.unansweredTold',json('true')) WHERE id=?").run(id); }
 	/** The finished automatic runs whose result the host has not taken (`untold`, dream.ts), oldest first, at
 	 * most the newest `limit`, each with the records it changed. One the person has undone since has nothing
 	 * to tell and is let go. */
@@ -1816,7 +1824,7 @@ export class MemoryStore {
 		const recent = this.db.prepare('SELECT model,outcome,code FROM model_calls ORDER BY at DESC,rowid DESC LIMIT 5').all();
 		const local = this.policy.localityError ? `${join(this.stateDir, 'locality.json')} is invalid (fix or remove it), so local models use the defaults`
 			: `local-model call deadline=${this.policy.localTimeoutMs}ms; locality overrides=${Object.keys(this.policy.locality).length}`;
-		return [`Routing: default follows Pi; cross-provider fallback=${this.policy.crossProviderFallback}; models/source<=${this.policy.sourceModels}; calls/source<=${this.policy.sourceCalls}; time/source<=${this.policy.sourceTimeMs}ms; ${local}`,
+		return [`Routing: default follows Pi; cross-provider fallback=${this.policy.crossProviderFallback}; models/source<=${this.policy.sourceModels} and always the selected one; calls/source<=${this.policy.sourceCalls}; time/source<=${this.policy.sourceTimeMs}ms; ${local}`,
 			`Shared calls/hour=${calls.n}/${this.policy.callsPerHour}; last24h=${totals.n}; catalog-estimated/reported USD=${Number(totals.usd ?? 0).toFixed(4)}; unknown-cost calls=${totals.unknown ?? 0}; estimated daily ceiling=${this.policy.dailyEstimatedUsd ?? 'disabled'}`,
 			...routes.map(r => `${modelLabel(String(r.id))}: ${r.code}; availableAfter=${new Date(Number(r.until)).toISOString()}`),
 			this.learnedStatus(now),

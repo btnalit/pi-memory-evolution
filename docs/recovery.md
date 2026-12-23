@@ -21,8 +21,10 @@ model-specific failures (`rate_limit`, `invalid_output`, `output_limit`, `contex
 but still skipped for `auth` and `quota`, which no sibling can escape. An explicit
 fallback list defines priority for every kind of failure. Catalog availability is not proof
 of working credentials or credit. At most two models may receive any one source by default,
-including the primary, and one of those slots always stays the primary's: stand-ins that fail
-while it rests cannot lock the user's own model out of the source.
+including the primary. The model selected in Pi is always allowed, whichever models had the source
+before: neither stand-ins that failed while it rested nor a model the user has switched away from
+can lock it out. So a source can reach more models than that when the user switches, never more
+calls than `sourceCalls`.
 
 ### Adaptive stand-ins
 
@@ -124,10 +126,11 @@ Last-checked ordering moves temporarily unroutable sources behind other eligible
 | HTTP 401/403 | Cool down that provider for 15 minutes; try an allowed other provider. Pi owns auth resolution/refresh. |
 | HTTP 402 or fixed quota/billing code | Cool down the provider for 1 hour or a later supplied reset; try another provider. |
 | HTTP 429 without a known quota code | Cool down that **model** for at least 60 seconds and at least `Retry-After`, since tpm/rpm ceilings are usually per model; try another provider, or an allowlisted model of the same provider. |
-| HTTP 408, timeout, network/5xx failure | Delayed retry; two recent transport failures cool down that model for 15 minutes and permit fallback. |
+| Timeout (the call's own deadline, or HTTP 408) | Try one alternate at once, with what is left of the source's time; two recent transport failures cool down that model for 15 minutes. |
+| Network/5xx failure | Delayed retry; two recent transport failures cool down that model for 15 minutes and permit fallback. |
 | Context overflow or HTTP 400/404/422 | Do not resend unchanged requests to that model immediately; cool it down for 1 hour and permit a compatible backup. |
 | Invalid JSON / output truncation / **broken output contract** | Initial attempt, at most one corrective prompt naming the rule that was broken, then an alternate model. Three output failures pause the source; two failures do not authorize repeatedly probing the same model. |
-| Unsafe/unauthorized write or recognized safety/refusal | Reject and pause that source. No fallback to circumvent safety or write guards. |
+| Unsafe/unauthorized write or recognized safety/refusal | Reject and pause that source. No fallback to circumvent safety or write guards, in learning or in dreaming. |
 | Stale result | Re-read on a bounded delayed retry; not counted as a provider-health failure. It **is** counted against the source's own budgets — one of its reserved calls, and one failure with backoff — because the request was sent and may have been billed. Only an event that changed a memory in the scope makes a result stale; a capture with no local claims, feedback, a pin or a reply that changed nothing does not. |
 | Cancellation / shutdown / reload | Release the lease without adding a failure; already-reserved requests may still have consumed quota. |
 | Unknown error | Safe generic category and bounded transport retry; no guessing that arbitrary error prose means insufficient credit. |
@@ -219,22 +222,26 @@ Limits apply together:
 
 - **20 reservations per rolling hour across all models/providers/processes**, not 20 per
   fallback model. An exhausted shared budget cannot be bypassed by switching providers.
-- **4 reserved calls, 2 models and 300 seconds per source** by default. Reservations include
+- **4 reserved calls, 2 models and 300 seconds per source** by default, and always the active model. Reservations include
   failed/preflight/cancelled attempts conservatively; they are not exact server billing counts.
-  One model slot always stays the active model's, so `sourceModels: 1` means the active model
-  only, with no stand-in (before 0.5.1 a stand-in could take that one slot while the active
-  model rested, and then the active model could never take the source back).
+  The model slots bound the stand-ins, so `sourceModels: 1` means the active model only, with no
+  stand-in. The active model is never held back by them: when the user switches models in Pi, the
+  sources that wait go to the new one (before 0.14.0 a source two models had failed could not).
+  `sourceCalls` bounds them all.
 - Dreaming ([dreaming](dreaming.md)) reserves its calls in the same table, as `dream:<run>:<n>`,
   so the hourly and daily ceilings above count them. A dream call starts only while fewer than
   half the hourly reservations are used, and only while learning has nothing waiting. Its
   replies are not credited to the route ledger, because a dream reply answers a different
-  contract. Its refusals and quota errors still rest the route, as any call's do.
+  contract. Its refusals and quota errors still rest the route, as any call's do. When a call gets a
+  stand-in and when it does not: [dreaming](dreaming.md#routing-budget-and-accounting).
 - One persisted format-correction allowance survives cancellation/reload. Safety validation
   and transactional all-or-nothing writes apply equally to every backup model.
 - The older five-failure safety cap is also retained, including crashes and pre-upgrade work.
 - `/memory evolve [source-id]` may override source backoff/route cooldown/source caps for
   **one** explicit attempt, without clearing counters. It cannot bypass shared request or
-  estimated-cost ceilings and does not loop through backup models. Settled jobs are not rerun.
+  estimated-cost ceilings and does not loop through backup models: it asks the model selected in Pi,
+  and when that fails, the message names it and suggests choosing another with `/model`. Settled jobs
+  are not rerun.
 
 `dailyEstimatedUsd` is disabled by default because provider catalogs can contain absent,
 zero, outdated or non-billing prices (subscriptions and local models are common). Set a

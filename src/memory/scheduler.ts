@@ -147,15 +147,14 @@ export async function evolveRouted(store: MemoryStore, id: string, ctx: Extensio
     && !(info.outputFailures >= 2 && info.model === modelKey(m) && ['invalid_output','output_limit'].includes(info.error))
     // One of a source's model slots is always the primary's: stand-ins that failed while it rested
     // must not lock the user's own model out of the source for good.
-    && (info.models.includes(modelKey(m)) || (modelKey(m) === modelKey(primary)
-     ? info.models.length < store.policy.sourceModels
-     : info.models.filter(k => k !== modelKey(primary)).length < store.policy.sourceModels - 1)))));
+    && (info.models.includes(modelKey(m)) || modelKey(m) === modelKey(primary)
+     || (info.models.filter(k => k !== modelKey(primary)).length < store.policy.sourceModels - 1)))));
   if (!candidate) break;
   attempted.add(modelKey(candidate));
   try {
    // Only a known route failure justifies bypassing source backoff for an alternate model.
    const result = await evolve(store, id, contextFor(ctx, candidate), signal, complete, pass ? 'fallback' : retry, timeoutMs,
-    onRoute && (() => onRoute(candidate)));
+    onRoute && (() => onRoute(candidate)), modelKey(candidate) === modelKey(primary));
    if (result) return true;
    // A concurrent claim, terminal source or shared budget rejection cannot authorize another call.
    break;
@@ -164,8 +163,8 @@ export async function evolveRouted(store: MemoryStore, id: string, ctx: Extensio
    const code = failureCode(error, signal);
    lastCode = code;
    failed = candidate;
-   const reroute = ['auth','quota','rate_limit','request','context_limit'].includes(code)
-    || (['provider','timeout','invalid_output','output_limit','interrupted'].includes(code)
+   const reroute = ['auth','quota','rate_limit','request','context_limit','timeout'].includes(code)
+    || (['provider','invalid_output','output_limit','interrupted'].includes(code)
      && !store.routeAvailable(modelKey(candidate), candidate.provider));
    if (!reroute || retry === true || signal.aborted) throw error;
   }

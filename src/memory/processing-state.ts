@@ -10,7 +10,7 @@ export interface CallPricing { input: number; output: number; cacheRead: number;
 export interface CallOptions { provider: string; pricing?: CallPricing; outputTokens?: number; promptBytes?: number; /** On the user's own machine or network (locality.ts): the longer per-call ceiling applies. */ local?: boolean
  /** Output tokens reserved for each record the reply is asked to give aliases. Set only when the model
   * declares no ceiling (evolution.ts): a declared one already bounds the whole reply, aliases included. */
- aliasTokens?: number }
+ aliasTokens?: number; /** The model the person has selected now: a source's model slots bound stand-ins, never it. */ selected?: boolean }
 /** `aliasesAsked`: how many records the reply is asked to give aliases (aliasRequests); 0 for a dream. */
 export function estimatedCost(inputBytes: number, options?: CallOptions, aliasesAsked = 0): number | null {
  const rates = options?.pricing ? [options.pricing, ...(options.pricing.tiers ?? [])] : [];

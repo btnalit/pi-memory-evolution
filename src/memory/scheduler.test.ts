@@ -97,6 +97,46 @@ test('one output correction, then one alternate model; no failed JSON is replaye
  assert.ok(prompts.every(p => !p.includes('private-malformed-output')));
 }));
 
+test('one timeout is enough for a stand-in, with the source\'s time that is left; any other transport failure needs a second', async () => {
+ for (const code of ['timeout','provider','interrupted'] as const) await using(async (s, db) => {
+  const calls: string[] = [];
+  const complete = async (c: ExtensionContext) => {
+   calls.push(c.model!.provider);
+   if (c.model!.provider === 'primary') throw new EvolutionError(code);
+   return ok(c);
+  };
+  const run = () => evolveRouted(s, 'source', context(), signal(), complete, 'auto');
+  if (code !== 'timeout') { await assert.rejects(run(), (e: any) => e.code === code); assert.deepEqual(calls, ['primary'], code); db.exec('UPDATE sources SET retry_at=0'); }
+  assert.equal(await run(), true, code);
+  assert.deepEqual(calls, code === 'timeout' ? ['primary','backup'] : ['primary','primary','backup']);
+ });
+ // Asked for by the person: one model, whatever fails.
+ await using(async s => {
+  const calls: string[] = [];
+  await assert.rejects(evolveRouted(s, 'source', context(), signal(), async c => { calls.push(c.model!.provider); throw new EvolutionError('timeout'); }, true));
+  assert.deepEqual(calls, ['primary']);
+ });
+});
+
+test('the model selected now is always allowed a source, whichever models had it before; stand-ins and the calls a source gets stay bounded', async () => {
+ for (const sourceModels of [1, 2]) await using(async (s, db) => {
+  const calls: string[] = [], third = model('third'), fourth = model('fourth');
+  const pick = (selected: object) => ({ model: selected, modelRegistry: { getAvailable: () => [primary, backup, third, fourth] } }) as unknown as ExtensionContext;
+  const fail = async (c: ExtensionContext) => { calls.push(c.model!.provider); throw new EvolutionError('auth', { httpStatus: 401 }); };
+  const again = () => db.exec('UPDATE sources SET retry_at=0');
+  await assert.rejects(evolveRouted(s, 'source', pick(primary), signal(), fail, 'auto'));
+  assert.equal(calls.length, sourceModels); // the primary, and one stand-in when there is a slot for it
+  again();
+  await assert.rejects(evolveRouted(s, 'source', pick(third), signal(), fail, 'auto'));
+  assert.equal(calls.length, sourceModels + 1, 'the person switched in Pi: that model is asked, and no further stand-in');
+  assert.equal(calls.at(-1), 'third');
+  // The source's calls bound it all the same.
+  db.exec('UPDATE sources SET retry_at=0, calls=4');
+  assert.equal(await evolveRouted(s, 'source', pick(fourth), signal(), fail, 'auto'), false);
+  assert.equal(calls.length, sourceModels + 1);
+ }, { sourceModels });
+});
+
 test('per-attempt timeout leaves time for a backup, and late primary output cannot write', () => using(async (s, db) => {
  let late: ((r: {model: string; text: string}) => void) | undefined;
  const calls: string[] = [];
@@ -108,12 +148,10 @@ test('per-attempt timeout leaves time for a backup, and late primary output cann
  // AbortSignal.timeout is unref'd, so without a real handle the loop drains before the deadline.
  const stalled = setInterval(() => {}, 50);
  try {
-  await assert.rejects(evolveRouted(s, 'source', context(), signal(), complete, false, 15), (e: any) => e.code === 'timeout');
-  db.exec('UPDATE sources SET retry_at=0');
   assert.equal(await evolveRouted(s, 'source', context(), signal(), complete, false, 15), true);
   late!({ model: 'primary/model', text: '{"memories":[{"kind":"fact","content":"Invented late result."}]}' });
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(calls, ['primary','primary','backup']); assert.equal(s.readMemories().length, 0);
+  assert.deepEqual(calls, ['primary','backup']); assert.equal(s.readMemories().length, 0);
  } finally { clearInterval(stalled); }
 }));
 

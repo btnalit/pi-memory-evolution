@@ -32,7 +32,7 @@ import { CommandError } from './memory/command-error.ts';
 import { hostDreamPolicy, loadDreamPolicy, type DreamPolicy } from './memory/dream-policy.ts';
 import { hostRoutingPolicy, type HostRoutingPolicy } from './memory/routing-policy.ts';
 import { checkHostScope, promptNormalizer, type NormalizePrompt } from './host-prompt.ts';
-import { changedSomething, dreamDue, runDream, summarize, type DreamReport } from './memory/dream.ts';
+import { changedSomething, dreamDue, habitsUnanswered, runDream, summarize, type DreamReport } from './memory/dream.ts';
 import { planHygiene, selectGroups } from './memory/dream-select.ts';
 import { blockOn, residentDropped, residentRows, residentText, withoutBlock, type ResidentRow } from './memory/resident.ts';
 import { noticeChanges, noticeText, type HostNoticeChange } from './memory/profile-notice.ts';
@@ -723,7 +723,12 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	// A rejected policy file disables the store itself, so every command fails the same way and the
 	// generic advice points at /memory status, which fails identically. Name the file instead.
 	const policyFailure = (error: unknown) => error instanceof Error && error.message === INVALID_POLICY_MESSAGE;
-	const report = (ctx: ExtensionContext, error?: unknown, sourceId?: string, announce = true) => {
+	/** What the person can do when the one model `/memory evolve` asked did not answer: it does not go on to
+	 * another by itself (docs/recovery.md). Nothing after a refusal or a failure of ours, which no model mends. */
+	const askedOnly = (error: unknown, asked: readonly string[]): string =>
+		asked.length && ["timeout", "provider", "interrupted", "auth", "quota", "rate_limit", "request", "context_limit", "output_limit", "invalid_output"].includes(failureCode(error))
+			? ` Only ${asked.join(", ")} was asked: /memory evolve tries one model.${advice("To try another, choose it in Pi with /model and run the command again.")}` : "";
+	const report = (ctx: ExtensionContext, error?: unknown, sourceId?: string, announce = true, asked: readonly string[] = []) => {
 		if (error instanceof Overtaken) return;
 		// Never expose raw exceptions. Safe rule/path metadata is enough to identify the failed contract.
 		const detail = error instanceof EvolutionError ? error.diagnostic : {};
@@ -731,7 +736,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		lastErrorSource = sourceId;
 		lastError = policyFailure(error)
 			? `Memory is disabled: ${join(stateDir, 'recovery.json')} is invalid. Fix or remove it, then /reload. Records are untouched.`
-			: `Memory operation failed (${failureCode(error)}${reason}); local records retained.${advice("/memory status shows diagnostics, retry times and paused jobs.")}`;
+			: `Memory operation failed (${failureCode(error)}${reason}); local records retained.${askedOnly(error, asked)}${advice("/memory status shows diagnostics, retry times and paused jobs.")}`;
 		if (!announce) return;
 		const notice = { kind: "learning_failed", level: "warning", text: lastError, ...(sourceId ? { sourceId } : {}) } as const;
 		const operation = `operation:${failureCode(error)}:${reason}`;
@@ -840,6 +845,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	};
 	const enqueue = (id: string, ctx: ExtensionContext, retry: RetryMode = false) => {
 		queued++;
+		const asked: string[] = [];
 		const task = work.then(async () => {
 			try {
 				if (lifetime.signal.aborted) return "skipped";
@@ -856,10 +862,11 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				const primaryModel = ctx.model;
 				const primary = primaryModel ? modelKey(primaryModel) : undefined;
 				const complete = tagged(dependencies.complete ?? completeMemory, "learning", id);
-				const onUsage = sessionUsage(ctx, id);
+				const onUsage = sessionUsage(ctx, id), toldRoute = announceRoute(ctx, "learning", id);
 				// Bound to now: what it learned from may be erased while the model answers, and must not come back.
 				const applied = await evolveRouted(getStore().sinceNow(), id, ctx, signal,
-					onUsage ? (c, prompt, input, s) => complete(c, prompt, input, s, onUsage) : complete, retry, timeoutMs, announceRoute(ctx, "learning", id));
+					onUsage ? (c, prompt, input, s) => complete(c, prompt, input, s, onUsage) : complete, retry, timeoutMs,
+					(model) => { asked.push(modelKey(model)); toldRoute(model); });
 				if (!applied) return "skipped";
 				probeAfterCapture(ctx);
 				const used = getStore().routingInfo(id).model;
@@ -871,7 +878,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				return "completed";
 			} catch (error) {
 				if (lifetime.signal.aborted || error instanceof Overtaken) return "skipped";
-				report(ctx, error, id);
+				report(ctx, error, id, true, retry === true ? asked : []);
 				return "failed";
 			} finally { queued--; }
 		});
@@ -1011,6 +1018,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 					onUsage: sessionUsage(ctx, "dream", "background dreaming"), timeoutMs: dependencies.timeoutMs,
 					onRoute: announceRoute(ctx, "dreaming"), blockPlaced, hasTurns: hasTurns(ctx), tellHost: !!onNotice, ...(warning ? { warning } : {}) });
 				if (!manual && changedSomething(result)) announceDream(ctx, result);
+				if (!manual && result.habits.unanswered) announceUnanswered(ctx);
 				return result;
 			} catch (error) {
 				if (!lifetime.signal.aborted) report(ctx, error);
@@ -1026,6 +1034,16 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		const key = `dream:${result.runId}`;
 		if (onNotice) give({ id: key, kind: "dream", level: "info", text, ids: records ?? getStore().dreamRunRecords(result.runId), runId: result.runId }, () => getStore().dreamRunTold(result.runId));
 		else if (ctx.hasUI && getStore().takeNotice(key)) notify(ctx, text, "info");
+	};
+	/** Habits that get no answer from any model, run after run: without this the profile stays empty and nothing
+	 * says why. Said once a row (`habitsUnanswered`), after the run that makes it one; without a UI it is not
+	 * marked, and the next such run says it. */
+	const announceUnanswered = (ctx: ExtensionContext): void => {
+		const row = habitsUnanswered(getStore().dreamRunsBack());
+		if (!row) return;
+		const text = `Memory dreaming got no usable answer about your habits in its last ${row.runs} automatic runs, so your profile is not being updated (${row.tried.join("; ")}). Records are kept, and the next run asks again.${advice("If this model keeps failing, choose another one in Pi with /model and run /memory dream.")}`;
+		if (onNotice) give({ id: noticeId("learning_failed", `habits:${row.first}`), kind: "learning_failed", level: "warning", text, ids: [] }, () => getStore().unansweredTold(row.newest));
+		else if (ctx.hasUI) { getStore().unansweredTold(row.newest); notify(ctx, text, "warning"); }
 	};
 	/** Learning that no longer retries by itself. A host is given it at a session's first prompt and when
 	 * the paused sources change later in it: never twice for the same ones in one session, and not again
@@ -1243,7 +1261,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				if (operation === "status") {
 					// No model is not a route: captured sources wait, unclaimed, until Pi has one selected.
 					const model = ctx.model ? modelLabel(`${ctx.model.provider}/${ctx.model.id}`) : undefined;
-					text = `${current.status()}\nCurrent model: ${model ?? 'none selected; captured sources wait until one is'}\nRoutes: ${standIns(ctx, current)} (at most ${current.policy.sourceModels} models per source)\n${model ? current.budgetStatus(model, Date.now(), { provider: ctx.model!.provider, pricing: ctx.model!.cost }) : 'Shared model budget: no model selected.'}\n${dreamStatus(current)}${profileStatus(current, ctx)}${current.disownedSessions().size ? `\nSessions marked not yours: ${current.disownedSessions().size}; no habit counts them (/memory notmine --session lists them)` : ""}\nCapture origin: ${scope}${hostScope ? ' (set by the host)' : ''}\nRecall: all origins, topic-based${hosted ? `\nHost prompt normalizer: ${dependencies.normalizePrompt ? 'host function' : 'leading HTML comments removed'}${normalizeFailed ? '; the host function failed at least once, the default was used' : ''}` : ''}\nRecovery polling: every ${(dependencies.pollMs ?? RECOVERY_POLL_MS) / 1000}s while Pi is running${hostRouting ? "\nPolicy: set by the host; recovery.json, locality.json and dream.json are not read" : ""}${asyncFilter ? "\nHost filter: returned a promise at least once; the records it did so for were hidden" : ""}${learnFromStatus(current)}${callbackStatus()}${reservedHeaders.size ? `\nHost request headers: ${[...reservedHeaders].sort().join(", ")} dropped; those names are reserved for credentials, framing or the provider's protocol` : ""}${presentHeaders.size ? `\nHost request headers: ${[...presentHeaders].sort().join(", ")} skipped; Pi's session or the model's configuration already sets them` : ""}${longHeaders.size ? `\nHost request headers: ${[...longHeaders].sort().join(", ")} dropped; a value may be at most ${MAX_TAG_VALUE_LENGTH} characters and all tags together ${MAX_TAGS_LENGTH}` : ""}${asyncHeaders ? "\nHost request headers: the callback returned a promise, so background calls go untagged" : ""}`;
+					text = `${current.status()}\nCurrent model: ${model ?? 'none selected; captured sources wait until one is'}\nRoutes: ${standIns(ctx, current)} (at most ${current.policy.sourceModels} models per source, and always the selected one)\n${model ? current.budgetStatus(model, Date.now(), { provider: ctx.model!.provider, pricing: ctx.model!.cost }) : 'Shared model budget: no model selected.'}\n${dreamStatus(current)}${profileStatus(current, ctx)}${current.disownedSessions().size ? `\nSessions marked not yours: ${current.disownedSessions().size}; no habit counts them (/memory notmine --session lists them)` : ""}\nCapture origin: ${scope}${hostScope ? ' (set by the host)' : ''}\nRecall: all origins, topic-based${hosted ? `\nHost prompt normalizer: ${dependencies.normalizePrompt ? 'host function' : 'leading HTML comments removed'}${normalizeFailed ? '; the host function failed at least once, the default was used' : ''}` : ''}\nRecovery polling: every ${(dependencies.pollMs ?? RECOVERY_POLL_MS) / 1000}s while Pi is running${hostRouting ? "\nPolicy: set by the host; recovery.json, locality.json and dream.json are not read" : ""}${asyncFilter ? "\nHost filter: returned a promise at least once; the records it did so for were hidden" : ""}${learnFromStatus(current)}${callbackStatus()}${reservedHeaders.size ? `\nHost request headers: ${[...reservedHeaders].sort().join(", ")} dropped; those names are reserved for credentials, framing or the provider's protocol` : ""}${presentHeaders.size ? `\nHost request headers: ${[...presentHeaders].sort().join(", ")} skipped; Pi's session or the model's configuration already sets them` : ""}${longHeaders.size ? `\nHost request headers: ${[...longHeaders].sort().join(", ")} dropped; a value may be at most ${MAX_TAG_VALUE_LENGTH} characters and all tags together ${MAX_TAGS_LENGTH}` : ""}${asyncHeaders ? "\nHost request headers: the callback returned a promise, so background calls go untagged" : ""}`;
 				}
 				else if (operation === "learning") text = `Last learning capture (transient, not proof of updates):\n${lastLearning}\n${current.processingStatus()}`;
 				else if (operation === "explain") {

@@ -27,8 +27,8 @@ assistant to remember them.
   - last, one call that finds your habits: something you said in 3 or more sessions, on 3 or more
     days over a week or more, becomes one preference, counted by the host from the sessions and the
     days you worked, never by the model. Before a new one comes in, a second call checks its wording
-    against what you said in each session; so habits take at most two calls a run. One you stop
-    leaves again by itself. The next session tells you what changed and how to undo it.
+    against what you said in each session; so habits take at most two answers a run. A model that
+    gives none is backed up by one other. One you stop leaves again by itself. The next session tells you what changed and how to undo it.
 
     Habits are on by default from 0.13.0, and some will be wrong: in
     [two runs of 240 simulated days with a real model](https://github.com/btnalit/pi-memory-evolution/blob/main/scripts/eval-model/RESULTS-line4.md),
