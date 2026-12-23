@@ -131,6 +131,9 @@ export interface DreamOptions {
 	blockPlaced?: boolean;
 	/** The host can give a session's own turns (`blockOn`, F17 convention 5); missing: it can. */
 	hasTurns?: boolean;
+	/** A host is told the result of an automatic run (`onNotice`): one that changed something is stored as
+	 * `untold` until the host has it, so what it missed is told again. */
+	tellHost?: boolean;
 }
 /**
  * One run: deterministic hygiene, then model operations over the groups worth a call, each group
@@ -227,7 +230,7 @@ export async function runDream(store: MemoryStore, ctx: ExtensionContext, signal
 		if (!signal.aborted && (manual || !store.learningBusy())) await findHabits(store, ctx, primary, signal, options, report);
 		return report;
 	} finally {
-		store.finishDreamRun(runId, report, startedAt, watermark, report.waiting);
+		store.finishDreamRun(runId, options.tellHost && !manual && changedSomething(report) ? { ...report, untold: true } : report, startedAt, watermark, report.waiting);
 		store.dreamLease(runId, Date.now(), true);
 	}
 }

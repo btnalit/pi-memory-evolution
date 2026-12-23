@@ -270,7 +270,10 @@ keep other projects' records out of the persisted section.
 A host application that embeds the extension can take the digest through `onDigest`, and the resident
 block through `onResident`, and keep the system prompt unchanged
 ([embedding](embedding.md#where-the-digest-goes)); where it puts them, and what that persists, is then
-the host's decision.
+the host's decision. What memory says to the person unprompted goes to its `onNotice`, and is marked said only once the host
+has it: it may come twice, but is not lost
+([embedding](embedding.md#what-memory-tells-the-person)). Pi's own UI has no such answer to wait for, so there a notice is marked first and
+said once.
 
 A record captured on a `/tree` branch of the current session that is not the active one is
 labeled `"branch":"inactive (left via /tree)"`. The anchor is read from the source ID it already

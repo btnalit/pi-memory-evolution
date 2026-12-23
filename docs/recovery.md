@@ -109,7 +109,8 @@ Locality changes three things and blocks nothing:
   cooldown, just before the request is sent, naming both models and the three ways to keep the
   work local (`crossProviderFallback: false`, a `fallbackModels` list, or `locality.json`). The
   fallback still happens: cross-provider fallback stays on by default. A remote stand-in the
-  user listed gets the ordinary informational notice instead.
+  user listed gets the ordinary informational notice instead. An embedding host with `onNotice` gets
+  both kinds itself ([embedding](embedding.md#what-memory-tells-the-person)).
 
 All source/model budgets are checked in a SQLite write transaction. Selection does not
 grant call authority. Provider cooldowns are shared across sources and Pi processes.

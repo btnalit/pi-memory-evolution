@@ -437,6 +437,30 @@ test('a host that joins the block to the person\'s message does not make its lin
 	}
 });
 
+test('onResident: a line handed over counts as shown to the agent, with the person\'s words it rests on, whoever places it', async () => {
+	for (const callbacks of [{ onResident: () => {} }, { onResident: () => {}, onDigest: () => {} }]) {
+		const f = await load(undefined, { ...ON, ...callbacks }, true);
+		try {
+			f.newSession('s-echo');
+			await f.prompt('');
+			await f.compact(`## Constraints & Preferences\n- ${RULE}`);
+			const seen = await f.store((s) => (s.readMemories().find((m) => m.content === RULE)!.seen ?? []).map(([session]) => session));
+			assert.ok(!seen.includes('s-echo'), 'the repeat is the agent\'s echo');
+		} finally { await f.close(); }
+	}
+});
+
+test('onResident: the block is taken out of a message before the host\'s normalizePrompt reads it, so a marker at the front of the person\'s part is still at the front', async () => {
+	const host = taking(), read: string[] = [];
+	const f = await load(undefined, { ...ON, ...host.callbacks, normalizePrompt: (t) => { read.push(t); return t.replace(/^\[route:\w+\] /u, ''); } });
+	try {
+		await f.prompt('hello');
+		await f.prompt(`${host.resident[0]!.text!}\n\n[route:fast] Fix the login page.`);
+		assert.equal(host.digest.at(-1)!.prompt, 'Fix the login page.');
+		assert.deepEqual(read.filter((t) => t.includes('habits')), [], 'the host\'s function never sees the block');
+	} finally { await f.close(); }
+});
+
 test('createMemoryEvolution refuses an onResident that is not a function', () => {
 	assert.throws(() => createMemoryEvolution({ onResident: true as never }), /onResident must be a function/u);
 });
