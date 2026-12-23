@@ -10,7 +10,7 @@ import { fingerprint } from './privacy.ts';
 import { DEFAULT_DREAM_POLICY } from './dream-policy.ts';
 import { planHygiene, type DreamContext } from './dream-select.ts';
 import { runDream } from './dream.ts';
-import { leftOut, normalized } from './restatement.ts';
+import { leftOut, normalized, particulars } from './restatement.ts';
 
 const AT = '2026-11-01T09:00:00.000Z';
 let counter = 0;
@@ -24,6 +24,9 @@ function takes(a: string, b: string): string | undefined {
 	const first = record(a);
 	return planHygiene([first, record(b)], ctx, 1).find((p) => p.rule === 'duplicates' || p.retire.some((r) => r.id === first.id))?.rule;
 }
+
+/** What `a` says and `b` does not. */
+const missing = (a: string, b: string): string[] => [...leftOut(particulars(a), particulars(b))];
 
 /** One name, another, what both records say of it, and what the longer one adds. */
 type Frame = [string, string, (word: string) => string, string];
@@ -59,6 +62,10 @@ test('a record is not taken for one that says the opposite, either way round', (
 	keptApart([
 		['前', '后', (w) => `数据库升级${w}必须通知值班同事`, '，并在群里留言'],
 		['来', '去', (w) => `${w}程机票由行政统一预订报销`, '，酒店自己订'],
+		['这个', '那个', (w) => `${w}项目的合同由小林保管，密码另外发给财务`, '，地址不变'],
+		['this', 'that', (w) => `The finance team signs ${w} contract before the summer holidays`, ' and files it'],
+		['目前', '截至去年', (w) => `${w}客户资料存放在旧系统和共享盘里面`, '，后来搬到新系统'],
+		['取', '寄', (w) => `周五下班前去前台${w}合同原件和发票`, '，先读一遍条款'],
 		['由', '到', (w) => `${w}上海的货运班车每周三早上发车`, '，提前一天订舱'],
 		['把', '被', (w) => `主节点${w}备用节点替换以后要通知运维`, '，并更新文档'],
 		['或', '和', (w) => `报销需要发票${w}合同才能提交财务`, '，当月有效'],
@@ -84,6 +91,67 @@ test('a record is not taken for one that says the opposite, either way round', (
 	assert.equal(takes('周末不发布新版本到生产环境，只修紧急缺陷', '周末发布新版本到生产环境，不提前通知，只修紧急缺陷，由值班同事负责'), undefined);
 });
 
+/** One thing, said to be done, not to be done, not done yet, done, and planned. Long enough (5 features) to be tidied. */
+const MANNERS: Record<'due' | 'denied' | 'undone' | 'done' | 'planned', string[]>[] = [
+	{ due: ['支付数据库的备份索引和日志迁移到新机房', '支付数据库的备份索引和日志要迁移到新机房'], denied: ['不要', '别', '不能', '不许', '禁止', '不再', '不', '不可以'].map((no) => `支付数据库的备份索引和日志${no}迁移到新机房`),
+		undone: ['还没', '没有', '尚未', '没', '并未', '从未'].map((no) => `支付数据库的备份索引和日志${no}迁移到新机房`), done: ['支付数据库的备份索引和日志已迁移到新机房', '支付数据库的备份索引和日志已经迁移到新机房', '支付数据库的备份索引和日志迁移到新机房了'],
+		planned: ['计划', '准备', '可能', '下周要', '应该'].map((plan) => `支付数据库的备份索引和日志${plan}迁移到新机房`) },
+	// 重启 and 网关 are cut into single characters.
+	{ due: ['周末晚上值班同事重启支付网关服务器', '周末晚上值班同事要重启支付网关服务器'], denied: ['不要', '别', '不得', '不', '从不', '不需要'].map((no) => `周末晚上值班同事${no}重启支付网关服务器`),
+		undone: ['还没', '没有', '尚未', '未'].map((no) => `周末晚上值班同事${no}重启支付网关服务器`), done: ['周末晚上值班同事已重启支付网关服务器', '周末晚上值班同事重启支付网关服务器了'],
+		planned: ['打算', '考虑', '将'].map((plan) => `周末晚上值班同事${plan}重启支付网关服务器`) },
+	{ due: ['The night shift sends the weekly report to the finance team'], denied: ['does not send', 'must not send', 'cannot send', "doesn't send", 'never sends'].map((verb) => `The night shift ${verb} the weekly report to the finance team`),
+		undone: ['has not sent', "hasn't sent", 'has never sent'].map((verb) => `The night shift ${verb} the weekly report to the finance team`), done: ['has sent', 'sent'].map((verb) => `The night shift ${verb} the weekly report to the finance team`),
+		planned: ['should send', 'will send', 'plans to send', 'might send'].map((verb) => `The night shift ${verb} the weekly report to the finance team`) },
+	{ due: ['The payment database is moved to the new rack in March'], denied: ['The payment database must not be moved to the new rack in March'], undone: ['The payment database was not moved to the new rack in March', 'The payment database has not been moved to the new rack in March'],
+		done: ['The payment database was moved to the new rack in March', 'The payment database has been moved to the new rack in March'], planned: ['should be', 'could be', 'would be', 'will be', 'is to be'].map((plan) => `The payment database ${plan} moved to the new rack in March`) },
+];
+test('what is not to be done, or not done yet, never goes for what is, and what is done never for a plan', () => {
+	// Each longer record also denies, reports and plans something else.
+	const more = ['', '，由小林负责', '，不要通知客户', '，还没通知客户，也没有例外', '，已通知客户', '，计划周五通知客户', ', but do not page the client', ', the client was told already', ', if legal agrees'];
+	const apart = [['denied', 'due'], ['denied', 'done'], ['denied', 'planned'], ['undone', 'due'], ['undone', 'done'], ['undone', 'planned'], ['done', 'planned']] as const;
+	for (const thing of MANNERS) for (const pair of apart) for (const [x, y] of [pair, [pair[1], pair[0]] as const])
+		for (const a of thing[x]) for (const b of thing[y]) for (const end of more) assert.equal(takes(a, b + end), undefined, `${a} | ${b}${end}`);
+	for (const thing of MANNERS) for (const a of Object.values(thing).flat()) assert.equal(takes(a, `${a}，由小林负责`), 'contained', a);
+});
+
+test('a denial or a plan holds for its own words only', () => {
+	for (const [a, b] of [
+		['不要在周五下午合并数据库迁移的改动', '周五下午合并数据库迁移的改动，不要忘了通知小林'],
+		['不要在周末重启网关和数据库服务器，也不要清理日志', '不要在周末通知客户，周末重启网关和数据库服务器，也不要清理日志'],
+		['测试没通过就不部署到生产环境，也不发公告', '测试没通过就部署到生产环境，也不回滚，不发公告'],
+		['不要停止夜里的数据库备份和校验任务', '停止夜里的数据库备份和校验任务，不要通知客户'],
+		['药不能和牛奶一起吃，饭后半小时服用', '药和牛奶一起吃，不能喝酒，饭后半小时服用'],
+		['The vendor refused, so the old office printer is not replaced', 'The vendor refused, so the old office printer is replaced by us and not repaired'],
+		['The contract is signed by the vendor and stored in the shared drive', 'The contract would be signed by the vendor and stored in the shared drive, if legal agrees'],
+		['发票已寄给客户财务部门，单号在共享表格里', '发票寄给客户财务部门之前要小林核对，单号在共享表格里，合同已寄出'],
+		['发票寄给客户财务部门了，单号在共享表格里', '发票寄给客户财务部门之前要小林核对，单号在共享表格里，合同寄出了'],
+		['新版官网已上线，域名和证书继续用旧的供应商', '新版官网上线，域名和证书继续用旧的供应商，要等法务确认'],
+	] as const) {
+		assert.equal(takes(a, b), undefined, `${a} | ${b}`);
+		assert.equal(takes(a, `${a}，由小林负责`), 'contained', a);
+	}
+});
+
+test('each word is compared in the manner it is said in', () => {
+	for (const [a, b] of [
+		// The denial, 已 or plan of the longer one is about other words.
+		['不要重启网关服务器', '重启网关服务器不要通知客户'], ['不要重启网关服务器', '不要重启缓存，还没重启网关服务器'], ['网关服务器不要重启', '网关服务器正常，数据库不要重启'],
+		['已迁移数据库备份到新机房', '已迁移缓存到新机房，计划迁移数据库备份'], ['数据库密码不要提交', '数据库密码不要推送，可以 commit'], ['周末去客户的公司培训', '周末没去客户的公司培训，去了展会'],
+		// Habits, plans, conditions and results.
+		['每周日清理旧日志', '计划每周日清理旧日志'], ['合同寄给客户', '合同寄给客户之前要核对'], ['合同寄给客户了', '合同寄给客户，时间等通知'], ['合同要寄给客户', '合同已寄给客户，发票要补开'],
+		['数据库迁移完成了', '数据库迁移要在周五完成，缓存好了'], ['完成数据库迁移', '数据库迁移要继续，缓存完成了'],
+		['The report was sent to the client', 'The report will have been sent to the client'], ['The report was sent to the client', 'The report might have been sent to the client'],
+		// "不得不" and "不要停止" deny nothing.
+		['网关服务器不要重启', '网关服务器不得不重启，不要通知客户'], ['停止备份数据库', '不要停止备份数据库'],
+	] as const) assert.notDeepEqual(missing(a, b), [], `${a} | ${b}`);
+	for (const [a, b] of [
+		['网关服务器要重启', '网关服务器不得不重启'], ['上线时跳过回归测试', '上线时要跳过回归测试'], ['周日晚上由用户自己定下周的学习计划', '下周的学习计划由用户自己在周日晚上定'],
+		['先给提示、不直接给答案', '先给提示，不直接给答案'], ['不要重启数据库但重启缓存服务器', '重启缓存服务器，不要重启数据库'], ['铃铛旁边显示未读数', '未读数每分钟刷新，铃铛旁边显示数字'], ['[done] 不要重启网关服务器', '[done] 检查网关服务器，不要重启网关服务器'],
+		['已做数据库迁移的演练', '已做完数据库迁移的演练'], ['未来三天不同机房轮流值班', '机房不同，未来三天轮流值班'],
+	] as const) assert.deepEqual(missing(a, b), [], `${a} | ${b}`);
+});
+
 test('the same said in other words is still a restatement', () => {
 	for (const [a, b] of [
 		['改完后先跑 lint，再跑 tsc，两项都通过才提交代码', '改完代码先跑 lint，然后再跑 tsc，两项都通过后再提交代码，不要跳过'],
@@ -94,11 +162,19 @@ test('the same said in other words is still a restatement', () => {
 		['晚上十一点半以后再推送代码到远端仓库', '推送代码到远端仓库放在晚上十一点半以后，由用户自己来做'],
 		['A backup of the wiki runs on Fridays before the maintenance window', 'Every backup of the wiki runs on Fridays before the maintenance window, to the second bucket'],
 		['[pending] 运行 eslint 检查标签颜色改动', '[pending] 标签颜色改动的 eslint 检查截至周五尚未运行，等环境恢复'],
+		['[pending] 标签颜色改动的 eslint 检查尚未运行', '[pending] 标签颜色改动的 eslint 检查要等环境恢复再运行，尚无时间'],
+		// The same denial, plan or result, with the words around it moved.
+		['支付网关的证书和密钥不要在周末更换', '周末不要更换支付网关的证书和密钥，由值班同事统一处理'],
+		['测试没通过就不部署到生产环境，也不发布公告', '测试没通过就不部署到生产环境，也不发布公告，由小林通知客户'],
+		['支付数据库已迁移到新机房，旧机器已关机下架', '支付数据库已经迁移到新机房，旧机器已关机下架，下周要退还机柜'],
+		['发布前要跑一遍完整的回归测试，结果贴到群里', '发布前跑一遍完整的回归测试，结果贴到群里，由值班同事确认'],
+		['这个项目的合同由小林保管，密码另外发给财务', '项目的合同由小林保管，密码另外发给财务，地址不变'],
+		['The migration script should not touch the finance tables in production', 'As agreed, the migration script should not touch the finance tables in production, or the audit log'],
 	] as const) {
-		assert.deepEqual(leftOut(a, b), []);
+		assert.deepEqual(missing(a, b), []);
 		assert.equal(takes(a, b), 'contained', `${a} | ${b}`);
 	}
-	assert.deepEqual(leftOut('Server A 由王磊看管', 'Server B 由李娜看管'), ['王', '磊', 'A']);
+	assert.deepEqual(missing('Server A 由王磊看管', 'Server B 由李娜看管'), ['A', '王', '磊']);
 });
 
 test('two texts are one claim only when case, spacing or prose punctuation is all that differs', () => {

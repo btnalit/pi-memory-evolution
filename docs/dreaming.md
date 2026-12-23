@@ -181,7 +181,11 @@ These rules run first in every dream run. They need no model call and are record
      is not PostgreSQL), a capital on its own (Server A is not Server B) and signs. A short list of
      words that only hold a sentence together may be missing, and a few may be said another way
      ("改完后才提交" and "改完再提交");
-   - B does not say the opposite of a word A states ("can approve", "cannot approve");
+   - **B says each of these words in the same manner**: to be done, not to be done, not done yet,
+     done, or only planned. "不要重启网关" does not go for "重启网关", nor "已迁移" for "要迁移" or
+     "should be moved", also when B denies or reports something else. A denial or a plan is read up to
+     the next comma, or a word such as 但 and 之后. Records of open work are read more loosely: there
+     "尚未运行" and "要运行" are the same news;
    - **every critical token of A** appears in B: numbers, versions, hashes, PR and run numbers,
      paths, URLs, package specs. A single digit counts ("chapter 3" is not "chapter 5", "第3章" is
      not "第5章"), a leading minus is part of the number ("-5" is not "5"), "1,200" is one number,
@@ -201,7 +205,8 @@ These rules run first in every dream run. They need no model call and are record
    lossy case.
 
    The order of words is not compared: "从上海到北京" and "从北京到上海" have the same words, and the
-   shorter of two such records is still retired. Through 0.13.0 the vocabulary alone was compared, at
+   shorter of two such records is still retired. So is one whose own word the longer record says of
+   something else ("爸爸的药早饭后吃" beside "妈妈的药早饭后吃，爸爸负责提醒"). Through 0.13.0 the vocabulary alone was compared, at
    0.95, so a record about another person, system or side could be retired for a longer one that says
    the same of something else. Such a record does not come back by itself: `/memory history` lists what
    was retired, and `/memory undo <event-id>` restores it.

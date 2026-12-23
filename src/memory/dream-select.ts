@@ -1,6 +1,6 @@
 import type { DurableMemory } from "./memory-store.ts";
 import { containment, features } from "./search.ts";
-import { leftOut, normalized } from "./restatement.ts";
+import { leftOut, normalized, particulars, type Particulars } from "./restatement.ts";
 import { evidencePriority } from "./quality.ts";
 import { criticalTokens, heuristicDraft, openWork, statesToken, statusTag } from "./versions.ts";
 import { isPlaceholder } from "./extractor.ts";
@@ -97,6 +97,12 @@ export function planHygiene(memories: readonly DurableMemory[], ctx: DreamContex
 		take("duplicates", duplicates);
 		// 2. A record whose every word, number, version, path and negation another record already says.
 		const vocab = new Map(records.map((m) => [m.id, features(m.content)]));
+		const details = new Map<string, Particulars>();
+		const read = (m: DurableMemory): Particulars => {
+			let result = details.get(m.id);
+			if (!result) details.set(m.id, result = particulars(m.content));
+			return result;
+		};
 		const contained: { id: string; by: string }[] = [];
 		for (const a of records) {
 			if (!movable(a)) continue;
@@ -108,7 +114,7 @@ export function planHygiene(memories: readonly DurableMemory[], ctx: DreamContex
 				&& vocab.get(b.id)!.size > fa.size && containment(vocab.get(b.id)!, fa) === 1
 				&& (!tag || statusTag(b.content) === tag) && (!negated || negates(b.content))
 				&& [...tokens].every((t) => statesToken(b.content.toLowerCase(), t))
-				&& leftOut(a.content, b.content).length === 0).sort(survivorOrder)[0];
+				&& leftOut(read(a), read(b)).next().done).sort(survivorOrder)[0];
 			if (cover) contained.push({ id: a.id, by: cover.id });
 		}
 		take("contained", contained);
