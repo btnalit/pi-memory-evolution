@@ -53,7 +53,8 @@ export interface HostNoticeChange {
 	applies: string;
 	/** The version, for a version; a change between versions has none. */
 	version?: number;
-	/** The events it was written as; undoing any one of them undoes the whole change. */
+	/** The events it was written as, one for each scope its records are filed in; undoing them all takes the
+	 * change back, and undoing one takes back its own records (a replacement whole, wherever it is filed). */
 	eventIds: string[];
 	added: string[]; removed: string[]; moved: string[];
 	/** Now resting on the person's own words rather than inferred. */

@@ -397,8 +397,10 @@ person's own `/memory` command are not notices and stay where they are.
 Each entry of `changes` has `applies` (`"global"`, or a project's path), `version` (missing for a
 change made between two versions), `eventIds`, and five lists of record ids: `added`, `removed`,
 `moved`, `rebased` (now resting on the person's own words) and `replaced` (of `removed`, those a new habit took the
-place of). The text says at most the 3 newest changes per place and counts the rest; `changes` has them all. The admin's
-`undo(eventId)` with any one of `eventIds` takes the whole change back.
+place of). The text says at most the 3 newest changes per place and counts the rest; `changes` has them all. To take a
+change back, `undo` each of its `eventIds` with the admin. There is one for each scope it was filed in, so a host with one
+`scope` has one. A habit and the one that took its place come back together, so the event of the other may then
+answer that it is already undone.
 
 **Received, or given again.** Nothing waits for `onNotice`: the prompt and the model call go on. A notice is received
 when the call returns, or its promise fulfils, within 5 seconds with anything but `false`. One that throws, rejects,
