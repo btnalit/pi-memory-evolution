@@ -108,9 +108,55 @@ export function foldPlural(word: string): string {
  * the name itself: `whole` gives it instead of its pieces, `both` gives it beside them, and without the
  * number at its end too (`PostgreSQL16`). */
 export function features(text: string, includeSingle = false, recall: boolean | 'whole' | 'both' = false): Set<string> {
+	const { result, prose } = subjects(text);
+	const rest = recall === 'whole' || recall === 'both' ? prose.replace(MIXED_CASE, (name) => {
+		for (const word of wholeNames(name, recall === 'both')) result.add(word);
+		return recall === 'whole' ? " " : name;
+	}) : prose;
+	eachWord(takenApart(rest).toLowerCase(), includeSingle, !!recall, (word) => result.add(word));
+	return result;
+}
+
+/** What recall reads in a stored record, from one pass over its text. Cutting the words is most of the first
+ * question after a start, and a record that states a name in mixed case needs three answers of `features`:
+ * - `words`, as with `both`;
+ * - `outside`, as with `whole`: a word that is not in it is only a piece of a name;
+ * - `said`, how many there are with `true`: a name does not count again beside its pieces. */
+export function recordFeatures(text: string): { words: ReadonlySet<string>; outside: ReadonlySet<string>; said: number } {
+	const { result: words, prose } = subjects(text);
+	const outside = new Set(words), said = new Set(words), names: [number, number][] = [];
+	let apart = "", start = 0;
+	for (const { 0: name, index } of prose.matchAll(MIXED_CASE)) {
+		apart += prose.slice(start, index);
+		const from = apart.length;
+		apart += takenApart(name);
+		names.push([from, apart.length]);
+		start = index + name.length;
+		for (const word of wholeNames(name, true)) words.add(word);
+		for (const word of wholeNames(name, false)) outside.add(word);
+	}
+	const lower = (apart + prose.slice(start)).toLowerCase();
+	if (!names.length) {
+		eachWord(lower, false, true, (word) => words.add(word));
+		return { words, outside: words, said: words.size };
+	}
+	// A word that runs over the edge of a name ("iPhone's") would be another one without it: read again then.
+	let at = 0, over = lower.length !== apart.length + prose.length - start;
+	eachWord(lower, false, true, (word, from, to) => {
+		words.add(word);
+		said.add(word);
+		while (at < names.length && names[at]![1] <= from) at++;
+		const name = names[at];
+		if (!name || to <= name[0]) outside.add(word);
+		else if (from < name[0] || to > name[1]) over = true;
+	});
+	return { words, outside: over ? features(text, false, 'whole') : outside, said: said.size };
+}
+
+/** The literals and concepts a text states, as features, and the prose without them. */
+function subjects(text: string): { result: Set<string>; prose: string } {
 	const result = new Set<string>();
-	let prose = redact(text).replace(/\[REDACTED[^\]\n]*\]/gu, " ");
-	prose = prose.replace(LITERALS, (literal) => {
+	const prose = redact(text).replace(/\[REDACTED[^\]\n]*\]/gu, " ").replace(LITERALS, (literal) => {
 		for (const feature of literalFeatures(literal)) result.add(feature);
 		return " ";
 	});
@@ -124,30 +170,37 @@ export function features(text: string, includeSingle = false, recall: boolean | 
 			for (let i = match.index; i < match.index + match[0].length; i++) masked[i] = " ";
 		}
 	}
-	prose = masked.join("");
-	if (recall === 'whole' || recall === 'both') prose = prose.replace(MIXED_CASE, (name) => {
-		const whole = name.toLowerCase();
-		for (const word of recall === 'both' ? [whole, whole.replace(/(?<!\d)\d+$/u, "")] : [whole]) if (!STOP.has(word)) result.add(foldPlural(word));
-		return recall === 'whole' ? " " : name;
-	});
-	prose = prose.replace(/([a-z])([A-Z])/gu, "$1 $2").toLowerCase();
+	return { result, prose: masked.join("") };
+}
+
+/** A name in mixed case as one word, and without the number at its end. */
+function wholeNames(name: string, unnumbered: boolean): string[] {
+	const whole = name.toLowerCase();
+	return (unnumbered ? [whole, whole.replace(/(?<!\d)\d+$/u, "")] : [whole]).filter((word) => !STOP.has(word)).map(foldPlural);
+}
+const takenApart = (prose: string): string => prose.replace(/([a-z])([A-Z])/gu, "$1 $2");
+
+/** The words of lower-case prose that count as features, each with where it stands. */
+function eachWord(prose: string, includeSingle: boolean, recall: boolean, found: (word: string, from: number, to: number) => void): void {
 	// A run of single Han characters, broken by anything else, including a single-character stop
 	// word such as 的 or 是, so a pair never spans a particle.
-	let run: string[] = [];
+	let run: Intl.SegmentData[] = [];
 	const flush = () => {
-		if (recall) for (let i = 0; i + 1 < run.length; i++) { const pair = run[i] + run[i + 1]; if (!STOP.has(pair)) result.add(pair); }
+		if (recall) for (let i = 0; i + 1 < run.length; i++) {
+			const one = run[i]!, next = run[i + 1]!, pair = one.segment + next.segment;
+			if (!STOP.has(pair)) found(pair, one.index, next.index + next.segment.length);
+		}
 		run = [];
 	};
 	for (const word of WORDS.segment(prose)) {
-		if (word.isWordLike && /^\p{Script=Han}$/u.test(word.segment) && !STOP.has(word.segment)) run.push(word.segment); else flush();
+		if (word.isWordLike && /^\p{Script=Han}$/u.test(word.segment) && !STOP.has(word.segment)) run.push(word); else flush();
 		if (!word.isWordLike || (!includeSingle && word.segment.length < 2) || STOP.has(word.segment)) continue;
 		// A plural whose singular is a stop word stays as written: `checks` (CI checks) is a subject,
 		// `check` is how a request starts, and folding one into the other made it neither.
 		const folded = recall ? foldPlural(word.segment) : word.segment;
-		result.add(STOP.has(folded) ? word.segment : folded);
+		found(STOP.has(folded) ? word.segment : folded, word.index, word.index + word.segment.length);
 	}
 	flush();
-	return result;
 }
 
 /** Share of `memory`'s vocabulary that `source` mentions. Asymmetric on purpose: the question is
