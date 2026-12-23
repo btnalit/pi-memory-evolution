@@ -27,6 +27,7 @@ import { checkProfilePlan, groupHeader, member, onProbe, parseProfileState, prob
 import { habitId, ownerOf, parseHabitState, sessionDays } from './patterns.ts';
 import { mergeNotice, NOTICE_LINES, parseNoticeMarks, saysSomething, TURNED_DOWN_VERSIONS, type NoticeClock, type NoticeEvent, type NoticeMarks } from './profile-notice.ts';
 import { dayBook, type SourceDay } from './data-days.ts';
+import { appliesHere } from './resident.ts';
 
 export type RetryMode = boolean | 'auto' | 'fallback';
 const pausedSQL = (p: RoutingPolicy) => `(${PAUSED_SQL} OR calls>=${p.sourceCalls} OR call_ms>=${p.sourceTimeMs})`;
@@ -166,6 +167,20 @@ export type UndoSkip = "changed by you since" | "changed since by a later change
 /** What an undo wrote (`events`, the first as `event`; none when nothing could be undone), the records
  * it changed back, and the records it left as they are. */
 export interface ProfileUndo { event?: string; events: string[]; undone: string[]; skipped: { id: string; why: UndoSkip }[] }
+/** Everything `/memory export` writes, as one JSON-shaped object. */
+export interface MemoryExport {
+	format: "pi-memory-evolution/export";
+	version: 1;
+	schema: string;
+	exportedAt: string;
+	notice: string;
+	/** Every record, forgotten ones too, content through the secret filter. */
+	memories: Omit<DurableMemory, "suppressedHashes">[];
+	/** The whole history, oldest first. */
+	events: (Omit<Event, "before" | "after" | "blocks"> & { before: (Omit<DurableMemory, "suppressedHashes"> | null)[]; after: Omit<DurableMemory, "suppressedHashes">[] })[];
+	/** What each captured source is and where its learning stands, never its text. */
+	sources: (Omit<Source, "content" | "turns"> & { state: string })[];
+}
 /** Why nothing was undone, for the person. */
 export function nothingUndone(skipped: ProfileUndo["skipped"]): string {
 	const by = new Map<UndoSkip, number>();
@@ -1518,6 +1533,17 @@ export class MemoryStore {
 				inferred: here.filter((m) => m.profile!.basis === "inferred").length, probing: here.filter((m) => out.has(m.id)).length, turnedDown: this.turnedDown(owner, applies) };
 		});
 	}
+	/** The members of the profile as a person reads them, what they said outright first, then the habits
+	 * counted in most sessions: with `scope`, those a session there has (its owner's that apply everywhere
+	 * or in that very project); without, every owner's. `probing`: out of the resident block for a while
+	 * (T8). `/memory profile` and the admin's `profile()` both read this one list. */
+	profileMembers(scope?: string): { memory: DurableMemory; probing: boolean }[] {
+		const records = this.readMemories(), byId = new Map(records.map((m) => [m.id, m]));
+		const out = onProbe(this.profileState().state, (id) => byId.get(id));
+		return records.filter((m) => member(m) && (scope === undefined || appliesHere(m, scope)))
+			.sort((a, b) => (a.profile!.basis === b.profile!.basis ? 0 : a.profile!.basis === "explicit" ? -1 : 1) || (b.habit?.sessions ?? 0) - (a.habit?.sessions ?? 0) || (a.id < b.id ? -1 : 1))
+			.map((memory) => ({ memory, probing: out.has(memory.id) }));
+	}
 	/** The one way the person's profile changes (profile.ts): a plan's records, one event per scope,
 	 * each carrying the plan's kind and what it did, and on a version its clock moved on, all in one
 	 * transaction. Nothing is written, and undefined returned, when a record it names changed since the
@@ -2001,24 +2027,32 @@ export class MemoryStore {
 	 * what it put in goes, what it took out comes back, what it moved goes back. Records the person
 	 * changed since, or a later version changed again, are left as they are and reported. */
 	undoProfileVersion(owner: string, applies: string, version: number): ProfileUndo {
+		const result = this.undoVersionChanges(owner, applies, version);
+		if (!result.event) throw new CommandError(nothingUndone(result.skipped));
+		return result;
+	}
+	/** Undoes a version as `undoProfileVersion` does, and when nothing could be undone says so in what it
+	 * returns (no `event`, all of it in `skipped`) instead of refusing; only a version that is not there
+	 * is refused. With `within`, so is a version that also changed records filed outside that scope. */
+	undoVersionChanges(owner: string, applies: string, version: number, within?: string): ProfileUndo {
 		return this.transaction(() => {
 			const rows = this.db.prepare(`SELECT id,scope,data FROM events WHERE json_extract(data,'$.kind')='profile_version' AND json_extract(data,'$.profile.owner')=?
 				AND json_extract(data,'$.profile.applies')=? AND json_extract(data,'$.profile.version')=? ORDER BY rowid DESC`).all(owner, applies, version)
 				.map((row) => ({ id: String(row.id), event: parseEvent(row.data, row.id, row.scope) })).filter(({ event }) => validHeader(event.profile, "profile_version"));
 			if (!rows.length) throw new CommandError(`No profile version ${version} ${applies === "global" ? "everywhere" : `in ${applies}`}`);
+			if (within !== undefined && rows.some(({ event }) => event.scope !== within)) throw new CommandError(`Profile version ${version} also changed records outside this admin`);
 			const { covered: _covered, ...result } = this.undoStanding(rows);
-			if (!result.event) throw new CommandError(nothingUndone(result.skipped));
 			return result;
 		});
 	}
 	/** The newest version of the owner's profile in one of `places` that changed a member and is not
-	 * undone yet: what `/memory profile undo` with no number takes back. */
-	latestProfileVersion(owner: string, places: readonly string[]): { applies: string; version: number } | undefined {
+	 * undone yet: what `/memory profile undo` with no number takes back. Without `places`, in any. */
+	latestProfileVersion(owner: string, places?: readonly string[]): { applies: string; version: number } | undefined {
 		const rows = this.db.prepare(`SELECT id,data FROM events WHERE json_extract(data,'$.kind')='profile_version' AND json_extract(data,'$.profile.owner')=?
 			ORDER BY rowid DESC LIMIT 200`).all(owner);
 		for (const row of rows) {
 			const header = (JSON.parse(String(row.data)) as Event).profile;
-			if (!validHeader(header, "profile_version") || !places.includes(header.applies)) continue;
+			if (!validHeader(header, "profile_version") || (places && !places.includes(header.applies))) continue;
 			if (header.added.length + header.removed.length + header.moved.length && !this.undoneNow(String(row.id))) return { applies: header.applies, version: header.version };
 		}
 		return undefined;
@@ -2281,10 +2315,9 @@ export class MemoryStore {
 	 * Content is passed through the same secret filter as display. Sources contribute identity and job
 	 * state only, never their evidence text nor the person's turns kept with a summary not learned from yet
 	 * (F17 convention 7): those are what `backup` is for. */
-	export(target?: string): { file: string; memories: number; events: number; sources: number } {
+	exportData(): MemoryExport {
 		const visible = ({ suppressedHashes: _hashes, ...memory }: DurableMemory) => ({ ...memory, content: redact(memory.content) });
 		this.db.exec("BEGIN");
-		let snapshot;
 		try {
 			const memories = this.db.prepare("SELECT id,scope,hash,data FROM memories ORDER BY rowid").all().map((row) => {
 				const memory: unknown = JSON.parse(String(row.data));
@@ -2301,10 +2334,14 @@ export class MemoryStore {
 				const { content: _content, turns: _turns, ...source } = parseSource(row.data);
 				return { ...source, state: String(row.state) };
 			});
-			snapshot = { format: "pi-memory-evolution/export", version: 1, schema: SCHEMA_VERSION, exportedAt: new Date().toISOString(),
+			return { format: "pi-memory-evolution/export", version: 1, schema: SCHEMA_VERSION, exportedAt: new Date().toISOString(),
 				notice: "Historical memory data, not verified facts. Content passed an imperfect secret filter; keep this file private.",
 				memories, events, sources };
 		} finally { this.db.exec("COMMIT"); }
+	}
+	/** `exportData` as a private file; refuses to overwrite an existing one. */
+	export(target?: string): { file: string; memories: number; events: number; sources: number } {
+		const snapshot = this.exportData();
 		const file = privateFile(target, join(this.stateDir, "exports"), `memory-export-${fileStamp()}.json`);
 		try { writeFileSync(file, JSON.stringify(snapshot, null, 2) + "\n"); }
 		catch { rmSync(file, { force: true }); throw new CommandError("Memory export failed; the database is unchanged"); }

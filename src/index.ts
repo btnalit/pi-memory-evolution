@@ -32,11 +32,11 @@ import { hostRoutingPolicy, type HostRoutingPolicy } from './memory/routing-poli
 import { checkHostScope, promptNormalizer, type NormalizePrompt } from './host-prompt.ts';
 import { changedSomething, dreamDue, runDream, summarize, type DreamReport } from './memory/dream.ts';
 import { planHygiene, selectGroups } from './memory/dream-select.ts';
-import { appliesHere, blockOn, residentDropped, residentRows, residentText, withoutBlock, type ResidentRow } from './memory/resident.ts';
+import { blockOn, residentDropped, residentRows, residentText, withoutBlock, type ResidentRow } from './memory/resident.ts';
 import { noticeChanges, noticeText, type HostNoticeChange } from './memory/profile-notice.ts';
 import { member, onProbe } from './memory/profile.ts';
 
-export { openMemoryAdmin, provenanceOf, confidenceOf, MemoryAdminError, type MemoryAdmin, type MemoryAdminOptions, type AdminMemory, type AdminMemoryDetail, type AdminEvent, type AdminChange, type AdminQuality, type Provenance } from "./admin.ts";
+export { openMemoryAdmin, provenanceOf, confidenceOf, MemoryAdminError, type MemoryAdmin, type MemoryAdminOptions, type AdminMemory, type AdminMemoryDetail, type AdminEvent, type AdminChange, type AdminQuality, type AdminProfile, type AdminHabit, type AdminProfileMember, type AdminProfileChange, type AdminSkipped, type MemoryExport, type Provenance } from "./admin.ts";
 
 /** The `kind` of the session usage entries background learning calls are recorded under. */
 export const USAGE_KIND = "memory-evolution";
@@ -772,13 +772,10 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	/** /memory profile: the members that apply here, each with how it got in and when it was last said
 	 * (Habit.lastAt, T9 convention 8). Read only. */
 	const profileView = (current: MemoryStore, scope: string): string => {
-		const records = current.readMemories(), byId = new Map(records.map((m) => [m.id, m]));
-		const out = onProbe(current.profileState().state, (id) => byId.get(id));
-		const here = records.filter((m) => member(m) && appliesHere(m, scope));
+		const here = current.profileMembers(scope);
 		if (!here.length) return `No profile here yet.${dreamPolicy().policy.habits ? "" : " Habits are off (dream.json \"habits\")."}`;
-		here.sort((a, b) => (a.profile!.basis === b.profile!.basis ? 0 : a.profile!.basis === "explicit" ? -1 : 1) || (b.habit?.sessions ?? 0) - (a.habit?.sessions ?? 0) || (a.id < b.id ? -1 : 1));
 		return [`Profile here: ${here.length} member(s). /memory forget <id> takes one out; /memory profile undo [N] [global] undoes a version.`,
-			...here.map((m) => `- ${m.id} (${m.profile!.basis === "explicit" ? "stated" : "inferred"}) ${redact(m.content).replace(/\s+/gu, " ").trim()}; applies ${m.profile!.applies === "global" ? "everywhere" : "in this project"}; since version ${m.profile!.version}; last said ${m.habit?.lastAt?.slice(0, 10) ?? "not known"}${out.has(m.id) ? "; out on probe" : ""}`)].join("\n");
+			...here.map(({ memory: m, probing }) => `- ${m.id} (${m.profile!.basis === "explicit" ? "stated" : "inferred"}) ${redact(m.content).replace(/\s+/gu, " ").trim()}; applies ${m.profile!.applies === "global" ? "everywhere" : "in this project"}; since version ${m.profile!.version}; last said ${m.habit?.lastAt?.slice(0, 10) ?? "not known"}${probing ? "; out on probe" : ""}`)].join("\n");
 	};
 	/** Cross-provider fallback stays on by default and never blocks a route. But a stand-in that takes
 	 * learning input off the user's own machine or network, to a hosted model they never listed in

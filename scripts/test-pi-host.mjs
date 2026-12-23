@@ -312,6 +312,18 @@ try {
 	await startPi(ownPages);
 	await ask('Fix the login page.');
 	assert.equal(hostEntries('notice').length, 3, 'taken: not given to the next process');
+	// The host's page shows the profile and takes a version back, and forward again, as /memory profile would.
+	admin((store) => {
+		const [{ id, content, basis, version, applies, scope }, ...others] = store.profile({ scope: 'member-3' });
+		assert.deepEqual([id, content, basis, version, applies, scope, others], [told3, line, 'inferred', 1, 'global', 'member-3', []]);
+		const undone = store.undoProfile(version, { scope, applies });
+		assert.deepEqual([undone.version, undone.undone, undone.skipped, store.profile()], [1, [told3], [], []]);
+		assert.deepEqual(store.undo(undone.eventIds[0]).skipped, []);
+		assert.deepEqual(store.profile().map((member) => member.id), [told3]);
+		assert.deepEqual(store.get(told3).history.map((event) => event.kind), ['profile_undo', 'profile_undo', 'profile_version']);
+		const data = store.exportData();
+		assert.deepEqual({ ...JSON.parse(readFileSync(store.export().file, 'utf8')), exportedAt: '' }, { ...data, exportedAt: '' });
+	}, 'member-3');
 	admin((store) => store.undo(notice.changes[0].eventIds[0]), 'member-3');
 	assert.equal(admin((store) => store.get(told3), 'member-3').status, 'forgotten', "the person takes it back on the host's page");
 	assert.equal(errors, '');

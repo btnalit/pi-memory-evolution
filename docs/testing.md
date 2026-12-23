@@ -134,7 +134,7 @@ A second script, `scripts/test-pi-host.mjs`, runs with the same command and play
 store, scope, policy, prompt normalizer, `onDigest`, `onResident`, `filter`, `requestHeaders`, `onNotice` and
 `commands: false`, and places the digest and the resident block in messages of the model call. The script checks what the model receives, that the system prompt stays the
 same, that a forget and an undo made through `openMemoryAdmin()` in another process hold in
-the running Pi, that a notice the host did not take comes again in the next session, and that Pi lists no `memory` command when the host wants none. A new host option adds its own steps there.
+the running Pi, that the host's page lists the profile, takes a version back and exports, that a notice the host did not take comes again in the next session, and that Pi lists no `memory` command when the host wants none. A new host option adds its own steps there.
 
 These are real-host integration tests, **not live-provider semantic accuracy tests**.
 

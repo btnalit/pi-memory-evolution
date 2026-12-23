@@ -176,8 +176,9 @@ With habits on, a member's habits join its profile at versions settled on that m
 days, and always apply to the whole member: a member scope has no projects. A habit record in the
 profile carries a `profile` field, and the events that change the profile carry `kind`
 (`profile_version`, `profile_change`, or `profile_undo` for the person's undo of either) and
-`profile` (what they did); readers of records and history that list their fields should pass
-unknown ones through. A record the person kept by an undo also carries `profile.heldAt` or
+`profile` (what they did). The [admin interface](#a-members-profile) shows all of them and lists the
+profile's members; a host that reads an export or the store itself should pass fields it does not know
+through. A record the person kept by an undo also carries `profile.heldAt` or
 `habit.kept`, and the events of one change filed in several scopes share `profile.change`. Releases before 0.13.0 ignore them.
 
 An invalid `policy`, `scope` or `normalizePrompt` throws when the extension loads. Pi reports
@@ -398,7 +399,8 @@ Each entry of `changes` has `applies` (`"global"`, or a project's path), `versio
 change made between two versions), `eventIds`, and five lists of record ids: `added`, `removed`,
 `moved`, `rebased` (now resting on the person's own words) and `replaced` (of `removed`, those a new habit took the
 place of). The text says at most the 3 newest changes per place and counts the rest; `changes` has them all. To take a
-change back, `undo` each of its `eventIds` with the admin. There is one for each scope it was filed in, so a host with one
+version back, call the admin's [`undoProfile(version, { applies })`](#a-members-profile). To take back a change made between
+versions, `undo` each of its `eventIds`: there is one for each scope it was filed in, so a host with one
 `scope` has one. A habit and the one that took its place come back together, so the event of the other may then
 answer that it is already undone.
 
@@ -526,15 +528,18 @@ it through a TypeScript loader ([below](#loading-the-package-outside-pi)).
 | `list({ scope?, include? })` | records; forgotten ones only with `include: "all"` |
 | `search(query, limit?)` | the `/memory search` match, dormant records included |
 | `get(id)` | one record with `history` (events that changed it, newest first) |
-| `preferences()` | the preferences (records about the person rather than the work), not forgotten; habits in the person's profile are among them, but this is not the list of its members |
+| `preferences()` | the preferences (records about the person rather than the work), not forgotten; habits in the person's profile are among them, but this is not the list of its members (`profile()` is) |
+| `profile({ scope? })` | the members of the person's profile, as `/memory profile` lists them ([below](#a-members-profile)) |
+| `undoProfile(version?, { scope?, applies? })` | `{ version, applies, eventIds, undone, skipped }`: one version of the profile taken back, as `/memory profile undo` |
 | `conflicts()` | conflicted records and the records they contradict |
 | `correct(id, content)`, `forget(id)`, `pin(id)`, `unpin(id)` | `{ eventId }` |
 | `confirm(id)` | `{ eventId }`, or `{ eventId: null }` when it was already confirmed |
 | `conflict(id, otherId)` | `{ eventId }`: the user says two records contradict each other |
 | `resolve(keepId)` | `{ eventId }`: `keepId` is right; the records it conflicts with are forgotten |
 | `clear({ scope? })` | `{ eventIds, forgotten }`: every record forgotten, one event per scope |
-| `undo(eventId)` | reverts one event, including one the automatic loop recorded |
-| `export(target?)` | a private JSON file, as `/memory export` |
+| `undo(eventId)` | `{ eventId, skipped }`: reverts one event, including one the automatic loop recorded; `skipped` is empty but for a change to the profile ([below](#a-members-profile)) |
+| `exportData()` | every record, the whole history and the state of each source as one object, content filtered as `/memory show` does |
+| `export(target?)` | the same object in a private JSON file, as `/memory export` |
 | `dreamRuns(limit?)`, `undoDream(runId?)` | dreaming's run log and its undo |
 | `disownedSessions()`, `disownSessions(sessions)`, `reownSessions(sessions)` | sessions marked not the person's, as `/memory notmine --session`: no habit counts them; `{ changed, skipped }` |
 
@@ -616,7 +621,7 @@ again. A record an undo brings back from a forget, a correction or a clear is sh
 and recalled again, but its words stay kept from being learned again as a new record: the undo
 brings the record back, not the learning that was stopped.
 
-One admin works on the whole store, every scope in it: `list` and `clear` take a scope, but `get`,
+One admin works on the whole store, every scope in it: `list`, `profile` and `clear` take a scope, but `get`,
 `correct`, `forget`, `undo` and the dream calls act on any id they are given. That is the admin a
 host with one store per user opens, also when it gives the extension a `scope`
 ([above](#one-capture-origin-per-user)): records the store learned before the host set its scope
@@ -625,7 +630,8 @@ scope lists them and clears them. A `forget` or `clear` there holds for that use
 since with a `scope` a blocked text is blocked in the whole store. A host that keeps several
 projects in one store and acts for one of them opens the admin with that scope,
 `openMemoryAdmin({ stateDir, scope })`. Then `list`, `search`, `clear` and the session marks see only that scope,
-ids and event ids from another scope read as unknown, and the store-wide `export` and `undoDream`
+ids and event ids from another scope read as unknown, `profile` lists only habits filed in it, `undoProfile`
+refuses a version that also changed records elsewhere, and the store-wide `export`, `exportData` and `undoDream`
 throw. `dreamRuns` stays store-wide; it returns run times, counts, cost, models and failure
 codes, not record text. Without `scope` nothing changes.
 
@@ -639,6 +645,45 @@ user. `forget` and `clear` retire records; the text stays in history and backups
 user's memory for good, delete their store directory while no Pi process is using it.
 
 The host `filter` does not apply here: this is the host's own view.
+
+### A member's profile
+
+```ts
+const members = admin.profile({ scope });                        // [{ id, content, basis, applies, … }]
+admin.forget(members[0].id);                                     // takes this one habit out
+const { undone, skipped } = admin.undoProfile(undefined, { scope });  // takes the newest version back, with all it changed
+```
+
+`profile()` lists the habits in the person's profile, what they said outright first, then those counted in most
+sessions. Each has `id`, `content`, `basis` (`explicit`: said outright, or `inferred`: counted over several
+sessions), `applies` (`"global"`, or the path of one project), `scope` (where the record is filed), `since` (when it joined),
+`version` (the one the profile had there when it joined or last moved), `sessions` (how many it was counted in),
+`lastSaidAt` (null when not known) and `probing` (out of the [resident block](#where-the-resident-block-goes) for a while,
+still in the profile). With a `scope`, these are the members a session there has, the same as in `/memory profile`;
+without, all in the store.
+
+`version` is not a handle to the one habit. A version can bring several, and `undoProfile()` takes all of them back. What the person said
+outright often joins between two versions: it then carries the number of the version before it (0 before the first), and undoing
+that version takes back the others and leaves it. So to take one habit out, `forget` it. To take back the change that brought it,
+find the event in `get(id).history` whose `profile.added` holds its id, and `undo` that event; when it is a version's,
+everything filed with it goes back too.
+
+`undoProfile()` takes back the newest version that changed something, or the one given: what it added leaves, what
+it removed or moved goes back. Versions are counted per owner and per place, so a number alone may not name one:
+
+- a number that is found in more than one place needs `applies` (`"global"`, or the project's path);
+- a store that holds the profiles of several owners needs a `scope` of the one meant. Each host `scope` is an owner; all
+  projects of a store without one belong to the same owner.
+
+Without them the call throws rather than guess. A record the person or a later version changed since is left as it
+is and returned in `skipped`, as `{ id, why }`. When that is every record of the version, nothing is written, `eventIds` is empty and
+the call does not throw; only a version that is not there does. Each of `eventIds` can be undone with `undo`, which
+puts the version back. A change made between two versions (a new habit taking the place of an older one, for one)
+is an event of its own, whose `profile.version` is the number of the version before it: `undo` takes it back, also with `skipped`, but throws when nothing of it can be undone.
+
+A record that is or was a habit carries `habit` (the records it was counted from, how often and when last) and
+`profile` (its entry as stored; a forgotten one may still have it), in every method that returns records. An event of
+`get(id).history` that changed the profile has `kind` and `profile`, so a page can tell a version from a correction.
 
 ## Loading the package outside Pi
 
