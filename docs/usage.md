@@ -284,8 +284,9 @@ rename the tool to hide the conflict; an old installation would still run its ho
   through per-device exceptions. Technical questions about memory/recall remain topics.
   Everyday ways of asking (`帮我查一下数据库端口`, `告诉我…`, `…来着？`, `look up the database port for me`)
   find what the bare `数据库端口` finds.
-  A name is found however its letters are cased (`wireguard` and `WireGuard`), and a record about
-  `PostgreSQL` is not offered for `MySQL`.
+  A name is found however its letters are cased (`wireguard` and `WireGuard`) and whether it is written
+  as one word or two (`claudecode` and `Claude Code`), and a record about `PostgreSQL` is not offered for
+  `MySQL`.
   Asking what Pi remembers does not itself trigger a paid learning call.
 - Vague follow-ups use bounded recent **user** messages from the active branch, including
   retained compaction tails and the user turns a compaction summarized away (so `端口呢？`
@@ -413,8 +414,9 @@ measured. A wrong habit costs more here than it did: the agent reads it in every
 
 **See it.** The first session that shows them says so once, with what is kept and how to turn them off.
 `/memory profile` lists them. `/memory status` says whether they are on, how many this session has, and in how
-many sessions they were shown; then how often a line came up again in the same session that showed it, and how
-many of those times your own words were found there. Only those count for the habit.
+many sessions they were shown, counting only sessions that left something to learn from; then how often a line
+came up again in the same session that showed it, and how many of those times your own words were found there.
+Only those count for the habit.
 
 **What it stores.** For each session that showed the lines, which lines it showed (ids only, no text). With
 each summary of such a session, what you typed in it: with the secrets it recognizes taken out, the newest

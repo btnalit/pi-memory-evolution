@@ -1,7 +1,7 @@
 import type { DurableMemory } from "./memory-store.ts";
 import { isPathScope } from "./origin.ts";
 import { clipBytes, fingerprint, redact } from "./privacy.ts";
-import { features, featureOffset, foldPlural, MIXED_CASE } from "./search.ts";
+import { features, featureOffset, foldPlural, LITERALS, MIXED_CASE, recordFeatures } from "./search.ts";
 import { entityKeys, hubLimit, type EntityKey } from "./entities.ts";
 import { memoryQuality } from "./quality.ts";
 import { MIN_FOCUS_COVERAGE } from "./limits.ts";
@@ -22,8 +22,8 @@ function overlap(text: string, query: Set<string>): number {
  * legacy labels, source IDs or dates. Metadata can only help an explicit origin query. */
 /** `link: false` turns entity links off; only the evaluation script and tests use it. */
 type RecallOptions = { includeDormant?: boolean; link?: boolean; /** internal: the second pass, after live records answered nothing */ revive?: boolean;
-	/** internal: the first pass's documents and word counts, which the second pass extends with the dormant states */
-	base?: { documents: readonly Document[]; frequency: ReadonlyMap<string, number>; qualities: ReadonlyMap<string, ReturnType<typeof memoryQuality>> };
+	/** internal: the first pass's documents and word counts, and the dormant states the second pass adds to them */
+	base?: { documents: readonly Document[]; dormant: readonly Document[]; frequency: ReadonlyMap<string, number>; qualities: ReadonlyMap<string, ReturnType<typeof memoryQuality>> };
 	/** internal: keep the words that only ask, after the question without them found nothing */
 	asTyped?: boolean };
 type RankedMemory = { memory: DurableMemory; score: number; rankScore: number; quality: ReturnType<typeof memoryQuality>; coverage: number; matches: string[]; reason?: string };
@@ -46,12 +46,39 @@ type DocumentFeatures = { readonly body: ReadonlySet<string>; readonly mentions:
 	/** the names in mixed case it states, and the words it has only as pieces of them: `mysql` and `sql` */
 	readonly names: readonly string[]; readonly pieces: ReadonlySet<string>;
 	/** how many words the body says: a name does not count again beside its pieces */
-	readonly length: number };
+	readonly length: number;
+	/** its neighbouring English words written as one, `claudecode` for "Claude Code", and where it says them */
+	readonly joined: ReadonlyMap<string, "body" | "aliases"> };
 /** Above this many records the cache is dropped and rebuilt; a store this size is far past any measured one. */
 export const DOCUMENT_CACHE_LIMIT = 50_000;
 const documentCache = new Map<string, { content: string; terms: string; scope: string; features: DocumentFeatures }>();
 /** Test hook: the cache is a pure function of the record text, so clearing it changes no result. */
-export function documentCacheSize(clear = false): number { if (clear) documentCache.clear(); return documentCache.size; }
+export function documentCacheSize(clear = false): number { if (clear) for (const kept of [documentCache, originCache, writtenApart, writtenTogether]) kept.clear(); return documentCache.size; }
+/** The words that any record read so far holds as two neighbours, and those it holds as one: what is in neither
+ * need not be looked for record by record. They only grow, so a record edited since leaves a word too many. */
+const writtenApart = new Set<string>(), writtenTogether = new Set<string>();
+/** Shorter ones are too often a word of their own: "to do", "is it". */
+const MIN_JOINED = 5;
+/** An English word, and the next one when a single space or hyphen is between them. */
+const NEIGHBOURS = /(?<![A-Za-z0-9_])[A-Za-z][A-Za-z0-9]*(?=([ -][A-Za-z][A-Za-z0-9]*)(?![A-Za-z0-9_]))/gu;
+/** Each two neighbouring words of a text, written as one: `claudecode` for "Claude Code". Not those of a path. */
+function eachPair(text: string, found: (one: string, pair: string) => void): void {
+	const prose = /\/|\.\w|-\w+-/u.test(text) ? text.replace(LITERALS, "\n") : text;
+	for (const [word, next] of prose.matchAll(NEIGHBOURS)) {
+		const one = (word + next!.slice(1)).toLowerCase();
+		if (one.length >= MIN_JOINED) found(one.endsWith("s") ? foldPlural(one) : one, word + next);
+	}
+}
+/** What an origin says: a store has few of them and many records of each. */
+const originCache = new Map<string, ReadonlySet<string>>();
+function originWords(scope: string): ReadonlySet<string> {
+	let words = originCache.get(scope);
+	// Only a working-directory path says anything about a topic; an opaque host label (one per user,
+	// the same on every record) or `legacy` would only match prompts that happen to name it.
+	if (!words) originCache.set(scope, words = new Set(!isPathScope(scope) ? [] : [scope, scope.split(/[\\/]/u).at(-1) ?? ""]
+		.flatMap((text) => [...features(text, false, 'both')]).filter((word) => !word.startsWith("concept:"))));
+	return words;
+}
 /** The names in mixed case in a text, in lower case, each with the words it is split into. */
 const namesIn = (text: string) => new Map([...text.matchAll(MIXED_CASE)].map(([name]) => [foldPlural(name.toLowerCase()), [...features(name, false, true)]] as const));
 /** A record's search features. `features()` is a pure function of its text, so the result is kept
@@ -63,32 +90,27 @@ function documentFeatures(memory: DurableMemory): DocumentFeatures {
 	const terms = (memory.searchTerms ?? []).join(" ");
 	const hit = documentCache.get(memory.id);
 	if (hit && hit.content === memory.content && hit.terms === terms && hit.scope === memory.scope) return hit.features;
-	// Within one record, the body and mention texts are often identical: segment them once.
-	const local = new Map<string, Set<string>>();
-	const tokenize = (text: string) => {
-		let result = local.get(text);
-		if (!result) { result = features(text, false, 'both'); local.set(text, result); }
-		return result;
-	};
-	const mentions = tokenize(memory.content), aliases = tokenize(terms);
-	const names = [...namesIn(`${memory.content}\n${terms}`).keys()];
-	const alone = new Set(names.length ? [memory.content, terms].flatMap((text) => [...features(text, false, 'whole')]) : []);
+	const content = recordFeatures(memory.content), listed = recordFeatures(terms);
+	const names = [...new Set([...`${memory.content}\n${terms}`.matchAll(MIXED_CASE)].map(([name]) => foldPlural(name.toLowerCase())))];
 	// A quoted question in an incident/replay note is a mention, not its answer.
-	const said = memory.content.replace(/“[^”\n]*[?？]”|「[^」\n]*[?？]」|"[^"\n]*[?？]"/gu, ' '), body = tokenize(said);
+	const said = memory.content.replace(/“[^”\n]*[?？]”|「[^」\n]*[?？]」|"[^"\n]*[?？]"/gu, ' ');
+	const body = said === memory.content ? content : recordFeatures(said);
+	const joined = new Map<string, "body" | "aliases">();
+	eachPair(terms, (one) => { joined.set(one, "aliases"); writtenApart.add(one); });
+	eachPair(said, (one) => { joined.set(one, "body"); writtenApart.add(one); });
+	for (const { words } of [content, listed]) for (const word of words) if (word.length >= MIN_JOINED && word < "{" && word >= "a") writtenTogether.add(word);
 	const computed: DocumentFeatures = {
-		body,
-		mentions,
-		aliases,
-		// Only a working-directory path says anything about a topic; an opaque host label (one per user,
-		// the same on every record) or `legacy` would only match prompts that happen to name it.
-		origin: new Set(!isPathScope(memory.scope) ? [] : [...tokenize(memory.scope),
-			...tokenize(memory.scope.split(/[\\/]/u).at(-1) ?? "")].filter((word) => !word.startsWith("concept:"))),
-		entities: entityKeys(memory, mentions),
+		body: body.words,
+		mentions: content.words,
+		aliases: listed.words,
+		origin: originWords(memory.scope),
+		entities: entityKeys(memory, content.words),
 		names,
-		pieces: new Set(names.length ? [...mentions, ...aliases].filter((word) => !alone.has(word)) : []),
-		length: names.length ? features(said, false, true).size : body.size,
+		pieces: new Set(names.length ? [...content.words, ...listed.words].filter((word) => !content.outside.has(word) && !listed.outside.has(word)) : []),
+		length: body.said,
+		joined,
 	};
-	if (documentCache.size >= DOCUMENT_CACHE_LIMIT) documentCache.clear();
+	if (documentCache.size >= DOCUMENT_CACHE_LIMIT) { documentCache.clear(); originCache.clear(); }
 	documentCache.set(memory.id, { content: memory.content, terms, scope: memory.scope, features: computed });
 	return computed;
 }
@@ -130,6 +152,26 @@ function readerFor(text: string): (d: Document) => Document {
 	};
 }
 
+/** Reads the records for a question that writes as one what a record writes as two words, or the other way
+ * round: "claudecode 端口" and "Claude Code 端口是…", "open webui" and "openwebui". The record then says the
+ * asked words. Only exactly the same letters, only two words, and never a list of names. */
+function joinedReader(text: string, asked: Iterable<string>): (d: Document) => Document {
+	const together = [...asked].filter((word) => writtenApart.has(word));
+	const apart = new Map<string, string[]>();
+	eachPair(text, (one, pair) => { if (writtenTogether.has(one) && !apart.has(one)) apart.set(one, [...features(pair, false, true)]); });
+	if (!together.length && !apart.size) return (d) => d;
+	return (d) => {
+		const body: string[] = [], aliases: string[] = [];
+		for (const word of together) { const where = d.joined.get(word); if (where) (where === "body" ? body : aliases).push(word); }
+		for (const [one, words] of apart) {
+			if (d.body.has(one)) body.push(...words);
+			if (d.aliases.has(one)) aliases.push(...words);
+		}
+		if (!body.length && !aliases.length) return d;
+		return { ...d, body: new Set([...d.body, ...body]), mentions: new Set([...d.mentions, ...body]), aliases: new Set([...d.aliases, ...aliases]) };
+	};
+}
+
 /** A short question of its own, not a task prompt or a follow-up: "车保养做了吗？", "did the car service happen?". */
 const ASKED = /[?？]\s*$|(?:[吗呢么嘛没]|没有|如何|怎么样了?|怎样了?|多少|几[点号天个次]?|哪[里儿天个些家])[\s。.!！]*$|^\s*(?:did|does|is|are|was|were|has|had|what|when|where|which|who|how|why)\b/iu;
 /** Features a question may have and still count as asking about one thing. */
@@ -163,14 +205,20 @@ function evaluateOnce(memories: readonly DurableMemory[], prompt: RecallInput, n
 	const diagnostics: RecallDiagnostics = { mode: plan.mode, query: [...query].slice(0, 32), context: [...context].slice(0, 32),
 		eligible: active.length, excluded: memories.length - active.length, matched: 0, selected: [], candidates: [],
 		exclusions: memories.filter(m => excludedReason(m)).slice(0, 10).map(m => ({ id: clipBytes(redact(m.id), 120), reason: excludedReason(m)! })) };
-	if (!query.size) return { ranked: [] as RankedMemory[], diagnostics, documents: [] as Document[], query, unknown: new Set<string>(), evaluated: [] as RankedMemory[], canRevive: false, shortened: false, frequency: new Map<string, number>(), qualities };
+	if (!query.size) return { ranked: [] as RankedMemory[], diagnostics, documents: [] as Document[], dormant: [] as Document[], query, unknown: new Set<string>(), evaluated: [] as RankedMemory[], canRevive: false, shortened: false, frequency: new Map<string, number>(), qualities };
 	// Segmentation of the stored records is the cost of every recall (Intl.Segmenter over every
 	// record, every prompt), so it is cached across calls - see documentFeatures. Queries are never cached.
 	// The second pass is the first pass's store plus the dormant states, so it reuses what the first pass
-	// counted and only reads the dormant states: on a large store, counting again is most of its cost.
-	const read = readerFor(`${plan.query}\n${plan.context ?? ''}`);
-	const added = options.revive ? active.filter(revivable).map((memory) => read({ memory, ...documentFeatures(memory) })) : [];
-	const documents = options.base ? [...options.base.documents, ...added] : active.map((memory) => read({ memory, ...documentFeatures(memory) }));
+	// counted and only adds the dormant states: on a large store, counting again is most of its cost.
+	const typed = `${plan.query}\n${plan.context ?? ''}`, named = readerFor(typed);
+	const read = (records: readonly DurableMemory[]) => {
+		// joinedReader looks for what the records hold, so they are all read first.
+		const documents: Document[] = records.map((memory) => ({ memory, ...documentFeatures(memory) }));
+		const joined = joinedReader(typed, [...query, ...context]);
+		return documents.map((d) => joined(named(d)));
+	};
+	const added = options.base?.dormant ?? [];
+	const documents = options.base ? [...options.base.documents, ...added] : read(active);
 	const unknown = new Set<string>();
 	const frequency = new Map<string, number>();
 	const weights = new Map([...query, ...context].map((word) => {
@@ -321,9 +369,10 @@ function evaluateOnce(memories: readonly DurableMemory[], prompt: RecallInput, n
 	// none ("any progress?") revives nothing, and a second pass that no dormant state shares a subject
 	// word with is not run: on a large store it would re-weigh every
 	// record for nothing on each question the store cannot answer.
-	const canRevive = !ranked.length && !options.revive && askedDirectly && askedSubjects.length > 0 && memories.some(m => m.kind === 'project_state' && qualities.get(m.id)!.dormant
-		&& !excludedState(m) && (({ body, mentions, aliases, origin }) => askedSubjects.some(word => body.has(word) || aliases.has(word) || mentions.has(word) || origin.has(word)))(read({ memory: m, ...documentFeatures(m) })));
-	return { ranked, diagnostics, documents: documents.filter(d => !revivable(d.memory)), query, unknown, evaluated, canRevive, shortened, frequency, qualities };
+	const dormant = ranked.length || options.revive || !askedDirectly || !askedSubjects.length ? []
+		: read(memories.filter(m => m.kind === 'project_state' && qualities.get(m.id)!.dormant && !excludedState(m)));
+	const canRevive = dormant.some(({ body, mentions, aliases, origin }) => askedSubjects.some(word => body.has(word) || aliases.has(word) || mentions.has(word) || origin.has(word)));
+	return { ranked, diagnostics, documents: documents.filter(d => !revivable(d.memory)), dormant, query, unknown, evaluated, canRevive, shortened, frequency, qualities };
 }
 function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: number, options: RecallOptions) {
 	const plan = typeof prompt === 'string' ? resolveRecallQuery(prompt) : prompt;
@@ -334,7 +383,7 @@ function evaluate(memories: readonly DurableMemory[], prompt: RecallInput, now: 
 	const typed = first.shortened && !first.ranked.length ? evaluateOnce(memories, plan, now, { ...options, asTyped: true }) : undefined;
 	if (typed?.ranked.length) return { ...typed, revived: false };
 	for (const live of typed ? [first, typed] : [first]) if (live.canRevive) {
-		const second = evaluateOnce(memories, plan, now, { ...options, asTyped: live === typed, revive: true, base: { documents: live.documents, frequency: live.frequency, qualities: live.qualities } });
+		const second = evaluateOnce(memories, plan, now, { ...options, asTyped: live === typed, revive: true, base: { documents: live.documents, dormant: live.dormant, frequency: live.frequency, qualities: live.qualities } });
 		// A revived answer is never linked: the second pass returns no documents for the records it revived.
 		if (second.ranked.length) return { ...second, revived: true };
 	}
