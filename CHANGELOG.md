@@ -2,6 +2,17 @@
 
 All notable changes to pi-memory-evolution are documented here.
 
+## [0.13.1](https://github.com/btnalit/pi-memory-evolution/compare/v0.13.0...v0.13.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **commands:** a change by hand prints the command that takes it back ([#148](https://github.com/btnalit/pi-memory-evolution/issues/148)) ([87f0add](https://github.com/btnalit/pi-memory-evolution/commit/87f0adde968dbce573897328d9bab8b7296bf568))
+* **dream:** free tidying keeps records about something else ([#150](https://github.com/btnalit/pi-memory-evolution/issues/150)) ([b44e0c4](https://github.com/btnalit/pi-memory-evolution/commit/b44e0c4b6368fd38b4e8978bc6cf501a70344b0f))
+* **recall:** a name written as one word or two is the same name ([#152](https://github.com/btnalit/pi-memory-evolution/issues/152)) ([ed8c70e](https://github.com/btnalit/pi-memory-evolution/commit/ed8c70e1d38166d6532919194d2802ce60bfe12a))
+* **recall:** find a name in any case, and do not take MySQL for PostgreSQL ([#146](https://github.com/btnalit/pi-memory-evolution/issues/146)) ([fdc8c84](https://github.com/btnalit/pi-memory-evolution/commit/fdc8c844b2ed687192b308c8e491abcf87323a21))
+* **store:** an export leaves out the person's turns that wait to be learned from ([#151](https://github.com/btnalit/pi-memory-evolution/issues/151)) ([f2e815d](https://github.com/btnalit/pi-memory-evolution/commit/f2e815dc0d600e0594213e49c7474470cc240980))
+
 ## [0.13.0](https://github.com/btnalit/pi-memory-evolution/compare/v0.12.2...v0.13.0) (2026-12-23)
 
 
