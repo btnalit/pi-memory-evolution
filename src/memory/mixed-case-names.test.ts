@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { excerpt, rankMemories, resolveRecallQuery, retrieveMemories, selectRelevantMemories } from "./retriever.ts";
 import { queryFeatures } from "./query.ts";
-import { features } from "./search.ts";
+import { features, recordFeatures } from "./search.ts";
 import type { DurableMemory } from "./memory-store.ts";
 
 // Words are split where the case changes: "WireGuard" was `wire` + `guard` and shared no word with "wireguard",
@@ -115,6 +115,17 @@ test("whole names are words for recall only", () => {
 	for (const recall of ["whole", "both"] as const) assert.ok(!["user", "work"].some((word) => features("usEr 和 woRk2", false, recall).has(word)), recall);
 	// A path keeps its case and is no name; a name without a lower-to-upper change was one word already.
 	for (const words of [whole, both]) assert.ok(words.has("literal:src/fooBar.ts") && !words.has("foobar") && words.has("vscode") && words.has("ipv6"));
+});
+
+test("a record read once holds what three readings of it hold", () => {
+	const parts = ["WireGuard", "PostgreSQL16", "MySQL", "getUserName", "iPhone", "usEr", "sql", "端口号", "重启", "王磊", "database", "checks", "src/fooBar.ts", "的", "，", ".", "'s", "_", "é", "İ", "3.5", " "];
+	const texts = ["", "没有名字的一句话", "The iPhone's cable and MySQL.port, Zoë's", "İİ 重启WireIt", ...parts.flatMap((a) => parts.flatMap((b) => [`${a}${b}`, `${a} ${b} WireGuard${a}`, `重启${a}${b}iPhone，${a}`]))];
+	for (const text of texts) {
+		const once = recordFeatures(text);
+		assert.deepEqual([...once.words], [...features(text, false, "both")], text);
+		assert.deepEqual([...once.outside].sort(), [...features(text, false, "whole")].sort(), text);
+		assert.equal(once.said, features(text, false, true).size, text);
+	}
 });
 
 test("a pasted run of letters or digits costs no time", () => {
