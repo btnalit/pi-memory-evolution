@@ -48,7 +48,7 @@ class World {
 		const said = [...this.byId.values()].filter((m) => !m.habit).flatMap((m) => seenOf(m).map(([session, d]) => ({ session, scope: m.scope, day: d })));
 		return { byId: new Map(this.byId), notOwn: this.notOwn, disowned: this.disowned, book: dayBook([...said, ...this.sources], this.notOwn), now, runId: 'run1',
 			blocked: () => false, reverted: (m) => this.reverted.has(m.id), join, clocks: (owner, applies) => this.clocks[owner]?.[applies],
-			lasting: this.lasting, warn: (line) => this.warnings.push(line), probeEvery: this.probeEvery };
+			lasting: this.lasting, warn: (line) => this.warnings.push(line), probeEvery: this.probeEvery, entry: null };
 	}
 	plan(join = true, replaced = new Map<string, { owner: string; by: string }>()): ProfilePlan[] { return planProfile(this.habits, replaced, this.ctx(join), this.setAside); }
 	apply(plans: ProfilePlan[]) {
@@ -97,7 +97,7 @@ test('a clock settles a version once it has run 7 data days since the last one, 
 	assert.deepEqual(second.map((p) => [p.header.applies, p.header.version, p.groups.length]), [['global', 2, 0], ['/a', 2, 0]]);
 });
 
-test('counts and wording are brought up to date only at a version, in its event, and are no membership change', () => {
+test('counts are brought up to date only at a version, in its event, and are no membership change; an entry keeps its wording (F20)', () => {
 	const w = new World();
 	w.sources.push(...work('/a', ...span(60, 7)));
 	const records = three(w, 'check');
@@ -113,7 +113,8 @@ test('counts and wording are brought up to date only at a version, in its event,
 	const [, a] = versions(w.run());
 	assert.deepEqual([a!.header.added, a!.header.removed, a!.header.moved, a!.updated], [[], [], [], 1]);
 	assert.equal(a!.groups[0]!.changes[0]!.habit!.sessions, 4);
-	assert.equal(a!.groups[0]!.changes[0]!.content, 'Run the full check first');
+	assert.equal(a!.groups[0]!.changes[0]!.content, 'Habit k1');
+	assert.equal(w.habits.patterns[0]!.statement, 'Habit k1', 'the pattern is worded as its entry');
 	assert.equal(a!.groups[0]!.expected.get(id), 1, 'written only if the record is as the plan saw it');
 });
 
@@ -994,4 +995,8 @@ test('the probe reads the sessions a habit was said in as its count does (T8 con
 	assert.deepEqual([...new Set(days.values())].sort(), count.evidence);
 	assert.deepEqual([...days.keys()].sort(), ['check0', 'check1', 'check2', 'm2'], 'a merged record counts as the one it went into; not their own, or another owner\'s, does not');
 	assert.equal(days.get('check1'), day(22), 'a session on the first day it was seen');
+	// Nor one the entry check found not to say it (F20).
+	const check = { yes: ['check0', 'check1', 'm2'], no: ['check2'] };
+	assert.deepEqual([...sessionDays(cites, 'local', w.byId, w.notOwn, book, undefined, { check }).keys()].sort(), ['check0', 'check1', 'm2']);
+	assert.equal(countPattern({ ...p, check, cites }, w.byId, w.notOwn, book).habit.sessions, 3);
 });

@@ -17,7 +17,7 @@ const CONCEPTS: [string, RegExp][] = [
 	["auth", /认证|鉴权|\b(?:auth|authentication|authorization)\b/giu],
 	["reuse", /复用|重用|\breus(?:e|ed|ing)\b/giu],
 	["database", /数据库|\bdatabases?\b/giu],
-	["port", /端口|\bports?\b/giu],
+	["port", /端口(?:号(?![码段池表]))?|\bports?\b/giu],
 	["network", /网络|\bnetwork(?:s|ing)?\b/giu],
 	["bluetooth", /蓝牙|\bbluetooth\b/giu],
 	["audio", /音响|音频|\b(?:audio|speakers?)\b/giu],

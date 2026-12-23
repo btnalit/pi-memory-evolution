@@ -78,6 +78,24 @@ handles Chinese/English asking/remembering phrases; technical memory/recall ques
 retain those concepts. Unknown single-character query subjects remain unmatched barriers,
 not permission to inherit an old topic or generate CJK fragment matches.
 
+Words that only ask (`帮我查一下…`, `告诉我…`, `请问…`, `…来着`, `look up … for me`, `let me know …`) are
+not a subject either. Left in, `查` or `up` was a second subject the record had to state, so
+`帮我查一下数据库端口` was refused as `subject-attribute-mismatch` where `数据库端口` found its record.
+Recall and follow-up detection leave these phrases out of the question. A request in a conversation
+(`帮我查一下它的端口`) keeps the subject it refers to, and one with nothing else in it (`帮我查一下`)
+continues the topic there is, or recalls nothing. Three things keep this from costing a record:
+
+- They are phrases, cut out only as whole words: `查` in `查重` or `审查` and `请教` in `申请教室` stay.
+- With one word left and no conversation behind it (`看一下代码`), the prompt is as likely to ask for work
+  on that thing as for a memory of it. It keeps its request words, so a lone match stays as thin as before.
+- A question that finds nothing without them is judged once more as it was typed. In
+  `顺便帮我查一下数据库端口` the one name left would be `顺便`, and the record does not state it.
+
+Records, and the word sets of `features()` and `queryFeatures()`, are not touched. The list is finite: a
+request phrased another way still counts as a subject. `find the …` and `give me the …` are left off
+on purpose, because in a coding session they ask for work at least as often. Where the segmenter reads
+across the request (`查下车险` as `下车` + `险`), the question is left as it was.
+
 The live current-turn prompt is not a REPLAYED history turn and is bounded separately: up to
 65,536 UTF-8 bytes reach feature extraction, not the 2,048-byte-per-turn budget above. A real
 task description routinely runs past one turn's bound — a pasted stack trace, diff or spec
@@ -619,12 +637,12 @@ multi-day TUI trial. See [README.md](../README.md) for commands/recovery, and th
 [follow-up review](review-0.2.md) for previously reproduced defects and validation limits.
 
 Background consolidation ("dreaming"): summary versioning shipped in 0.7.0; deterministic hygiene
-and model dreaming ship in 0.8.0 (tables `dream_runs` and `dream_seen`); habits ship in 0.13.0
-(record fields `seen` and `habit`, metadata `dream_habits`). A record keeps the sessions and days
+and model dreaming ship in 0.8.0 (tables `dream_runs` and `dream_seen`); habits ship in 0.13.0, on
+by default (record fields `seen` and `habit`, metadata `dream_habits`; `"habits": false` in dream.json turns them off). A record keeps the sessions and days
 it was said in, and a summary of another session that restates it word for word adds its session
 instead of being dropped (not a project state, whose seven-day cap nothing but a replacement
 resets). The resident block, a few fixed lines from the person's profile placed at the start of
-every session, exists but is off by default: dream.json `resident`, with `habits` on too, turns it
-on, and a host that takes the digest itself gets none. See the
+every session, is off by default: dream.json `"resident": true` turns it on, with `habits` on,
+and a host that takes the digest itself gets none. See the
 [Phase 3 profile spec](phase3-profile/phase3-profile-spec.md) and the
 [dreaming design and delivery plan](dreaming.md).

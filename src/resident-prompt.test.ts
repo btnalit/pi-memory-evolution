@@ -9,6 +9,8 @@ import { MemoryStore, type Source } from './memory/memory-store.ts';
 import { DEFAULT_DREAM_POLICY } from './memory/dream-policy.ts';
 import { runDream } from './memory/dream.ts';
 import { HABIT_PROMPT } from './memory/patterns.ts';
+import { ENTRY_PROMPT } from './memory/entry.ts';
+import { passEntries } from '../scripts/eval-profile/passed.ts';
 import { RESIDENT_HEADER } from './memory/resident.ts';
 import { openDatabase } from './memory/sqlite.ts';
 import type { CompleteMemory } from './adapter/pi-api.ts';
@@ -24,6 +26,7 @@ const SAID_PNPM: Group = { ...PNPM, category: 'tools', lasting: true };
 const RULE = 'Always use pnpm for installs.';
 /** A model that groups the records it is shown by keyword, each group the same habit as before. */
 const grouping = (groups: Group[]): CompleteMemory => async (_ctx, system, input) => {
+	if (system === ENTRY_PROMPT) return { model: 'fake/model', text: passEntries(input, groups.map((g) => g.match)) };
 	if (system !== HABIT_PROMPT) return { model: 'fake/model', text: JSON.stringify({ operations: [] }) };
 	const sent = JSON.parse(input) as { habits?: { id: string; statement: string }[]; records: { id: string; content: string }[] };
 	const patterns = groups.map((g) => ({ statement: g.statement, same: sent.habits?.find((h) => h.statement === g.statement)?.id ?? null,
@@ -76,7 +79,7 @@ const dreamWith = dream;
 const BLOCK_LINE = '- Run the full check before opening a pull request (inferred)';
 
 test('off by default, and with habits off: the system prompt gains nothing', async () => {
-	for (const policy of [undefined, { habits: true }, { resident: true }]) {
+	for (const policy of [undefined, { habits: true }, { habits: false, resident: true }]) {
 		const f = await load(policy);
 		try {
 			const out = await f.prompt('How do I open a pull request?');

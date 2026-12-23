@@ -1,0 +1,117 @@
+{
+	"rules": "C",
+	"gaps": [
+		5,
+		6
+	],
+	"users": 3000,
+	"results": {
+		"train": {
+			"sparse": {
+				"lastingOut": {
+					"values": [
+						0.397,
+						0.387
+					],
+					"difference": -0.01,
+					"ci": [
+						-0.014,
+						-0.006
+					]
+				},
+				"lastingExits": {
+					"values": [
+						0.278,
+						0.271
+					],
+					"difference": -0.007,
+					"ci": [
+						-0.01,
+						-0.004
+					]
+				},
+				"stoppedIn": {
+					"values": [
+						0.058,
+						0.061
+					],
+					"difference": 0.003,
+					"ci": [
+						0.001,
+						0.006
+					]
+				}
+			},
+			"normal": {
+				"lastingOut": {
+					"values": [
+						1.189,
+						1.06
+					],
+					"difference": -0.129,
+					"ci": [
+						-0.144,
+						-0.114
+					]
+				},
+				"lastingExits": {
+					"values": [
+						0.781,
+						0.696
+					],
+					"difference": -0.086,
+					"ci": [
+						-0.096,
+						-0.075
+					]
+				},
+				"stoppedIn": {
+					"values": [
+						0.12,
+						0.127
+					],
+					"difference": 0.007,
+					"ci": [
+						0.004,
+						0.012
+					]
+				}
+			},
+			"heavy": {
+				"lastingOut": {
+					"values": [
+						2.174,
+						1.93
+					],
+					"difference": -0.243,
+					"ci": [
+						-0.266,
+						-0.223
+					]
+				},
+				"lastingExits": {
+					"values": [
+						1.45,
+						1.29
+					],
+					"difference": -0.16,
+					"ci": [
+						-0.175,
+						-0.146
+					]
+				},
+				"stoppedIn": {
+					"values": [
+						0.355,
+						0.356
+					],
+					"difference": 0,
+					"ci": [
+						0,
+						0.001
+					]
+				}
+			}
+		}
+	}
+}

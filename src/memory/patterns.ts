@@ -20,7 +20,7 @@ import { quotesOf } from "./quality.ts";
  * different days or more, HABIT_SPAN_DAYS calendar days or more from first to last, is written as one
  * ordinary preference record (`habit` set) and reaches the agent the way every record does, through
  * the digest and recall, under the host's filter. It leaves when it has been absent longer than its
- * exit line, max(14, 2 × the longest of its last 5 gaps), counted in data days of where it applies,
+ * exit line, max(14, 2 × the longest of its last 6 gaps), counted in data days of where it applies,
  * and at once when a newer pattern replaces it.
  *
  * The model groups; it never counts. One record restated in five sessions, or one session that said
@@ -33,6 +33,8 @@ export const HABIT_SESSIONS = 3;
 export const HABIT_DATA_DAYS = 3;
 /** Calendar days from the first evidence day to the last, so a burst in one week is not a habit. */
 export const HABIT_SPAN_DAYS = 7;
+/** Different days, each in a session of its own, on which the whole of an inferred entry's wording was said (I17). */
+export const WHOLE_DAYS = 2;
 /** The records one call reads, as sent. The real store this was sized on held 306 records, ~62 KB. */
 export const HABIT_INPUT_BYTES = 64_000;
 /** The patterns found so far, as sent beside the records. */
@@ -45,7 +47,8 @@ export const MAX_PATTERNS = 300;
  * outright on, so every place it was said keeps room (T4 convention 20). */
 export const MAX_BASIS_KEPT = 56;
 const DAY_MS = 86_400_000;
-const HABIT_KINDS: ReadonlySet<string> = new Set(["preference", "decision"]);
+/** The kinds that say what the person wants: all a habit is found in. */
+export const HABIT_KINDS: ReadonlySet<string> = new Set(["preference", "decision"]);
 /** Records whose evidence is the person's own words or their correction: what a habit said outright
  * rests on (I5, T5 convention 2). */
 const STATED: ReadonlySet<string> = new Set(["user_statement", "manual_correction"]);
@@ -104,7 +107,43 @@ export interface Pattern {
 	scope?: PatternScope;
 	/** The UTC day it was turned down. Missing on older lists: the day its habit record last changed. */
 	dismissedOn?: string;
+	/** What the entry check (entry.ts) made of it, and what it still has to be asked. Working state. */
+	check?: Check;
+	/** Records of an entry in the profile that learning replaced with something the person said since: they
+	 * still stand for this entry, as what was said since is asked about on its own (`splitReplaced`). */
+	holds?: string[];
 }
+/** What a pattern carries of the entry check (F20): sessions, as the host counts sessions. */
+export interface Check {
+	/** The person's sessions whose own record says the whole of its wording, as the check judged them; the wording
+	 * is the check's from then on. Missing: never judged. */
+	yes?: string[];
+	/** The sessions that say the same thing but only part of the wording: they count as evidence of it, not as
+	 * saying it. */
+	part?: string[];
+	/** The sessions that do not say it: they never count for this pattern again (I17). */
+	no?: string[];
+	/** The records of the person's own words the check was shown: one it has not seen is asked about, also in a
+	 * session already judged by its summary. */
+	heard?: string[];
+	/** The person's words that lay it down as a rule, found in their own message, and the session of it. */
+	says?: { session: string; text: string };
+	/** The pattern it is only a case of: it stays out while that one is in the profile. */
+	under?: string;
+	/** The patterns it is claimed to replace that the check has not called replaced, each with the sessions that
+	 * was judged on: none yet, or it waits to be asked. Such a claim changes nothing (convention 4). */
+	claims?: Record<string, string[]>;
+	/** It waits to be asked: `lasting`, the reply that found it called it so; `of`, the entry the person's new
+	 * statement was found under; `fails`, the calls in a row that gave no usable answer; `down`, the sessions it
+	 * had when it was set down after MAX_CHECK_FAILURES of them, until another one says it. */
+	asks?: { lasting?: true; of?: string; fails?: number; down?: string[] };
+}
+/** Calls in a row without a usable answer after which a pattern is set down until it is said again. */
+export const MAX_CHECK_FAILURES = 3;
+/** Sessions kept in each list of a check; more than a pattern can cite (MAX_HABIT_CITES records) only when
+ * records were said in many. The newest are kept. */
+const MAX_CHECK_LIST = 1024;
+const CHECK_LISTS = ["yes", "part", "no", "heard"] as const;
 export interface HabitState {
 	version: 1;
 	/** Per owner: what was read up to (an events watermark), and records a full input left out. */
@@ -122,6 +161,29 @@ export interface HabitState {
 	replaced?: Record<string, string>;
 }
 const str = (v: unknown, max = 4096): v is string => typeof v === "string" && !!v && v.length <= max;
+const strs = (v: unknown): v is string[] => Array.isArray(v) && v.length <= MAX_CHECK_LIST && v.every((x) => str(x, 512));
+/** A check read wide: a part that does not read is left out, as if it had never been asked. */
+function readCheck(value: unknown): Check | undefined {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+	const v = value as Check, out: Check = {};
+	for (const k of CHECK_LISTS) if (strs(v[k])) out[k] = v[k];
+	if (v.says && typeof v.says === "object" && str(v.says.session, 512) && str(v.says.text)) out.says = { session: v.says.session, text: v.says.text };
+	if (str(v.under, 64)) out.under = v.under;
+	const plain = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
+	if (plain(v.claims)) out.claims = Object.fromEntries(Object.entries(v.claims).filter((e): e is [string, string[]] => str(e[0], 64) && strs(e[1])));
+	if (plain(v.asks)) out.asks = { ...(v.asks.lasting === true ? { lasting: true as const } : {}), ...(str(v.asks.of, 64) ? { of: v.asks.of } : {}),
+		...(Number.isSafeInteger(v.asks.fails) && v.asks.fails! > 0 ? { fails: v.asks.fails } : {}), ...(strs(v.asks.down) ? { down: v.asks.down } : {}) };
+	return tidyCheck(out);
+}
+/** A check without its empty parts, its lists cut to the newest; none when nothing is left. */
+export function tidyCheck(c: Check): Check | undefined {
+	for (const k of CHECK_LISTS) if (c[k]) c[k] = [...new Set(c[k])].slice(-MAX_CHECK_LIST);
+	if (c.claims && !Object.keys(c.claims).length) delete c.claims;
+	if (!c.no?.length && !c.yes) delete c.no;
+	if (!c.part?.length) delete c.part;
+	if (!c.heard?.length) delete c.heard;
+	return Object.keys(c).length ? c : undefined;
+}
 /** Anything else is read as no state at all: the next run reads every record again. */
 export function parseHabitState(value: unknown): HabitState | undefined {
 	if (!value || typeof value !== "object") return undefined;
@@ -138,6 +200,9 @@ export function parseHabitState(value: unknown): HabitState | undefined {
 		if (p.category !== undefined && !CATEGORIES.has(p.category)) delete p.category;
 		if (p.scope !== undefined && !SCOPES.has(p.scope)) delete p.scope;
 		if (p.dismissedOn !== undefined && !(typeof p.dismissedOn === "string" && DAY.test(p.dismissedOn))) delete p.dismissedOn;
+		const check = readCheck(p.check);
+		if (check) p.check = check; else delete p.check;
+		if (p.holds !== undefined && !strs(p.holds)) delete p.holds;
 	}
 	return s;
 }
@@ -289,7 +354,9 @@ export function judgeHabits(text: string, input: Pick<HabitInput, "labels" | "ha
 	return { found, setAside, notCompared };
 }
 
-const fold = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[\p{P}\p{S}\s]+/gu, " ").trim();
+/** The report's name for wording the habit call gave to a line whose wording is settled. */
+export const KEPT_WORDING = "habits: new wording for a line whose wording stands";
+export const fold = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[\p{P}\p{S}\s]+/gu, " ").trim();
 const newKey = () => randomBytes(6).toString("hex");
 /** A fresh pattern key, for a pattern whose record id the person's own record now holds (T5 convention 1). */
 export const newPatternKey = newKey;
@@ -329,13 +396,25 @@ export function wordedFrom(statement: string, records: readonly string[]): "same
 }
 
 /** Joins what one reply found to the owner's patterns. Returns the keys of patterns a newer one
- * replaced, mapped to the key that replaced them: only the model's claims, which profile.ts judges
- * and carries out (convention 17), so every pattern stays in the list here. The keys of patterns this
- * reply called lasting are added to `lasting`, for the fast lane (T5 convention 3); what it said a
- * pattern is about and where it holds is kept on the pattern, the newest valid answer. */
-export function joinFound(state: HabitState, owner: string, found: readonly Found[], lasting?: Set<string>): Map<string, string> {
+ * replaced, mapped to the key that replaced them: only the model's claims, which the entry check and
+ * profile.ts judge and carry out (convention 17), so every pattern stays in the list here. The keys of
+ * patterns this reply called lasting are added to `lasting`, for the fast lane (T5 convention 3); what it
+ * said a pattern is about and where it holds is kept on the pattern, the newest valid answer.
+ *
+ * The wording of an entry in the profile never changes (F20 convention 2), nor does one the entry check
+ * settled: what the reply words anew is dropped, and counted in `setAside`. A new statement of the person's own
+ * found under an entry (`same`) does not join it here, whatever the reply says: it may be a single use of
+ * that rule, or against it, so it becomes a pattern of its own that the check is asked about. */
+export function joinFound(state: HabitState, owner: string, found: readonly Found[], lasting?: Set<string>,
+	byId: ReadonlyMap<string, DurableMemory> = new Map(), setAside: Record<string, number> = {}): Map<string, string> {
 	const mine = state.patterns.filter((p) => p.owner === owner);
 	const byKey = new Map(mine.map((p) => [p.key, p]));
+	const entry = (p: Pattern): boolean => { const m = byId.get(habitId(p.owner, p.key)); return !!m && active(m) && !!m.habit && !!m.profile; };
+	const add = (statement: string, cites: string[]): Pattern => {
+		const p: Pattern = { key: newKey(), owner, statement, cites };
+		state.patterns.push(p); mine.push(p); byKey.set(p.key, p);
+		return p;
+	};
 	// Only patterns from earlier replies are matched by their records, each by one pattern of this reply:
 	// two patterns this reply tells apart stay apart, even when they cite some of the same records.
 	const earlier = new Set(mine);
@@ -351,12 +430,21 @@ export function joinFound(state: HabitState, owner: string, found: readonly Foun
 			}
 		}
 		if (target) earlier.delete(target);
-		if (target) {
-			target.cites = [...new Set([...target.cites, ...f.cites])];
-			if (target.state !== "dismissed") target.statement = f.statement;
-		} else {
-			target = { key: newKey(), owner, statement: f.statement, cites: [...f.cites] };
-			state.patterns.push(target); mine.push(target); byKey.set(target.key, target);
+		if (!target) target = add(f.statement, [...f.cites]);
+		else {
+			const own = entry(target) ? f.cites.filter((id) => !target!.cites.includes(id) && STATED.has(byId.get(id)?.evidence?.basis ?? "")) : [];
+			target.cites = [...new Set([...target.cites, ...f.cites.filter((id) => !own.includes(id))])];
+			if (target.state !== "dismissed" && target.statement !== f.statement) {
+				if (entry(target) || target.check?.yes) setAside[KEPT_WORDING] = (setAside[KEPT_WORDING] ?? 0) + 1;
+				else target.statement = f.statement;
+			}
+			if (own.length) {
+				const newest = own.map((id) => byId.get(id)!).sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)).at(-1)!;
+				const of = target.key, category = f.category ?? target.category;
+				target = add(newest.content, own);
+				target.check = { asks: { of } };
+				if (category) target.category = category;
+			}
 		}
 		if (f.category) target.category = f.category;
 		if (f.scope) target.scope = f.scope;
@@ -375,29 +463,72 @@ export function joinFound(state: HabitState, owner: string, found: readonly Foun
 	return replaced;
 }
 
+/** Where a record a pattern cites stands now: itself, or what it was merged into or replaced by. One the
+ * pattern still rests on (`holds`) stands as it was, though learning put another in its place. */
+export function follow(id: string, byId: ReadonlyMap<string, DurableMemory>, holds?: readonly string[]): { cited?: DurableMemory; now?: DurableMemory } {
+	const stored = byId.get(id);
+	const cited = stored && !active(stored) && stored.supersededBy && holds?.includes(id) ? { ...stored, status: "provisional" as const, supersededBy: undefined } : stored;
+	let now = cited;
+	for (let hops = 0; now && !active(now) && now.supersededBy && hops < 16; hops++) now = byId.get(now.supersededBy);
+	return { ...(cited ? { cited } : {}), ...(now ? { now } : {}) };
+}
+
+/** What the person said since, where learning put it in the place of a record an entry in the profile rests
+ * on (F20 convention 2). Learning replaces a record on the same subject; whether the entry is said again,
+ * used once or turned round is the entry check's to tell. So the entry keeps resting on the record it was read
+ * from, and the new statement becomes a pattern of its own that waits to be asked, unless one has it already. */
+export function splitReplaced(state: HabitState, byId: ReadonlyMap<string, DurableMemory>): void {
+	for (const p of [...state.patterns]) {
+		const entry = byId.get(habitId(p.owner, p.key));
+		if (!entry || !active(entry) || !entry.habit || !entry.profile) continue;
+		for (const [i, id] of p.cites.entries()) {
+			let before = byId.get(id), now = before;
+			if (p.holds?.includes(id)) continue;
+			for (let hops = 0; now && !active(now) && now.supersededBy && hops < 16; hops++) { before = now; now = byId.get(now.supersededBy); }
+			if (!before || !now || now === before || !active(now) || !stated(now) || (now.mergedFrom ?? []).includes(before.id) || p.cites.includes(now.id)
+				|| !material(now) || ownerOf(now.scope) !== p.owner) continue;
+			p.cites[i] = before.id;
+			(p.holds ??= []).push(before.id);
+			if (state.patterns.some((q) => q !== p && q.owner === p.owner && q.cites.includes(now!.id))) continue;
+			state.patterns.push({ key: newKey(), owner: p.owner, statement: now.content, cites: [now.id], ...(p.category ? { category: p.category } : {}),
+				check: { asks: { of: p.key, lasting: true } } });
+		}
+	}
+}
+
+/** Whether sessions that started on these days make a habit (I2): enough of them, on enough different days,
+ * over a long enough stretch of the calendar. */
+export function enough(firstDays: Iterable<string>): boolean {
+	const days = [...firstDays], distinct = [...new Set(days)].sort(), at = (day: string) => Date.parse(`${day}T00:00:00.000Z`);
+	return days.length >= HABIT_SESSIONS && distinct.length >= HABIT_DATA_DAYS && Math.floor((at(distinct.at(-1)!) - at(distinct[0]!)) / DAY_MS) >= HABIT_SPAN_DAYS;
+}
+/** Whether sessions that started on these days, each saying the whole of a wording, are enough to have it right (I17)
+ * beside `inPart` that say only part of it: on enough different days, and no fewer than those. That it is a habit at
+ * all is `enough`'s to say, over both. */
+export const wholly = (firstDays: readonly string[], inPart: number): boolean => new Set(firstDays).size >= WHOLE_DAYS && firstDays.length >= inPart;
 /** A pattern as the host counted it: what the habit record carries, whether it passes, the scope its
  * newest record is in, where it applies, its evidence days and its place on that clock. */
 /** `basis`: the records it cites that the person said outright and still stand (I5, `stands`), the ids
- * that now carry them; `basisLast`, the latest first day of their own sessions. */
+ * that now carry them; `basisSaid`, their own sessions, and `basisLast`, the latest first day of those. */
 /** `heldBack`: sessions its records were said in that did not count because the resident block may have
  * echoed them there and the person's own words were not found (F17, `countsIn`). `unvouched`: it counts a
  * session that showed the block, and none of the records it rests on is the person's own words or carries a
  * quote of theirs: it may stay in the profile on that, but not come in (F17 convention 5, `vouched`). */
-export interface Count { habit: Habit; pass: boolean; scope?: string; applies: Applies; evidence: string[]; standing: Standing; basis: string[]; basisLast?: string; heldBack?: number; unvouched?: true }
+/** `said`: the sessions counted, each with its first day. */
+export interface Count { habit: Habit; pass: boolean; said: ReadonlyMap<string, string>; scope?: string; applies: Applies; evidence: string[]; standing: Standing; basis: string[]; basisSaid: string[]; basisLast?: string; heldBack?: number; unvouched?: true }
 /** The person's own sessions the records `cites` names were said in, each on its first day, as
  * `countPattern` counts a pattern's evidence: each record followed through merges to the one that
- * stands now, habit material of `owner`. The probe reads it to see whether a member out on probe was
- * said again (T8 convention 3). */
+ * stands now, habit material of `owner`; less the sessions the entry check found not to say it (`p`). The
+ * probe reads it to see whether a member out on probe was said again (T8 convention 3). */
 export function sessionDays(cites: Iterable<string>, owner: string, byId: ReadonlyMap<string, DurableMemory>, notOwn: ReadonlySet<string>, book: DayBook,
-	shown?: ShownFor): Map<string, string> {
-	const firstOf = new Map<string, string>(), done = new Set<string>();
+	shown?: ShownFor, p?: Pick<Pattern, "check" | "holds">): Map<string, string> {
+	const firstOf = new Map<string, string>(), done = new Set<string>(), no = new Set(p?.check?.no);
 	for (const id of cites) {
-		let m = byId.get(id);
-		for (let hops = 0; m && !active(m) && m.supersededBy && hops < 16; hops++) m = byId.get(m.supersededBy);
+		const m = follow(id, byId, p?.holds).now;
 		if (!m || done.has(m.id) || !material(m) || ownerOf(m.scope) !== owner) continue;
 		done.add(m.id);
 		for (const [session, day] of saidIn(m, notOwn)) {
-			if (shown && !countsIn(m, session, shown)) continue;
+			if (no.has(session) || (shown && !countsIn(m, session, shown))) continue;
 			const first = book.firstDay.get(session) ?? day, known = firstOf.get(session);
 			if (!known || first < known) firstOf.set(session, first);
 		}
@@ -468,22 +599,24 @@ export function countPattern(p: Pattern, byId: ReadonlyMap<string, DurableMemory
 	held?: { at: string; applies: Applies }, shown?: { shown: Shown; replaces?: readonly string[] }): Count {
 	const sf: ShownFor | undefined = shown ? { ...shown, key: p.key, owner: p.owner } : undefined;
 	let heldBack = 0, unvouched = false;
-	const cites: DurableMemory[] = [], basis = new Set<DurableMemory>();
+	// The sessions the entry check found not to say it are no evidence of it, in anything counted here (I17).
+	const no = new Set(p.check?.no), own = (m: DurableMemory): SeenPair[] => no.size ? saidIn(m, notOwn).filter(([s]) => !no.has(s)) : saidIn(m, notOwn);
+	const cites: DurableMemory[] = [], basis = new Set<DurableMemory>(), silent: string[] = [];
 	for (const id of p.cites) {
-		const cited = byId.get(id);
-		let m = cited;
-		for (let hops = 0; m && !active(m) && m.supersededBy && hops < 16; hops++) m = byId.get(m.supersededBy);
+		const { cited, now: m } = follow(id, byId, p.holds);
 		if (!m || !material(m) || ownerOf(m.scope) !== p.owner) continue;
-		if (!cites.includes(m)) cites.push(m);
+		// Kept with the pattern, so the record is not read as a new habit, but nothing it rests on.
+		if (no.size && !own(m).length && saidIn(m, notOwn).length) { if (!silent.includes(m.id)) silent.push(m.id); continue; }
+		if (!cites.some((c) => c.id === m.id)) cites.push(m);
 		// What it was said outright on is the record itself, or one it was merged into; never a newer
 		// record that replaced it, which says something else (T5 convention 2).
 		if (stands(m, notOwn) && (m === cited || (m.mergedFrom ?? []).includes(id))) basis.add(m);
 	}
 	cites.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
-	const said = (m: DurableMemory): SeenPair[] => sf ? saidIn(m, notOwn).filter(([s]) => countsIn(m, s, sf)) : saidIn(m, notOwn);
+	const said = (m: DurableMemory): SeenPair[] => sf ? own(m).filter(([s]) => countsIn(m, s, sf)) : own(m);
 	const pairs = cites.reduce((all, m) => mergeSeen(all, said(m), Infinity), [] as SeenPair[]);
 	if (sf) {
-		const all = new Set(cites.flatMap((m) => saidIn(m, notOwn).map(([s]) => s))), kept = new Set(pairs.map(([s]) => s));
+		const all = new Set(cites.flatMap((m) => own(m).map(([s]) => s))), kept = new Set(pairs.map(([s]) => s));
 		heldBack = [...all].filter((s) => !kept.has(s)).length;
 		unvouched = !vouched(cites.map((m) => [m, said(m)] as const), sf.shown);
 	}
@@ -517,9 +650,9 @@ export function countPattern(p: Pattern, byId: ReadonlyMap<string, DurableMemory
 	for (const m of newestFirst) { if (keep.size >= MAX_HABIT_CITES) break; keep.add(m); }
 	const kept = cites.filter((m) => keep.has(m)), keptBasis = kept.filter((m) => basis.has(m));
 	const habit: Habit = { cites: kept.map((m) => m.id), sessions: firstOf.size, days: span, lastAt: new Date(last).toISOString(), key: p.key };
-	p.cites = habit.cites;
+	p.cites = silent.length ? [...habit.cites, ...silent.slice(-MAX_HABIT_CITES)] : habit.cites;
 	const basisLast = [...basis].flatMap((m) => said(m).map(([s, day]) => book.firstDay.get(s) ?? day)).sort().at(-1);
-	return { habit, pass: firstOf.size >= HABIT_SESSIONS && evidence.length >= HABIT_DATA_DAYS && span >= HABIT_SPAN_DAYS && !place.gone,
-		scope: cites.at(-1)?.scope, applies, evidence, standing: place, basis: keptBasis.map((m) => m.id), ...(basisLast ? { basisLast } : {}),
+	return { habit, pass: enough(firstOf.values()) && !place.gone, said: firstOf,
+		scope: cites.at(-1)?.scope, applies, evidence, standing: place, basis: keptBasis.map((m) => m.id), basisSaid: [...new Set([...basis].flatMap((m) => said(m).map(([s]) => s)))], ...(basisLast ? { basisLast } : {}),
 		...(heldBack ? { heldBack } : {}), ...(unvouched ? { unvouched: true as const } : {}) };
 }

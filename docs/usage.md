@@ -178,22 +178,33 @@ rename the tool to hide the conflict; an old installation would still run its ho
     model, which proposes merges, retirements and rewrites. The host checks every operation
     against the records shown: no new numbers, paths or negations; status from the newest
     evidence; no protected record touched; evidence never raised.
-  - Last, with habits on (`"habits": true` in `dream.json`; off by default for now), one call
-    groups your `preference` and `decision` records into habits
-    ([details](dreaming.md#phase-3--habits)). The model only groups them; the host checks every
-    record it cites and counts the sessions, leaving out what the assistant said and sessions a
-    program ran. Something you said in 3 or more of your own sessions, started on 3 or more
-    different days at least 7 days apart from first to last, qualifies as a habit, and joins your
-    profile as one `preference` record the digest and `memory_recall` find like any other at the
-    next version: once every 7 days you work in that project (or anywhere, for a habit of several
+  - Last, with habits on (the default; `"habits": false` in `dream.json` turns them off),
+    one call groups your `preference` and `decision` records into habits
+    ([when one is wrong](#when-a-habit-is-wrong)). When one would come in, a second call checks its wording against
+    what each session said, so habits take at most two calls a run. The model only groups
+    and checks the wording; the host checks every record it cites and counts the sessions,
+    leaving out what the assistant said and sessions a program ran. Something you said in 3
+    or more of your own sessions, started on 3 or more different days at least 7 days apart
+    from first to last, qualifies as a habit, and joins your profile as one `preference`
+    record the digest and `memory_recall` find like any other at the next version: once
+    every 7 days you work in that project (or anywhere, for a habit of several
     projects). It leaves at a version once it has been absent for more of your working days than
     max(14, twice its longest recent gap), and at once when a newer habit that qualifies replaces
     it. Days off do not count. One you forget, correct or undo leaves at once and is not written
     again; a correction keeps your words as your own preference. The first run reads everything; later runs read only what
     changed. A summary of another session that repeats a stored preference, decision or fact
     word for word adds its session to that record and refreshes it, unless the record was shown
-    to the agent in that session, whether or not habits are on, so the sessions are there when
-    you turn them on. A project state repeated this way keeps its seven-day cap.
+    to the agent in that session, whether or not habits are on, so the sessions are there if
+    you turn them back on. A project state repeated this way keeps its seven-day cap.
+  - Your habits reach the agent like every other record: the digest and `memory_recall` find one
+    when it is relevant. `"resident": true` in `dream.json` also puts the ones that apply here in
+    front of every session, as at most 20 lines and 3 KB. It is off by default. A line shown every
+    session can come back as an echo: the agent follows it, and a summary writes that down as if you
+    had asked for it again. With the block on, a summary counts for a line it showed only with your
+    own words from that session, and a line shown for four versions in a row is taken out for a
+    while to see whether you still say it. For that, your own turns of a session that showed the block
+    are kept until its summary is learned from, and the quote found in them stays with the record
+    ([dreaming](dreaming.md#phase-3--habits)).
 
   Each group is one history entry, and `/memory dream undo` reverts a run. Records an undo
   restored are left alone until they change, so an undone change is not redone. A profile version
@@ -202,7 +213,7 @@ rename the tool to hide the conflict; an old installation would still run its ho
   only on evidence from after the undo ([dreaming](dreaming.md#phase-3--habits)). Calls share the
   hourly and daily ceilings and leave learning at least half the hourly reservations.
   `/memory status` shows the last run and what is set aside. Configure or disable it in
-  `dream.json`; habits are off unless it sets `"habits": true`.
+  `dream.json` ([dreaming](dreaming.md#configuration)).
 - Update nomination is separate from answering a query: explicit operation resources and
   project names nominate up to 8 active, unpinned states in the same capture origin,
   prioritizing pending states without a per-path top-2 or answer-deduplication gate.
@@ -269,6 +280,8 @@ rename the tool to hide the conflict; an old installation would still run its ho
 - Natural questions such as `X相关记忆你还记得吗？` or `What do you remember about X?`
   separate the recall request from its actual subject. This applies across topics, not
   through per-device exceptions. Technical questions about memory/recall remain topics.
+  Everyday ways of asking (`帮我查一下数据库端口`, `告诉我…`, `…来着？`, `look up the database port for me`)
+  find what the bare `数据库端口` finds.
   Asking what Pi remembers does not itself trigger a paid learning call.
 - Vague follow-ups use bounded recent **user** messages from the active branch, including
   retained compaction tails and the user turns a compaction summarized away (so `端口呢？`
@@ -343,6 +356,41 @@ selected provider. Cross-provider data sharing and optional estimated-cost limit
 explained in [recovery configuration](recovery.md). Model mistakes
 remain possible; tool observations and model-generated aliases are not proof of truth. Use
 history, correction, pinning and undo rather than treating generated claims as verified facts.
+
+## When a habit is wrong
+
+From 0.13.0 dreaming finds your habits by default, and some of them will be wrong: in
+[two simulated runs with a real model](https://github.com/btnalit/pi-memory-evolution/blob/main/scripts/eval-model/RESULTS-line4.md)
+5 of the 32 kept were wrong in the first and 1 of 13 in the second. They were not what the person had
+said, or were still there after the person had stopped.
+
+**See it.** When dreaming changed your habits, your next session's first prompt brings one notice of
+what came in and what left, with the command that undoes it. `/memory profile` lists every habit that
+applies here with its id, whether you stated it or it was inferred, and when you last said it. The
+notice says nothing about a habit that stays too long, so look there at the ones last said long ago.
+`/memory show <id>` shows what one rests on.
+
+**Fix it.** Each of these works at once. Each can be taken back: it prints the command for that, or an
+event id for `/memory undo <event-id>`.
+
+| Command | What it does |
+| --- | --- |
+| `/memory forget <id>` | Takes one habit out. It is not inferred again; it comes back only if you state it outright |
+| `/memory correct <id> <replacement>` | Puts your own words in its place, as an ordinary preference: recalled as before, no longer listed as a habit |
+| `/memory profile undo [N] [global]` | Takes back a whole version, what is right in it too; by default the newest. It leaves alone what you changed since |
+| `/memory notmine --session <session>` | Stops counting a session that was not you, such as one a program typed in |
+
+**Turn it off.** Put `{ "habits": false }` in `dream.json` in the
+[state directory](#local-storage-and-provenance), or add the key to the file you have; no restart is
+needed. No habit comes in from then on, and dreaming makes no calls for them. The ones already kept
+stay until they run out; forget those you want gone now. Take the key out again before going back to a
+release older than 0.13.0: those do not know it, and stop dreaming altogether.
+
+**Tell us.** [Report it here](https://github.com/btnalit/pi-memory-evolution/issues/new?template=habit.yml):
+a short form that asks what was wrong. Nothing is ever sent for you, so a wrong habit nobody reports
+stays unknown. The page is public: say the habit in your own general words, and do not paste your
+records, an export, a backup or the whole of `/memory status`, which holds your state directory and
+project paths.
 
 ## Evidence, decay and self-ranking
 

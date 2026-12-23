@@ -6,8 +6,9 @@ import { observe } from "./model.ts";
 import { person } from "./population.ts";
 import { groupSetup } from "./run-setup.ts";
 
-/** `probe` (acceptance line 2): the block on, with this probe setting (0: off) and the block's echo. */
-export interface Task { group: string; band: string; index: number; gates: Gates; root: string; probe?: { every: number; e: number; g: number; keep?: number } }
+/** `probe` (acceptance line 2): the block on, with this probe setting (0: off) and the block's echo. `check`: how the
+ * entry check misjudges sessions. */
+export interface Task { group: string; band: string; index: number; gates: Gates; root: string; probe?: { every: number; e: number; g: number; keep?: number }; check?: { part: number; none: number } }
 export interface Done {
 	task: Task;
 	snapshots: { version: number; day: number; members: string[]; placed: string[]; resident?: string[] }[];
@@ -28,7 +29,7 @@ for await (const line of lines) {
 	const o = observe(person(group, task.band as never, seed, task.index), fidelity, seed);
 	const started = performance.now();
 	const dynamic = task.probe ? { probeEvery: task.probe.every, echo: { e: task.probe.e, g: task.probe.g, ...(task.probe.keep === undefined ? {} : { keep: task.probe.keep }) }, fidelity, seed } : undefined;
-	const driven = await drive(o, { gates: task.gates, root: task.root, ...(dynamic ? { dynamic } : {}) });
+	const driven = await drive(o, { gates: task.gates, root: task.root, ...(dynamic ? { dynamic } : {}), ...(task.check ? { check: { ...task.check, seed } } : {}) });
 	const done: Done = {
 		task,
 		snapshots: driven.snapshots.map((s) => ({ version: s.version, day: s.day, members: [...s.members].sort(), placed: [...(s.placed ?? [])].sort(), ...(s.resident ? { resident: [...s.resident].sort() } : {}) })),

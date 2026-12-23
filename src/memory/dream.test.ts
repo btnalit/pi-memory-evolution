@@ -46,8 +46,11 @@ test('dream.json: missing means defaults; anything malformed turns dreaming off 
 		writeFileSync(join(dir, 'dream.json'), '{"callsPerRun":2,"enabled":true}');
 		assert.equal(loadDreamPolicy(dir).policy.callsPerRun, 2);
 		assert.equal(DEFAULT_DREAM_POLICY.resident, false, 'the resident block is off by default');
-		writeFileSync(join(dir, 'dream.json'), '{"habits":true,"resident":true}');
+		assert.equal(DEFAULT_DREAM_POLICY.habits, true, 'habits are on by default');
+		writeFileSync(join(dir, 'dream.json'), '{"resident":true}');
 		assert.deepEqual([loadDreamPolicy(dir).policy.habits, loadDreamPolicy(dir).policy.resident], [true, true]);
+		writeFileSync(join(dir, 'dream.json'), '{"habits":false}');
+		assert.deepEqual([loadDreamPolicy(dir).policy.habits, loadDreamPolicy(dir).policy.resident], [false, false]);
 		// The probe (T8 convention 7): on by default, every 4 versions; 0 turns it off; out of range reads as 4, said.
 		assert.equal(DEFAULT_DREAM_POLICY.probeEvery, 4);
 		for (const every of [0, 3, 8]) {
@@ -230,6 +233,33 @@ test('dreaming files a requirement as a decision, never as a state without a sta
 	setAside(judge([step], [{ op: 'rewrite', group: 'g1', id: step.id, kind: 'fact', content: step.content }]));
 });
 
+// Found judging acceptance line 4 (F20): "[Next Steps] …", the assistant's own plan, was merged or refiled into a
+// preference, and habits are counted over preferences: five sessions' plans became a habit nobody had asked for.
+test('dreaming never makes a preference or a decision out of a state, alone or mixed with one', () => {
+	const plan = (n: number) => record(`[Next Steps] Atlas release: add a changelog entry before tagging, step ${n}`, { sourceEntryId: `compact:s${n}:a` });
+	const plans = [plan(1), plan(2)];
+	const asked = record('Atlas release: add a changelog entry before tagging', { kind: 'preference' });
+	const content = 'Atlas release: add a changelog entry before tagging, step 1 and step 2';
+	for (const kind of ['preference', 'decision']) {
+		const why = (records: DurableMemory[], op: object) => {
+			const outcome = judge(records, [{ group: 'g1', kind, content, ...op }]);
+			setAside(outcome, JSON.stringify(op));
+			return Object.keys(outcome.reasons);
+		};
+		assert.deepEqual(why(plans, { op: 'merge', ids: plans.map((m) => m.id) }), ['merge: a state is no preference or decision']);
+		assert.deepEqual(why([{ ...asked, kind: kind as DurableMemory['kind'] }, ...plans], { op: 'merge', ids: [asked, ...plans].map((m) => m.id) }), ['merge: a state is no preference or decision'], 'nor beside one that is');
+		assert.deepEqual(why(plans, { op: 'rewrite', id: plans[0]!.id }), ['rewrite: a state is no preference or decision']);
+	}
+	// Everything else a draft's heading got wrong is corrected as before, and states are still merged as states.
+	const fact = judge(plans, [{ op: 'merge', group: 'g1', ids: plans.map((m) => m.id), kind: 'fact', content }]).plans[0]!.changes;
+	assert.equal(fact.find((m) => m.status !== 'forgotten')!.kind, 'fact');
+	const state = judge(plans, [{ op: 'merge', group: 'g1', ids: plans.map((m) => m.id), kind: 'project_state', content: `[Next Steps] ${content}` }]).plans[0]!.changes;
+	assert.equal(state.find((m) => m.status !== 'forgotten')!.kind, 'project_state');
+	const drafts = [record(content, { kind: 'fact' }), record(`${content}, always`, { kind: 'fact' })];
+	const wish = judge(drafts, [{ op: 'merge', group: 'g1', ids: drafts.map((m) => m.id), kind: 'preference', content }]).plans[0]!.changes;
+	assert.equal(wish.find((m) => m.status !== 'forgotten')!.kind, 'preference');
+});
+
 test('retire: a duplicate defers to an equal or stronger record, a fragment needs no successor, and a group keeps a quarter', () => {
 	const records = ['finished', 'completed', 'done', 'wrapped up'].map((w) => record(`[done] Atlas release ${w}`));
 	const ops = records.slice(1).map((m) => ({ op: 'retire', group: 'g1', id: m.id, reason: 'duplicate', by: records[0]!.id }));
@@ -357,10 +387,10 @@ test('one dreamer at a time; an automatic run yields to learning; the trigger wa
 
 // With habits on, a quiet user still gets a run each week they work: without it a habit said in three
 // of their sessions waited weeks for the 5-session gate (measured: 30-day habit recall 0.775 -> 0.794 on
-// the sweep). With habits off (the default) nothing waits on it, so the thresholds stand.
+// the sweep). With habits off nothing waits on it, so the thresholds stand.
 test('the trigger waits for 5 sessions, or with habits on a week and one new session', using(async (s) => {
-	const HABITS = { ...DEFAULT_DREAM_POLICY, habits: true };
-	await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete: replying(() => []) });
+	const HABITS = DEFAULT_DREAM_POLICY, OFF = { ...DEFAULT_DREAM_POLICY, habits: false };
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: OFF, manual: true, complete: replying(() => []) });
 	const ran = Date.parse(s.dreamState().lastRunAt!), day = 86_400_000;
 	assert.match(dreamDue(s, HABITS, ran + 8 * day).why, /^waiting for 5 sessions/u, 'a week, but nothing new');
 	const work = (n: number, at: number) => {
@@ -372,8 +402,7 @@ test('the trigger waits for 5 sessions, or with habits on a week and one new ses
 	assert.match(dreamDue(s, HABITS, ran + 3 * day).why, /^waiting for 5 sessions or 40 changes \(now 1 /u, 'one session in three days');
 	assert.equal(dreamDue(s, HABITS, ran + 7 * day).due, true, 'one session in a week');
 	assert.match(dreamDue(s, { ...HABITS, minHours: 24 * 8 }, ran + 7 * day).why, /^next after /u, 'never sooner than minHours');
-	assert.equal(DEFAULT_DREAM_POLICY.habits, false, 'habits are off by default');
-	assert.match(dreamDue(s, DEFAULT_DREAM_POLICY, ran + 7 * day).why, /^waiting for 5 sessions or 40 changes \(now 1 /u, 'habits off: no weekly run');
+	assert.match(dreamDue(s, OFF, ran + 7 * day).why, /^waiting for 5 sessions or 40 changes \(now 1 /u, 'habits off: no weekly run');
 }));
 
 // An undo is the user saying no. Without this the next idle run would redo the same changes.

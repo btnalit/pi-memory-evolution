@@ -2,14 +2,20 @@
 // session's resident block and the block at each version (a Timeline run with `Dynamic`, from the
 // reference rules or the real code) and what the person really does (population.ts). Names follow the
 // spec's data file, docs/phase3-profile/data/dyn-probe.json.
+import { interval, round } from "./bootstrap.ts";
 import type { Observed } from "./model.ts";
-import { rng, type Item } from "./population.ts";
+import type { Item } from "./population.ts";
 import type { Block, Timeline } from "./reference.ts";
 
 /** Habits that stop: once stopped they should leave the block. */
 const ENDED = new Set(["stopping", "drift-old", "pause"]);
 /** The everyday habits that last: they should stay in it. */
 const LONG = "long";
+/** The ones that last but come up weekly or now and then. T8 convention 9 left them out; they are the ones whose
+ * absences reach the exit ruler, so every exit of a lasting habit with the probe off is theirs (follow-up F16). */
+const LOW = new Set(["weekly", "occasional"]);
+/** The same count over a kind of habit: habits, data days since each was first in the block, days out, exits. */
+export interface Lasting { habits: number; days: number; out: number; exits: number }
 
 /** One person's counts; kept per person so a person-level bootstrap can be drawn over them. */
 export interface ProbePerson {
@@ -26,6 +32,8 @@ export interface ProbePerson {
 	/** Over the versions since each long habit was first in the block: versions it was out of it then. */
 	versions: number; versionsOut: number;
 	exits: number; probes: number;
+	/** The low-frequency habits that last, counted as the everyday ones above. */
+	low: Lasting;
 }
 
 /** Is the item in this block (a habit kept as two patterns is in when either is)? */
@@ -35,7 +43,7 @@ export function scoreProbe(o: Observed, timeline: Timeline): ProbePerson {
 	const blocks = timeline.blocks ?? [];
 	const global = timeline.snapshots.filter((s) => s.scope === "global");
 	const versionOn = (day: number) => global.filter((s) => s.day <= day).length;
-	const p: ProbePerson = { ended: 0, stillIn: 0, measurable: 0, exitLag: [], long: 0, everIn: 0, days: 0, out: 0, outSaidAgain: 0, versions: 0, versionsOut: 0, exits: 0, probes: 0 };
+	const p: ProbePerson = { ended: 0, stillIn: 0, measurable: 0, exitLag: [], long: 0, everIn: 0, days: 0, out: 0, outSaidAgain: 0, versions: 0, versionsOut: 0, exits: 0, probes: 0, low: { habits: 0, days: 0, out: 0, exits: 0 } };
 	// The day's first session that an item can show in: its own project's, or any.
 	const firstOfDay = (item: Item): Block[] => {
 		const out: Block[] = [];
@@ -62,6 +70,11 @@ export function scoreProbe(o: Observed, timeline: Timeline): ProbePerson {
 			days.forEach((b, i) => { if (shows(o, b.keys, item.id)) last = i; });
 			if (last < days.length - 1) p.exitLag.push(last + 2);
 		}
+		if (LOW.has(item.kind)) {
+			p.low.habits++;
+			const days = firstOfDay(item).map((b) => shows(o, b.keys, item.id)), first = days.indexOf(true);
+			if (first >= 0) for (let i = first; i < days.length; i++) { p.low.days++; if (!days[i]) { p.low.out++; if (days[i - 1]) p.low.exits++; } }
+		}
 		if (item.kind !== LONG) continue;
 		p.long++;
 		for (const [key, n] of timeline.probes ?? []) if (o.itemOf.get(key) === item.id) p.probes += n;
@@ -87,24 +100,14 @@ export function scoreProbe(o: Observed, timeline: Timeline): ProbePerson {
 	return p;
 }
 
-const round = (x: number) => Math.round(x * 1000) / 1000;
 const ratio = (a: number, b: number) => (b ? round(a / b) : null);
 const median = (list: number[]) => { if (!list.length) return null; const s = [...list].sort((a, b) => a - b); return s[Math.floor(s.length / 2)]!; };
 const sum = (people: ProbePerson[], f: (p: ProbePerson) => number) => people.reduce((n, p) => n + f(p), 0);
-/** A person-level bootstrap 95% interval of a ratio of sums (design doc rev 92), from a fixed seed. */
-function interval(people: ProbePerson[], top: (p: ProbePerson) => number, bottom: (p: ProbePerson) => number, draws = 1000): [number, number] | null {
-	if (!people.length) return null;
-	const r = rng(20261218), values: number[] = [];
-	for (let d = 0; d < draws; d++) {
-		let a = 0, b = 0;
-		for (let i = 0; i < people.length; i++) { const p = people[Math.floor(r() * people.length)]!; a += top(p); b += bottom(p); }
-		if (b) values.push(a / b);
-	}
-	values.sort((x, y) => x - y);
-	return values.length ? [round(values[Math.floor(values.length * 0.025)]!), round(values[Math.min(values.length - 1, Math.floor(values.length * 0.975))]!)] : null;
-}
-
-export function summaryProbe(people: ProbePerson[]) {
+/** Every lasting habit, everyday or not: what the line's "true habits" are once F16 is counted in. */
+const all = (p: ProbePerson): Lasting => ({ habits: p.long + p.low.habits, days: p.days + p.low.days, out: p.out + p.low.out, exits: p.exits + p.low.exits });
+/** `detail`: every lasting habit and the low-frequency ones too (F16). Left out by default, so the files written
+ * before it still come out byte for byte. */
+export function summaryProbe(people: ProbePerson[], detail = false) {
 	const days = sum(people, (p) => p.days);
 	return {
 		users: people.length,
@@ -123,5 +126,13 @@ export function summaryProbe(people: ProbePerson[]) {
 		longDaysOut: ratio(sum(people, (p) => p.out), days),
 		longDaysOutCI: interval(people, (p) => p.out, (p) => p.days),
 		longDaysOutSameDay: ratio(sum(people, (p) => p.out - p.outSaidAgain), days),
+		...(detail ? {
+			lastingDaysOut: ratio(sum(people, (p) => all(p).out), sum(people, (p) => all(p).days)),
+			lastingDaysOutCI: interval(people, (p) => all(p).out, (p) => all(p).days),
+			lastingExitsPerHabit: ratio(sum(people, (p) => all(p).exits), sum(people, (p) => all(p).habits)),
+			lowDaysOut: ratio(sum(people, (p) => p.low.out), sum(people, (p) => p.low.days)),
+			lowDaysOutCI: interval(people, (p) => p.low.out, (p) => p.low.days),
+			lowExitsPerHabit: ratio(sum(people, (p) => p.low.exits), sum(people, (p) => p.low.habits)),
+		} : {}),
 	};
 }
