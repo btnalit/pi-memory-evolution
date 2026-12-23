@@ -19,6 +19,9 @@ export const NOTICE_NAMES = 3;
 export const NOTICE_TEXT_CHARS = 80;
 /** D's window, in versions of the clock (spec, noise section (c)). */
 export const TURNED_DOWN_VERSIONS = 8;
+/** The last line of every notice. Undoing a version takes back what is right in it too, so one wrong
+ * habit has its own way out here, and a place to say so: package.json's `bugs.url`. */
+export const NOTICE_HELP = "One wrong? /memory profile lists them with ids, /memory forget <id> takes one out. Tell us: https://github.com/btnalit/pi-memory-evolution/issues";
 
 /** Metadata `profile_notice`: per owner and place a habit applies, the last event (by rowid) said there;
  * `floor`, below which nothing is said for a place with no entry (set when the record was unreadable). */
@@ -106,5 +109,5 @@ export function noticeText(clocks: readonly NoticeClock[]): string | undefined {
 		if (c.more) lines.push(`Profile (${where(c.applies)}): ${c.more} earlier change${c.more === 1 ? "" : "s"}, see /memory history.`);
 		c.events.forEach((e, i) => lines.push(`${noticeLine(e)}${i === c.events.length - 1 && c.turnedDown > 0 ? ` ${turnedDownText(c.turnedDown)}` : ""}`));
 	}
-	return lines.length ? lines.join("\n") : undefined;
+	return lines.length ? [...lines, NOTICE_HELP].join("\n") : undefined;
 }

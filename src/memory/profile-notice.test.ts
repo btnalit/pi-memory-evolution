@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { MemoryStore, type DurableMemory } from './memory-store.ts';
-import { mergeNotice, noticeLine, noticeText, parseNoticeMarks, turnedDownText, type NoticeEvent } from './profile-notice.ts';
+import { mergeNotice, NOTICE_HELP, noticeLine, noticeText, parseNoticeMarks, turnedDownText, type NoticeEvent } from './profile-notice.ts';
 import type { ProfileHeader } from './profile.ts';
 import { openDatabase } from './sqlite.ts';
 
@@ -73,7 +73,10 @@ test('the notice: older changes counted before the newest ones, and D after a cl
 	const e = (n: number): NoticeEvent => ({ id: `e${n}`, kind: 'profile_version', header: header('/p', n, { added: ['a'] }), after: [a] });
 	const text = noticeText([{ applies: 'global', events: [], more: 0, turnedDown: 4 }, { applies: '/p', events: [e(3), e(4)], more: 2, turnedDown: 2 }])!;
 	const lines = text.split('\n');
-	assert.equal(lines.length, 3, 'a clock with nothing new says nothing, its D neither');
+	assert.equal(lines.length, 4, 'a clock with nothing new says nothing, its D neither');
+	assert.equal(lines[3], NOTICE_HELP, 'how to take out one wrong habit and where to say so: last, once, whatever the changes');
+	const { bugs } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { bugs: { url: string } };
+	assert.ok(NOTICE_HELP.endsWith(` ${bugs.url}`), 'the same place as package.json names');
 	assert.equal(lines[0], 'Profile (this project): 2 earlier changes, see /memory history.');
 	assert.ok(!lines[1]!.includes('turned down') && lines[2]!.endsWith(` ${turnedDownText(2)}`));
 	assert.equal(turnedDownText(1), '1 inferred habit turned down in the last 8 versions (/memory status).');

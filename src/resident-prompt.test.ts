@@ -79,7 +79,7 @@ const dreamWith = dream;
 const BLOCK_LINE = '- Run the full check before opening a pull request (inferred)';
 
 test('off by default, and with habits off: the system prompt gains nothing', async () => {
-	for (const policy of [undefined, { habits: true }, { resident: true }]) {
+	for (const policy of [undefined, { habits: true }, { habits: false, resident: true }]) {
 		const f = await load(policy);
 		try {
 			const out = await f.prompt('How do I open a pull request?');

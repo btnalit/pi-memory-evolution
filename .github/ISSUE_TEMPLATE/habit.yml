@@ -1,0 +1,56 @@
+name: A habit is wrong / 习惯不对
+description: A habit in /memory profile is not yours, is out of date, is missing, or could not be undone.
+title: "habit: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This page is public.** Say the habit in your own general words; leave out names, paths and anything private. Do not paste your records, an export, a backup or the whole of `/memory status`: it holds your state directory and project paths.
+
+        **这里是公开的。** 请用自己的话概括这条习惯，不要写人名、路径和私人内容。不要贴记忆原文、导出文件、备份，也不要贴整份 `/memory status`，它带着状态目录和项目路径。
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What is wrong / 哪里不对
+      options:
+        - I have no such habit / 我没有这个习惯
+        - Only part of it is right / 只对一半
+        - I stopped long ago and it is still there / 早就不这样了还在
+        - I keep saying it and it is not there / 该有的没有
+        - It was used when it did not apply / 用错了时候
+        - Undoing it did not work / 撤销没生效
+    validations:
+      required: true
+  - type: textarea
+    id: habit
+    attributes:
+      label: The habit, and what is true, in your own words / 用自己的话说：它记成了什么，实际是什么
+    validations:
+      required: true
+  - type: dropdown
+    id: basis
+    attributes:
+      label: How /memory profile marks it / `/memory profile` 里标的是
+      options:
+        - inferred
+        - stated
+        - It is not listed / 没有列出来
+    validations:
+      required: true
+  - type: input
+    id: last-said
+    attributes:
+      label: Its "last said" date, and when you stopped if you did / 它的 last said 日期；已经不这样做的，写大概什么时候停的
+  - type: input
+    id: version
+    attributes:
+      label: Version of pi-memory-evolution / 版本号
+      description: In package.json at the path `pi list` shows. / 在 `pi list` 列出的路径下的 package.json 里。
+    validations:
+      required: true
+  - type: textarea
+    id: profile-lines
+    attributes:
+      label: The lines of /memory status that begin with "Profile" / `/memory status` 里以 Profile 开头的几行
+      render: text
