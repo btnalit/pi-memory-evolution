@@ -99,18 +99,33 @@ function documentFeatures(memory: DurableMemory): DocumentFeatures {
  * - a word it has only as a piece of another name is not one of them: `git` in GitLab, `sql` in PostgreSQL
  *   when MySQL is asked for. A name around the asked one or inside it is not another (getUser, getUserName). */
 function readerFor(text: string): (d: Document) => Document {
-	const names = [...namesIn(text)];
-	if (!names.length) return (d) => d;
+	const names = namesIn(text);
+	if (!names.size) return (d) => d;
 	const typedAlone = queryFeatures(text, 'whole');
-	const pieces = names.flatMap(([, words]) => words).filter((word) => !typedAlone.has(word));
+	const all = [...names];
+	const pieces = new Set(all.flatMap(([, words]) => words).filter((word) => !typedAlone.has(word)));
+	// The same names recur across records: which asked names contain it or are in it is settled once for each.
+	const seen = new Map<string, readonly string[]>();
+	const kin = (other: string) => {
+		let words = seen.get(other);
+		if (!words) seen.set(other, words = [...new Set(all.filter(([name]) => other.includes(name) || name.includes(other)).flatMap(([, parts]) => parts))]);
+		return words;
+	};
 	return (d) => {
-		const stated = names.filter(([name]) => d.mentions.has(name) || d.aliases.has(name));
-		const kin = names.filter(([name]) => d.names.some((other) => other.includes(name) || name.includes(other)));
-		const own = new Set([...stated, ...kin].flatMap(([, words]) => words));
-		const foreign = new Set(pieces.filter((word) => d.pieces.has(word) && !own.has(word)));
+		const stated = all.filter(([name]) => d.mentions.has(name) || d.aliases.has(name));
+		const foreign = new Set<string>();
+		for (const word of d.pieces) if (pieces.has(word)) foreign.add(word);
+		if (foreign.size) {
+			for (const [, words] of stated) for (const word of words) foreign.delete(word);
+			for (const other of d.names) if (foreign.size) for (const word of kin(other)) foreign.delete(word);
+		}
 		if (!stated.length && !foreign.size) return d;
-		const read = (words: ReadonlySet<string>) => new Set([...words, ...stated.filter(([name]) => words.has(name)).flatMap(([, parts]) => parts)]
-			.filter((word) => !foreign.has(word)));
+		const read = (words: ReadonlySet<string>) => {
+			const result = new Set(words);
+			for (const [name, parts] of stated) if (words.has(name)) for (const part of parts) result.add(part);
+			for (const word of foreign) result.delete(word);
+			return result;
+		};
 		return { ...d, body: read(d.body), mentions: read(d.mentions), aliases: read(d.aliases), foreign };
 	};
 }
@@ -160,11 +175,11 @@ function evaluateOnce(memories: readonly DurableMemory[], prompt: RecallInput, n
 	const frequency = new Map<string, number>();
 	const weights = new Map([...query, ...context].map((word) => {
 		const has = (d: Document) => d.mentions.has(word) || d.aliases.has(word) || d.origin.has(word);
-		const counted = (d: Document) => has(d) || !!d.foreign?.has(word);
 		// Words left out of a record (see readerFor) still count for how common they are, so no weight moves.
-		const df = options.base?.frequency.has(word) ? options.base.frequency.get(word)! + added.filter(counted).length : documents.filter(counted).length;
+		let df = options.base?.frequency.has(word) ? options.base.frequency.get(word)! : 0, stated = false;
+		for (const d of options.base?.frequency.has(word) ? added : documents) if (has(d)) { df++; stated = true; } else if (d.foreign?.has(word)) df++;
 		frequency.set(word, df);
-		if (!documents.some(has)) unknown.add(word);
+		if (!stated && !(options.base && documents.some(has))) unknown.add(word);
 		// No evidence is not rare evidence: unseen question words must not receive
 		// the largest IDF. Exact resource constraints and thin-match gates still apply.
 		return [word, (word.startsWith("literal:") ? 2 : 1) * (df ? 1 + Math.log((documents.length + 1) / (df + 1)) : 1)];
