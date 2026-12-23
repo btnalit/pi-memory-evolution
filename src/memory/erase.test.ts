@@ -78,7 +78,7 @@ function using(fn: (s: MemoryStore, dir: string) => void | Promise<void>) {
 test('every table and metadata key is decided on: what an erase leaves, and what it takes', using(async (s, dir) => {
 	// A table or key this list does not know is not decided: add it to erase.ts when it must stay, and here.
 	const GONE = { tables: ['blocked', 'dream_runs', 'dream_seen', 'events', 'feedback_receipts', 'memories', 'recovery_notices', 'resident_shown', 'sources'],
-		metadata: ['disowned_sessions', 'dream', 'dream_habits', 'dream_lease', 'profile_notice', 'profile_state'] };
+		metadata: ['disowned_sessions', 'dream', 'dream_habits', 'dream_lease', 'host_counts', 'profile_notice', 'profile_state'] };
 	assert.deepEqual(tables(s), [...KEPT_TABLES, ...GONE.tables].sort());
 	const code = readdirSync(import.meta.dirname).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts')).map((f) => readFileSync(join(import.meta.dirname, f), 'utf8')).join('\n');
 	const named = new Set([...code.matchAll(/metadata WHERE key='(\w+)'|INTO metadata VALUES \('(\w+)'/gu)].map((m) => m[1] ?? m[2]!));
@@ -91,6 +91,7 @@ test('every table and metadata key is decided on: what an erase leaves, and what
 	s.feedback(record!.id, 'useful'); s.act(record!.id, 'forget');
 	s.disownSessions(['s7']); s.takeNotice(`paused:${OLD}`); s.traceResident('s4', [{ habit: record!.id, pattern: OLD }]);
 	s.takeProfileNotices('local', ['global']); s.dreamLease('another');
+	s.addHostCounts({ counts: { onDigestTimeout: { n: 1, last: Date.now() } }, dropped: { reserved: ['cookie'], present: [], tooLong: [] } });
 	s.capture({ id: `user:s8:${fingerprint(OLD)}`, scope: '/p', kind: 'user', content: `Remember the ${OLD} port.`, createdAt: ago(0) });
 	for (const [id, code] of [['compact:s1:25', 'rate_limit'], ['compact:s2:18', 'invalid_output']] as const) s.failEvolution(s.beginEvolution(id, true, 1000, Date.now(), 'fake/other', { provider: 'fake', pricing: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } })!, code);
 	s.finishEvolution(s.beginEvolution('compact:s3:11', true, 1000, Date.now(), 'fake/model', { provider: 'fake' })!, [], 'fake/model');
@@ -337,6 +338,14 @@ test('wherever a dream loses its lease it ends there, and says that and nothing 
 		})();
 	}
 });
+
+test('a write that really fails in a dream is an error, not another process at work', using(async (s) => {
+	lived(s);
+	inner(s).exec("CREATE TRIGGER full BEFORE INSERT ON dream_seen BEGIN SELECT RAISE(ABORT,'the disk is full'); END");
+	await assert.rejects(dream(s, model()), /the disk is full/u);
+	assert.doesNotMatch(JSON.stringify(s.dreamRuns(1)[0]!.data), /another Pi process/u);
+	assert.equal(s.dreamLease('the next'), true, 'and the lease is let go');
+}));
 
 test('a view for one run cannot take the lease back, and other work on the store is not held up by it', using((s) => {
 	s.dreamLease('run'); const run = s.dreaming('run');

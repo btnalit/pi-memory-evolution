@@ -398,6 +398,22 @@ test('onResident: a block that cannot be read is handed over as none, never as t
 	} finally { Object.assign(MemoryStore.prototype, { changedByPersonSince, snapshot, readMemories }); await f.close(); }
 });
 
+test('a block that cannot be read later in the session is counted for a host that takes it, and for nobody else', async () => {
+	const { changedByPersonSince } = MemoryStore.prototype;
+	for (const [options, counts] of [[{ ...ON, onResident: () => {} }, { blockUnread: 1 }], [ON, {}]] as const) {
+		const f = await load(undefined, options);
+		try {
+			await f.prompt('hello');
+			MemoryStore.prototype.changedByPersonSince = () => { throw new Error('database is locked'); };
+			await f.prompt('hello again');
+			MemoryStore.prototype.changedByPersonSince = changedByPersonSince;
+			await f.hook('agent_settled', {});
+			const { host } = await f.store((s) => s.health());
+			assert.deepEqual(Object.fromEntries(Object.entries(host.counts).map(([what, { n }]) => [what, n])), counts);
+		} finally { MemoryStore.prototype.changedByPersonSince = changedByPersonSince; await f.close(); }
+	}
+});
+
 test('a host that joins the block to the person\'s message does not make its lines the person\'s words: no session is added to the habit', async () => {
 	const sentence = 'run the full check before opening a pull request';
 	for (const [name, message, counted] of [

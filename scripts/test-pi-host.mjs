@@ -257,6 +257,14 @@ try {
 	const shown = admin((store) => store.get(port.id));
 	assert.equal(shown.provenance, 'stated');
 	assert.equal(shown.history.length, 3, 'learned, forgotten, brought back');
+	// What its monitoring reads there: what was learned and called, no fault of the host's, and nothing of what was said.
+	const health = await waitFor(() => { const status = admin((store) => store.status()); return status.learning.waiting + status.learning.running === 0 && status; }, 'learning to be done');
+	const { lastLearnedAt, ...learning1 } = health.learning;
+	assert.deepEqual(learning1, { blocked: null, waiting: 0, running: 0, failed: 0, paused: 0, oldestWaitingAt: null, lastFailure: null });
+	assert.ok(Date.parse(lastLearnedAt) <= Date.parse(health.at));
+	assert.equal(health.calls.lastHour, requests.filter((r) => r.learning).length);
+	assert.deepEqual(health.host, { counts: {}, droppedHeaders: { reserved: [], present: [], tooLong: [] } });
+	assert.doesNotMatch(JSON.stringify(health), /7777|Falcon|member-1|memory-test/u);
 
 	assert.equal(output.includes('"method":"confirm"'), false);
 	assert.equal(errors, '');
@@ -314,6 +322,7 @@ try {
 	assert.equal(output.includes('Profile version'), false, "nothing of it in Pi's UI");
 	assert.equal(errors, '');
 	await stopPi();
+	assert.equal(admin((store) => store.status(), 'member-3').host.counts.onNoticeMissed?.n, 2, 'the two it did not take, counted over the sessions');
 	await startPi(ownPages);
 	await ask('Fix the login page.');
 	assert.equal(hostEntries('notice').length, 3, 'taken: not given to the next process');
@@ -404,7 +413,7 @@ try {
 	assert.ok(kept.length > 0, 'Pi keeps its sessions in this fixture');
 	for (const name of kept) assert.doesNotMatch(readFileSync(join(sessions, name), 'utf8'), /host-memory|Database port is 7777\.|Pi Memory: habits/u, 'what is placed this way is not written to the session');
 	assert.equal(requests.some((r) => r.system.includes('tidying a small memory store')), false, 'dreaming stays as the host set it');
-	console.log(`PASS (Pi ${hostVersion}): embedded extension with the host's own placement of the digest and the resident block, notices, no command, a time to learn from, an erase, filter, call tags, prompt normalizer and policy, managed from another process while Pi runs. Isolated temp state; no external provider called.`);
+	console.log(`PASS (Pi ${hostVersion}): embedded extension with the host's own placement of the digest and the resident block, notices, no command, a time to learn from, an erase, its status, filter, call tags, prompt normalizer and policy, managed from another process while Pi runs. Isolated temp state; no external provider called.`);
 } finally {
 	await stopPi();
 	server.closeAllConnections();

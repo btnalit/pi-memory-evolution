@@ -16,18 +16,17 @@ const identity: NormalizePrompt = (text) => text;
 /** The normalizer the extension applies. Standalone (no host settings): the text unchanged, exactly as
  * before. Embedded: the host's function, else `stripLeadingComments`. A host function that throws or
  * returns something other than a string falls back to `stripLeadingComments`, so a host bug can never
- * put the raw marker back into memory; `onFailure` is told once. */
+ * put the raw marker back into memory; `onFailure` is told each time. */
 export function promptNormalizer(hosted: boolean, custom?: NormalizePrompt, onFailure?: () => void): NormalizePrompt {
 	if (custom !== undefined && typeof custom !== 'function') throw new Error('Invalid host normalizePrompt: expected a function');
 	if (!hosted && !custom) return identity;
 	if (!custom) return stripLeadingComments;
-	let warned = false;
 	return (text) => {
 		try {
 			const result = custom(text);
 			if (typeof result === 'string') return result;
 		} catch { /* fall through */ }
-		if (!warned) { warned = true; try { onFailure?.(); } catch { /* a notice is best effort */ } }
+		onFailure?.();
 		return stripLeadingComments(text);
 	};
 }

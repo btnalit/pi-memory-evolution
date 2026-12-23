@@ -213,6 +213,30 @@ test('a secret in a notice is taken out before the host has it, as before Pi\'s 
 	}
 });
 
+test('a yes that comes after the memory was erased marks nothing: the same trouble with a new source is told', async () => {
+	const f = place();
+	try {
+		f.store((s) => paused(s));
+		let answers: (() => void)[] = [];
+		const e = await f.session({ onDigestTimeoutMs: 3000, complete: async () => { throw new EvolutionError('auth'); } },
+			{ answer: () => new Promise<void>((done) => { answers.push(done); }), model: { provider: 'openrouter', id: 'main' }, ui: false });
+		await e.prompt();
+		await e.says('Remember, the cache is Redis.'); await e.settle();
+		await until('both notices', () => e.of('learning_paused').length === 1 && e.of('learning_failed').length === 1);
+		f.store((s) => { s.erase(); });
+		for (const yes of answers) yes();
+		await wait(20);
+		answers = [];
+		const db = openDatabase(join(f.stateDir, 'memory.sqlite'));
+		try { assert.deepEqual(db.prepare('SELECT * FROM recovery_notices').all(), []); } finally { db.close(); }
+		f.store((s) => paused(s));
+		e.newSession('s2'); await e.prompt();
+		await until('the notice about the new source', () => e.of('learning_paused').length === 2);
+		assert.deepEqual(e.of('learning_paused')[1], e.of('learning_paused')[0], 'the same words under the same id: only the mark tells them apart');
+		await e.close();
+	} finally { f.close(); }
+});
+
 test('learning that stands paused is given at the first prompt, not before and not on every poll; again in the next session unless taken', async () => {
 	const f = place();
 	try {

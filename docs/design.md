@@ -617,6 +617,11 @@ open makes up for it, waiting 100 ms at most. The mark is how everything already
 - capture refuses, in its own transaction, what goes back to before `at`;
 - a running extension compares the mark at each event, and drops what it holds in memory.
 
+What only a running extension knows, that a host's callback failed or ran out of time and which request headers were not
+sent, it counts in memory (`HostTally`, `src/memory/host-counts.ts`) and adds to the metadata key `host_counts` when a turn
+ends and when the session closes, for `MemoryAdmin.status()`. Nothing new writes nothing, so a standalone install never
+has the key. An erase takes it.
+
 ## Existing data and commands
 
 Earlier 0.2 SQLite records, IDs, histories and origin labels stay intact and become
