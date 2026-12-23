@@ -206,7 +206,8 @@ These rules run first in every dream run. They need no model call and are record
 
    The order of words is not compared: "从上海到北京" and "从北京到上海" have the same words, and the
    shorter of two such records is still retired. So is one whose own word the longer record says of
-   something else ("爸爸的药早饭后吃" beside "妈妈的药早饭后吃，爸爸负责提醒"). Through 0.13.0 the vocabulary alone was compared, at
+   something else ("爸爸的降压药每天早饭以后吃一片" beside "妈妈的降压药每天早饭以后吃一片，爸爸负责提醒").
+   Through 0.13.0 the vocabulary alone was compared, at
    0.95, so a record about another person, system or side could be retired for a longer one that says
    the same of something else. Such a record does not come back by itself: `/memory history` lists what
    was retired, and `/memory undo <event-id>` restores it.
