@@ -61,6 +61,11 @@ test("the second pass only adds dormant states, and revives one for its subject,
 	const injected = (store: DurableMemory[], prompt: string) => retrieveMemories(store, prompt, 3, now).selected.map((m) => m.id);
 	// The live records were rejected on the first pass; a dormant record's words must not let them in.
 	assert.deepEqual(injected([...live, review], "Review progress?"), ["review"]);
+	// A name that only a live record states is known to the store, though no dormant one says it; one that no
+	// record states is not, and then a dormant record with the rest of the question is no answer.
+	const moved = ps("moved", "[done] 迁移已完成，回滚脚本还留着。", 9), account = memory("vpn", "VPN 的账号由小林保管。");
+	assert.deepEqual(injected([moved, account], "VPN 迁移做了吗？"), ["moved"]);
+	assert.deepEqual(injected([moved], "VPN 迁移做了吗？"), []);
 	// A [done] tag is not what "is the migration done?" is about.
 	assert.deepEqual(injected([car, migration], "Is the migration done?"), ["mig"]);
 	// Chinese questions that end without 吗 or a question mark.
