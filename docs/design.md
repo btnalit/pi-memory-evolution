@@ -113,10 +113,16 @@ taken for the other. Recall therefore reads a record by the names in it:
 The thresholds and the way a word is weighed stay as they were: a word left out of a record still counts for how
 common it is, and a name does not make a record longer. `features()` and `queryFeatures()` give the same words
 as before to every other caller (deduplication, versions, dream contracts, progress targets), so there
-`MySQL 端口是 3306` and `NoSQL 端口是 3306` still look alike. A name typed in lower case is not taken apart:
-`claudecode` does not find `Claude Code`. Two names of one family are two names:
+`MySQL 端口是 3306` and `NoSQL 端口是 3306` still look alike. Two names of one family are two names:
 `PostgreSQL15` in a record is no evidence for a question about `PostgreSQL16` (`PostgreSQL` alone is), nor
 `WireGuardConfig` for one about `WireGuardPeer`. Such a record comes up only for other words they share.
+
+Many names are written both as one word and as two: `claudecode` and `Claude Code`, `openwebui` and
+`open-webui`. A record that writes a name the other way says the asked words too, and weighs as if it had
+written it as asked. Two neighbouring English words, with one space or hyphen between them, are compared with
+one word of five letters or more, letter for letter and in either direction. There is no list of names, no
+guess at where a word could be split, and no name of three words (`Open Web UI`). What a path is called does
+not count.
 
 The live current-turn prompt is not a REPLAYED history turn and is bounded separately: up to
 65,536 UTF-8 bytes reach feature extraction, not the 2,048-byte-per-turn budget above. A real
