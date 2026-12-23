@@ -649,23 +649,29 @@ The host `filter` does not apply here: this is the host's own view.
 ### A member's profile
 
 ```ts
-const [habit] = admin.profile({ scope });         // { id, content, basis, applies, version, … }
-const { eventIds, undone, skipped } = admin.undoProfile(habit.version, { scope, applies: habit.applies });
+const members = admin.profile({ scope });                        // [{ id, content, basis, applies, … }]
+admin.forget(members[0].id);                                     // takes this one habit out
+const { undone, skipped } = admin.undoProfile(undefined, { scope });  // takes the newest version back, with all it changed
 ```
 
 `profile()` lists the habits in the person's profile, what they said outright first, then those counted in most
 sessions. Each has `id`, `content`, `basis` (`explicit`: said outright, or `inferred`: counted over several
-sessions), `applies` (`"global"`, or the path of one project), `scope` (where the record is filed), `version`
-and `since` (the version of the profile when it joined or last moved, and when it joined), `sessions` (how many it was counted in),
+sessions), `applies` (`"global"`, or the path of one project), `scope` (where the record is filed), `since` (when it joined),
+`version` (the one the profile had there when it joined or last moved), `sessions` (how many it was counted in),
 `lastSaidAt` (null when not known) and `probing` (out of the [resident block](#where-the-resident-block-goes) for a while,
 still in the profile). With a `scope`, these are the members a session there has, the same as in `/memory profile`;
-without, all in the store. To take one habit out, `forget` it.
+without, all in the store.
+
+`version` is not a handle to the one habit. A version can bring several, and `undoProfile()` takes all of them back. What the person said
+outright often joins between two versions: it then carries the number of the version before it (0 before the first), and undoing
+that version takes back the others and leaves it. So to take one habit out, `forget` it. To take back the change that brought it,
+find the event in `get(id).history` whose `profile.added` holds its id, and `undo` that event; when it is a version's,
+everything filed with it goes back too.
 
 `undoProfile()` takes back the newest version that changed something, or the one given: what it added leaves, what
 it removed or moved goes back. Versions are counted per owner and per place, so a number alone may not name one:
 
-- `version` and `applies`, as `profile()` returns them, name one place of one owner;
-- a number that is found in more than one place needs `applies`;
+- a number that is found in more than one place needs `applies` (`"global"`, or the project's path);
 - a store that holds the profiles of several owners needs a `scope` of the one meant. Each host `scope` is an owner; all
   projects of a store without one belong to the same owner.
 
@@ -673,7 +679,7 @@ Without them the call throws rather than guess. A record the person or a later v
 is and returned in `skipped`, as `{ id, why }`. When that is every record of the version, nothing is written, `eventIds` is empty and
 the call does not throw; only a version that is not there does. Each of `eventIds` can be undone with `undo`, which
 puts the version back. A change made between two versions (a new habit taking the place of an older one, for one)
-is an event of its own, with no number: `undo` takes it back, also with `skipped`, but throws when nothing of it can be undone.
+is an event of its own, whose `profile.version` is the number of the version before it: `undo` takes it back, also with `skipped`, but throws when nothing of it can be undone.
 
 A record that is or was a habit carries `habit` (the records it was counted from, how often and when last) and
 `profile` (its entry as stored; a forgotten one may still have it), in every method that returns records. An event of

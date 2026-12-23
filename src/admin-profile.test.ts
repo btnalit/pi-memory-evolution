@@ -18,16 +18,18 @@ import type { CompleteMemory } from './adapter/pi-api.ts';
 // The person's profile and the export through the admin interface, for a host's own page
 // (docs/embedding.md): the same members and the same undo as /memory profile.
 const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
-type Group = { statement: string; match: RegExp };
+type Group = { statement: string; match: RegExp; lasting?: true };
 const CHECK: Group = { statement: 'Run the full check before opening a pull request', match: /check/iu };
 const YARN: Group = { statement: 'Use yarn for installs', match: /yarn/iu };
 const LINT: Group = { statement: 'Run lint before committing', match: /lint/iu };
+/** Said outright, as a rule to keep. */
+const PNPM: Group = { statement: 'Use pnpm for installs', match: /pnpm/iu, lasting: true };
 const grouping = (groups: Group[]): CompleteMemory => async (_ctx, system, input) => {
 	if (system === ENTRY_PROMPT) return { model: 'fake/model', text: passEntries(input, groups.map((g) => g.match)) };
 	if (system !== HABIT_PROMPT) return { model: 'fake/model', text: JSON.stringify({ operations: [] }) };
 	const sent = JSON.parse(input) as { habits?: { id: string; statement: string }[]; records: { id: string; content: string }[] };
 	const patterns = groups.map((g) => ({ statement: g.statement, same: sent.habits?.find((h) => h.statement === g.statement)?.id ?? null,
-		cites: sent.records.filter((r) => g.match.test(r.content)).map((r) => r.id), assistantSaid: [], replaces: null, category: 'process' })).filter((p) => p.cites.length);
+		cites: sent.records.filter((r) => g.match.test(r.content)).map((r) => r.id), assistantSaid: [], replaces: null, category: 'process', ...(g.lasting ? { lasting: true } : {}) })).filter((p) => p.cites.length);
 	return { model: 'fake/model', text: JSON.stringify({ patterns, single: [] }) };
 };
 const host = { model: { provider: 'fake', id: 'model' } } as unknown as ExtensionContext;
@@ -90,7 +92,8 @@ test('profile() lists the members /memory profile lists, and undoProfile() takes
 	assert.deepEqual(members.map((m) => m.id), [check, ...[yarn, lint].sort()], 'counted in most sessions first');
 	for (const m of members) {
 		assert.deepEqual([m.applies, m.scope, m.basis], [project, project, 'inferred']);
-		assert.ok(Number.isFinite(Date.parse(m.since)) && Number.isFinite(Date.parse(m.lastSaidAt!)));
+		assert.ok(Number.isFinite(Date.parse(m.lastSaidAt!)));
+		assert.equal(m.since, admin.get(m.id)!.profile!.since);
 	}
 	assert.deepEqual(admin.profile(), members, 'without a scope: all in the store, here the same');
 	assert.deepEqual(admin.profile({ scope: '/elsewhere' }), [], "another project has none of this one's");
@@ -138,7 +141,7 @@ test('undo() of a version says which of its records it left', () => using(twoVer
 	assert.deepEqual(json(admin.undo(eventId)).skipped, [], 'an ordinary event is undone whole');
 }));
 
-test('records and history show the habit behind a member, and which events changed the profile', () => using(twoVersions, ({ project, admin }) => {
+test('records and history show the habit behind a member, and which events changed the profile', () => using(twoVersions, ({ stateDir, project, admin }) => {
 	const check = idOf(admin, CHECK.statement);
 	const { eventId } = admin.pin(check);
 	assert.deepEqual(admin.undoProfile(1).skipped, [{ id: check, why: 'changed by you since' }], 'fixture: still in the profile');
@@ -155,6 +158,9 @@ test('records and history show the habit behind a member, and which events chang
 	const lint = idOf(admin, LINT.statement);
 	admin.undoProfile(2);
 	assert.deepEqual(admin.get(lint)!.history.map((e) => e.kind), ['profile_undo', 'profile_version']);
+	const db = openDatabase(join(stateDir, 'memory.sqlite'));
+	try { db.prepare("UPDATE memories SET data=json_set(data,'$.updatedAt',?) WHERE id=?").run(ago(-1), check); } finally { db.close(); }
+	assert.deepEqual(admin.profile().map((m) => [m.id, m.since]), [[check, one.profile!.since]], 'when it joined, not when the record last changed');
 }));
 
 test('a version number found in two places, or a store with two owners, is refused rather than guessed', () => using(async (s, project) => {
@@ -189,6 +195,40 @@ test('a version number found in two places, or a store with two owners, is refus
 	assert.deepEqual(admin.undoProfile(member!.version, { scope: member!.scope, applies: member!.applies }).undone, [member!.id]);
 	assert.throws(() => admin.undoProfile(1, { scope: 'nobody' }), /No profile version 1$/u);
 	assert.throws(() => admin.undoProfile(undefined, { scope: 'nobody' }), /No profile version left to undo/u);
+}));
+
+test("a member's version is not a handle to the one habit: one said outright between two versions is taken back by its own event", () => using(async (s, project) => {
+	work(s, project, 96, 7);
+	saidOften(s, project, 'c', 'Run the check before a PR'); saidOften(s, project, 'l', 'Run lint before each commit');
+	await dream(s, [CHECK, LINT]);
+	s.capture({ id: 'user:u1:3', scope: project, kind: 'user', content: 'Always use pnpm for installs. (said in u1)', createdAt: ago(3) });
+	assert.ok(s.finishEvolution(s.beginEvolution('user:u1:3')!, [{ kind: 'preference', content: 'Always use pnpm for installs.' }], 'model'));
+	await dream(s, [CHECK, LINT, PNPM]);
+}, ({ project, admin }) => {
+	const [stated, ...others] = admin.profile({ scope: project });
+	assert.deepEqual([stated!.content, stated!.basis, stated!.version, others.map((m) => m.version)], [PNPM.statement, 'explicit', 1, [1, 1]], 'fixture: the same number, and listed first');
+	const { undone, eventIds } = admin.undoProfile(stated!.version, { scope: project, applies: stated!.applies });
+	assert.deepEqual(undone.sort(), others.map((m) => m.id).sort(), 'version 1 is what it brought');
+	assert.deepEqual(admin.profile().map((m) => m.id), [stated!.id], 'and not the one that joined after it');
+	admin.undo(eventIds[0]!);
+	const brought = admin.get(stated!.id)!.history.find((e) => e.profile?.added.includes(stated!.id))!;
+	assert.equal(brought.kind, 'profile_change');
+	assert.deepEqual(json(admin.undo(brought.id)).skipped, []);
+	assert.deepEqual(names(admin.profile()), [CHECK.statement, LINT.statement].sort(), 'its own event takes it back, and only it');
+}));
+
+test("one member's habits are not in another's profile, in the same store and applying everywhere both", () => using(async (s) => {
+	for (const [member, line] of [['member-1', 'Run the check before a PR'], ['member-2', 'Run lint before each commit']] as const) { work(s, member, 96, 7); saidOften(s, member, member, line); }
+	for (let i = 0; i < 3; i++) await dream(s, [CHECK, LINT]);
+}, ({ stateDir, admin }) => {
+	assert.deepEqual(admin.profile().map((m) => [m.scope, m.applies]).sort(), [['member-1', 'global'], ['member-2', 'global']], 'fixture');
+	for (const [scope, own] of [['member-1', [CHECK.statement]], ['member-2', [LINT.statement]], ['member-3', []], ['/some/project', []]] as const) {
+		assert.deepEqual(names(admin.profile({ scope })), own, scope);
+		const bound = openMemoryAdmin({ stateDir, scope });
+		try { assert.deepEqual(names(bound.profile()), own, `bound to ${scope}`); } finally { bound.close(); }
+	}
+	admin.undoProfile(undefined, { scope: 'member-1' });
+	assert.deepEqual(names(admin.profile()), [LINT.statement], "the other member's stays");
 }));
 
 test('an admin bound to one scope sees and undoes only what is filed in it', () => using(async (s, project) => {
@@ -237,9 +277,15 @@ test('a version filed in two scopes is taken back whole by undoProfile(), and pu
 		say(s, project, `${name}0`, 50, line); say(s, scope, `${name}1`, 42, line); say(s, scope, `${name}2`, 35, line);
 	}
 	await dream(s, [YARN, LINT]);
-}, ({ admin }) => {
+}, ({ stateDir, admin }) => {
 	const members = admin.profile();
 	assert.deepEqual(members.map((m) => [m.scope, m.applies, m.version]).sort(), [['/a', 'global', 1], ['/b', 'global', 1]], 'fixture');
+	// An admin bound to one of the two scopes can take back neither half of it.
+	const bound = openMemoryAdmin({ stateDir, scope: '/a' });
+	try {
+		for (const version of [undefined, 1]) assert.throws(() => bound.undoProfile(version), /also changed records outside this admin/u);
+	} finally { bound.close(); }
+	assert.deepEqual(admin.profile(), members, 'both as they were');
 	const { eventIds, undone } = json(admin.undoProfile(1, { applies: 'global' }));
 	assert.equal(eventIds.length, 2); assert.deepEqual(undone.sort(), members.map((m) => m.id).sort());
 	assert.deepEqual(admin.profile(), []);

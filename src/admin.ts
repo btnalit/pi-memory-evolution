@@ -76,8 +76,11 @@ export interface AdminProfileMember {
 	applies: string;
 	/** Where the record is filed, which is not where it holds. */
 	scope: string;
-	/** The profile's version when it joined or last moved, counted per owner and `applies`: pass it with
-	 * `applies` to `undoProfile` to take that version back. */
+	/** The version the profile had, in the place it applies, when it joined or last moved. Not a handle to
+	 * this one habit: a version can bring several, and one that joined between two versions carries the
+	 * number of the version before it (0 before the first) without being part of it. To take one habit out,
+	 * `forget` it; to take back the change that brought it, `undo` the event of `get(id).history` whose
+	 * `profile.added` holds its id. */
 	version: number;
 	/** When it joined. */
 	since: string;
@@ -109,7 +112,8 @@ export interface AdminEvent {
 	/** On a change to the person's profile: a version dreaming settled (`profile_version`), a change between
 	 * versions (`profile_change`) or the person's undo of either (`profile_undo`). Absent on any other event. */
 	kind?: ProfileEventKind;
-	/** With `kind`: whose profile, where it applies, its version, and the ids of the records it changed. */
+	/** With `kind`: whose profile, where it applies, the version (of a change between two, the one before it),
+	 * and the ids of the records it changed. */
 	profile?: ProfileHeader;
 }
 
@@ -155,10 +159,10 @@ export interface MemoryAdmin {
 	 * them; without, all in the store. */
 	profile(options?: { scope?: string }): AdminProfileMember[];
 	/** Undo one version of the profile, as `/memory profile undo`: the newest that changed something when
-	 * none is given. Versions are counted per owner and per place, so `version` and `applies` as
-	 * `profile()` returns them name one. A store with the profiles of several owners needs a `scope` of
-	 * the owner meant; a version number that more than one place has needs `applies`; both are refused
-	 * rather than guessed. Records the person or a later version changed since are left as they are and
+	 * none is given, and all of it: a `version` that `profile()` gives for one habit names every habit
+	 * that came with that version, and not one that joined between two. Versions are counted per owner
+	 * and per place: a store with the profiles of several owners needs a `scope` of the owner meant, a
+	 * version number that more than one place has needs `applies`; both are refused rather than guessed. Records the person or a later version changed since are left as they are and
 	 * returned in `skipped`: when that is all of them, `eventIds` is empty. Each of `eventIds` can be
 	 * undone with `undo`, which puts the version back. */
 	undoProfile(version?: number, options?: { scope?: string; applies?: string }): { version: number; applies: string; eventIds: string[]; undone: string[]; skipped: AdminSkipped[] };
