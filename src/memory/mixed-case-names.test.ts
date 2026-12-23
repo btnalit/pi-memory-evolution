@@ -83,6 +83,9 @@ test("the name is carried by a conversation, a dormant state and an excerpt", ()
 	const long = `${"茶在柜子里，咖啡在抽屉里。".repeat(20)}WireGuard 的端口是 51820。${"杯子在架子上，水壶在桌上。".repeat(20)}`;
 	for (const [stored, asked] of [["WireGuard", "wireguard"], ["wireguard", "WireGuard"], ["WireGuard", "WireGuard"]])
 		assert.match(excerpt(long.replace("WireGuard", stored), `${asked} 是什么`, 200), /51820/u, `${stored}/${asked}`);
+	// The question itself names nothing in it: the conversation does.
+	for (const [stored, said] of [["wireguard", "WireGuard"], ["WireGuard", "wireguard"]])
+		assert.match(excerpt(long.replace("WireGuard", stored), { query: "谁负责？", context: `${said} 是什么`, mode: "followup" }, 200), /51820/u, `${stored}/${said}`);
 });
 
 test("scores move only for the names", () => {
@@ -108,6 +111,8 @@ test("whole names are words for recall only", () => {
 	assert.ok(wholes.every((word) => whole.has(word) && both.has(word)));
 	assert.ok(pieces.every((word) => !whole.has(word) && both.has(word)));
 	assert.ok(both.has("mysql") && !whole.has("mysql"));
+	// A name that spells a word with no meaning of its own is not one (`usEr`, `woRk2`).
+	for (const recall of ["whole", "both"] as const) assert.ok(!["user", "work"].some((word) => features("usEr 和 woRk2", false, recall).has(word)), recall);
 	// A path keeps its case and is no name; a name without a lower-to-upper change was one word already.
 	for (const words of [whole, both]) assert.ok(words.has("literal:src/fooBar.ts") && !words.has("foobar") && words.has("vscode") && words.has("ipv6"));
 });
