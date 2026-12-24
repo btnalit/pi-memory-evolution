@@ -418,7 +418,9 @@ could not reach it. One alias is not enough, nor one concept said in both langua
 that is one short Latin word: only two words, an identifier, a concept, a number or a word of
 at least four Latin letters or two Han characters names anything. On a real store `PR` and
 `合并` (merged) otherwise named the records of two different pull requests at once. A progress
-source instead uses exactly the records nominated in `targets`.
+source instead uses exactly the records nominated in `targets`. An embedding host can keep records out of this list
+(`learningFilter`), and can hold back each call of learning and dreaming before it is counted (`beforeRequest`); a call
+held back changes nothing in the store ([embedding](embedding.md#asking-before-a-background-call)).
 
 This is a **filter, never a ranking**, and the qualifying records keep the original recency order.
 The cap applies **after** the filter, not before: capping by recency first meant a scope holding more

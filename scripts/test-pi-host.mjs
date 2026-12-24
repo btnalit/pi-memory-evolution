@@ -83,7 +83,7 @@ const server = createServer(async (req, res) => {
 			// Pi's own compaction request: the summary tells the conversation from its beginning.
 			answer = '## Goal\nSynthetic compaction summary.\n## Critical Context\n- The project codename is Osprey.';
 		} else if (learning) {
-			request.source = JSON.parse(conversation.at(-1).text).source;
+			({ source: request.source, existing: request.existing } = JSON.parse(conversation.at(-1).text));
 			const memories = facts.flatMap(([pattern, fact]) => {
 				const value = pattern.exec(request.source.content)?.[1];
 				return value ? [{ kind: 'fact', ...fact(value) }] : [];
@@ -413,11 +413,47 @@ try {
 	const files = readdirSync(stateOf('member-5')).filter((name) => name.startsWith('memory.sqlite')).map((name) => readFileSync(join(stateOf('member-5'), name), 'latin1')).join('');
 	for (const text of [JSON.stringify(requests.filter((r) => r.learning).slice(learnedFrom)), files]) assert.doesNotMatch(text, /Osprey|full check/u, 'nothing of it learned again or left in the database files');
 
+	// The host decides about each background call before it goes out, and which records it may carry.
+	const deciding = join(dir, 'host-deciding.ts'), letOut = join(dir, 'let-out'); // exists while calls may go out
+	writeFileSync(deciding, hostExtension('member-6', `policy: { dream: { enabled: false } },
+	learningFilter: (record) => !record.content.includes('Falcon'),
+	beforeRequest: async (model, ctx, call) => { log({ request: { model: model.id, same: ctx.sessionManager.getSessionId() === call.sessionId, ...call } }); return existsSync(${JSON.stringify(letOut)}); },`));
+	const by6 = (use) => admin(use, 'member-6'), about6 = () => existsSync(join(stateOf('member-6'), 'memory.sqlite')) ? by6((store) => store.list()).map((record) => record.content).sort() : [];
+	writeFileSync(letOut, '');
+	await startPi(deciding);
+	await ask('Remember, the project codename is Falcon.');
+	await waitFor(() => about6().length === 1, "member-6's first record");
+	await ask('Remember, database port is now 7111.');
+	await waitFor(() => about6().length === 2, "member-6's second record");
+	const session6 = (await rpc({ type: 'get_state' })).sessionId;
+	assert.deepEqual(hostEntries('request').map(({ sourceId, ...rest }) => [rest, sourceId.startsWith(`user:${session6}:`)]), Array(2).fill([{ model: 'memory-test', same: true, purpose: 'learning', sessionId: session6, scope: 'member-6' }, true]));
+	rmSync(letOut);
+	const sentBefore = requests.filter((r) => r.learning).length;
+	await ask('Remember, database port is now 7999, and the project codename will change.');
+	await waitFor(() => hostEntries('request').length === 3, 'the question about the third call');
+	const goesOn = await ask('Remember, always answer in English.');
+	assert.equal(goesOn.calls.length, 1, "the person's own turn is not held back");
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	assert.equal(hostEntries('request').length, 3, 'after a no the host is left alone for a while');
+	assert.equal(requests.filter((r) => r.learning).length, sentBefore, 'nothing went out');
+	const { learning: held, host: heldBy } = by6((store) => store.status());
+	assert.deepEqual([held.waiting, held.failed, held.paused, heldBy.counts.beforeRequestRefused.n], [2, 0, 0, 1]);
+	assert.ok(Date.now() - Date.parse(held.oldestWaitingAt) < 60_000);
+	writeFileSync(letOut, '');
+	const [oldest] = by6((store) => store.exportData().sources).filter((source) => source.state === 'pending');
+	await rpc({ type: 'prompt', message: `/memory evolve ${oldest.id}` });
+	await waitFor(() => about6().includes('Database port is 7999.'), 'the source that waited to be learned from');
+	const carried = requests.filter((r) => r.learning)[sentBefore];
+	assert.match(carried.source.content, /7999/u);
+	assert.deepEqual(carried.existing.map((record) => record.content), ['Database port is 7111.'], 'the record the host keeps back is not in the request');
+	assert.equal(errors, '');
+	await stopPi();
+
 	const kept = readdirSync(sessions, { recursive: true }).filter((name) => name.endsWith('.jsonl'));
 	assert.ok(kept.length > 0, 'Pi keeps its sessions in this fixture');
 	for (const name of kept) assert.doesNotMatch(readFileSync(join(sessions, name), 'utf8'), /host-memory|Database port is 7777\.|Pi Memory: habits/u, 'what is placed this way is not written to the session');
 	assert.equal(requests.some((r) => r.system.includes('tidying a small memory store')), false, 'dreaming stays as the host set it');
-	console.log(`PASS (Pi ${hostVersion}): embedded extension, imported by package name, with the host's own placement of the digest and the resident block, notices, no command, a time to learn from, an erase, its status, filter, call tags, prompt normalizer and policy, managed from another process while Pi runs. Isolated temp state; no external provider called.`);
+	console.log(`PASS (Pi ${hostVersion}): embedded extension, imported by package name, with the host's own placement of the digest and the resident block, notices, no command, a time to learn from, an erase, its status, filters, call tags, its word on each background call, prompt normalizer and policy, managed from another process while Pi runs. Isolated temp state; no external provider called.`);
 } finally {
 	await stopPi();
 	server.closeAllConnections();

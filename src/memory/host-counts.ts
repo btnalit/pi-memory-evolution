@@ -7,8 +7,12 @@ export type HostCount =
 	| "normalizePromptFailed"
 	/** `filter` returned a promise, or threw: once per record, which was hidden. */
 	| "filterPromise" | "filterFailed"
+	/** `learningFilter` returned a promise, or threw: once per record and request, which it was kept out of. */
+	| "learningFilterPromise" | "learningFilterFailed"
 	/** `requestHeaders` returned a promise, or threw: once per background call, which went untagged. */
 	| "requestHeadersPromise" | "requestHeadersFailed"
+	/** Background calls not sent: `beforeRequest` answered `false`, threw or rejected, or had not answered in time. */
+	| "beforeRequestRefused" | "beforeRequestFailed" | "beforeRequestTimeout"
 	/** Prompts that went on without the callback: it had not finished in time, or it threw or rejected. */
 	| "onResidentTimeout" | "onResidentFailed" | "onDigestTimeout" | "onDigestFailed"
 	/** Notices `onNotice` did not take: it threw, rejected, answered `false`, or had not answered in time. */

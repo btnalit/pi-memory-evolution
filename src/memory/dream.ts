@@ -149,6 +149,9 @@ export interface DreamOptions {
 	timeoutMs?: number;
 	/** Called with each model just before it is asked, so the host can say where the work is going. */
 	onRoute?: (model: Model) => void;
+	/** Whether the host lets a call to this model go out (`HostOptions.beforeRequest`). A no ends the run's calls,
+	 * as a used-up budget does. */
+	allow?: (model: Model) => Promise<boolean>;
 	/** What reading dream.json found and read differently, said in the run's report. */
 	warning?: string;
 	/** The resident block has a place to go (`blockOn`); missing: it has. */
@@ -537,7 +540,15 @@ async function routedCall(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 			if ((once && !options.manual && store.learningBusy()) || !question.still()) { question.held = true; return once && "stop"; }
 		}
 		const callId = `dream:${report.runId}:${report.calls + 1}`;
-		if (!store.reserveDreamCall(callId, modelKey(model), { provider: model.provider, pricing: model.cost, outputTokens: reserve, promptBytes: Buffer.byteLength(prompt) }, Buffer.byteLength(input))) {
+		const call = { provider: model.provider, pricing: model.cost, outputTokens: reserve, promptBytes: Buffer.byteLength(prompt) }, bytes = Buffer.byteLength(input);
+		// The host is asked only about a call that could go out now, and before it is counted. A no ends the run's calls,
+		// and is no failure. Its answer can take a while: what the person forgot or corrected meanwhile is not sent.
+		const ready = !options.allow || store.dreamCallReady(modelKey(model), call, bytes);
+		if (ready && options.allow) {
+			if (!(await options.allow(model))) { question.held = true; return "stop"; }
+			if (!question.still()) { question.held = true; return once && "stop"; }
+		}
+		if (!ready || !store.reserveDreamCall(callId, modelKey(model), call, bytes)) {
 			if (!attempt || !once) return "stop";
 			once.held = true;
 			return undefined;

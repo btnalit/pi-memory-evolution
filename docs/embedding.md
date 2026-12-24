@@ -223,7 +223,7 @@ through. A record the person kept by an undo also carries `profile.heldAt` or
 An invalid `policy`, `scope` or `normalizePrompt` throws when the extension loads. Pi reports
 that on stderr and runs the session without memory, so a host should check its startup output
 rather than expect a crash; it never runs with a policy it did not intend. Options that are not an
-object, an unknown option, a fixed `learnFrom` that names no time, or an `onDigest`, `onResident`, `filter`, `requestHeaders` or `onNotice` that is not a function,
+object, an unknown option, a fixed `learnFrom` that names no time, or an `onDigest`, `onResident`, `filter`, `learningFilter`, `requestHeaders`, `beforeRequest` or `onNotice` that is not a function,
 makes `createMemoryEvolution` throw as soon as it is called: in the host's own code when it embeds
 Pi through the SDK, or while Pi imports a `pi.extensions` file, which Pi reports as a failed load in
 the same way.
@@ -390,8 +390,30 @@ read. Those still work over the whole store, and dreaming may merge a hidden rec
 visible one from the same origin into a new record with a new id, which the filter then judges
 on its own. A habit dreaming writes from several records is a record of its own the same way, and
 the filter judges it without its records. One habit call reads one owner's records: the members
-of a store are never sent together or counted together. A host that must keep a record away from
+of a store are never sent together or counted together. For learning a host can say more
+([below](#what-learning-may-send)). A host that must keep a record away from
 every model should keep it in another store.
+
+### What learning may send
+
+```ts
+const mayBeShown = (memory) => !memory.content.includes('Falcon');
+export default createMemoryEvolution({ stateDir, filter: mayBeShown, learningFilter: mayBeShown });
+```
+
+A learning request holds what is being learned from (a statement, a summary, a tool result) and beside it at most
+32 records it may correct, chosen by the words they share (never a habit). `learningFilter` is asked about each active record before
+such a request, and one it does not return `true` for, including when it throws or returns a promise, is not
+in it. It is an option of its own, not a third `use` of `filter`: what a host's `filter` answers was never meant for this.
+
+- A record kept out is not corrected by what is learned. Something newer the person said about it becomes a record
+  beside it, and the old one stays until the person or the host changes it. A tool result that could only have updated records kept out is
+  dropped without a call.
+- It is about the records, not about what is being learned from: that goes as it was captured
+  ([`normalizePrompt`](#routing-markers-in-messages) and [`learnFrom`](#learning-only-from-a-point-in-time) decide what is captured).
+- **It covers learning only.** Dreaming merges records and finds habits in them, and sends any of them without
+  asking. A host that keeps records from the background model altogether also leaves dreaming off
+  (`policy: { dream: { enabled: false } }`).
 
 ## What memory tells the person
 
@@ -432,7 +454,7 @@ person's own `/memory` command are not notices and stay where they are.
 | `learning_paused` | when learning from some sources no longer tries again by itself: at a session's first prompt, and when more join them during a session |
 | `fallback` | when a background call used another model than the session's |
 | `fallback_remote` | just before learning or dreaming sends its input from a local model to a hosted one that `fallbackModels` does not list ([recovery](recovery.md)) |
-| `host_error` | once per load, when the host's own code is wrong: its `filter` or `requestHeaders` returned a promise, or its `learnFrom` gave no usable time. For the host's developer, not for the person |
+| `host_error` | once per load, when the host's own code is wrong: its `filter`, `learningFilter` or `requestHeaders` returned a promise, or its `learnFrom` gave no usable time. For the host's developer, not for the person |
 
 Each entry of `changes` has `applies` (`"global"`, or a project's path), `version` (missing for a
 change made between two versions), `eventIds`, and five lists of record ids: `added`, `removed`,
@@ -541,6 +563,46 @@ provider, so put no secret in them unless `crossProviderFallback` is off. From P
 `pi.appendUsage`, each call is also recorded as a session usage entry of kind `memory-evolution`.
 Before Pi 1.8 background calls do not appear in the session's totals at all, and these headers are
 the only way a gateway can attribute them.
+
+## Asking before a background call
+
+```ts
+export default createMemoryEvolution({
+	stateDir,
+	beforeRequest: async (model, ctx, call) => {
+		if (call.purpose === 'dreaming' && !offPeak()) return false;
+		await assertWithinBudget(call.scope, model.provider); // a throw holds the call back too
+	},
+});
+```
+
+Learning and dreaming go through Pi's model registry, which raises none of the events (`before_provider_headers`
+and the like) a host may check the user's own turns in. `beforeRequest` is asked before each of their model calls, with the `model` the call would go
+to, the session's `ctx`, and `call`: the `purpose`, `"learning"` or `"dreaming"`, and `sessionId`, `scope` and
+`sourceId` as for [`requestHeaders`](#telling-background-calls-apart). It may be async and has 30 seconds
+(`BEFORE_REQUEST_TIMEOUT_MS`). **The call is not sent when it returns `false`, throws, rejects or does not answer in time**;
+anything else lets it go. The user's own turn never waits for it.
+
+It is asked only about a call that could go out now, by the extension's own limits, and before the call is counted. A yes is for that one
+call, which can still come to nothing: a second process may have learned from the source meanwhile. A retry and a
+stand-in for a model that failed are calls of their own, asked about with their own `model`.
+
+**A call held back is not a failure.** Nothing in the store changes: no attempt, no failed model, nothing
+against the hourly ceiling, and the person is told nothing.
+
+- After it, this process neither asks nor makes background calls for 15 minutes (`REFUSED_PAUSE_MS`), learning
+  or dreaming, and tries no other model instead. Then it asks again. The pause is not stored, so a Pi started
+  meanwhile asks at once.
+- What the person starts, with `/memory evolve` or `/memory dream`, is asked about there and then, pause or not. The
+  command says when it was held back; a yes also ends the pause.
+- **There is no limit to how often a call may be held back.** What waits to be learned from stays until it is
+  learned from, or until [`erase()`](#erasing-a-users-memory). The one exception holds without this option too: when the person or the host
+  forgets or corrects a record, a waiting source that says the same is dropped, so that it is not learned again.
+- An automatic dream is asked about before it begins. Held back, it has not run and stays due. When a later
+  call of a run is held back, the run ends as it does when the hour's calls are used up: what it did stays, and the rest waits for the next.
+
+A host that holds calls back for long should look at [`status()`](#how-the-memory-is-doing): `learning.oldestWaitingAt` is the time of
+the oldest source still waiting, and `host.counts` says how often calls were held back and when last.
 
 ## Managing a user's memory from the host
 
@@ -763,6 +825,8 @@ adds what is new when a turn ends and when the session closes, and writes nothin
 |---|---|
 | `normalizePromptFailed` | reading of a message on which `normalizePrompt` threw or gave no string, so the default was used; a message is read several times |
 | `filterPromise`, `filterFailed` | record for which `filter` returned a promise or threw, and which was hidden for it |
+| `learningFilterPromise`, `learningFilterFailed` | record for which `learningFilter` returned a promise or threw, and each request it was kept out of for it |
+| `beforeRequestRefused`, `beforeRequestFailed`, `beforeRequestTimeout` | background call [not sent](#asking-before-a-background-call), because `beforeRequest` returned `false`, threw or rejected, or did not answer in time |
 | `requestHeadersPromise`, `requestHeadersFailed` | background call that went untagged, because `requestHeaders` returned a promise or threw |
 | `onDigestTimeout`, `onDigestFailed`, `onResidentTimeout`, `onResidentFailed` | prompt that went on without the callback: it had not finished in time, or it threw or rejected |
 | `blockUnread` | prompt whose resident block could not be read, so `onResident` was given none |

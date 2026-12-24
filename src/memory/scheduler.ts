@@ -1,7 +1,7 @@
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { completeMemory, type CompleteMemory } from '../adapter/pi-api.ts';
 import { modelLabel } from './diagnostics.ts';
-import { evolve } from './evolution.ts';
+import { evolve, HeldBack, type CallHooks } from './evolution.ts';
 import { failureCode, type FailureCode } from './recovery.ts';
 import type { MemoryStore, RetryMode } from './memory-store.ts';
 import { EMPTY_RECORD, proven, reliability, unreliable, yieldsNothing } from './route-stats.ts';
@@ -123,10 +123,10 @@ export function contextFor(ctx: ExtensionContext, model: Model): ExtensionContex
 /** At most two immediate attempts. Delayed retries are persisted, never sleeping in the queue. */
 export async function evolveRouted(store: MemoryStore, id: string, ctx: ExtensionContext, signal: AbortSignal,
  complete: CompleteMemory = completeMemory, retry: RetryMode = false, timeoutMs?: number,
- onRoute?: (model: Model) => void): Promise<boolean> {
+ hooks: CallHooks = {}): Promise<boolean> {
  const initial = routeCandidates(ctx, store);
  // Preserve the single-model/old-host error path and dependency-injected test seam.
- if (!initial.length) return evolve(store, id, ctx, signal, complete, retry, timeoutMs);
+ if (!initial.length) return evolve(store, id, ctx, signal, complete, retry, timeoutMs, hooks);
  const primary = initial[0];
  const attempted = new Set<string>();
  const sibling = (m: Model) => m.provider === primary.provider && modelKey(m) !== modelKey(primary);
@@ -154,11 +154,13 @@ export async function evolveRouted(store: MemoryStore, id: string, ctx: Extensio
   try {
    // Only a known route failure justifies bypassing source backoff for an alternate model.
    const result = await evolve(store, id, contextFor(ctx, candidate), signal, complete, pass ? 'fallback' : retry, timeoutMs,
-    onRoute && (() => onRoute(candidate)), modelKey(candidate) === modelKey(primary));
+    hooks, modelKey(candidate) === modelKey(primary));
    if (result) return true;
    // A concurrent claim, terminal source or shared budget rejection cannot authorize another call.
    break;
   } catch (error) {
+   // The host's no holds for every model: no other is tried. After a real failure that failure is what is reported.
+   if (error instanceof HeldBack) throw lastError ?? error;
    lastError = error;
    const code = failureCode(error, signal);
    lastCode = code;

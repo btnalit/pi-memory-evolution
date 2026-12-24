@@ -102,7 +102,7 @@ test('a local primary that fails falls back to the cloud by default, and the hos
   // The local server is busy: a route failure that calls for a stand-in.
   if (c.model!.provider === 'ollama') throw new EvolutionError('rate_limit');
   return { model: modelKey(c.model!), text: '{"memories":[]}' };
- }, 'auto', undefined, (m) => routed.push(modelKey(m)));
+ }, 'auto', undefined, { onSend: (m) => routed.push(modelKey(m)) });
  assert.equal(applied, true, 'not a hard block');
  assert.deepEqual(called, ['ollama/qwen3', 'openrouter/cheap']);
  assert.deepEqual(routed, called, 'announced once per call actually sent');

@@ -1,7 +1,7 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { originLabel } from "./origin.ts";
 import { completeMemory, type CompleteMemory } from "../adapter/pi-api.ts";
-import { aliasRequests, type MemoryStore, type RetryMode } from "./memory-store.ts";
+import { aliasRequests, type DurableMemory, type MemoryStore, type RetryMode } from "./memory-store.ts";
 import { EvolutionError, failureCode, type FailureCode } from "./recovery.ts";
 import type { Claim } from "./extractor.ts";
 import { clipBytes, redact, redactEvidence } from "./privacy.ts";
@@ -47,12 +47,24 @@ function measured(d: Diagnostic): string {
  * adapter adds around the prompt and the input, and the correction note on a retry. */
 const CONTEXT_SLACK_TOKENS = 400;
 
+/** What a call of learning is subject to beyond the store's own rules. */
+export interface CallHooks {
+	/** Whether the host lets a call to this model go out (`HostOptions.beforeRequest`). Asked before anything is claimed for it. */
+	allow?: (model: NonNullable<ExtensionContext["model"]>) => Promise<boolean>;
+	/** Which records may go into the request (`HostOptions.learningFilter`): asked for each call, before the store is locked. */
+	learnable?: () => (memory: DurableMemory) => boolean;
+	/** The call is claimed and will be sent to this model. */
+	onSend?: (model: NonNullable<ExtensionContext["model"]>) => void;
+}
+/** The host did not let the call go out. Nothing was claimed or counted: the source waits as it did before. */
+export class HeldBack extends Error {}
+
 /** One bounded model call per source. No lock held over network; stale results cannot commit.
  * Returns false without claiming anything when the host has no model selected: that is transient
  * (none configured yet, or an RPC client that has not chosen one), so the source stays pending for
  * the recovery timer to pick up once one exists. It is not the `unavailable` pause, which is for a
  * failed legacy import or a host without `registry.complete`, where waiting cannot help. */
-export async function evolve(store: MemoryStore, sourceId: string, ctx: ExtensionContext, signal: AbortSignal, complete: CompleteMemory = completeMemory, retry: RetryMode = false, timeoutMs?: number, onSend?: () => void, selected = false): Promise<boolean> {
+export async function evolve(store: MemoryStore, sourceId: string, ctx: ExtensionContext, signal: AbortSignal, complete: CompleteMemory = completeMemory, retry: RetryMode = false, timeoutMs?: number, hooks: CallHooks = {}, selected = false): Promise<boolean> {
 	signal.throwIfAborted();
 	const selectedModel = ctx.model;
 	if (!selectedModel) return false;
@@ -68,13 +80,20 @@ export async function evolve(store: MemoryStore, sourceId: string, ctx: Extensio
 	// none reserves what it always did. A declared ceiling already bounds the whole reply, aliases included.
 	const aliasReserve = answerCeiling(selectedModel.maxTokens, selectedModel.contextWindow) === undefined ? ALIAS_ENTRY_TOKENS : 0;
 	// Without an explicit limit, the policy's ceiling for where this model runs applies (beginEvolution).
-	const run = store.beginEvolution(sourceId, retry, timeoutMs ?? Number.MAX_SAFE_INTEGER, Date.now(), model, {
+	const call = {
 		local: localityOf(selectedModel, store.policy) === "local", provider: selectedModel.provider, pricing: selectedModel.cost,
 		outputTokens: answerReserve, aliasTokens: aliasReserve, promptBytes: Buffer.byteLength(PROMPT) + 1200, selected,
-	});
+	};
+	if (hooks.allow) {
+		// The host is asked only about a call that could go out now, and before it is claimed: claiming counts
+		// against the source, and enough of that pauses it.
+		if (!store.evolutionReady(sourceId, retry, model, call, hooks.learnable?.())) return false;
+		if (!(await hooks.allow(selectedModel))) { signal.throwIfAborted(); throw new HeldBack(); }
+	}
+	const run = store.beginEvolution(sourceId, retry, timeoutMs ?? Number.MAX_SAFE_INTEGER, Date.now(), model, call, hooks.learnable?.());
 	if (!run) return false;
 	// The call is claimed and will be sent: the host may now say where it is going.
-	onSend?.();
+	hooks.onSend?.(selectedModel);
 	signal = AbortSignal.any([signal, AbortSignal.timeout(run.timeoutMs)]);
 	let cancel: (() => void) | undefined;
 	let stage: FailureCode = "provider";
