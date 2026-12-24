@@ -17,8 +17,10 @@ Use Conventional Commit PR titles, such as `fix: retain work evidence` or
   development host follows Dependabot, so this lane is what keeps the documented
   "Pi 0.85+" minimum tested; `check:docs` fails if the documents and the lane disagree.
 - Workflow syntax checks with a checksum-pinned actionlint binary.
-- Build an npm tarball, `SHA256SUMS` and a source-commit/integrity manifest. Pi loads
-  TypeScript directly, so building means packaging, not compiling a second runtime.
+- Build an npm tarball, `SHA256SUMS` and a source-commit/integrity manifest. `npm run build` first compiles
+  `src/` to `lib/` (`npm run compile`), the files a host gets when it imports the package by name; Pi itself loads the TypeScript source.
+  It is a step of its own because every install and pack here runs with `--ignore-scripts`: a plain `npm pack` in a
+  fresh checkout leaves `lib/` out.
 
 The final **Quality gate** fails if any prerequisite fails, is cancelled or is skipped.
 `main` requires a PR, an up-to-date successful gate and resolved conversations, with

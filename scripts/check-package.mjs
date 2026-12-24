@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import './compile.mjs';
 import { parseNpmPack } from './lib/npm-pack.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -12,7 +13,7 @@ const lock = JSON.parse(readFileSync(new URL('../package-lock.json', import.meta
 assert.equal(lock.version, manifest.version, 'lockfile package version drift');
 assert.deepEqual(lock.packages[''].peerDependencies, manifest.peerDependencies, 'lockfile peer declaration drift');
 assert.deepEqual(manifest.pi.extensions, ['./src/index.ts'], 'Pi must discover the current entry point');
-assert.equal(manifest.main, './src/index.ts', 'a host imports createMemoryEvolution from the package name (docs/embedding.md)');
+assert.deepEqual([manifest.main, manifest.types, manifest.exports['.']], ['./lib/index.js', './lib/index.d.ts', { types: './lib/index.d.ts', default: './lib/index.js' }], 'a host imports createMemoryEvolution from the package name (docs/embedding.md)');
 assert.ok(manifest.keywords.includes('pi-package'), 'Pi Gallery discovery requires the pi-package keyword');
 assert.equal(manifest.pi.image, 'https://raw.githubusercontent.com/btnalit/pi-memory-evolution/main/assets/overview.png');
 assert.deepEqual(manifest.publishConfig, { access: 'public', registry: 'https://registry.npmjs.org/' }, 'publication must target the public npm registry');
@@ -25,9 +26,16 @@ const files = new Set(packed.files.map(f => f.path));
 for (const path of readdirSync(new URL('../src/', import.meta.url), { recursive: true })) {
 	const normalized = path.replaceAll('\\', '/');
 	if (normalized.endsWith('.ts') && !normalized.endsWith('.test.ts')) {
-		assert.ok(files.has(`src/${normalized}`), `runtime source missing from package: ${normalized}`);
+		for (const file of [`src/${normalized}`, `lib/${normalized.replace(/ts$/u, 'js')}`, `lib/${normalized.replace(/ts$/u, 'd.ts')}`])
+			assert.ok(files.has(file), `runtime source or its compiled form missing from package: ${file}`);
 	}
 }
+// What a host outside Pi does: plain Node, which must need no TypeScript, and a type check against the declarations.
+execFileSync(process.execPath, ['--no-warnings', '--no-experimental-strip-types', '--input-type=module', '-e', `
+	const { createMemoryEvolution, openMemoryAdmin } = await import('${manifest.name}');
+	if (typeof createMemoryEvolution !== 'function' || typeof openMemoryAdmin !== 'function' || !import.meta.resolve('${manifest.name}').endsWith('/lib/index.js')) throw new Error('not the compiled package');
+`], { cwd: root, stdio: 'inherit', timeout: 60_000 });
+execFileSync(process.execPath, ['node_modules/typescript/bin/tsc', '-p', 'scripts/fixtures/consumer'], { cwd: root, stdio: 'inherit', timeout: 60_000 });
 for (const required of ['package.json', 'README.md', 'README.cn.md', 'assets/overview.png', 'CHANGELOG.md', 'LICENSE', 'docs/usage.md', 'docs/testing.md', 'docs/releasing.md']) {
 	assert.ok(files.has(required), `missing distribution file: ${required}`);
 }
@@ -45,4 +53,4 @@ for (const path of files) {
 		assert.ok(files.has(resolved), `broken/unpackaged documentation link: ${path} -> ${target}`);
 	}
 }
-console.log(`PASS: ${packed.name}@${packed.version}; ${files.size} files; runtime source closure, host peers and documentation links verified.`);
+console.log(`PASS: ${packed.name}@${packed.version}; ${files.size} files; runtime source closure, its compiled form in plain Node and to TypeScript, host peers and documentation links verified.`);

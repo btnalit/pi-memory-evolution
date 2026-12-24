@@ -563,7 +563,7 @@ never imports a legacy ledger. A store that does not exist yet is an error (`Mem
 so a mistyped directory is not shown as a user with no memories; pass `create: true` to open an
 empty one. `policy` takes the same value as the extension's and is checked the same way (`status()` goes by it); a
 relative `stateDir` is resolved against the current directory. A host process outside Pi imports
-it through a TypeScript loader ([below](#loading-the-package-outside-pi)).
+it by the same name ([below](#importing-the-package)).
 
 | Method | Returns |
 |---|---|
@@ -810,14 +810,22 @@ A record that is or was a habit carries `habit` (the records it was counted from
 `profile` (its entry as stored; a forgotten one may still have it), in every method that returns records. An event of
 `get(id).history` that changed the profile has `kind` and `profile`, so a page can tell a version from a correction.
 
-## Loading the package outside Pi
+## Importing the package
 
-The package ships TypeScript source, which Pi loads directly, also when a host extension
-imports `createMemoryEvolution` from it. A host process outside Pi needs a TypeScript loader,
-because plain `node` refuses to strip types under `node_modules`: import through
-[jiti](https://github.com/unjs/jiti) (the loader Pi itself uses), `tsx`, or the host's bundler,
-for example `await createJiti(import.meta.url).import('pi-memory-evolution')`. It needs Node
-22.19 or later, like the extension.
+The npm package holds the extension twice: as TypeScript source, which Pi loads when a person installs
+the extension, and compiled to JavaScript with type declarations, which is what the name `pi-memory-evolution`
+gives. So a host extension in Pi and a host process outside it import the same files, and neither
+needs a TypeScript loader. Plain Node 22.19 or later will do:
 
-Only the package's root entry, `pi-memory-evolution`, is its public interface. A deep path such as
-`pi-memory-evolution/src/...` may change or go in any release.
+```sh
+npm install pi-memory-evolution
+node --input-type=module -e "import { openMemoryAdmin } from 'pi-memory-evolution'; console.log(typeof openMemoryAdmin)"
+```
+
+- **Take it from npm.** The repository holds no compiled files, so in a Git install or a checkout the name cannot be
+  imported until `npm ci --ignore-scripts && npm run compile` has run there. A standalone extension installed from Git is not affected.
+- Outside Pi, `typebox` must be installed next to it, and for the types `@earendil-works/pi-coding-agent` too. Both are
+  peer dependencies, which npm installs by default. A process that runs only the admin interface and needs no types can do
+  without Pi: `npm install --legacy-peer-deps pi-memory-evolution typebox`. Inside Pi, Pi supplies both.
+- The root entry is the only one, for the extension and the admin interface alike. A deep path such as
+  `pi-memory-evolution/src/...` or `pi-memory-evolution/lib/...` cannot be imported.
