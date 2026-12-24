@@ -76,6 +76,8 @@ export interface Reader {
 	/** The records learning put this one in the place of. */
 	tookPlaceOf: (id: string) => readonly DurableMemory[];
 	source: (id: string) => string | undefined;
+	/** The same to quote from: none when it holds something the person forgot or corrected (`MemoryStore.quotable`). */
+	quote: (id: string) => string | undefined;
 	/** Whether the person forgot or corrected a record that said exactly this. */
 	turnedDown: (text: string) => boolean;
 }
@@ -114,8 +116,9 @@ function wordsOf(o: Original, read: Reader): string | undefined {
 	const mine = features(m.content), from = features(source ?? ""), theirs = features(older.map((x) => x.content).join("\n"));
 	const borrowed = [...mine].filter((w) => !from.has(w) && theirs.has(w)).length;
 	if (!mine.size || borrowed / mine.size <= BORROWED) return m.content;
-	if (stated(m)) return source && closest(source, m.content, TEXT_CHARS);
-	const lines = extractStructuredMemories(source ?? "", Infinity).filter((c) => HABIT_KINDS.has(c.kind))
+	const quoted = read.quote(m.sourceEntryId);
+	if (stated(m)) return quoted && closest(quoted, m.content, TEXT_CHARS);
+	const lines = extractStructuredMemories(quoted ?? "", Infinity).filter((c) => HABIT_KINDS.has(c.kind))
 		.map((c) => ({ text: c.content, near: containment(mine, features(c.content)) })).filter((l) => l.near > OWN_LINE)
 		.sort((a, b) => b.near - a.near).slice(0, 2);
 	return lines.length ? lines.map((l) => l.text).join("\n") : undefined;
@@ -134,7 +137,7 @@ export function testimony(statement: string, sessions: ReadonlyMap<string, strin
 		if (!text) continue;
 		const own = stated(r) && !r.notMine && sessionOfSource(r.sourceEntryId) === o.session;
 		// A correction is typed by the person as the record itself.
-		const message = !own ? undefined : r.evidence!.basis === "manual_correction" ? r.content : read.source(r.sourceEntryId);
+		const message = !own ? undefined : r.evidence!.basis === "manual_correction" ? r.content : read.quote(r.sourceEntryId);
 		const rank = Number(own) * 2 + containment(features(text), wanted), known = best.get(o.session);
 		if (!known || rank > known.rank) best.set(o.session, { rank, row: { session: o.session, day, text, ...(message ? { message } : {}), ...(own ? { own: m.id } : {}) } });
 	}
@@ -148,6 +151,8 @@ export interface EntryLine { key: string; statement: string; applies: Applies; l
  * records there was no room for: neither judged nor counted as heard, as with every other session left out. */
 interface Sent { asked: Asked; rows: Map<string, Testimony>; silent: string[]; unshown: string[] }
 export interface EntryInput { input: string; candidates: Map<string, Sent>; entries: Map<string, EntryLine>; left: Asked[] }
+/** `quoted`: the sources read for it, which its answer may draw on. */
+export interface EntryCall extends EntryInput { quoted: ReadonlySet<string> }
 
 /** Whether it still has to be judged on this session: never judged, or judged before the person's own words in
  * it were there to read. */
@@ -366,7 +371,7 @@ const daysOf = (p: Pattern, c: Counting, counted: boolean): Map<string, string> 
 
 /** The call about `asked`, all of one owner, with what each session said read from the store: its history once, for
  * the records dreaming changed and the texts the person turned down. None when there is nothing left to ask. */
-export function entryCall(store: Pick<MemoryStore, "dreamEdits" | "textsTurnedDown" | "sourceContent">, asked: readonly Asked[], c: Counting, aside: (why: string) => void): EntryInput | undefined {
+export function entryCall(store: Pick<MemoryStore, "dreamEdits" | "textsTurnedDown" | "quotable" | "sourceContent">, asked: readonly Asked[], c: Counting, aside: (why: string) => void): EntryCall | undefined {
 	const standing = (p: Pattern): DurableMemory[] => [...new Map(p.cites.map((id) => follow(id, c.byId, p.holds).now).filter((m): m is DurableMemory => !!m && active(m)).map((m) => [m.id, m])).values()];
 	const cited = new Map(asked.flatMap((a) => standing(a.pattern)).map((m) => [m.id, m]));
 	const edits = [...store.dreamEdits(lineage(cited.keys(), c.byId.values()))], originals = originalsOf([...cited.values()], edits);
@@ -374,9 +379,10 @@ export function entryCall(store: Pick<MemoryStore, "dreamEdits" | "textsTurnedDo
 	const tidied = new Set(edits.flatMap((e) => e.after.filter((m) => !active(m)).map((m) => m.id)));
 	const older = new Map<string, DurableMemory[]>();
 	for (const m of c.byId.values()) if (m.supersededBy && !tidied.has(m.id)) (older.get(m.supersededBy) ?? older.set(m.supersededBy, []).get(m.supersededBy)!).push(m);
-	const turnedDown = store.textsTurnedDown(), sources = new Map<string, string | undefined>();
-	const read: Reader = { originals: (id) => originals.get(id) ?? [], tookPlaceOf: (id) => older.get(id) ?? [], turnedDown: (text) => turnedDown.has(fingerprint(text)),
-		source: (id) => { if (!sources.has(id)) sources.set(id, store.sourceContent(id)?.content); return sources.get(id); } };
+	const turnedDown = store.textsTurnedDown(), quotable = store.quotable(), sources = new Map<string, string | undefined>(), quoted = new Set<string>();
+	const source = (id: string) => { if (!sources.has(id)) sources.set(id, store.sourceContent(id)?.content); return sources.get(id); };
+	const read: Reader = { originals: (id) => originals.get(id) ?? [], tookPlaceOf: (id) => older.get(id) ?? [], turnedDown: (text) => turnedDown.has(fingerprint(text)), source,
+		quote: (id) => { if (!quoted.has(id) && !quotable(id)) return undefined; quoted.add(id); return source(id); } };
 	const evidence = asked.map((a) => {
 		// What counts now, and what was found not to say it: other words may be said there.
 		const sessions = new Map([...daysOf(a.pattern, c, false)].filter(([s]) => a.count.said.has(s) || a.pattern.check?.no?.includes(s)));
@@ -391,7 +397,7 @@ export function entryCall(store: Pick<MemoryStore, "dreamEdits" | "textsTurnedDo
 		return [{ key: p.key, statement: m.content, applies: m.profile!.applies, ...(last ? { last } : {}) }];
 	});
 	const call = entryInput(evidence, lines);
-	return call.candidates.size ? call : undefined;
+	return call.candidates.size ? { ...call, quoted } : undefined;
 }
 
 export interface Settling extends Counting {
