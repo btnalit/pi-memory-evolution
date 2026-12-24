@@ -169,6 +169,7 @@ test('a line of the profile forgotten or corrected while the first model is aske
 			await dream(s, f);
 			const sent = f.asked.flatMap((x, i) => (x.startsWith(kind) ? [[x, f.inputs[i]!.includes(CHECK)]] : []));
 			assert.deepEqual(sent, [[`${kind} primary`, true], ...(what === 'untouched' ? [[`${kind} backup`, true]] : [])], `${kind}: ${what}`);
+			assert.ok(parseHabitState(s.habitState())!.patterns.every((p) => !p.check?.asks?.fails), `${kind}: ${what}: a question held back is no failed check`);
 			mock.timers.setTime(start);
 		});
 	} finally { mock.timers.reset(); }
