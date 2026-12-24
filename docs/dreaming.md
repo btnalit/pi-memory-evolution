@@ -316,7 +316,9 @@ queue rule.
   before one is taken to a second model, they are compared with what the store holds: a group with a
   record the person has forgotten or corrected since is not sent, and waits for the next run without
   counting as failed. The other groups of a call not sent yet still go. A call already made to one model
-  is not taken to another when any of its records changed.
+  is not taken to another when any of its records changed. They are compared once more when the answer is
+  there: a new text may be worded from any record of its group, so nothing is written to a group with one
+  that changed, and it waits as well. The other groups of the answer are written.
 
 ### Input
 

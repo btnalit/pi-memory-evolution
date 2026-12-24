@@ -243,7 +243,11 @@ export async function runDream(base: MemoryStore, ctx: ExtensionContext, signal:
 			}
 			for (const [reason, n] of Object.entries(outcome.reasons)) report.setAside[reason] = (report.setAside[reason] ?? 0) + n;
 			const planned = new Map(outcome.plans.map((p) => [p.group, p]));
+			// A new text may be worded from any record of its group, not only from those the plan changes, which are all
+			// that `applyDream` looks at. A group with one turned down while the model answered waits for the next run too.
+			const turned = movedSince(store, sent);
 			for (const group of call) {
+				if (group.ids.some((id) => turned.has(id))) continue;
 				const plan = planned.get(group);
 				if (plan) {
 					if (removed + plan.retired + plan.mergedAway > MAX_RUN_RETIREMENTS) continue; // waits for the next run
@@ -479,7 +483,7 @@ const recordsOf = (groups: readonly DreamGroup[], byId: ReadonlyMap<string, Dura
 	new Map(groups.flatMap((g) => g.ids).map((id) => [id, byId.get(id)!]));
 
 /** Which of the records a run read do not read as they did any more: what the person forgot or corrected while a
- * model was asked is not sent in a later call, nor to a second model. The habits and the entry check look at every
+ * model was asked is not sent in a later call, nor to a second model, nor written back by the answer. The habits and the entry check look at every
  * record, not only at the ones they are about: they carry the lines of the profile and the habits found so far too. */
 function movedSince(store: MemoryStore, as: ReadonlyMap<string, DurableMemory>): Set<string> {
 	const now = new Map(store.readMemories().map((m) => [m.id, m]));

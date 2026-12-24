@@ -715,6 +715,38 @@ test('what the person forgot or corrected is not quoted beside a merge group, so
 	})();
 });
 
+test('a record turned down while the model answers is not written into another of its group, by a rewrite or a merge; the other groups are done', async () => {
+	for (const [what, act] of [...taking, ['untouched', () => {}] as const]) for (const op of ['rewrite', 'merge']) await using(async (s, dir) => {
+		const atlas = [...pairs(['Atlas']), record(`[done] ${VAULT} ${work.Atlas}`, { updatedAt: day(3) })], beacon = pairs(['Beacon']), about = `${what}, ${op}`;
+		seed(dir, [...atlas, ...beacon]);
+		const inputs: string[] = [];
+		const run = () => runDream(s, host, AbortSignal.timeout(5000), { policy: { ...DEFAULT_DREAM_POLICY, habits: false }, manual: true, complete: async (_c, _s, input) => {
+			inputs.push(input);
+			const { groups } = JSON.parse(input) as Sent;
+			if (inputs.length > 1) return { model: 'fake/model', text: '{"operations":[]}' };
+			act(s, vault(s)[0]!.id);
+			return { model: 'fake/model', text: JSON.stringify({ operations: groups.map((g) => {
+				// Atlas: the other two take in what only the vault record says. Beacon: shorter.
+				const rest = g.records.filter((r) => !/vault/u.test(r.content)), of = topicOf(rest[0]!.content);
+				const words = { kind: 'project_state', content: `[done] ${of} ${work[of]} in version 2${of === 'Atlas' ? ', needs the vault password from Harbor' : ' and reviewed'}`, searchTerms: [work[of], '发布计划'] };
+				return op === 'merge' ? { op, group: g.group, ids: rest.map((r) => r.id), ...words } : { op, group: g.group, id: rest.find((r) => /version 2/u.test(r.content))!.id, ...words };
+			}) }) };
+		} });
+		const report = await run();
+		assert.equal((JSON.parse(inputs[0]!) as Sent).groups.length, 2, 'fixture: both in one call');
+		assert.ok(!inputs[0]!.includes('"source"'), 'fixture: nothing is quoted');
+		assert.deepEqual(report.failures, [], about);
+		assert.deepEqual(report.setAside, {}, about);
+		assert.ok(s.readMemories().some((m) => m.status !== 'forgotten' && m.content.includes('and reviewed')), `${about}: Beacon`);
+		if (what === 'untouched') { assert.equal(vault(s).length, 2, `${about}: written`); assert.equal(report.events, 2); return; }
+		assert.equal(vault(s).length, 0, about);
+		assert.deepEqual([report.events, report.groups, report.waiting], [1, 1, 1], about);
+		assert.ok(atlas.every((m) => !s.dreamContext().seen.has(m.id)), `${about}: not marked as looked at`);
+		await run();
+		assert.ok(inputs[1]!.includes(atlas[0]!.content) && !/vault/u.test(inputs[1]!), `${about}: asked about by the next run, without it`);
+	})();
+});
+
 test('what a merge call quoted, forgotten meanwhile, is not taken to a second model, nor is the answer used; the group waits', async () => {
 	for (const failing of [true, false]) await using(async (s, dir) => {
 		rollout(s, dir);
