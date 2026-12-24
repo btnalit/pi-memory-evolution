@@ -34,6 +34,8 @@ class World {
 	/** Sessions the person disowned, and when. */
 	disowned = new Map<string, string>();
 	reverted = new Set<string>();
+	/** Texts the person forgot or corrected away, wherever they would be filed. */
+	blocked = new Set<string>();
 	setAside: Record<string, number> = {};
 	/** Patterns this run's reply called lasting (T5 convention 3), and what the run reported. */
 	lasting = new Set<string>();
@@ -47,7 +49,7 @@ class World {
 	ctx(join = true): ProfileContext {
 		const said = [...this.byId.values()].filter((m) => !m.habit).flatMap((m) => seenOf(m).map(([session, d]) => ({ session, scope: m.scope, day: d })));
 		return { byId: new Map(this.byId), notOwn: this.notOwn, disowned: this.disowned, book: dayBook([...said, ...this.sources], this.notOwn), now, runId: 'run1',
-			blocked: () => false, reverted: (m) => this.reverted.has(m.id), join, clocks: (owner, applies) => this.clocks[owner]?.[applies],
+			blocked: (_scope, text) => this.blocked.has(text), reverted: (m) => this.reverted.has(m.id), join, clocks: (owner, applies) => this.clocks[owner]?.[applies],
 			lasting: this.lasting, warn: (line) => this.warnings.push(line), probeEvery: this.probeEvery, entry: null };
 	}
 	plan(join = true, replaced = new Map<string, { owner: string; by: string }>()): ProfilePlan[] { return planProfile(this.habits, replaced, this.ctx(join), this.setAside); }
@@ -818,6 +820,46 @@ test('the model may narrow where a habit applies to one project, never widen it 
 	v.pattern('k1', three(v, 'lint'));
 	v.habits.patterns[0]!.scope = 'anywhere';
 	assert.equal(countPattern(v.habits.patterns[0]!, v.byId, v.notOwn, v.ctx().book).applies, '/a', 'never widened');
+});
+
+test('a line the person forgot comes back in the same wording once they say it outright again, and by no count (I7, F31)', () => {
+	const statement = 'Install with pnpm';
+	/** In the profile as said outright, then forgotten by the person twelve days ago: its text is blocked, as every forgotten one is. */
+	const forgotten = () => {
+		const w = between(), id = outright(w, 'k1', w.add(own('Always use pnpm for installs', 'u1', 40)));
+		w.habits.patterns[0]!.statement = statement;
+		w.run();
+		assert.equal(w.get(id).content, statement, 'fixture');
+		w.byId.set(id, { ...w.get(id), status: 'forgotten', revision: 2 });
+		Object.assign(w.habits.patterns[0]!, { state: 'dismissed', dismissedOn: day(12) });
+		w.blocked.add(statement);
+		return { w, id };
+	};
+	const cite = (w: World, ...records: DurableMemory[]) => w.habits.patterns[0]!.cites.push(...w.add(...records).map((m) => m.id));
+
+	const { w, id } = forgotten();
+	assert.deepEqual(w.run(), [], 'not on what was said before');
+	cite(w, own('From now on install with pnpm after all', 'u2', 5));
+	const [back, ...more] = w.run();
+	assert.deepEqual([back!.header.added, more.length], [[id], 0]);
+	assert.deepEqual([w.get(id).content, w.get(id).status, w.get(id).profile!.basis], [statement, 'provisional', 'explicit']);
+	assert.equal(w.habits.patterns[0]!.state, undefined);
+	assert.deepEqual(w.run(), [], 'and stays');
+
+	// Said in as many sessions as make a habit, but never outright: not back.
+	const counted = forgotten();
+	counted.w.lasting.clear();
+	cite(counted.w, ...[11, 6, 2].map((d, i) => pref(`Install with pnpm ${i}`, `s${i}`, d)));
+	counted.w.sources.push(...work('/a', ...span(11, 9)));
+	assert.ok(countPattern(counted.w.habits.patterns[0]!, counted.w.byId, counted.w.notOwn, counted.w.ctx().book).pass, 'fixture: it qualifies');
+	assert.ok(counted.w.run().every((p) => !p.header.added.length));
+	assert.equal(counted.w.get(counted.id).status, 'forgotten');
+
+	// The wording of a line that was never in the profile, forgotten elsewhere: the exception is not for it.
+	const other = between();
+	outright(other, 'k1', other.add(own('Always use pnpm for installs', 'u1', 5)));
+	other.blocked.add(other.habits.patterns[0]!.statement);
+	assert.deepEqual(other.run(), []);
 });
 
 test('a pattern whose record the person corrected into their own takes a new key when they say it outright again later (T5 convention 1)', () => {

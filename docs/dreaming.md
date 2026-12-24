@@ -316,7 +316,9 @@ queue rule.
   before one is taken to a second model, they are compared with what the store holds: a group with a
   record the person has forgotten or corrected since is not sent, and waits for the next run without
   counting as failed. The other groups of a call not sent yet still go. A call already made to one model
-  is not taken to another when any of its records changed.
+  is not taken to another when any of its records changed. They are compared once more when the answer is
+  there: a new text may be worded from any record of its group, so nothing is written to a group with one
+  that changed, and it waits as well. The other groups of the answer are written.
 
 ### Input
 
@@ -742,9 +744,9 @@ by an inferred habit. A record an older release edited so it can no longer be in
 decision, say) keeps the field and is still read, but is not in the profile until its clock's next
 version judges it again. The person turning a habit down takes it out at once, with their own event:
 forgetting or undoing it, marking it wrong, or correcting it, which makes it their own statement
-(the correction drops `habit` and `profile` in the same event). Dreaming then never writes that
-habit again; its pattern is kept so the records that would state it join it rather than start it
-over. Taking the forget or the correction back brings the habit back as it was, with no event from
+(the correction drops `habit` and `profile` in the same event). Dreaming then does not write that
+habit again unless they say it outright later (below); its pattern is kept so the records that would
+state it join it rather than start it over. Taking the forget or the correction back brings the habit back as it was, with no event from
 dreaming. Habits a release before this one wrote are judged again at their clock's first version.
 
 **Said outright.** A habit the person said outright joins sooner. When a pattern rests on a record
@@ -758,7 +760,11 @@ If the person takes away what it rests on (forgets or corrects that record, mark
 disows its sessions, or a newer statement of theirs replaces it), the next run takes it out in one
 `profile_change` event, leaving its record's habit as it was so the event shows what it rested on, and
 turns the pattern down; only what they say outright in a session that starts after the day of that
-run brings it back. If they undo that leaving, it stays: only what they take away after the undo
+run brings it back. So it is with one they turned down themselves, from the run that saw it gone. It
+comes back in the wording it had, though that text was forgotten or corrected away; no count of
+sessions lifts that. A statement learned in exactly the forgotten words is the exception: such a text
+is never learned again, whatever it is about, so there is nothing for the pattern to rest on, and
+taking the forget back is the way. If they undo that leaving, it stays: only what they take away after the undo
 takes it out again. An inferred habit never replaces it, nor one they say outright in the same run
 (a replacement waiting on it is dropped); a newer one said outright does. A habit in the profile that
 the person then says outright becomes theirs in one `profile_change` event listing it as `rebased`,
