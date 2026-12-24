@@ -12,7 +12,9 @@ npm run check
 This runs strict TypeScript checking, the `src/**/*.test.ts` regression suite,
 `scripts/*.test.mjs` release-policy tests, `check:package` and `check:automation`. Package checking asserts that the Pi manifest points to the current
 entry, host APIs remain peer dependencies, all production TypeScript sources are
-packed, and local documentation links resolve to packaged files. Test sources,
+packed, each with its compiled `lib/` file and declarations, and local documentation links resolve to packaged files. It compiles
+`lib/` first, then imports the package by name in plain Node, without type stripping, and type-checks a
+small host written in TypeScript (`scripts/fixtures/consumer/`) against the declarations. Test sources,
 helper scripts and memory state must not ship in the package.
 
 `check:package` inspects `npm pack --dry-run --json`; it does not publish to npm.
@@ -81,7 +83,7 @@ host explicitly. The script prints the tested host version. The test:
    and `/memory explain`, including schema 7, with no checkout `node_modules`.
 3. Verifies repeated installation does not duplicate the package setting, then
    removes it and confirms the command disappears while records/history remain.
-4. Creates a local Git origin from the packed files and the real lockfile. A
+4. Creates a local Git origin from the packed files, without the compiled ones, which a repository does not hold, and the real lockfile. A
    fixture-only Git URL rewrite redirects an `.invalid` URL to this origin; only
    `file` transport is permitted. No GitHub access is needed.
 5. Exercises the native Git installer and its real npm dependency step, updates to
@@ -130,7 +132,7 @@ recovery and the real 15-second timer are also exercised; only synthetic retry d
 times are accelerated.
 
 A second script, `scripts/test-pi-host.mjs`, runs with the same command and plays the part of an
-[embedding host](embedding.md). Its extension calls `createMemoryEvolution()` with its own
+[embedding host](embedding.md). Its extension imports the package by name, from a copy that holds the compiled files only, and calls `createMemoryEvolution()` with its own
 store, scope, policy, prompt normalizer, `onDigest`, `onResident`, `filter`, `requestHeaders`, `onNotice`, `learnFrom` and
 `commands: false`, and places the digest and the resident block in messages of the model call. The script checks what the model receives, that the system prompt stays the
 same, that a forget and an undo made through `openMemoryAdmin()` in another process hold in
