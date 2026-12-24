@@ -28,6 +28,7 @@ import { habitId, ownerOf, parseHabitState, sessionDays } from './patterns.ts';
 import { mergeNotice, NOTICE_LINES, parseNoticeMarks, saysSomething, TURNED_DOWN_VERSIONS, type NoticeClock, type NoticeEvent, type NoticeMarks } from './profile-notice.ts';
 import { dayBook, type SourceDay } from './data-days.ts';
 import { appliesHere } from './resident.ts';
+import { addHostTotals, parseHostTotals, type HostTotals } from './host-counts.ts';
 import { copiesIn, KEPT_METADATA, KEPT_TABLES, Overtaken, parseEraseMark, type Erased, type EraseMark } from './erase.ts';
 
 export type RetryMode = boolean | 'auto' | 'fallback';
@@ -181,6 +182,49 @@ export interface MemoryExport {
 	events: (Omit<Event, "before" | "after" | "blocks"> & { before: (Omit<DurableMemory, "suppressedHashes"> | null)[]; after: Omit<DurableMemory, "suppressedHashes">[] })[];
 	/** What each captured source is and where its learning stands, never its text. */
 	sources: (Omit<Source, "content" | "turns"> & { state: string })[];
+}
+/** How the store is doing, for a host's page or monitoring: numbers, times, fixed codes and the host's own
+ * header names, never a text, an id or a model's name. Times are ISO. */
+export interface StoreStatus {
+	at: string;
+	/** Sources (messages, summaries, tool results) by where their learning stands; one that is done is in none. */
+	learning: {
+		/** An import of old ledgers a standalone Pi began has failed or not finished, and a standalone Pi learns
+		 * nothing until it is repaired. An embedded extension is not held up by it. */
+		blocked: "legacy_import" | null;
+		/** Not tried yet, or broken off by a shutdown. */
+		waiting: number;
+		running: number;
+		/** Failed, or its process ended in the middle: tried again by itself. */
+		failed: number;
+		/** Not tried again by itself: failed too often, or used up its calls or time. By the policy given. */
+		paused: number;
+		/** The time of the oldest source that is `waiting` or `failed`. It stays until that source is learned from,
+		 * so it shows learning that is stuck; sources also wait while no Pi runs. */
+		oldestWaitingAt: string | null;
+		/** When a source was last learned from, whether or not that changed a record. */
+		lastLearnedAt: string | null;
+		/** The latest failure of a source that is still not learned from, one that is `paused` too. */
+		lastFailure: { at: string; code: FailureCode } | null;
+	};
+	/** The model calls of learning and dreaming, by every process, beside the ceilings of the policy given. The cost
+	 * is the provider's or an estimate from its prices; a call with neither counts as 0. */
+	calls: { lastHour: number; perHour: number; lastDay: number; usdLastDay: number; usdPerDay: number | null };
+	dreaming: {
+		/** When the last run began, a manual one too. */
+		lastRunAt: string | null;
+	};
+	/** The last time the memory was erased. */
+	erased: { at: string; scrubbed: boolean } | null;
+	/** What went wrong with the host's own callbacks since the store was made or last erased, over every process. A
+	 * running extension adds to it when a turn ends and when the session closes. */
+	host: {
+		/** By `HostCount`, how often and when last; one that never happened is not there. */
+		counts: Record<string, { n: number; last: string }>;
+		/** Header names of `requestHeaders` that were not sent (at most 50 each): `reserved` for credentials, framing or
+		 * the provider's protocol; already `present` in what Pi or the model's configuration sends; `tooLong`. */
+		droppedHeaders: { reserved: string[]; present: string[]; tooLong: string[] };
+	};
 }
 /** Why nothing was undone, for the person. */
 export function nothingUndone(skipped: ProfileUndo["skipped"]): string {
@@ -2471,6 +2515,43 @@ export class MemoryStore {
 		try { writeFileSync(file, JSON.stringify(snapshot, null, 2) + "\n"); }
 		catch { rmSync(file, { force: true }); throw new CommandError("Memory export failed; the database is unchanged"); }
 		return { file, memories: snapshot.memories.length, events: snapshot.events.length, sources: snapshot.sources.length };
+	}
+	/** Adds what a running extension counted about its host's callbacks since it last did (`HostTally`). */
+	addHostCounts(fresh: HostTotals): void {
+		this.transaction(() => {
+			this.db.prepare("INSERT INTO metadata VALUES ('host_counts',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(addHostTotals(this.hostTotals(), fresh)));
+		});
+	}
+	private hostTotals(): HostTotals { return parseHostTotals(this.db.prepare("SELECT value FROM metadata WHERE key='host_counts'").get()?.value); }
+	/** What `/memory status` says as text, as far as it is about the store, from one read snapshot. */
+	health(now = Date.now()): StoreStatus {
+		const iso = (at: number) => new Date(at).toISOString();
+		this.db.exec("BEGIN");
+		try {
+			const jobs = { waiting: 0, running: 0, failed: 0, paused: 0 };
+			let oldest = Infinity, lastFailure: StoreStatus["learning"]["lastFailure"] = null, failedAt = 0;
+			for (const row of this.db.prepare(`SELECT state,lease,failed_at,last_error,json_extract(data,'$.createdAt') AS at,${pausedSQL(this.policy)} AS paused FROM sources WHERE state!='done'`).iterate()) {
+				const standing = row.state === "running" && Number(row.lease) > now ? "running" : row.paused ? "paused" : row.state === "pending" ? "waiting" : "failed";
+				jobs[standing]++;
+				if (standing === "waiting" || standing === "failed") oldest = Math.min(oldest, Date.parse(String(row.at)));
+				if (Number(row.failed_at) > failedAt && FAILURE_CODES.includes(row.last_error as FailureCode)) {
+					failedAt = Number(row.failed_at);
+					lastFailure = { at: iso(failedAt), code: row.last_error as FailureCode };
+				}
+			}
+			const learned = this.db.prepare("SELECT json_extract(data,'$.at') AS at FROM events WHERE json_extract(data,'$.actor')='model' AND json_extract(data,'$.reason') NOT LIKE 'Dream %' ORDER BY rowid DESC LIMIT 1").get();
+			const day = this.db.prepare("SELECT COUNT(*) AS n,SUM(at>?) AS hour,SUM(COALESCE(charged_usd,reserved_usd,0)) AS usd FROM model_calls WHERE at>?").get(now - 3_600_000, now - 86_400_000)!;
+			const dream = this.dreamRuns(1)[0], erased = this.eraseMark(), host = this.hostTotals();
+			return {
+				at: iso(now),
+				learning: { blocked: ["pending", "failed"].includes(this.importState().state) ? "legacy_import" : null, ...jobs,
+					oldestWaitingAt: Number.isFinite(oldest) ? iso(oldest) : null, lastLearnedAt: learned ? iso(Date.parse(String(learned.at))) : null, lastFailure },
+				calls: { lastHour: Number(day.hour ?? 0), perHour: this.policy.callsPerHour, lastDay: Number(day.n), usdLastDay: Number(day.usd ?? 0), usdPerDay: this.policy.dailyEstimatedUsd },
+				dreaming: { lastRunAt: dream ? iso(dream.startedAt) : null },
+				erased: erased ? { at: iso(erased.at), scrubbed: erased.scrubbed } : null,
+				host: { counts: Object.fromEntries(Object.entries(host.counts).map(([what, { n, last }]) => [what, { n, last: iso(last) }])), droppedHeaders: host.dropped },
+			};
+		} finally { this.db.exec("COMMIT"); }
 	}
 	/** Persistent transaction outcomes, not a claim that every completed job learned something. */
 	processingStatus(): string {
