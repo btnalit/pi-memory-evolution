@@ -318,7 +318,8 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 	const dismiss = (p: Pattern) => { if (p.state !== "dismissed") { p.state = "dismissed"; p.dismissedOn = today; delete p.check; delete p.holds; } };
 	// 1. What the person did to a habit record. Forgetting it, undoing it or marking it wrong took it
 	// out with their own event, and a correction made it their own statement (`act`): the pattern is
-	// turned down and never written again. Taking that back brings the pattern back, with no event.
+	// turned down, and not written again unless they say it outright later. Taking that back brings the
+	// pattern back, with no event.
 	// (`/memory notmine` takes only records filed as the person's words, so never a habit record; what
 	// a habit said outright rests on is judged below.)
 	for (const p of state.patterns) {
@@ -708,14 +709,16 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 }
 
 /** The habit record a pattern joins with: new, or an earlier one of the same pattern brought back.
- * Undefined when its wording is blocked where it would be filed. */
+ * Undefined when its wording is blocked where it would be filed, unless the person turned the pattern down and has
+ * said it outright since (I7): then that is their word, in the wording they had forgotten too. */
 function joining(p: Pattern, count: Count, existing: DurableMemory | undefined, profile: Profile, ctx: ProfileContext, at: string): DurableMemory | undefined {
 	// A live record without a habit is the person's own: never written over (T5 convention 1).
 	if (existing && active(existing) && !existing.habit) return undefined;
 	const scope = existing?.scope ?? (p.owner === "local" ? count.scope : p.owner);
 	if (!scope) return undefined;
-	const content = ctx.blocked(scope, p.statement) ? existing?.content : p.statement;
-	if (!content || ctx.blocked(scope, content)) return undefined;
+	const open = (text: string) => (profile.basis === "explicit" && p.state === "dismissed") || !ctx.blocked(scope, text);
+	const content = open(p.statement) ? p.statement : existing?.content;
+	if (!content || !open(content)) return undefined;
 	const id = habitId(p.owner, p.key);
 	if (!existing) return { id, kind: "preference", content, scope, sourceEntryId: `dream:${ctx.runId}`, createdAt: at, updatedAt: at,
 		revision: 1, layer: "durable", status: "provisional", evidence: { basis: "summary", method: "model", sourceId: `dream:${ctx.runId}`, at },

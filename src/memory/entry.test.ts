@@ -1062,3 +1062,42 @@ test('a record learning worded from an older one has no say when its own source 
 		assert.deepEqual(testify(newer.content, [['b', 9]], [newer], { ...read, quote: () => undefined }), { rows: [], silent: ['b'] });
 	}
 });
+
+// F31: forgetting a line of the profile blocks its text, as forgetting any record does, and the habit call mostly words the
+// pattern as before. What the person lays down again brings it back all the same (I7); nothing else does.
+test('a line of the profile the person forgot or corrected comes back when they lay it down again, stays, and can be forgotten again', async () => {
+	const day = 86_400_000, again = 'I was wrong. From now on, put every vault envelope into the blue Harbor drawer.';
+	type Step = (s: MemoryStore, h: { line: () => DurableMemory; later: (days: number) => Promise<void>; say: (content: string, message?: string) => void }) => Promise<void>;
+	const cases: [string, Step, boolean][] = [
+		['forgotten, laid down again', async (s, h) => { s.act(h.line().id, 'forget'); await h.later(1); h.say('Every vault envelope goes into the blue Harbor drawer from now on'); await h.later(2); }, true],
+		['the same, some dreams and a version later', async (s, h) => { s.act(h.line().id, 'forget'); await h.later(1); h.say('Every vault envelope goes into the blue Harbor drawer from now on'); await h.later(2); work(s, 1, 1); await h.later(2); work(s, 9, 8); await h.later(9); }, true],
+		['the same, forgotten again', async (s, h) => { s.act(h.line().id, 'forget'); await h.later(1); h.say('Every vault envelope goes into the blue Harbor drawer from now on'); await h.later(2); s.act(h.line().id, 'forget'); await h.later(2); await h.later(2); }, false],
+		['the same, its coming back undone', async (s, h) => { s.act(h.line().id, 'forget'); await h.later(1); h.say('Every vault envelope goes into the blue Harbor drawer from now on'); await h.later(2); s.undo(s.memoryHistory(h.line().id)[0]!.id); await h.later(2); }, false],
+		['forgotten with the record it rested on, laid down again', async (s, h) => { const line = h.line(); s.act(line.id, 'forget'); for (const id of line.habit!.cites) s.act(id, 'forget'); await h.later(1); h.say('Every vault envelope goes into the blue Harbor drawer from now on'); await h.later(2); }, true],
+		['corrected, the old rule laid down again', async (s, h) => { s.act(h.line().id, 'correct', 'Spare keys hang by the door'); await h.later(1); h.say('Every vault envelope goes into the blue Harbor drawer from now on'); await h.later(2); }, true],
+		['forgotten, nothing said since', async (s, h) => { s.act(h.line().id, 'forget'); await h.later(1); await h.later(9); }, false],
+		['forgotten, only summaries say it, in five sessions', async (s, h) => { s.act(h.line().id, 'forget'); await h.later(1);
+			for (let i = 0; i < 5; i++) { s.capture(said(`m${i}`, 0, `The vault envelope is kept in the blue Harbor drawer (${i}).`)); await h.later(4); } }, false],
+		// The same words are not learned again once forgotten, whoever says them; taking the forget back is the way then (docs/usage.md).
+		['forgotten, laid down again word for word', async (s, h) => { s.act(h.line().id, 'forget'); await h.later(1); h.say(DRAWER.statement, `I was wrong. From now on: ${DRAWER.statement}.`); await h.later(2); }, false],
+	];
+	for (const [what, steps, back] of cases) await using(async (s) => {
+		let now = Date.now();
+		mock.timers.enable({ apis: ['Date'], now });
+		try {
+			work(s, 96, 7);
+			stated(s, 'u1', 1, 'From now on, vault envelopes always go into the blue Harbor drawer.', 'Vault envelopes always go into the blue Harbor drawer');
+			const f = fake([DRAWER]);
+			await dream(s, f);
+			assert.deepEqual(entries(s).map((m) => [m.content, m.profile!.basis]), [[DRAWER.statement, 'explicit']], 'fixture');
+			await steps(s, { line: () => entries(s)[0]!,
+				later: async (days) => { mock.timers.setTime(now += days * day); await dream(s, f); },
+				say: (content, message = again) => {
+					mock.timers.setTime(now += 2 * day);
+					s.capture({ id: 'user:u2:x', scope: '/p', kind: 'user', content: message, createdAt: ago(0) });
+					s.finishEvolution(s.beginEvolution('user:u2:x')!, [{ kind: 'preference', content }], 'model');
+				} });
+			assert.deepEqual(entries(s).map((m) => [m.content, m.profile!.basis]), back ? [[DRAWER.statement, 'explicit']] : [], what);
+		} finally { mock.timers.reset(); }
+	})();
+});
