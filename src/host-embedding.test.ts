@@ -50,7 +50,7 @@ test('the default host normalizer removes leading HTML comments only', () => {
 	let failures = 0;
 	const broken = promptNormalizer(true, () => { throw new Error('host bug'); }, () => failures++);
 	assert.equal(broken(`${MARKER}x`), 'x'); assert.equal(broken(`${MARKER}y`), 'y');
-	assert.equal(failures, 1, 'a failing host function is reported once and the default applies');
+	assert.equal(failures, 2, 'a failing host function is reported each time and the default applies');
 	assert.equal(promptNormalizer(true, (() => 42) as any)(`${MARKER}z`), 'z', 'a non-string result falls back too');
 	assert.equal(promptNormalizer(true, (t) => t.replace(/^\[turn:\d+\]\s*/u, ''))('[turn:7] hi'), 'hi', "a host's own marker format");
 	assert.throws(() => promptNormalizer(true, 'strip' as any), /Invalid host normalizePrompt/u);

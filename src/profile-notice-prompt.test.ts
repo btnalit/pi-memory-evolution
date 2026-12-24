@@ -297,6 +297,37 @@ test('a host with onNotice is given a settled version once, at the next session\
 	}
 });
 
+test('a yes to a notice of an erased memory that comes after the erase does not keep the notice of the new one back', async () => {
+	const given: HostNotice[] = [], answers: ((taken: boolean) => void)[] = [];
+	const f = await load(false, { onNotice: (n) => new Promise<boolean>((done) => { given.push(n); answers.push(done); }) });
+	try {
+		const e = await f.extension();
+		await e.prompt('hello');
+		assert.equal(given.length, 1);
+		await f.store(async (s) => {
+			s.erase();
+			// Long ago, so that a profile can have been settled since.
+			const db = openDatabase(join(f.stateDir, 'memory.sqlite'));
+			try { db.prepare("UPDATE metadata SET value=json_set(value,'$.at',0) WHERE key='erased'").run(); } finally { db.close(); }
+			work(s, f.project, 96, 7);
+			for (const [session, d] of [['s1', 50], ['s2', 42], ['s3', 35]] as const) s.capture(said(f.project, session, d, `Run the check before a PR (${session}).`));
+			await dream(s, [CHECK]);
+		});
+		const tick = () => new Promise((done) => setTimeout(done, 5));
+		e.newSession('s-2'); await e.prompt('hello');
+		assert.equal(given.length, 2, 'the new one is told, though the first has no answer yet');
+		assert.deepEqual([given[1]!.text, given[1]!.id === given[0]!.id], [given[0]!.text, false]);
+		// Its events have the numbers the old ones had, and the host cannot reach its person for it.
+		answers[0]!(true); await tick(); answers[1]!(false); await tick();
+		e.newSession('s-3'); await e.prompt('hello');
+		assert.deepEqual(given[2], given[1], 'so it is given again');
+		answers[2]!(true); await tick();
+		e.newSession('s-4'); await e.prompt('hello');
+		assert.equal(given.length, 3, 'taken');
+		await e.shutdown();
+	} finally { f.close(); }
+});
+
 test('a notice the host did not take comes again in the next session under the same id, not within the session; with news added it is another notice', async () => {
 	const misses: (() => unknown)[] = [() => { throw new Error('host bug'); }, async () => { throw new Error('host bug'); }, () => false, () => new Promise(() => {}), () => new Promise((done) => setTimeout(() => done(true), 60))];
 	for (const miss of misses) {

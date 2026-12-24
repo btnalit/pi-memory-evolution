@@ -2,7 +2,7 @@
 // Phase 3 adds record fields (`seen`, `habit`, `profile`), metadata (`dream_habits`, F20's `check` in it, `disowned_sessions`,
 // `profile_state`), event fields (`kind`, `profile`, `undoes` on a `profile_undo`), F17's `quotes` on a record, `turns` on a
 // source and the `resident_shown` table, and keeps #120's `notMine`; an older release must
-// neither refuse the store nor drop what it does not know. A store that was erased (metadata `erased`) opens there too.
+// neither refuse the store nor drop what it does not know. A store that was erased (metadata `erased`, `host_counts`) opens there too.
 // Downloads the old release from the npm registry (`npm pack`), so it needs the network; run it in CI.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -160,6 +160,7 @@ try {
 			complete: async () => ({ model: 'fake/model', text: JSON.stringify({ operations: [], patterns: [], single: [] }) }) });
 		assert.equal(s.readMemories().find((m) => m.id === ids.habit).status, 'forgotten', 'the habit forgotten there is not written again');
 		assert.equal(s.erase().scrubbed, true);
+		s.addHostCounts({ counts: { onDigestTimeout: { n: 2, last: Date.now() } }, dropped: { reserved: ['cookie'], present: [], tooLong: [] } });
 	} finally { s.close(); }
 
 	// Erased here, the old release finds an empty store it can work on, and the time of the erase survives it.
@@ -174,6 +175,8 @@ try {
 	try {
 		assert.equal(s.readMemories().length, 1);
 		assert.equal(s.eraseMark()?.scrubbed, true, 'the time of the erase is still there');
+		const { counts, droppedHeaders } = s.health().host;
+		assert.deepEqual([counts.onDigestTimeout?.n, droppedHeaders.reserved], [2, ['cookie']], "and so is what went wrong with the host's callbacks");
 	} finally { s.close(); }
 	console.log(`PASS: a store with seen, habit, profile, notMine, quotes, turns, resident_shown, dream_habits, disowned_sessions, profile_state and profile events survives ${OLD} reading and editing it, and opens there once erased.`);
 } finally {

@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CommandError } from "./memory/command-error.ts";
-import { MemoryStore, nothingUndone, type DurableMemory, type MemoryExport, type MemoryKind, type UndoSkip } from "./memory/memory-store.ts";
+import { MemoryStore, nothingUndone, type DurableMemory, type MemoryExport, type MemoryKind, type StoreStatus, type UndoSkip } from "./memory/memory-store.ts";
 import { PROFILE_EVENT_KINDS, validHeader, type ProfileEventKind, type ProfileHeader } from "./memory/profile.ts";
 import { ownerOf } from "./memory/patterns.ts";
 import { GLOBAL } from "./memory/data-days.ts";
@@ -17,7 +17,7 @@ import type { Erased } from "./memory/erase.ts";
 
 export { CommandError as MemoryAdminError };
 export { provenanceOf, type Provenance };
-export type { Erased as AdminErased, Habit as AdminHabit, MemoryExport, Profile as AdminProfile, ProfileEventKind, ProfileHeader as AdminProfileChange };
+export type { Erased as AdminErased, Habit as AdminHabit, MemoryExport, Profile as AdminProfile, ProfileEventKind, ProfileHeader as AdminProfileChange, StoreStatus as AdminStatus };
 
 export interface AdminQuality {
 	/** 0–1; how much age has discounted the record. Pinned records stay at 1. */
@@ -174,6 +174,10 @@ export interface MemoryAdmin {
 	 * returned in `skipped`: when that is all of them, `eventIds` is empty. Each of `eventIds` can be
 	 * undone with `undo`, which puts the version back. */
 	undoProfile(version?: number, options?: { scope?: string; applies?: string }): { version: number; applies: string; eventIds: string[]; undone: string[]; skipped: AdminSkipped[] };
+	/** How the memory is doing, for the host's page or monitoring: numbers, times and codes, no text. `paused` and
+	 * the ceilings go by this admin's `policy`, so give it the one the extension has. Not for an admin bound to
+	 * one scope. */
+	status(): StoreStatus;
 	/** Every record, the whole history and the state of every source, as one object: what `export` writes. */
 	exportData(): MemoryExport;
 	/** Write `exportData()` to a private JSON file; refuses to overwrite an existing file. */
@@ -351,6 +355,7 @@ export function openMemoryAdmin(options: MemoryAdminOptions): MemoryAdmin {
 			const { events, undone, skipped } = store.undoVersionChanges(owner!, target.applies, target.version, bound);
 			return { version: target.version, applies: target.applies, eventIds: events, undone, skipped };
 		},
+		status: () => storeWide(() => store.health()),
 		exportData: () => storeWide(() => store.exportData()),
 		export: (target) => storeWide(() => store.export(target)),
 		disownedSessions: () => [...store.disownedSessions(bound)].map(([session, at]) => ({ session, at })),

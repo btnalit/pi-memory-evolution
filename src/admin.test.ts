@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { confidenceOf, MemoryAdminError, openMemoryAdmin, provenanceOf } from './admin.ts';
+import { confidenceOf, MemoryAdminError, openMemoryAdmin, provenanceOf, type AdminStatus } from './admin.ts';
 import { MemoryStore } from './memory/memory-store.ts';
 import { Database } from './memory/sqlite.ts';
 import { fingerprint } from './memory/privacy.ts';
@@ -785,4 +785,167 @@ test('an admin bound to a scope cannot erase the store it shares with others', (
 		assert.throws(() => bound.erase(), MemoryAdminError);
 		assert.equal(f.admin.list().length, 6);
 	} finally { bound.close(); f.close(); }
+});
+
+// What `/memory status` says as text, for a host's page and monitoring: one case per field.
+const AGO = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+const PRICED = { provider: 'fake', pricing: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } };
+const waits = (s: MemoryStore, id: string, days: number, content = SUMMARY) => s.capture({ id, scope: '/p', kind: 'summary', content, createdAt: AGO(days) });
+const begin = (s: MemoryStore, id: string) => s.beginEvolution(id, true, 60_000, Date.now(), 'fake/model', PRICED)!;
+function withStore(fn: (s: MemoryStore, stateDir: string, status: (policy?: Parameters<typeof openMemoryAdmin>[0]['policy']) => AdminStatus) => void) {
+	const dir = mkdtempSync(join(tmpdir(), 'pme-status-')), s = new MemoryStore(dir, { legacyImport: false });
+	try {
+		fn(s, dir, (policy) => {
+			const admin = openMemoryAdmin({ stateDir: dir, policy });
+			try { const status = admin.status(); assert.deepEqual(JSON.parse(JSON.stringify(status)), status, 'plain JSON'); return status; } finally { admin.close(); }
+		});
+	} finally { s.close(); rmSync(dir, { recursive: true, force: true }); }
+}
+const near = (at: string | null, from: number) => { const t = Date.parse(at!); assert.ok(t >= from && t <= Date.now(), `${at} is of this test`); };
+
+test('status of an empty store', () => withStore((_s, _dir, status) => {
+	const from = Date.now(), { at, ...rest } = status();
+	near(at, from);
+	assert.deepEqual(rest, {
+		learning: { blocked: null, waiting: 0, running: 0, failed: 0, paused: 0, oldestWaitingAt: null, lastLearnedAt: null, lastFailure: null },
+		calls: { lastHour: 0, perHour: 20, lastDay: 0, usdLastDay: 0, usdPerDay: null },
+		dreaming: { lastRunAt: null }, erased: null,
+		host: { counts: {}, droppedHeaders: { reserved: [], present: [], tooLong: [] } },
+	});
+}));
+
+test('status tells sources that wait, are being learned, failed and are paused apart, and the oldest that still comes by itself', () => withStore((s, dir, status) => {
+	const from = Date.now();
+	const created = (id: string) => String(db.prepare("SELECT json_extract(data,'$.createdAt') AS at FROM sources WHERE id=?").get(id)!.at);
+	const db = new Database(join(dir, 'memory.sqlite'));
+	try {
+		for (const [id, days] of [['paused', 9], ['failed', 7], ['waits', 5], ['waits too', 3], ['learned', 11], ['learning', 12]] as const) waits(s, id, days);
+		assert.deepEqual([status().learning.waiting, status().learning.oldestWaitingAt, status().learning.lastLearnedAt], [6, created('learning'), null]);
+
+		s.finishEvolution(begin(s, 'learned'), [], 'fake/model');
+		near(status().learning.lastLearnedAt, from);
+		s.failEvolution(begin(s, 'paused'), 'safety', Date.now() - 1000); // not tried again by itself
+		s.failEvolution(begin(s, 'failed'), 'timeout');
+		begin(s, 'learning');
+		let { learning } = status();
+		assert.deepEqual([learning.waiting, learning.running, learning.failed, learning.paused], [2, 1, 1, 1]);
+		assert.equal(learning.oldestWaitingAt, created('failed'), 'not the paused one, the one being learned or the learned one, though older');
+		assert.equal(learning.lastFailure?.code, 'timeout'); near(learning.lastFailure!.at, from);
+
+		// Its process ended in the middle: nobody learns from it, and the next Pi takes it up by itself.
+		db.prepare("UPDATE sources SET lease=1 WHERE id='learning'").run();
+		({ learning } = status());
+		assert.deepEqual([learning.waiting, learning.running, learning.failed, learning.paused, learning.oldestWaitingAt], [2, 0, 2, 1, created('learning')]);
+		s.finishEvolution(begin(s, 'learning'), [], 'fake/model');
+
+		// The failure of one that was learned from after all is over; that of a paused one stands.
+		s.finishEvolution(begin(s, 'failed'), [], 'fake/model');
+		({ learning } = status());
+		assert.deepEqual([learning.failed, learning.oldestWaitingAt, learning.lastFailure?.code], [0, created('waits'), 'safety']);
+		// Broken off by a shutdown: it waits again.
+		s.failEvolution(begin(s, 'waits'), 'cancelled');
+		assert.deepEqual([status().learning.waiting, status().learning.oldestWaitingAt], [2, created('waits')]);
+	} finally { db.close(); }
+}));
+
+test('status gives the failure that came last, not the one of the source that was written last', () => withStore((s, _dir, status) => {
+	const now = Date.now();
+	waits(s, 'first', 2); waits(s, 'second', 1);
+	s.failEvolution(begin(s, 'second'), 'timeout', now - 1000);
+	s.failEvolution(begin(s, 'first'), 'rate_limit', now);
+	assert.deepEqual(status().learning.lastFailure, { at: new Date(now).toISOString(), code: 'rate_limit' });
+}));
+
+test('status counts paused sources and gives the ceilings by the policy given, and calls and cost by every process', () => withStore((s, dir, status) => {
+	const from = Date.now();
+	waits(s, 'a', 2); waits(s, 'b', 1);
+	s.failEvolution(begin(s, 'a'), 'timeout');
+	const learning = begin(s, 'b');
+	const db = new Database(join(dir, 'memory.sqlite'));
+	try {
+		db.prepare("UPDATE model_calls SET at=?,charged_usd=0.25,reserved_usd=0.5 WHERE source_id='a'").run(from - 2 * 3_600_000);
+		db.prepare("UPDATE model_calls SET charged_usd=NULL,reserved_usd=0.5 WHERE source_id='b'").run();
+	} finally { db.close(); }
+	assert.deepEqual(status().calls, { lastHour: 1, perHour: 20, lastDay: 2, usdLastDay: 0.75, usdPerDay: null }, 'what was charged, else what was estimated');
+	assert.equal(status().learning.paused, 0);
+	const strict = status({ routing: { callsPerHour: 7, dailyEstimatedUsd: 2, sourceCalls: 1 } });
+	assert.deepEqual([strict.calls.perHour, strict.calls.usdPerDay, strict.learning.paused, strict.learning.failed], [7, 2, 1, 0], 'one call is all a source gets under this policy');
+	assert.equal(strict.learning.oldestWaitingAt, null, 'nothing more comes by itself');
+	// Broken off with its one call used up: it waits, or is paused, by the policy too.
+	s.failEvolution(learning, 'cancelled');
+	assert.deepEqual([status().learning.waiting, status({ routing: { sourceCalls: 1 } }).learning.paused], [1, 2]);
+}));
+
+test('status says when dreaming last ran, when the memory was erased and that an import of old ledgers holds up learning', () => withStore((s, dir, status) => {
+	const from = Date.now();
+	s.startDreamRun('0a1b2c3d', {}); s.finishDreamRun('0a1b2c3d', { events: 0 }, new Date().toISOString(), 0, 0);
+	near(status().dreaming.lastRunAt, from);
+	waits(s, 'a', 1); s.finishEvolution(begin(s, 'a'), [], 'fake/model');
+	const learned = status().learning.lastLearnedAt;
+	s.addHostCounts({ counts: { filterFailed: { n: 1, last: 1 } }, dropped: { reserved: ['cookie'], present: [], tooLong: [] } });
+
+	const db = new Database(join(dir, 'memory.sqlite'));
+	try {
+		const last = "FROM events ORDER BY rowid DESC LIMIT 1";
+		db.exec(`INSERT INTO events(id,scope,data) SELECT 'dreamt',scope,json_set(data,'$.id','dreamt','$.reason','Dream 0a1b2c3d merge','$.at','2100-01-01T00:00:00.000Z') ${last}`);
+		assert.equal(status().learning.lastLearnedAt, learned, 'what a dream wrote is not learning');
+		for (const [state, blocked] of [['failed', 'legacy_import'], ['pending', 'legacy_import'], ['completed', null], ['unknown', null], ['not_found', null]] as const) {
+			db.prepare("UPDATE metadata SET value=? WHERE key='legacy_import'").run(JSON.stringify({ state }));
+			assert.equal(status().learning.blocked, blocked, state);
+		}
+	} finally { db.close(); }
+
+	const { at } = s.erase(), after = status();
+	assert.deepEqual(after.erased, { at, scrubbed: true });
+	assert.deepEqual([after.dreaming.lastRunAt, after.learning.lastLearnedAt, after.calls.lastDay], [null, null, 1], 'what calls cost stays');
+	assert.deepEqual(after.host, { counts: {}, droppedHeaders: { reserved: [], present: [], tooLong: [] } }, 'counted from nothing again');
+}));
+
+test('status adds up what each process counted about the host\'s callbacks, and survives what it cannot read', () => withStore((s, dir, status) => {
+	const other = new MemoryStore(dir, { legacyImport: false });
+	try {
+		const none = { reserved: [], present: [], tooLong: [] };
+		s.addHostCounts({ counts: { onDigestTimeout: { n: 2, last: 5000 }, filterPromise: { n: 1, last: 1000 } }, dropped: { ...none, reserved: ['cookie'], tooLong: ['x-a'] } });
+		other.addHostCounts({ counts: { onDigestTimeout: { n: 3, last: 4000 } }, dropped: { ...none, reserved: ['cookie', 'host'], present: ['x-b'] } });
+		assert.deepEqual(status().host, { counts: { onDigestTimeout: { n: 5, last: new Date(5000).toISOString() }, filterPromise: { n: 1, last: new Date(1000).toISOString() } },
+			droppedHeaders: { reserved: ['cookie', 'host'], present: ['x-b'], tooLong: ['x-a'] } });
+		// A host that makes a name up for every request does not fill the store.
+		for (let i = 0; i < 3; i++) s.addHostCounts({ counts: {}, dropped: { ...none, tooLong: Array.from({ length: 40 }, (_, j) => `x-${i}-${j}-${'y'.repeat(200)}`) } });
+		const { tooLong } = status().host.droppedHeaders;
+		assert.deepEqual([tooLong.length, Math.max(...tooLong.map((name) => name.length))], [50, 100]);
+	} finally { other.close(); }
+	const db = new Database(join(dir, 'memory.sqlite'));
+	try {
+		for (const value of ['not JSON', 'null', '[]', '{"counts":7,"dropped":"x"}', '{"counts":{"onDigestTimeout":{"n":-1,"last":1},"a b":{"n":1,"last":1},"x":{"n":1,"last":1e99},"y":null},"dropped":{"reserved":[7]}}']) {
+			db.prepare("UPDATE metadata SET value=? WHERE key='host_counts'").run(value);
+			assert.deepEqual(status().host, { counts: {}, droppedHeaders: { reserved: [], present: [], tooLong: [] } }, value);
+		}
+	} finally { db.close(); }
+	s.addHostCounts({ counts: { learnFromFailed: { n: 1, last: 1000 } }, dropped: { reserved: [], present: [], tooLong: [] } });
+	assert.equal(status().host.counts.learnFromFailed?.n, 1, 'and is counted on from there');
+}));
+
+test('status holds no text, id or model name of what is in the store', () => withStore((s, dir, status) => {
+	const WORD = 'zanzibar';
+	for (const n of [1, 2, 3]) waits(s, `compact:${WORD}:${n}`, 1, `## Critical Context\n- The ${WORD} port of machine ${n} is 543${n}.`);
+	const run = (id: string) => s.beginEvolution(id, true, 60_000, Date.now(), `${WORD}/model`, { ...PRICED, provider: WORD })!;
+	s.finishEvolution(run(`compact:${WORD}:1`), [], `${WORD}/model`);
+	s.act(s.readMemories().find((m) => m.content.includes('5431'))!.id, 'correct', `The ${WORD} port of machine 1 is 6431.`);
+	s.failEvolution(run(`compact:${WORD}:2`), 'provider', Date.now(), { model: `${WORD}/model` });
+	run(`compact:${WORD}:3`);
+	s.startDreamRun('0a1b2c3d', {}); s.finishDreamRun('0a1b2c3d', { note: WORD }, new Date().toISOString(), 0, 0);
+	assert.ok(s.readMemories().length === 3 && s.readMemories().every((m) => m.content.includes(WORD)), 'fixture');
+	const said = status();
+	assert.deepEqual([said.learning.failed, said.learning.running, said.calls.lastDay], [1, 1, 3], 'fixture: every part has something to say');
+	assert.ok(said.learning.lastLearnedAt && said.learning.lastFailure && said.dreaming.lastRunAt, 'fixture');
+	assert.doesNotMatch(JSON.stringify(said), new RegExp(WORD, 'iu'));
+	const db = new Database(join(dir, 'memory.sqlite'));
+	try { db.prepare("UPDATE sources SET last_error=? WHERE last_error!=''").run(WORD); } finally { db.close(); }
+	assert.equal(status().learning.lastFailure, null, 'only a code it knows is given');
+}));
+
+test('an admin bound to a scope cannot read the status of the store it shares with others', () => {
+	const f = fixture(['/project-a', '/project-b']);
+	const bound = openMemoryAdmin({ stateDir: f.stateDir, scope: '/project-a' });
+	try { assert.throws(() => bound.status(), MemoryAdminError); } finally { bound.close(); f.close(); }
 });

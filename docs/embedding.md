@@ -475,7 +475,8 @@ with its own page for all that sets `commands: false`: the command is not regist
 `memory_recall` error names it. The `memory_recall` tool stays. The host's page uses the
 [admin interface](#managing-a-users-memory-from-the-host). The default is `true`.
 
-Without the command `/memory status` is not there either, so the counts this page says it shows are not visible.
+Without the command `/memory status` is not there either; the counts this page says it shows are in the admin's
+[`status()`](#how-the-memory-is-doing).
 
 ## Telling background calls apart
 
@@ -560,7 +561,7 @@ returning plain objects instead of text. It runs no model, reads none of the pol
 is safe to open beside a running Pi on the same store, the way two Pi processes share one. It
 never imports a legacy ledger. A store that does not exist yet is an error (`MemoryAdminError`),
 so a mistyped directory is not shown as a user with no memories; pass `create: true` to open an
-empty one. `policy` takes the same value as the extension's and is checked the same way; a
+empty one. `policy` takes the same value as the extension's and is checked the same way (`status()` goes by it); a
 relative `stateDir` is resolved against the current directory. A host process outside Pi imports
 it through a TypeScript loader ([below](#loading-the-package-outside-pi)).
 
@@ -579,6 +580,7 @@ it through a TypeScript loader ([below](#loading-the-package-outside-pi)).
 | `resolve(keepId)` | `{ eventId }`: `keepId` is right; the records it conflicts with are forgotten |
 | `clear({ scope? })` | `{ eventIds, forgotten }`: every record forgotten, one event per scope |
 | `erase()` | `{ at, memories, events, sources, scrubbed, files }`: the whole memory gone for good ([below](#erasing-a-users-memory)) |
+| `status()` | how learning, model calls, dreaming and the host's callbacks are doing, without any text ([below](#how-the-memory-is-doing)) |
 | `undo(eventId)` | `{ eventId, skipped }`: reverts one event, including one the automatic loop recorded; `skipped` is empty but for a change to the profile ([below](#a-members-profile)) |
 | `exportData()` | every record, the whole history and the state of each source as one object, content filtered as `/memory show` does |
 | `export(target?)` | the same object in a private JSON file, as `/memory export` |
@@ -673,8 +675,8 @@ since with a `scope` a blocked text is blocked in the whole store. A host that k
 projects in one store and acts for one of them opens the admin with that scope,
 `openMemoryAdmin({ stateDir, scope })`. Then `list`, `search`, `clear` and the session marks see only that scope,
 ids and event ids from another scope read as unknown, `profile` lists only habits filed in it, `undoProfile`
-refuses a version that also changed records elsewhere, and the store-wide `export`, `exportData`, `undoDream` and
-`erase` throw. `dreamRuns` stays store-wide; it returns run times, counts, cost, models and failure
+refuses a version that also changed records elsewhere, and the store-wide `export`, `exportData`, `status`,
+`undoDream` and `erase` throw. `dreamRuns` stays store-wide; it returns run times, counts, cost, models and failure
 codes, not record text. Without `scope` nothing changes.
 
 `clear` is `forget` for every record: it also stops pending learning of those texts and keeps the
@@ -705,7 +707,8 @@ no question here, no `/memory` command for it and no tool the agent could call. 
   and however often it is compacted: the rules are those of [`learnFrom`](#learning-only-from-a-point-in-time). What the user says
   again afterwards is learned, also what they once had forgotten: the block on it is gone too.
 - **What stays** is what model calls cost and which models are resting, or erasing would be a way around the call
-  limits; no text, and nothing that tells what a call was about. The time of the erase stays, and `/memory status` shows it.
+  limits; no text, and nothing that tells what a call was about. The time of the erase stays, and `/memory status` and
+  [`status()`](#how-the-memory-is-doing) show it.
 - **`scrubbed`** says whether the database file is clean too. When it is `false`, another process was reading: the
   records are gone and nothing can read them back through memory, but old text may still be in free parts of the file.
   Whoever opens the store next cleans it, a Pi process or `openMemoryAdmin()`; `/memory status` says so until then.
@@ -719,6 +722,54 @@ no question here, no `/memory` command for it and no tool the agent could call. 
 
 Deleting the directory instead is safe only while no process is using it, and then
 [`learnFrom`](#learning-only-from-a-point-in-time) has to be set to that time, or an old conversation brings it back.
+
+### How the memory is doing
+
+```ts
+const { learning, calls, host } = openMemoryAdmin({ stateDir, policy }).status();   // the extension's policy
+if (learning.paused || learning.lastFailure || host.counts.filterPromise) …
+```
+
+`status()` is what `/memory status` says about the store, as plain JSON for a page or for monitoring: numbers, times
+(ISO), fixed codes and the host's own header names. It holds no text of a record, a message or an event, no id and no model's name.
+`null` stands for never, or none.
+
+| Field | What it says |
+|---|---|
+| `at` | when this was read |
+| `learning.waiting`, `running`, `failed` | sources (a statement, a summary, a tool result) still to be learned from: not tried yet, being learned from now, or failed and tried again by itself |
+| `learning.paused` | sources not tried again by itself: they failed too often or used up their calls or time. `/memory status` lists them and `/memory evolve <source-id>` tries one again |
+| `learning.oldestWaitingAt` | the time of the oldest source that is `waiting` or `failed`; it stays until that source is learned from, or dropped because the user forgot or corrected what it says |
+| `learning.lastLearnedAt` | when a source was last learned from, whether or not that changed a record |
+| `learning.lastFailure` | `{ at, code }`: the latest failure of a source that is still not learned from, a `paused` one too. Codes: `timeout`, `rate_limit`, `quota`, `auth`, `invalid_output`, … as in `/memory status` |
+| `learning.blocked` | `"legacy_import"` when a standalone Pi's import of old ledgers into this store failed or did not finish: a standalone Pi then learns nothing until `/memory import` repairs it. An embedded extension learns all the same |
+| `calls.lastHour`, `perHour` | background model calls of learning and dreaming in the last hour, by every process, and their ceiling |
+| `calls.lastDay`, `usdLastDay`, `usdPerDay` | the same for the last 24 hours, what they cost, and the ceiling (`null`: none). A call whose price is not known counts as 0 |
+| `dreaming.lastRunAt` | when the last dream run began, a manual one too |
+| `erased` | `{ at, scrubbed }` of the last [`erase()`](#erasing-a-users-memory) |
+| `host.counts` | what went wrong with the host's own callbacks: `{ n, last }` by kind (below); a kind that never happened is not there |
+| `host.droppedHeaders` | names of [request headers](#telling-background-calls-apart) that were not sent, at most 50 of each: `reserved`, already `present` in what Pi or the model sends, `tooLong` |
+
+**Give it the extension's `policy`.** What is `paused` and where the ceilings are is a matter of the policy, which is not in the
+store. Without it the defaults apply, and the numbers are not those of the running Pi.
+
+**Is learning stuck?** `oldestWaitingAt` shows it without reading any content. But a source also waits while no Pi
+runs for this user, so compare it with when they last used Pi: one that is still waiting hours into a session is stuck, one from the end of their last session is not.
+
+`host.counts` is added up over every process since the store was made or last erased. A running extension
+adds what is new when a turn ends and when the session closes, and writes nothing when nothing is. The kinds:
+
+| Kind | Counted once per |
+|---|---|
+| `normalizePromptFailed` | reading of a message on which `normalizePrompt` threw or gave no string, so the default was used; a message is read several times |
+| `filterPromise`, `filterFailed` | record for which `filter` returned a promise or threw, and which was hidden for it |
+| `requestHeadersPromise`, `requestHeadersFailed` | background call that went untagged, because `requestHeaders` returned a promise or threw |
+| `onDigestTimeout`, `onDigestFailed`, `onResidentTimeout`, `onResidentFailed` | prompt that went on without the callback: it had not finished in time, or it threw or rejected |
+| `blockUnread` | prompt whose resident block could not be read, so `onResident` was given none |
+| `onNoticeMissed` | notice `onNotice` did not take |
+| `learnFromFailed` | time `learnFrom` was asked and threw or gave no usable time, so nothing was kept for learning |
+
+A later release may add fields and kinds, so read the ones you know and leave the rest.
 
 ### A member's profile
 
