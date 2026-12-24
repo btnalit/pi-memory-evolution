@@ -38,7 +38,7 @@ export interface HostTotals {
 const MAX_NAMES = 50, MAX_NAME_CHARS = 100;
 
 export class HostTally {
-	/** The header names not sent since this extension was loaded, for `/memory status`. */
+	/** The header names not sent since this extension was loaded, or the memory erased, for `/memory status`. */
 	readonly dropped: Record<DroppedHeader, Set<string>> = { reserved: new Set(), present: new Set(), tooLong: new Set() };
 	private readonly counts = new Map<HostCount, { n: number; last: number }>();
 	private readonly savedCounts = new Map<HostCount, number>();
@@ -60,6 +60,12 @@ export class HostTally {
 		write({ counts: Object.fromEntries(counts), dropped });
 		for (const [what, { n }] of this.counts) this.savedCounts.set(what, n);
 		for (const why of DROPPED) for (const name of dropped[why]) this.savedNames[why].add(name);
+	}
+	/** The memory was erased, and the stored totals with it. What was not handed over yet is dropped, and a header
+	 * name is new again the next time it is not sent. */
+	restart(): void {
+		for (const [what, { n }] of this.counts) this.savedCounts.set(what, n);
+		for (const why of DROPPED) { this.dropped[why].clear(); this.savedNames[why].clear(); }
 	}
 }
 

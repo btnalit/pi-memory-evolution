@@ -649,7 +649,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		if (mark === erased) return;
 		erased = mark;
 		for (const entry of residentIn.values()) entry.rows = [];
-		shownIn.clear(); pausedGiven.clear();
+		shownIn.clear(); pausedGiven.clear(); tally.restart();
 		lastRecall = NO_RECALL; lastLearning = NO_LEARNING; lastError = ""; lastErrorSource = undefined;
 	};
 	const lifetime = new AbortController();
@@ -989,8 +989,9 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		try { if (turn?.messages.length) learnFromTurn(turn.ctx ?? fallback, turn.messages, turn.prompt); } finally { saveTally(); }
 	};
 	/** Adds what the host's callbacks did wrong since the last time to the store, for `MemoryAdmin.status`. Nothing
-	 * new, as in every standalone install, writes nothing; what cannot be written now is written the next time. */
-	const saveTally = () => { try { tally.save((fresh) => getStore().addHostCounts(fresh)); } catch { /* the next turn's end */ } };
+	 * new, as in every standalone install, writes nothing; what cannot be written now is written the next time. The
+	 * memory may have been erased since the event began, as closing waits for the work under way. */
+	const saveTally = () => { takeInErase(); try { tally.save((fresh) => getStore().addHostCounts(fresh)); } catch { /* the next turn's end */ } };
 	const enqueueDream = (ctx: ExtensionContext, policy: DreamPolicy, manual: boolean, warning?: string): Promise<DreamReport | undefined> => {
 		queued++;
 		const task = work.then(async () => {

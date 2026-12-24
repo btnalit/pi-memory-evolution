@@ -159,6 +159,7 @@ test('a file that cannot be cleaned yet is made up for later, and the sequence o
 	reader.exec('BEGIN'); reader.prepare('SELECT COUNT(*) FROM memories').get();
 	const erased = s.erase();
 	assert.equal(erased.scrubbed, false); assert.equal(s.eraseMark()!.scrubbed, false);
+	assert.deepEqual(s.health().erased, { at: erased.at, scrubbed: false }, 'the host is told');
 	empty(s, 'gone all the same');
 	assert.match(bytes(dir), new RegExp(OLD, 'u'), 'fixture: the old bytes are still in the files');
 	// Opening waits a moment only while the reader is there.

@@ -36,7 +36,8 @@ async function open(options: Partial<MemoryEvolutionDependencies>) {
 	const fire = (event: string, value: object = {}) => hooks.get(event)?.(value, ctx);
 	const status = (): AdminStatus => { const admin = openMemoryAdmin({ stateDir }); try { return admin.status(); } finally { admin.close(); } };
 	const sql = (text: string) => { const db = openDatabase(join(stateDir, 'memory.sqlite')); try { return db.prepare(text).all(); } finally { db.close(); } };
-	return { dir, fire, status, sql, notes, sent: () => sent, text: async () => { await command('status', ctx); return notes.at(-1)!; },
+	const erase = () => { const admin = openMemoryAdmin({ stateDir }); try { admin.erase(); } finally { admin.close(); } };
+	return { dir, fire, status, sql, notes, erase, sent: () => sent, text: async () => { await command('status', ctx); return notes.at(-1)!; },
 		counts: () => Object.fromEntries(Object.entries(status().host.counts).map(([what, { n }]) => [what, n])),
 		stored: () => sql("SELECT value FROM metadata WHERE key='host_counts'").length === 1,
 		prompt: (prompt = 'What is the Atlas port?') => fire('before_agent_start', { prompt, systemPrompt: 'S' }),
@@ -161,3 +162,38 @@ test('counts that cannot be written now are written the next time, and the turn 
 	await f.prompt(); await f.settle('hello');
 	assert.deepEqual([f.counts(), f.status().host.droppedHeaders.reserved], [{ onDigestFailed: 3 }, ['cookie']]);
 }));
+
+test('after an erase a Pi that goes on counts from nothing: nothing from before it, and the names of the headers it still drops', () => using({ onDigest: boom, requestHeaders: () => ({ Cookie: 'a' }) }, async (f) => {
+	const none = { counts: {}, droppedHeaders: { reserved: [], present: [], tooLong: [] } };
+	await f.fire('session_start');
+	await f.prompt(); await f.settle('From now on always answer in English.');
+	await f.learned(1);
+	await f.prompt(); await f.settle('hello');
+	assert.deepEqual([f.counts(), f.status().host.droppedHeaders.reserved], [{ onDigestFailed: 2 }, ['cookie']], 'fixture');
+
+	await f.prompt(); // counted, and not written yet
+	f.erase(); await wait(2);
+	await f.settle('hello');
+	assert.deepEqual(f.status().host, none);
+	assert.doesNotMatch(await f.text(), /cookie/u);
+
+	await f.prompt(); await f.settle('From now on always answer in French.');
+	await f.learned(2);
+	await f.prompt(); await f.settle('hello');
+	assert.deepEqual(f.status().host.droppedHeaders, { reserved: ['cookie'], present: ['x-session-id'], tooLong: [] });
+	assert.deepEqual(f.counts(), { onDigestFailed: 2 });
+}));
+
+test('erased while the closing session still waits for a model: nothing from before is written after it', async () => {
+	let erase = () => {}, asked = 0;
+	for (const erased of [false, true]) await using({ requestHeaders: () => ({ Cookie: 'a' }), complete: (_c, _p, _i, signal) => new Promise((_, reject) => { asked++; signal.addEventListener('abort', () => { erase(); reject(new Error('cancelled')); }); }) }, async (f) => {
+		asked = 0; erase = erased ? f.erase : () => {};
+		await f.fire('session_start');
+		await f.prompt(); await f.settle('From now on always answer in English.');
+		for (let i = 0; i < 400 && !asked; i++) await wait(5);
+		assert.deepEqual([asked, f.stored()], [1, false], 'fixture: the call has dropped the header, and that is not written yet');
+		await f.close();
+		assert.deepEqual(f.status().host.droppedHeaders.reserved, erased ? [] : ['cookie']);
+		assert.equal(f.stored(), !erased);
+	});
+});

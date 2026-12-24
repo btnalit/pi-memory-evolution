@@ -848,6 +848,14 @@ test('status tells sources that wait, are being learned, failed and are paused a
 	} finally { db.close(); }
 }));
 
+test('status gives the failure that came last, not the one of the source that was written last', () => withStore((s, _dir, status) => {
+	const now = Date.now();
+	waits(s, 'first', 2); waits(s, 'second', 1);
+	s.failEvolution(begin(s, 'second'), 'timeout', now - 1000);
+	s.failEvolution(begin(s, 'first'), 'rate_limit', now);
+	assert.deepEqual(status().learning.lastFailure, { at: new Date(now).toISOString(), code: 'rate_limit' });
+}));
+
 test('status counts paused sources and gives the ceilings by the policy given, and calls and cost by every process', () => withStore((s, dir, status) => {
 	const from = Date.now();
 	waits(s, 'a', 2); waits(s, 'b', 1);
