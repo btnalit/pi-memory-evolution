@@ -2128,21 +2128,21 @@ export class MemoryStore {
 	 * since: they are no longer evidence of anything, wherever else they were filed (entry.ts). Not the block
 	 * list, which also holds what learning replaced. One pass over their events, on the same runs as `dreamEdits`. */
 	textsTurnedDown(): Set<string> { return new Set(this.textsActedOn().keys()); }
-	/** Each of those texts with the records that said it, as they were, and when the person turned them down.
-	 * `read`: the text was read from a source. Not one the person typed as a correction, nor one whose undo put the
-	 * record back as it was read: what they took back is dreaming's wording then, or their own. */
-	private textsActedOn(): Map<string, { was: DurableMemory; at: number; read: boolean }[]> {
-		const gone = new Map<string, { was: DurableMemory; at: number; read: boolean }[]>();
+	/** Each of those texts with the records that said it, as they were, and when the person turned them down (`row`: its
+	 * place in the history). `read`: with it went what was read from a source. Not when the record still stands and what
+	 * went was only typed or worded over it: a correction corrected or undone, a rewrite of dreaming's undone. */
+	private textsActedOn(): Map<string, { was: DurableMemory; at: number; row: number; read: boolean }[]> {
+		const gone = new Map<string, { was: DurableMemory; at: number; row: number; read: boolean }[]>();
 		const live = (m: DurableMemory | null | undefined) => m?.status === "provisional" || m?.status === "confirmed";
 		const typed = (m: DurableMemory) => m.evidence?.basis === "manual_correction";
-		for (const row of this.db.prepare("SELECT id,scope,data FROM events WHERE json_extract(data,'$.actor')='manual' ORDER BY rowid").iterate()) {
+		for (const row of this.db.prepare("SELECT rowid AS n,id,scope,data FROM events WHERE json_extract(data,'$.actor')='manual' ORDER BY rowid").iterate()) {
 			const event = parseEvent(row.data, row.id, row.scope);
 			event.after.forEach((m, i) => {
 				const was = event.before[i];
 				// One learning had set aside in a conflict is turned down when the person forgets it or settles against it.
 				if (was && was.status !== "forgotten" && (m.status === "forgotten" || m.content !== was.content || (live(was) && !live(m)))) {
-					const hash = fingerprint(was.content), read = !typed(was) && !(live(m) && !typed(m));
-					(gone.get(hash) ?? gone.set(hash, []).get(hash)!).push({ was, at: Date.parse(event.at), read });
+					const hash = fingerprint(was.content), read = !live(m) || (typed(m) && !typed(was));
+					(gone.get(hash) ?? gone.set(hash, []).get(hash)!).push({ was, at: Date.parse(event.at), row: Number(row.n), read });
 				}
 				if (live(m)) gone.delete(fingerprint(m.content));
 			});
@@ -2157,16 +2157,23 @@ export class MemoryStore {
 	quotable(): (sourceId: string) => boolean {
 		const gone = [...this.textsActedOn()].flatMap(([hash, list]) => list.map((g) => ({ hash, ...g })));
 		if (!gone.length) return () => true;
-		const replaced = new Map<string, DurableMemory[]>(), ids = new Set<string>(), claims = new Map<string, Set<string>>();
-		for (const m of this.readMemories()) if (m.supersededBy) (replaced.get(m.supersededBy) ?? replaced.set(m.supersededBy, []).get(m.supersededBy)!).push(m);
-		for (const { was, at, read } of gone) if (read) {
-			const own = new Set([was.id]);
-			// What it took the place of later has nothing to do with what was turned down.
-			for (const id of own) { ids.add(id); for (const m of replaced.get(id) ?? []) if (Date.parse(m.updatedAt) <= at) own.add(m.id); }
+		const acts = gone.filter((g) => g.read), from = new Set<string>(), claims = new Map<string, Set<string>>(), replaced = new Map<string, string[]>();
+		for (const m of this.readMemories()) if (m.supersededBy) (replaced.get(m.supersededBy) ?? replaced.set(m.supersededBy, []).get(m.supersededBy)!).push(m.id);
+		/** These records and those whose place they took, directly or through others. */
+		const withOlder = (ids: string[], counts = (_id: string) => true) => { const all = new Set(ids); for (const id of all) for (const older of replaced.get(id) ?? []) if (counts(older)) all.add(older); return all; };
+		// Every source a record was ever filed from: a merge, or being said again, files it under the newer one. `first` and
+		// `last`: between which changes of it. Only what stood when the person acted counts: what the record was filed from
+		// after, or took the place of, has nothing to do with what they turned down.
+		const filed = new Map<string, { source: string; first: number; last: number }[]>();
+		if (acts.length) for (const row of this.db.prepare(`SELECT json_extract(b.value,'$.id') AS id, json_extract(b.value,'$.sourceEntryId') AS source, MIN(events.rowid) AS first, MAX(events.rowid) AS last
+			FROM events, json_each(events.data,'$.before') b WHERE json_extract(b.value,'$.id') IN (SELECT value FROM json_each(?)) GROUP BY 1, 2`)
+			.iterate(JSON.stringify([...withOlder(acts.map((g) => g.was.id))]))) {
+			const id = String(row.id);
+			(filed.get(id) ?? filed.set(id, []).get(id)!).push({ source: String(row.source), first: Number(row.first), last: Number(row.last) });
 		}
-		// Every source they were ever filed from: a merge, or being said again, files a record under the newer one.
-		const from = new Set(ids.size ? this.db.prepare(`SELECT DISTINCT json_extract(b.value,'$.sourceEntryId') AS source FROM events, json_each(events.data,'$.before') b
-			WHERE json_extract(b.value,'$.id') IN (SELECT value FROM json_each(?))`).all(JSON.stringify([...ids])).map((row) => String(row.source)) : []);
+		for (const { was, row } of acts)
+			for (const id of withOlder([was.id], (older) => !!filed.get(older)?.every((f) => f.last <= row)))
+				for (const f of filed.get(id) ?? []) if (f.first <= row) from.add(f.source);
 		return (sourceId) => {
 			if (from.has(sourceId)) return false;
 			const row = this.db.prepare("SELECT data FROM sources WHERE id=?").get(sourceId);
