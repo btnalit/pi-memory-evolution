@@ -331,6 +331,21 @@ For groups with conflicting status tags, the request also carries an excerpt of 
 That is how a note is checked against what was actually said. Pi session files are never read. A
 source missing from the store is simply omitted.
 
+**What the person turned down is not quoted.** A source gives no excerpt while it holds something the
+person forgot, corrected or undid and has not put back. It would go to the model otherwise, and could
+be written back into another record, as an excerpt also supports the answer's wording. A source holds
+it when it says the same text, or when that record was made from it, or one that record had replaced
+or absorbed.
+- *The cost.* It is judged by the source, not line by line, as a record is often worded otherwise than
+  the line it came from. So such a source gives no excerpt for its other records either; they go in
+  with their own text, as always.
+- *Said again.* A message the person types after they turned something down is quoted, whatever it
+  repeats: it is theirs to say again. A summary of that time that repeats it is not, as the assistant
+  may only have repeated itself.
+- *During the run.* The sources quoted are looked at again before a call is taken to a second model, and
+  once the answer is there. If the person turned down something they hold meanwhile, the call is not
+  taken there, or its answer is not used, and its groups wait for the next run without counting as failed.
+
 ### Output contract
 
 ```json
@@ -664,7 +679,13 @@ says no part of it is no evidence, and the whole of it must have been said more 
   day each was last said. All candidates share 64 KB. Only preferences and decisions testify, never a
   tool's word, a record the person disowned, or a text they forgot or corrected. A record learning
   worded from an older one it replaced may repeat other sessions' words, so the session's own summary
-  or message speaks for it instead, or that session has no say.
+  or message speaks for it instead, or that session has no say. A message, or a summary, that holds
+  something the person turned down since is not quoted, as beside a merge group ([Input](#input)): the
+  record's own text is shown without it, and the session testifies all the same. So of two rules laid
+  down in one message, one of them forgotten before the check, the other does not come in at once as
+  said outright: it is recalled as before, and comes in when the person says it again, or by the count.
+  An answer whose sources came to hold such a thing while it was made is not used; that is no failed
+  call, and the next run asks again.
 - *What it answers.* The wording the records support (only narrower, or with a condition put back; it
   goes through the same check for invented numbers, paths and names as every record); which sessions
   say all of it, and which say the same thing but only part of it; the person's own words that lay it down as a rule; and whether it says what a line

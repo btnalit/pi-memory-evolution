@@ -219,16 +219,21 @@ export async function runDream(base: MemoryStore, ctx: ExtensionContext, signal:
 			const call = packed.filter((g) => !g.ids.some((id) => gone.has(id)));
 			if (!call.length) continue;
 			const sent = recordsOf(call, byId);
+			// Nothing is quoted from a source that holds what the person turned down: it would go out, and could be
+			// written back into a record, as what is quoted supports the answer's wording.
+			const quotable = store.quotable(), quoted = new Set<string>();
 			const { input, labels, support } = dreamPayload(call, byId, dctx, ((budget) => (m: DurableMemory) => {
-				if (budget <= 0) return undefined;
+				if (budget <= 0 || !quotable(m.sourceEntryId)) return undefined;
 				const text = excerptFor(store, m);
-				if (text) budget -= Buffer.byteLength(text);
+				if (text) { budget -= Buffer.byteLength(text); quoted.add(m.sourceEntryId); }
 				return text;
 			})(CALL_EXCERPT_BYTES));
-			const question: Question = { still: () => !movedSince(store, sent).size };
+			const question: Question = { still: () => !movedSince(store, sent).size && allQuotable(store, quoted) };
 			const reply = await routedCall(store, ctx, primary, DREAM_PROMPT, input, signal, options, report, question);
 			if (reply === "stop") break;
 			if (!reply) { if (!question.held) store.markDreamSeen(sent.keys(), true); continue; }
+			// Turned down while the model answered: the answer may be worded from it, so the groups wait for the next run.
+			if (!allQuotable(store, quoted)) continue;
 			let outcome;
 			try { outcome = judgeDream(reply.text, labels, byId, dctx, support); }
 			catch (error) {
@@ -439,6 +444,8 @@ async function checkEntries(store: MemoryStore, ctx: ExtensionContext, primary: 
 	const reply = await routedCall(store, ctx, primary, ENTRY_PROMPT, call.input, signal, options, report,
 		{ what: "entry check", still: () => !movedSince(store, c.byId).size, tried: [] });
 	if (reply === "stop") return;
+	// As with a merge: what it quoted was turned down meanwhile, so what waits is asked about again without it.
+	if (reply && !allQuotable(store, call.quoted)) return;
 	const giveUp = (a: Asked, why: string) => {
 		const id = habitId(a.pattern.owner, a.pattern.key);
 		if (failed(a)) report.failures.push(`entry check: ${id} set down until another session says it (${why})`);
@@ -463,6 +470,9 @@ function profileReason(plan: ProfilePlan): string {
 		+ `added=${h.added.length} removed=${h.removed.length} moved=${h.moved.length} updated=${plan.updated}${h.replaced?.length ? ` replaced=${h.replaced.length}` : ""}`
 		+ `${h.rebased?.length ? ` said-outright=${h.rebased.length}` : ""}`;
 }
+
+/** Whether every one of these sources may still be quoted (`MemoryStore.quotable`). */
+const allQuotable = (store: MemoryStore, sources: ReadonlySet<string>): boolean => !sources.size || [...sources].every(store.quotable());
 
 /** The records of these groups as the run read them. */
 const recordsOf = (groups: readonly DreamGroup[], byId: ReadonlyMap<string, DurableMemory>): Map<string, DurableMemory> =>

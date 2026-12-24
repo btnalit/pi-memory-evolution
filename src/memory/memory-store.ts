@@ -2083,18 +2083,53 @@ export class MemoryStore {
 	/** The texts (fingerprints) the person forgot, corrected or undid, by their own act, and has not put back
 	 * since: they are no longer evidence of anything, wherever else they were filed (entry.ts). Not the block
 	 * list, which also holds what learning replaced. One pass over their events, on the same runs as `dreamEdits`. */
-	textsTurnedDown(): Set<string> {
-		const gone = new Set<string>();
+	textsTurnedDown(): Set<string> { return new Set(this.textsActedOn().keys()); }
+	/** Each of those texts with the records that said it, as they were, and when the person turned them down.
+	 * `read`: the text was read from a source. Not one the person typed as a correction, nor one whose undo put the
+	 * record back as it was read: what they took back is dreaming's wording then, or their own. */
+	private textsActedOn(): Map<string, { was: DurableMemory; at: number; read: boolean }[]> {
+		const gone = new Map<string, { was: DurableMemory; at: number; read: boolean }[]>();
 		const live = (m: DurableMemory | null | undefined) => m?.status === "provisional" || m?.status === "confirmed";
+		const typed = (m: DurableMemory) => m.evidence?.basis === "manual_correction";
 		for (const row of this.db.prepare("SELECT id,scope,data FROM events WHERE json_extract(data,'$.actor')='manual' ORDER BY rowid").iterate()) {
 			const event = parseEvent(row.data, row.id, row.scope);
 			event.after.forEach((m, i) => {
 				const was = event.before[i];
-				if (was && live(was) && (!live(m) || m.content !== was.content)) gone.add(fingerprint(was.content));
+				// One learning had set aside in a conflict is turned down when the person forgets it or settles against it.
+				if (was && was.status !== "forgotten" && (m.status === "forgotten" || m.content !== was.content || (live(was) && !live(m)))) {
+					const hash = fingerprint(was.content), read = !typed(was) && !(live(m) && !typed(m));
+					(gone.get(hash) ?? gone.set(hash, []).get(hash)!).push({ was, at: Date.parse(event.at), read });
+				}
 				if (live(m)) gone.delete(fingerprint(m.content));
 			});
 		}
 		return gone;
+	}
+	/** Whether a source may be quoted to a model beside a record, as the store stands now. Not when it holds what the
+	 * person turned down: it says the same text, or such a record was read from it, itself or one whose place it took.
+	 * It is judged by the source, not line by line: a record is often worded otherwise than the line it came from, and
+	 * learning would not read such a source again either (`block`). What the person typed after they turned a text down
+	 * is theirs to say again, so it is quoted; a summary of that time is not, as the assistant may be repeating itself. */
+	quotable(): (sourceId: string) => boolean {
+		const gone = [...this.textsActedOn()].flatMap(([hash, list]) => list.map((g) => ({ hash, ...g })));
+		if (!gone.length) return () => true;
+		const replaced = new Map<string, DurableMemory[]>(), ids = new Set<string>(), claims = new Map<string, Set<string>>();
+		for (const m of this.readMemories()) if (m.supersededBy) (replaced.get(m.supersededBy) ?? replaced.set(m.supersededBy, []).get(m.supersededBy)!).push(m);
+		for (const { was, at, read } of gone) if (read) {
+			const own = new Set([was.id]);
+			// What it took the place of later has nothing to do with what was turned down.
+			for (const id of own) { ids.add(id); for (const m of replaced.get(id) ?? []) if (Date.parse(m.updatedAt) <= at) own.add(m.id); }
+		}
+		// Every source they were ever filed from: a merge, or being said again, files a record under the newer one.
+		const from = new Set(ids.size ? this.db.prepare(`SELECT DISTINCT json_extract(b.value,'$.sourceEntryId') AS source FROM events, json_each(events.data,'$.before') b
+			WHERE json_extract(b.value,'$.id') IN (SELECT value FROM json_each(?))`).all(JSON.stringify([...ids])).map((row) => String(row.source)) : []);
+		return (sourceId) => {
+			if (from.has(sourceId)) return false;
+			const row = this.db.prepare("SELECT data FROM sources WHERE id=?").get(sourceId);
+			if (!row) return true;
+			const source = parseSource(row.data), since = source.kind === "user" ? Date.parse(source.createdAt) : -Infinity;
+			return !gone.some(({ hash, was, at }) => at >= since && (source.content.includes(was.content) || cachedClaimHashes(claims, source).has(hash)));
+		};
 	}
 	/** Forget every record not already forgotten, one event per scope so each stays undoable as a whole.
 	 * Like `forget`, this is a tombstone: content stays in history and backups until the store is deleted. */

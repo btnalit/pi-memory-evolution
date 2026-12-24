@@ -679,3 +679,63 @@ test('a merge survivor in a group that a later reply leaves unanswered is retrie
 	assert.equal(s.dreamContext().seen.get(survivor.id)?.revision, s.readMemories().find((m) => m.id === survivor.id)!.revision, 'the survivor is marked once its retry is used');
 	assert.equal(active().filter((m) => m.content.includes('Atlas')).length, 2, 'nothing was merged by the broken replies');
 }));
+
+// F30: beside a group whose status tags differ, each record goes with the closest lines of its source, and the answer may
+// draw on them. A source that holds what the person turned down is not quoted, or it would go out and could be written back.
+const VAULT = 'Atlas rollout plan for the staging cluster needs the vault password from Harbor';
+/** Two summaries that leave a group with a [Done] and an [In Progress] beside each other; the first also says VAULT. */
+function rollout(s: MemoryStore, dir: string) {
+	const hours = (n: number) => new Date(Date.now() - n * 3_600_000).toISOString();
+	s.capture({ id: 'compact:s1:1', scope: '/p', kind: 'summary', createdAt: hours(40), content: `## Progress\n### Done\n- Atlas rollout plan drafted for the staging cluster with version 2\n- ${VAULT}\n### In Progress\n- Atlas rollout plan review for the staging cluster` });
+	s.capture({ id: 'compact:s2:1', scope: '/p', kind: 'summary', createdAt: hours(38), content: '## Progress\n### Done\n- Atlas rollout plan review for the staging cluster finished by ops' });
+	for (let id; (id = s.pending(undefined, true)); ) s.finishEvolution(s.beginEvolution(id, true)!, [], 'model');
+	// Filed a day ago: what a session just wrote is left alone for a while.
+	const db = openDatabase(join(dir, 'memory.sqlite'));
+	try { db.prepare("UPDATE events SET data=json_set(data,'$.at',?)").run(hours(24)); } finally { db.close(); }
+}
+interface Sent { groups: { group: string; records: { id: string; content: string; source?: string }[] }[] }
+const vault = (s: MemoryStore) => s.readMemories().filter((m) => m.status !== 'forgotten' && /vault/u.test(m.content));
+/** Answers with a rewrite of the drafted plan that takes in what only the excerpt says. */
+const writesBack = (input: string) => ({ model: 'fake/model', text: JSON.stringify({ operations: (JSON.parse(input) as Sent).groups.flatMap((g) => g.records.filter((r) => /drafted/u.test(r.content))
+	.map((r) => ({ op: 'rewrite', group: g.group, id: r.id, kind: 'project_state', content: '[Done] Atlas rollout plan drafted for the staging cluster with version 2, needs the vault password from Harbor', searchTerms: ['rollout plan', '发布计划'] }))) }) });
+
+test('what the person forgot or corrected is not quoted beside a merge group, so no answer writes it back; put back, it is quoted again', async () => {
+	const acts: [string, (s: MemoryStore, id: string) => void, boolean][] = [['untouched', () => {}, true], ['forgotten', (s, id) => { s.act(id, 'forget'); }, false],
+		['corrected', (s, id) => { s.act(id, 'correct', 'Atlas rollout on staging signs in with workload identity'); }, false], ['put back', (s, id) => { s.undo(s.act(id, 'forget')); }, true]];
+	for (const [what, act, quoted] of acts) await using(async (s, dir) => {
+		rollout(s, dir);
+		act(s, vault(s)[0]!.id);
+		const before = vault(s).length, inputs: string[] = [];
+		await runDream(s, host, AbortSignal.timeout(5000), { policy: { ...DEFAULT_DREAM_POLICY, habits: false }, manual: true, complete: async (_c, _s, input) => { inputs.push(input); return writesBack(input); } });
+		assert.equal(inputs.length, 1, what);
+		const records = (JSON.parse(inputs[0]!) as Sent).groups.flatMap((g) => g.records);
+		assert.ok(records.some((r) => /drafted/u.test(r.content)) && records.some((r) => /finished by ops/u.test(r.source ?? '')), `${what}: the group goes out, and the other source is quoted`);
+		assert.equal(records.some((r) => /vault/u.test(r.source ?? '')), quoted, what);
+		assert.equal(vault(s).length - before, quoted ? 1 : 0, `${what}: written into another record`);
+	})();
+});
+
+test('what a merge call quoted, forgotten meanwhile, is not taken to a second model, nor is the answer used; the group waits', async () => {
+	for (const failing of [true, false]) await using(async (s, dir) => {
+		rollout(s, dir);
+		const [line] = vault(s), plan = s.readMemories().filter((m) => /review|drafted/u.test(m.content)), asked: string[] = [], inputs: string[] = [];
+		// Out of the group itself: what is sent of it is only the quote.
+		s.act(line!.id, 'pin');
+		const run = (during: () => void) => runDream(s, two, AbortSignal.timeout(5000), { policy: { ...DEFAULT_DREAM_POLICY, habits: false }, manual: true, complete: async (c, _s, input) => {
+			asked.push(c.model!.provider); inputs.push(input); during();
+			if (failing && asked.length === 1) throw new EvolutionError('timeout');
+			return writesBack(input);
+		} });
+		const report = await run(() => { if (asked.length === 1) s.act(line!.id, 'forget'); });
+		assert.match(inputs[0]!, /"source":"[^"]*vault/u, 'fixture');
+		assert.ok(!(JSON.parse(inputs[0]!) as Sent).groups.some((g) => g.records.some((r) => r.id === line!.id)), 'fixture');
+		assert.deepEqual(asked, ['primary'], failing ? 'no second model' : 'one call');
+		assert.deepEqual(report.failures, failing ? ['primary/model: timeout'] : []);
+		assert.equal(vault(s).length, 0, 'not written back');
+		assert.deepEqual([report.groups, report.events], [0, 0]);
+		assert.ok(plan.every((m) => !s.dreamContext().seen.has(m.id)), 'not marked as looked at');
+		await run(() => {});
+		assert.equal(inputs.length, 2, 'asked about by the next run');
+		assert.ok(inputs[1]!.includes(plan[0]!.content) && !/vault/u.test(inputs[1]!), 'without it');
+	})();
+});

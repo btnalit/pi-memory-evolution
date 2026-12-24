@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -793,7 +793,7 @@ function record(content: string, session: string, day: number, extra: Partial<Du
 }
 const reader = (standing: readonly DurableMemory[], of: Record<string, [string, number, DurableMemory][]> = {}, extra: Partial<Reader> = {}): Reader => ({
 	originals: (id) => of[id]?.map(([session, day, r]) => ({ session, day: DAY(day), record: r })) ?? standing.filter((m) => m.id === id).map((m) => ({ session: m.sourceEntryId.split(':')[1]!, day: m.createdAt.slice(0, 10), record: m })),
-	tookPlaceOf: () => [], source: () => undefined, turnedDown: () => false, ...extra });
+	tookPlaceOf: () => [], source: () => undefined, quote: extra.source ?? (() => undefined), turnedDown: () => false, ...extra });
 const testify = (statement: string, sessions: [string, number][], standing: DurableMemory[], read: Reader): Evidence =>
 	testimony(statement, new Map(sessions.map(([s, d]) => [s, DAY(d)])), standing, new Map(standing.map((m) => [m.id, m])), read);
 
@@ -963,4 +963,102 @@ test('a list written by another release: a check that does not read is dropped, 
 	assert.deepEqual(read({ yes: ['a'], no: 'b', says: { session: 'a' }, asks: { fails: -1, of: 4, lasting: 'yes' }, claims: { k2: 'x', k3: ['s'] } }, [1]).check, { yes: ['a'], asks: {}, claims: { k3: ['s'] } });
 	assert.deepEqual(read({ yes: ['a'], part: ['c', 4], no: ['b'] }).check, { yes: ['a'], no: ['b'] }, 'the ones in part are asked about again');
 	assert.deepEqual(read({ yes: ['a'], part: ['c'], no: ['b'], says: { session: 'a', text: 'always' }, heard: ['r'], under: 'k9' }).check, { yes: ['a'], part: ['c'], no: ['b'], heard: ['r'], says: { session: 'a', text: 'always' }, under: 'k9' });
+});
+
+// F30: a message that also says what the person forgot or corrected since is not shown any more, whole as it is.
+const COMMITS: Group = { statement: 'Write commit messages in the imperative mood', match: /commit/iu, lasting: true };
+const DRAWER: Group = { statement: 'Keep the vault envelope in the blue Harbor drawer', match: /envelope/iu, lasting: true };
+const TWO_RULES = 'From now on, always write commit messages in the imperative mood.\nFrom now on, always keep the vault envelope in the blue Harbor drawer.';
+/** One message with two rules, learned into a record each. */
+function twoRules(s: MemoryStore, session: string, daysAgo: number): { commits: DurableMemory; drawer: DurableMemory } {
+	const id = `user:${session}:${daysAgo}`;
+	s.capture({ id, scope: '/p', kind: 'user', content: TWO_RULES, createdAt: ago(daysAgo) });
+	s.finishEvolution(s.beginEvolution(id)!, [{ kind: 'preference', content: 'Commit messages are written in the imperative mood' }, { kind: 'preference', content: 'The vault envelope is kept in the blue Harbor drawer' }], 'model');
+	const of = (match: RegExp) => s.readMemories().find((m) => m.sourceEntryId === id && match.test(m.content))!;
+	return { commits: of(/^Commit/u), drawer: of(/envelope/u) };
+}
+const inputOf = (f: Fake) => JSON.stringify(f.asked);
+
+test('a message is not shown to the check once something else in it was forgotten or corrected; the record itself still testifies', async () => {
+	for (const [what, act] of [['untouched', () => {}], ['forgotten', (s, id) => { s.act(id, 'forget'); }], ['corrected', (s, id) => { s.act(id, 'correct', 'The spare key hangs by the door'); }],
+		['put back', (s, id) => { s.undo(s.act(id, 'forget')); }]] as [string, (s: MemoryStore, id: string) => void][]) await using(async (s) => {
+		work(s, 96, 7);
+		s.capture(said('s1', 40, 'Write commit messages in the imperative mood (parser).'));
+		s.capture(said('s2', 32, 'Write commit messages in the imperative mood (lexer).'));
+		const { commits, drawer } = twoRules(s, 'u1', 25), shown = what === 'untouched' || what === 'put back';
+		act(s, drawer.id);
+		const f = fake([{ ...COMMITS, lasting: false }]);
+		await dream(s, f);
+		assert.equal(f.asked.length, 1, what);
+		const own = f.asked[0]!.candidates[0]!.records.find((r) => r.text === commits.content)!;
+		assert.equal(own.message, shown ? TWO_RULES : undefined, what);
+		assert.equal(/envelope/u.test(inputOf(f)), shown, what);
+		assert.deepEqual(entries(s).map((m) => m.habit!.sessions), [3], `${what}: its session counts all the same`);
+	})();
+});
+
+test('of two rules in one message, one forgotten first: the other is not taken as laid down there, but comes in when it is said again', using(async (s) => {
+	work(s, 96, 7);
+	const { drawer } = twoRules(s, 'u1', 6), f = fake([COMMITS, DRAWER]);
+	s.act(drawer.id, 'forget');
+	const report = await dream(s, f);
+	assert.deepEqual([f.asked.length, entries(s).length, report.setAside[HELD.few]], [0, 0, 1], 'nothing to show for it as a rule');
+	assert.equal(s.readMemories().filter((m) => m.status === 'provisional' && /Commit/u.test(m.content)).length, 1, 'the record stands');
+	stated(s, 'u2', 2, 'As I said: always write commit messages in the imperative mood.', 'Commit messages always use the imperative mood');
+	await dream(s, f);
+	assert.deepEqual(entries(s).map((m) => [m.content, m.profile!.basis]), [[COMMITS.statement, 'explicit']]);
+	assert.doesNotMatch(inputOf(f), /envelope/u);
+}));
+
+test('what the person forgot and then lays down again comes back: the message they say it in is theirs, and is shown', using(async (s) => {
+	const start = Date.now(), day = 86_400_000;
+	mock.timers.enable({ apis: ['Date'], now: start });
+	try {
+		work(s, 96, 7);
+		const { drawer } = twoRules(s, 'u1', 6), f = fake([DRAWER]);
+		await dream(s, f);
+		const [line] = entries(s);
+		assert.equal(line!.profile!.basis, 'explicit', 'fixture');
+		s.act(drawer.id, 'forget');
+		mock.timers.setTime(start + day);
+		await dream(s, f);
+		assert.deepEqual(entries(s), []);
+		mock.timers.setTime(start + 3 * day);
+		const again = `I was wrong. ${drawer.content}, always.`;
+		stated(s, 'u2', 0.5, again, 'From now on the vault envelope always goes in the blue Harbor drawer');
+		f.asked = [];
+		await dream(s, f);
+		assert.deepEqual(f.asked[0]!.candidates[0]!.records.map((r) => r.message), [again]);
+		assert.deepEqual(entries(s).map((m) => [m.id, m.profile!.basis]), [[line!.id, 'explicit']]);
+	} finally { mock.timers.reset(); }
+}));
+
+test('what a shown message says, forgotten while the check is answered: the answer is not used, that is no failure, and it is asked again without it', using(async (s) => {
+	work(s, 96, 7);
+	s.capture(said('s1', 40, 'Write commit messages in the imperative mood (parser).'));
+	s.capture(said('s2', 32, 'Write commit messages in the imperative mood (lexer).'));
+	const { drawer } = twoRules(s, 'u1', 25), f = fake([{ ...COMMITS, lasting: false }]);
+	f.check = () => { if (f.asked.length === 1) s.act(drawer.id, 'forget'); return { statement: 'Write commit messages in the imperative mood, and keep the envelope in the blue Harbor drawer' }; };
+	const report = await dream(s, f);
+	assert.match(inputOf(f), /envelope/u, 'fixture');
+	assert.deepEqual([entries(s).length, report.failures, report.habits.unanswered, report.habits.checked], [0, [], undefined, undefined]);
+	assert.ok(patternsOf(s).every((p) => !/envelope/u.test(p.statement) && !p.check?.asks?.fails));
+	f.asked = []; f.check = () => ({});
+	await dream(s, f);
+	assert.equal(f.asked.length, 1);
+	assert.doesNotMatch(inputOf(f), /envelope/u);
+	// It comes in with the next version, as after a call without an answer.
+	work(s, 20, 7);
+	await dream(s, f);
+	assert.deepEqual(entries(s).map((m) => m.content), [COMMITS.statement]);
+}));
+
+test('a record learning worded from an older one has no say when its own source may not be quoted', () => {
+	const older = record('Customer mail is short, signed Sam, with no attachment ever', 'a', 1);
+	for (const method of ['summary', 'user_statement'] as const) {
+		const newer = record('Customer mail is short, signed Sam, with no attachment ever; asked again', 'b', 9, { evidence: { basis: method, method: 'model', sourceId: 'compact:b:x', at: `${DAY(9)}T10:00:00.000Z` } });
+		const read = reader([newer], {}, { tookPlaceOf: (id) => id === newer.id ? [older] : [], source: () => '## Constraints & Preferences\n- Customer mail is short again' });
+		assert.equal(testify(newer.content, [['b', 9]], [newer], read).rows.length, 1, 'fixture');
+		assert.deepEqual(testify(newer.content, [['b', 9]], [newer], { ...read, quote: () => undefined }), { rows: [], silent: ['b'] });
+	}
 });
