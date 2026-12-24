@@ -10,7 +10,7 @@ import { failureCode, EvolutionError, type FailureCode } from "./recovery.ts";
 import type { Diagnostic } from "./diagnostics.ts";
 import { contextFor, modelKey, routeCandidates, siblingEligible } from "./scheduler.ts";
 import { callTimeoutMs } from "./locality.ts";
-import { active, packGroups, planHygiene, reverted, selectGroups, type HygieneRule } from "./dream-select.ts";
+import { active, packGroups, planHygiene, reverted, selectGroups, type DreamGroup, type HygieneRule } from "./dream-select.ts";
 import { DREAM_PROMPT, dreamPayload, judgeDream } from "./dream-contract.ts";
 import { emptyHabitState, habitId, HABIT_INPUT_BYTES, habitInput, habitMaterial, HABIT_PROMPT, joinFound, judgeHabits, listOrder, ownerOf, parseHabitState, restorePatterns, splitReplaced, type HabitState } from "./patterns.ts";
 import { member, onProbe, planProfile, PROBE_WHY, recoverClock, type Asked, type ProbeOut, type ProfilePlan } from "./profile.ts";
@@ -210,18 +210,25 @@ export async function runDream(base: MemoryStore, ctx: ExtensionContext, signal:
 			return;
 		}
 		let removed = 0, processed = 0;
-		for (const call of packGroups(selection.groups, byId).slice(0, options.policy.callsPerRun)) {
+		for (const packed of packGroups(selection.groups, byId).slice(0, options.policy.callsPerRun)) {
 			if (signal.aborted || (!manual && store.learningBusy())) break;
 			store.renewDream(runId);
+			// The records were read before the first call, minutes ago by now. A group with one the person forgot or
+			// corrected since is not sent: it waits for the next run, as it then stands.
+			const gone = movedSince(store, recordsOf(packed, byId));
+			const call = packed.filter((g) => !g.ids.some((id) => gone.has(id)));
+			if (!call.length) continue;
+			const sent = recordsOf(call, byId);
 			const { input, labels, support } = dreamPayload(call, byId, dctx, ((budget) => (m: DurableMemory) => {
 				if (budget <= 0) return undefined;
 				const text = excerptFor(store, m);
 				if (text) budget -= Buffer.byteLength(text);
 				return text;
 			})(CALL_EXCERPT_BYTES));
-			const reply = await routedCall(store, ctx, primary, DREAM_PROMPT, input, signal, options, report);
+			const question: Question = { still: () => !movedSince(store, sent).size };
+			const reply = await routedCall(store, ctx, primary, DREAM_PROMPT, input, signal, options, report, question);
 			if (reply === "stop") break;
-			if (!reply) { store.markDreamSeen(call.flatMap((g) => g.ids), true); continue; }
+			if (!reply) { if (!question.held) store.markDreamSeen(sent.keys(), true); continue; }
 			let outcome;
 			try { outcome = judgeDream(reply.text, labels, byId, dctx, support); }
 			catch (error) {
@@ -327,7 +334,7 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 			const resident = new Set(on ? all.filter((m) => member(m) && m.habit?.key && ownerOf(m.scope) === owner && !out.has(m.id)).map((m) => m.habit!.key!) : []);
 			const call = habitInput(fresh, listOrder(state.patterns.filter((p) => p.owner === owner), new Map(all.map((m) => [m.id, m]))), HABIT_INPUT_BYTES, resident);
 			// One answer a run, never two models' groupings joined: only a call that brought none goes to a stand-in.
-			const once: OneAnswer = { what: "habits", still: () => unchanged(store, byId), tried: [] };
+			const once: OneAnswer = { what: "habits", still: () => !movedSince(store, byId).size, tried: [] };
 			const reply = await routedCall(store, ctx, primary, HABIT_PROMPT, call.input, signal, options, report, once);
 			if ((!reply || reply === "stop") && once.tried.length && !once.held && !signal.aborted) report.habits.unanswered = once.tried;
 			if (reply && reply !== "stop") {
@@ -430,7 +437,7 @@ async function checkEntries(store: MemoryStore, ctx: ExtensionContext, primary: 
 	if (!call) return;
 	store.renewDream(report.runId);
 	const reply = await routedCall(store, ctx, primary, ENTRY_PROMPT, call.input, signal, options, report,
-		{ what: "entry check", still: () => unchanged(store, c.byId), tried: [] });
+		{ what: "entry check", still: () => !movedSince(store, c.byId).size, tried: [] });
 	if (reply === "stop") return;
 	const giveUp = (a: Asked, why: string) => {
 		const id = habitId(a.pattern.owner, a.pattern.key);
@@ -457,23 +464,30 @@ function profileReason(plan: ProfilePlan): string {
 		+ `${h.rebased?.length ? ` said-outright=${h.rebased.length}` : ""}`;
 }
 
-/** Whether every record read before a call was made still reads as it did: what the person forgot or corrected while
- * the first model was asked is not sent to a second. All of them, not only the ones the call is about: it carries
- * the lines of the profile and the habits found so far too. */
-function unchanged(store: MemoryStore, as: ReadonlyMap<string, DurableMemory>): boolean {
+/** The records of these groups as the run read them. */
+const recordsOf = (groups: readonly DreamGroup[], byId: ReadonlyMap<string, DurableMemory>): Map<string, DurableMemory> =>
+	new Map(groups.flatMap((g) => g.ids).map((id) => [id, byId.get(id)!]));
+
+/** Which of the records a run read do not read as they did any more: what the person forgot or corrected while a
+ * model was asked is not sent in a later call, nor to a second model. The habits and the entry check look at every
+ * record, not only at the ones they are about: they carry the lines of the profile and the habits found so far too. */
+function movedSince(store: MemoryStore, as: ReadonlyMap<string, DurableMemory>): Set<string> {
 	const now = new Map(store.readMemories().map((m) => [m.id, m]));
-	return [...as].every(([id, a]) => { const b = now.get(id); return !!b && a.content === b.content && active(a) === active(b); });
+	return new Set([...as].filter(([id, a]) => { const b = now.get(id); return !b || a.content !== b.content || active(a) !== active(b); }).map(([id]) => id));
 }
 
-/** A call a run wants one answer to, whichever model gives it: the habits and the entry check. */
-interface OneAnswer {
-	what: string;
+/** What a call asks, whichever model answers. */
+interface Question {
 	/** Whether the input may still be sent to a second model. */
 	still: () => boolean;
+	/** A stand-in was there and was not asked, because `still` or its like said no: that is no failure. */
+	held?: boolean;
+}
+/** One a run wants one answer to: the habits and the entry check. No call left this hour holds a stand-in back too. */
+interface OneAnswer extends Question {
+	what: string;
 	/** Each model that gave no usable answer, and why: one resting after an earlier failure counts with that. */
 	tried: string[];
-	/** A stand-in was there and was not asked: no call left this hour, or `still` and its like said no. */
-	held?: boolean;
 }
 /** After these no second model is asked where one answer is wanted: the first did answer, though not usably, or
  * the host cannot make the call at all. */
@@ -481,12 +495,13 @@ const NO_SECOND: readonly FailureCode[] = ["invalid_output", "output_limit", "un
 
 /** The session model first; one stand-in chosen by the failure, as learning chooses one. "stop" ends
  * the run (budget or no route left); undefined is a failed call whose groups wait for a later run.
- * With `once`, a stand-in is asked only when no answer came at all, and only while nothing speaks against
- * sending the same text again: the run still holds its lease (after an erase it does not), learning is not
- * waiting for its turn, and the person has not forgotten or corrected any record meanwhile. Else it waits for
- * the next run, as "stop". A refusal is never taken to another model. */
+ * Before the same text is sent again the lease is renewed (after an erase it is gone), and `still` says whether
+ * the person has forgotten or corrected what it holds meanwhile: if so the question waits for the next run.
+ * One that wants one answer is taken to a stand-in only when no answer came at all, and not while learning waits
+ * for its turn either; it then ends as "stop". A refusal is never taken to another model. */
 async function routedCall(store: MemoryStore, ctx: ExtensionContext, primary: Model, prompt: string, input: string, signal: AbortSignal,
-	options: DreamOptions, report: DreamReport, once?: OneAnswer): Promise<{ text: string; model: string } | "stop" | undefined> {
+	options: DreamOptions, report: DreamReport, question: Question | OneAnswer): Promise<{ text: string; model: string } | "stop" | undefined> {
+	const once = "tried" in question ? question : undefined;
 	const complete = options.complete ?? completeMemory;
 	let failed: Model | undefined, code: FailureCode | undefined;
 	for (let attempt = 0; attempt < 2; attempt++) {
@@ -503,9 +518,9 @@ async function routedCall(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 			&& estimateTokens(prompt) + estimateTokens(input) + reserve + 400 > model.contextWindow!) {
 			failed = model; code = "context_limit"; once?.tried.push(`${modelKey(model)}: ${code}`); continue;
 		}
-		if (attempt && once) {
+		if (attempt) {
 			store.renewDream(report.runId);
-			if ((!options.manual && store.learningBusy()) || !once.still()) { once.held = true; return "stop"; }
+			if ((once && !options.manual && store.learningBusy()) || !question.still()) { question.held = true; return once && "stop"; }
 		}
 		const callId = `dream:${report.runId}:${report.calls + 1}`;
 		if (!store.reserveDreamCall(callId, modelKey(model), { provider: model.provider, pricing: model.cost, outputTokens: reserve, promptBytes: Buffer.byteLength(prompt) }, Buffer.byteLength(input))) {

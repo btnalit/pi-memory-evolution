@@ -312,6 +312,11 @@ queue rule.
 - **Packing.** One call carries up to 4 groups, 24 records or 12 KB of claim text. Groups are
   labelled `g1…gN`, and an operation may reference records of one group only.
 - **Caps per run.** `groupsPerRun` (default 24) and `callsPerRun` (default 6).
+- **What changes during the run.** The records are read once, before the first call. Before each call, and
+  before one is taken to a second model, they are compared with what the store holds: a group with a
+  record the person has forgotten or corrected since is not sent, and waits for the next run without
+  counting as failed. The other groups of a call not sent yet still go. A call already made to one model
+  is not taken to another when any of its records changed.
 
 ### Input
 
