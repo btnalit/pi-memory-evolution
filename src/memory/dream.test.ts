@@ -771,3 +771,18 @@ test('what a merge call quoted, forgotten meanwhile, is not taken to a second mo
 		assert.ok(inputs[1]!.includes(plan[0]!.content) && !/vault/u.test(inputs[1]!), 'without it');
 	})();
 });
+
+test('a merge call the host holds back, or whose quote is forgotten while the host thinks, is no failure: nothing is sent, and the group waits', async () => {
+	for (const why of ['no', 'forgotten', 'no to the second model'] as const) await using(async (s, dir) => {
+		rollout(s, dir);
+		const [line] = vault(s), plan = s.readMemories().filter((m) => /review|drafted/u.test(m.content)), asked: string[] = [], sent: string[] = [];
+		s.act(line!.id, 'pin'); // out of the group itself: what is sent of it is only the quote
+		const second = why === 'no to the second model';
+		const report = await runDream(s, two, AbortSignal.timeout(5000), { policy: { ...DEFAULT_DREAM_POLICY, habits: false }, manual: true,
+			allow: async (m) => { asked.push(m.provider); if (why === 'forgotten') s.act(line!.id, 'forget'); return why === 'forgotten' || (second && asked.length === 1); },
+			complete: async (c, _s, input) => { sent.push(c.model!.provider); if (second) throw new EvolutionError('timeout'); return writesBack(input); } });
+		assert.deepEqual(asked, second ? ['primary', 'backup'] : ['primary'], why); assert.deepEqual(sent, second ? ['primary'] : []);
+		assert.deepEqual([report.failures, report.calls, report.groups, report.events], [second ? ['primary/model: timeout'] : [], second ? 1 : 0, 0, 0]);
+		assert.ok(plan.every((m) => !s.dreamContext().seen.has(m.id)), `${why}: not marked as looked at`);
+	})();
+});

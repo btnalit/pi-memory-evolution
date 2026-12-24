@@ -1,12 +1,13 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { existsSync, realpathSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import { Type } from "typebox";
 import { memoryQuality, type FeedbackVerdict } from "./memory/quality.ts";
 import { feedbackCue } from "./memory/feedback.ts";
 import { join, resolve } from "node:path";
 import { isSubagentProcess } from "./child-process.ts";
-import { MemoryStore, nothingUndone, type DurableMemory, type MemoryAction, type ProfileUndo, type RetryMode } from "./memory/memory-store.ts";
+import { MemoryStore, nothingUndone, type DurableMemory, type Learnable, type MemoryAction, type ProfileUndo, type RetryMode } from "./memory/memory-store.ts";
 import { ownerOf } from "./memory/patterns.ts";
 import { isPathScope } from "./memory/origin.ts";
 import { recallQuery, resolveRecallQuery, retrieveMemories, selectRelevantMemories } from "./memory/retriever.ts";
@@ -20,6 +21,7 @@ import { inactiveBranch } from "./adapter/branch.ts";
 import { ownWordsTail, sessionTail, type OwnWords } from "./adapter/session-tail.ts";
 import { earliest, learningTime, reachesBack, type LearnFrom } from "./adapter/learn-from.ts";
 import { evolveRouted, routeCandidates, modelKey } from './memory/scheduler.ts';
+import { HeldBack } from './memory/evolution.ts';
 import { localityOf } from "./memory/locality.ts";
 import { clipBytes, fingerprint, redact } from "./memory/privacy.ts";
 import { completeMemory, HEADER_VALUE, isReservedHeader, RESERVED_HEADER_PREFIXES, RESERVED_HEADERS, type CompleteMemory, type UsageSink } from "./adapter/pi-api.ts";
@@ -34,7 +36,7 @@ import { hostRoutingPolicy, type HostRoutingPolicy } from './memory/routing-poli
 import { HostTally } from './memory/host-counts.ts';
 import { checkHostScope, promptNormalizer, type NormalizePrompt } from './host-prompt.ts';
 import { changedSomething, dreamDue, habitsUnanswered, runDream, summarize, type DreamReport } from './memory/dream.ts';
-import { planHygiene, selectGroups } from './memory/dream-select.ts';
+import { active, planHygiene, selectGroups } from './memory/dream-select.ts';
 import { blockOn, residentDropped, residentRows, residentText, withoutBlock, type ResidentRow } from './memory/resident.ts';
 import { noticeChanges, noticeText, type HostNoticeChange } from './memory/profile-notice.ts';
 import { member, onProbe } from './memory/profile.ts';
@@ -99,6 +101,19 @@ export interface HostOptions {
 	 * throws or returns anything but `true` (a promise included) is left out.
 	 * `/memory` commands are the user's own view and are not filtered. */
 	filter?: (memory: Readonly<DurableMemory>, use: "digest" | "recall") => boolean;
+	/** Which records a background learning request may carry. Beside what is being learned from, such a
+	 * request holds the records it may correct: one for which this returns anything but `true`, or throws, is
+	 * left out, and is then not corrected by what is learned. Synchronous, as `filter` is, which says
+	 * nothing about these requests; pass the same function to both for one rule. Dreaming, which merges
+	 * records and looks for habits in them, is not asked about and still sends them. */
+	learningFilter?: (memory: Readonly<DurableMemory>) => boolean;
+	/** Asked before each background model call of learning and dreaming, which Pi's own request events do not
+	 * cover. The call is not sent when this returns `false`, throws, rejects, or has not answered in
+	 * `BEFORE_REQUEST_TIMEOUT_MS`. That is no failure: nothing is counted against what waits to be learned, no
+	 * other model is tried, and there is no limit to how often it may happen. This process then neither asks nor
+	 * sends for `REFUSED_PAUSE_MS`, except for what the person starts with `/memory evolve` or `/memory dream`,
+	 * which is asked about there and then. A yes is for this call only, which can still come to nothing. */
+	beforeRequest?: (model: NonNullable<ExtensionContext["model"]>, ctx: ExtensionContext, call: BackgroundRequest) => boolean | void | Promise<boolean | void>;
 	/** Extra HTTP headers for this extension's own background model calls, so a host can tell them
 	 * apart from the user's turns in its gateway or billing. Called once per call with what the call
 	 * is for and whose it is (`BackgroundCall`); the foreground conversation is never touched. Names
@@ -169,7 +184,12 @@ export interface BackgroundCall {
 	sourceId?: string;
 }
 
-/** The record a host `filter` receives (read-only, deep-frozen). */
+/** The background model call `HostOptions.beforeRequest` is asked about. */
+export interface BackgroundRequest extends BackgroundCall {
+	purpose: "learning" | "dreaming";
+}
+
+/** The record a host `filter` or `learningFilter` receives (read-only, deep-frozen). */
 export type { DurableMemory };
 
 /** One prompt's recall, for `HostOptions.onDigest`. */
@@ -236,6 +256,9 @@ export interface MemoryEvolutionDependencies extends HostOptions {
 	/** Test-only: how long a prompt waits for `onResident` and `onDigest` before going on without them, and
 	 * how long `onNotice` has to take a notice. */
 	onDigestTimeoutMs?: number;
+	/** Test-only: how long `beforeRequest` has to answer, and the pause after a no. */
+	beforeRequestTimeoutMs?: number;
+	refusedPauseMs?: number;
 	/** Test-only timing overrides; production uses the bounded recovery policy. */
 	timeoutMs?: number;
 	pollMs?: number;
@@ -247,6 +270,8 @@ export interface MemoryEvolutionDependencies extends HostOptions {
 	/** Test-only: whether stdin and stdout are terminals. Production reads them from the process. */
 	tty?: { stdin: boolean; stdout: boolean };
 }
+/** The answer to `/memory evolve` when the host did not let the call go out. */
+const NOT_LET_OUT = "The host application did not let this model call go out, so nothing was learned now. The source keeps waiting.";
 /** Dreaming waits for Pi to be idle this long, and evaluates its trigger at most this often. */
 const DREAM_IDLE_MS = 5 * 60_000;
 const DREAM_SCAN_MS = 10 * 60_000;
@@ -255,6 +280,10 @@ const PAUSED_NOTICE_MS = 90 * 86_400_000;
 /** The longest a prompt waits for a host's `onResident` and `onDigest`, together, before the turn goes on
  * without them; and the longest `onNotice` has to take a notice, which nothing waits for. */
 export const ON_DIGEST_TIMEOUT_MS = 5_000;
+/** How long a background model call waits for the host's `beforeRequest`, and how long this process then makes
+ * none when it was not let through. */
+export const BEFORE_REQUEST_TIMEOUT_MS = 30_000;
+export const REFUSED_PAUSE_MS = 15 * 60_000;
 /** Background model calls wait for the host to go idle, re-checking this often. */
 const IDLE_POLL_MS = 1_000;
 type TurnMessage = Parameters<typeof inspectProgress>[0][number];
@@ -270,7 +299,7 @@ function standIns(ctx: ExtensionContext, store: MemoryStore): string {
 }
 
 /** Every key `createMemoryEvolution` accepts; any other is refused at load. */
-const HOST_OPTION_KEYS = ["stateDir", "policy", "scope", "normalizePrompt", "onDigest", "onResident", "filter", "requestHeaders", "onNotice", "commands", "learnFrom"] as const;
+const HOST_OPTION_KEYS = ["stateDir", "policy", "scope", "normalizePrompt", "onDigest", "onResident", "filter", "learningFilter", "requestHeaders", "beforeRequest", "onNotice", "commands", "learnFrom"] as const;
 
 /** The extension a host registers instead of the package's default entry, with its own settings:
  * `pi.extensions` (or Pi's SDK) points at a file whose default export is `createMemoryEvolution({...})`. */
@@ -281,9 +310,9 @@ export function createMemoryEvolution(options: HostOptions = {}): (pi: Extension
 	const unknown = Object.keys(options).filter((key) => !(HOST_OPTION_KEYS as readonly string[]).includes(key));
 	if (unknown.length) throw new Error(`Unknown createMemoryEvolution option: ${unknown.join(", ")} (expected ${HOST_OPTION_KEYS.join(", ")})`);
 	// Only the host settings pass through; test-only dependencies cannot be smuggled in.
-	const { stateDir, policy, scope, normalizePrompt, onDigest, onResident, filter, requestHeaders, onNotice, commands, learnFrom } = options;
+	const { stateDir, policy, scope, normalizePrompt, onDigest, onResident, filter, learningFilter, requestHeaders, beforeRequest, onNotice, commands, learnFrom } = options;
 	// A callback that is not a function would fail on every prompt or hide every record without a word.
-	for (const [name, value] of Object.entries({ onDigest, onResident, filter, requestHeaders, onNotice }))
+	for (const [name, value] of Object.entries({ onDigest, onResident, filter, learningFilter, requestHeaders, beforeRequest, onNotice }))
 		if (value !== undefined && typeof value !== "function") throw new Error(`createMemoryEvolution: ${name} must be a function`);
 	// `"false"` or `0` would otherwise leave the command in place without a word.
 	if (commands !== undefined && typeof commands !== "boolean") throw new Error("createMemoryEvolution: commands must be true or false");
@@ -292,6 +321,7 @@ export function createMemoryEvolution(options: HostOptions = {}): (pi: Extension
 	return (pi) => memoryEvolution(pi, { host: true, ...(stateDir !== undefined ? { stateDir } : {}), ...(policy !== undefined ? { policy } : {}),
 		...(scope !== undefined ? { scope } : {}), ...(normalizePrompt !== undefined ? { normalizePrompt } : {}),
 		...(onDigest !== undefined ? { onDigest } : {}), ...(onResident !== undefined ? { onResident } : {}), ...(filter !== undefined ? { filter } : {}), ...(requestHeaders !== undefined ? { requestHeaders } : {}),
+		...(learningFilter !== undefined ? { learningFilter } : {}), ...(beforeRequest !== undefined ? { beforeRequest } : {}),
 		...(onNotice !== undefined ? { onNotice } : {}), ...(commands !== undefined ? { commands } : {}), ...(learnFrom !== undefined ? { learnFrom } : {}) });
 }
 
@@ -317,7 +347,8 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	const hostScope = dependencies.scope !== undefined ? checkHostScope(dependencies.scope) : undefined;
 	const hosted = dependencies.host === true || hostPolicy !== undefined || hostScope !== undefined || dependencies.normalizePrompt !== undefined
 		|| dependencies.onDigest !== undefined || dependencies.onResident !== undefined || dependencies.filter !== undefined || dependencies.requestHeaders !== undefined
-		|| dependencies.onNotice !== undefined || dependencies.commands !== undefined || dependencies.learnFrom !== undefined;
+		|| dependencies.onNotice !== undefined || dependencies.commands !== undefined || dependencies.learnFrom !== undefined
+		|| dependencies.learningFilter !== undefined || dependencies.beforeRequest !== undefined;
 	const { onNotice } = dependencies, commands = dependencies.commands !== false;
 	/** Advice that names a `/memory` command, left out when there is none. */
 	const advice = (text: string): string => (commands ? ` ${text}` : "");
@@ -430,18 +461,26 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	let digestSeq = 0;
 	/** Aborts the digest a host may still be placing; replaced on each prompt, aborted at shutdown. */
 	let currentDigest: AbortController | undefined;
-	/** Whether the host's filter lets the agent see a record (a frozen copy) for one use. */
-	const hostKeeps = (keep: NonNullable<MemoryEvolutionDependencies["filter"]>, m: Readonly<DurableMemory>, use: "digest" | "recall", ctx: ExtensionContext): boolean => {
+	/** Whether the host's filter lets a record (a frozen copy) through: `true` and nothing else. */
+	const hostKeeps = (which: "filter" | "learningFilter", ask: () => unknown, ctx: ExtensionContext): boolean => {
 		try {
-			const kept: unknown = keep(m, use);
+			const kept = ask();
 			// An async filter is a host mistake; its promise must not reject unhandled and end the process.
 			if (typeof (kept as { then?: unknown } | null)?.then === "function") {
 				(kept as Promise<unknown>).then(undefined, () => {});
 				// The host is told once, and /memory status keeps saying so.
-				if (tally.add("filterPromise")) hostError(ctx, "filter", "The host's memory filter returned a promise; each record it did so for is hidden. A filter must return true or false synchronously.");
+				if (tally.add(`${which}Promise`)) hostError(ctx, which, which === "filter" ? "The host's memory filter returned a promise; each record it did so for is hidden. A filter must return true or false synchronously."
+					: "The host's learningFilter returned a promise; each record it did so for is kept out of learning requests. It must return true or false synchronously.");
 			}
 			return kept === true;
-		} catch { tally.add("filterFailed"); return false; }
+		} catch { tally.add(`${which}Failed`); return false; }
+	};
+	/** For a host with a `learningFilter`: the records one learning request may carry, asked before the store is
+	 * locked for it. A record that is not word for word the one the host saw has no answer, and waits for another request. */
+	const learnable = (ctx: ExtensionContext) => (): Learnable => {
+		const keep = dependencies.learningFilter!, { frozen } = getStore().snapshot();
+		const kept = new Set([...frozen.values()].filter((m) => active(m) && hostKeeps("learningFilter", () => keep(m), ctx)).map((m) => m.id));
+		return (m) => isDeepStrictEqual(frozen.get(m.id), m) ? kept.has(m.id) : undefined;
 	};
 	/** Every record, and the ones the agent may see for one use: all of them, unless the host filters. */
 	const visible = (use: "digest" | "recall", ctx: ExtensionContext): { all: DurableMemory[]; shown: DurableMemory[] } => {
@@ -452,7 +491,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		const { memories: all, frozen } = getStore().snapshot();
 		// Forgotten and conflicted records are never shown; the filter does not see them (a forgotten
 		// text stays out of the host's hands), and they stay in for recall's own barriers.
-		const shown = all.filter((m) => m.status === "forgotten" || m.status === "conflicted" || hostKeeps(keep, frozen.get(m.id)!, use, ctx));
+		const shown = all.filter((m) => m.status === "forgotten" || m.status === "conflicted" || hostKeeps("filter", () => keep(frozen.get(m.id)!, use), ctx));
 		return { all, shown };
 	};
 	/** Each session's resident block (resident.ts; design doc, "T7 实现约定"): put together at the
@@ -555,7 +594,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		if (!keep || !entry.rows.length) return entry.rows;
 		// The host's filter is asked again each prompt: what it hides is its own boundary, not a change to the block.
 		const { frozen } = getStore().snapshot();
-		return entry.rows.filter((r) => { const m = frozen.get(r.id); return !!m && hostKeeps(keep, m, "digest", ctx); });
+		return entry.rows.filter((r) => { const m = frozen.get(r.id); return !!m && hostKeeps("filter", () => keep(m, "digest"), ctx); });
 	};
 	/** Gives a host this prompt's block and digest, in that order, and waits for both together. Pi awaits this
 	 * before the model call, so a callback that never settles would hold every turn: the wait ends after
@@ -585,6 +624,58 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			if (onShutdown) lifetime.signal.removeEventListener("abort", onShutdown);
 		}
 	};
+	/** Whose a background call is, as the host is told. */
+	const callOf = (ctx: ExtensionContext, sourceId?: string): BackgroundCall => {
+		const sessionId = sessionOf(ctx); // no session: left out
+		return { ...(sessionId ? { sessionId } : {}), ...(hostScope !== undefined ? { scope: hostScope } : {}), ...(sourceId ? { sourceId } : {}) };
+	};
+	/** Until when no background call is asked about or sent, after the host did not let one go out. */
+	let heldUntil = 0;
+	const held = (): boolean => Date.now() < heldUntil;
+	/** The host's word on the model calls of one piece of background work (`beforeRequest`). One no ends it: it is
+	 * not asked again for the same work, nor, for the pause, about anything the person did not start. */
+	const gate = (ctx: ExtensionContext, purpose: BackgroundRequest["purpose"], manual: boolean, signal: AbortSignal, sourceId?: string) => {
+		const ask = dependencies.beforeRequest;
+		let ahead: string | undefined, refused = false;
+		const allow = async (model: NonNullable<ExtensionContext["model"]>): Promise<boolean> => {
+			if (!ask) return true;
+			if (refused || signal.aborted || (!manual && held())) return false;
+			if (ahead === modelKey(model)) { ahead = undefined; return true; }
+			let timer: ReturnType<typeof setTimeout> | undefined, onAbort: (() => void) | undefined;
+			const answer = async () => (await ask(model, ctx, { purpose, ...callOf(ctx, sourceId) })) !== false;
+			try {
+				const word = await Promise.race([
+					answer().then((yes) => yes || "beforeRequestRefused" as const, () => "beforeRequestFailed" as const),
+					new Promise<"beforeRequestTimeout">((done) => { timer = setTimeout(() => done("beforeRequestTimeout"), dependencies.beforeRequestTimeoutMs ?? BEFORE_REQUEST_TIMEOUT_MS); }),
+					new Promise<undefined>((done) => { onAbort = () => done(undefined); signal.addEventListener("abort", onAbort, { once: true }); }),
+				]);
+				if (word === undefined) return false; // cancelled, or the session closed: the host said nothing
+				if (word === true) { heldUntil = 0; return true; }
+				tally.add(word);
+				refused = true;
+				heldUntil = Date.now() + (dependencies.refusedPauseMs ?? REFUSED_PAUSE_MS);
+				return false;
+			} finally { clearTimeout(timer); signal.removeEventListener("abort", onAbort!); }
+		};
+		return { ...(ask ? { allow } : {}), refused: () => refused,
+			/** Asks before the work begins. Its first call to the same model then needs no second question. */
+			begin: async (model: NonNullable<ExtensionContext["model"]> | undefined): Promise<boolean> => {
+				if (!ask || !model) return true;
+				if (!(await allow(model))) return false;
+				ahead = modelKey(model);
+				return true;
+			} };
+	};
+	/** The model a dream's first call would go to now, if any can be asked. */
+	const firstRoute = (ctx: ExtensionContext): NonNullable<ExtensionContext["model"]> | undefined => {
+		const current = getStore(), candidates = routeCandidates(ctx, current);
+		return (candidates.length ? candidates : ctx.model ? [ctx.model] : []).find((m) => current.routeAvailable(modelKey(m), m.provider));
+	};
+	/** What the host's `beforeRequest` kept from going out, in /memory status. */
+	const gateStatus = (): string => {
+		const no = tally.n("beforeRequestRefused"), failed = tally.n("beforeRequestFailed"), late = tally.n("beforeRequestTimeout");
+		return no + failed + late ? `\nHost request check: ${no + failed + late} background call(s) not let out (refused ${no}, failed ${failed}, no answer in time ${late})${held() ? `; none is tried again before ${new Date(heldUntil).toISOString()}` : ""}` : "";
+	};
 	/** The host's tags for one background call, when it asked for any. */
 	const tagged = (complete: CompleteMemory, purpose: "learning" | "dreaming", sourceId?: string): CompleteMemory => {
 		const tag = dependencies.requestHeaders;
@@ -592,10 +683,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		return (c, prompt, input, s, onUsage, extras) => {
 			const headers: Record<string, string> = {};
 			try {
-				let sessionId: string | undefined;
-				try { sessionId = c.sessionManager.getSessionId(); } catch { /* no session: left out */ }
-				const call: BackgroundCall = { ...(sessionId ? { sessionId } : {}), ...(hostScope !== undefined ? { scope: hostScope } : {}), ...(sourceId ? { sourceId } : {}) };
-				const value: unknown = tag(purpose, call);
+				const value: unknown = tag(purpose, callOf(c, sourceId));
 				if (typeof (value as { then?: unknown } | null)?.then === "function") {
 					// An async callback is a host mistake: the call goes untagged, and its rejection is not left unhandled.
 					(value as Promise<unknown>).then(undefined, () => {});
@@ -658,7 +746,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	// Learning calls this process has queued or started, by source id. A started call has claimed its
 	// source, so the source no longer counts as pending; /memory evolve waits for these instead of
 	// missing them.
-	const learning = new Map<Promise<"completed" | "failed" | "skipped">, string>();
+	const learning = new Map<Promise<"completed" | "failed" | "skipped" | "refused">, string>();
 	let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
 	let lastError = "";
 	let lastErrorSource: string | undefined;
@@ -847,9 +935,10 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				const complete = tagged(dependencies.complete ?? completeMemory, "learning", id);
 				const onUsage = sessionUsage(ctx, id), toldRoute = announceRoute(ctx, "learning", id);
 				// Bound to now: what it learned from may be erased while the model answers, and must not come back.
+				const { allow } = gate(ctx, "learning", retry === true, signal, id);
 				const applied = await evolveRouted(getStore().sinceNow(), id, ctx, signal,
 					onUsage ? (c, prompt, input, s) => complete(c, prompt, input, s, onUsage) : complete, retry, timeoutMs,
-					(model) => { asked.push(modelKey(model)); toldRoute(model); });
+					{ onSend: (model) => { asked.push(modelKey(model)); toldRoute(model); }, ...(allow ? { allow } : {}), ...(dependencies.learningFilter ? { learnable: learnable(ctx) } : {}) });
 				if (!applied) return "skipped";
 				probeAfterCapture(ctx);
 				const used = getStore().routingInfo(id).model;
@@ -861,6 +950,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				return "completed";
 			} catch (error) {
 				if (lifetime.signal.aborted || error instanceof Overtaken) return "skipped";
+				if (error instanceof HeldBack) return "refused";
 				report(ctx, error, id, true, retry === true ? asked : []);
 				return "failed";
 			} finally { queued--; }
@@ -992,7 +1082,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	 * new, as in every standalone install, writes nothing; what cannot be written now is written the next time. The
 	 * memory may have been erased since the event began, as closing waits for the work under way. */
 	const saveTally = () => { takeInErase(); try { tally.save((fresh) => getStore().addHostCounts(fresh)); } catch { /* the next turn's end */ } };
-	const enqueueDream = (ctx: ExtensionContext, policy: DreamPolicy, manual: boolean, warning?: string): Promise<DreamReport | undefined> => {
+	const enqueueDream = (ctx: ExtensionContext, policy: DreamPolicy, manual: boolean, warning?: string): Promise<DreamReport & { notLetOut?: true } | undefined> => {
 		queued++;
 		const task = work.then(async () => {
 			try {
@@ -1000,12 +1090,15 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				if (!manual) await untilIdle(ctx, lifetime.signal);
 				if (lifetime.signal.aborted) return undefined;
 				const signal = AbortSignal.any([lifetime.signal, ...(manual && ctx.signal ? [ctx.signal] : [])]);
+				const host = gate(ctx, "dreaming", manual, signal);
+				// An automatic run does not begin without the host's yes, and stays due.
+				if (!manual && !(await host.begin(firstRoute(ctx)))) return undefined;
 				const result = await runDream(getStore(), ctx, signal, { policy, manual, complete: dependencies.requestHeaders ? tagged(dependencies.complete ?? completeMemory, "dreaming") : dependencies.complete,
 					onUsage: sessionUsage(ctx, "dream", "background dreaming"), timeoutMs: dependencies.timeoutMs,
-					onRoute: announceRoute(ctx, "dreaming"), blockPlaced, hasTurns: hasTurns(ctx), tellHost: !!onNotice, ...(warning ? { warning } : {}) });
+					onRoute: announceRoute(ctx, "dreaming"), ...(host.allow ? { allow: host.allow } : {}), blockPlaced, hasTurns: hasTurns(ctx), tellHost: !!onNotice, ...(warning ? { warning } : {}) });
 				if (!manual && changedSomething(result)) announceDream(ctx, result);
 				if (!manual && result.habits.unanswered) announceUnanswered(ctx);
-				return result;
+				return host.refused() ? { ...result, notLetOut: true as const } : result;
 			} catch (error) {
 				if (!lifetime.signal.aborted) report(ctx, error);
 				return undefined;
@@ -1061,7 +1154,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			if (pendingTurn && canAskIdle(ctx) && hostIdle(ctx)) flushTurn(ctx);
 			if (queued === 0) {
 				getStore().recoverExpired();
-				const pending = getStore().pending(undefined, "auto");
+				const pending = held() ? undefined : getStore().pending(undefined, "auto");
 				if (pending) await enqueue(pending, ctx, "auto");
 				else if (!lifetime.signal.aborted) await maybeDream(ctx);
 				if (!lifetime.signal.aborted) announcePaused(ctx);
@@ -1248,7 +1341,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				if (operation === "status") {
 					// No model is not a route: captured sources wait, unclaimed, until Pi has one selected.
 					const model = ctx.model ? modelLabel(`${ctx.model.provider}/${ctx.model.id}`) : undefined;
-					text = `${current.status()}\nCurrent model: ${model ?? 'none selected; captured sources wait until one is'}\nRoutes: ${standIns(ctx, current)} (at most ${current.policy.sourceModels} models per source, and always the selected one)\n${model ? current.budgetStatus(model, Date.now(), { provider: ctx.model!.provider, pricing: ctx.model!.cost }) : 'Shared model budget: no model selected.'}\n${dreamStatus(current)}${profileStatus(current, ctx)}${current.disownedSessions().size ? `\nSessions marked not yours: ${current.disownedSessions().size}; no habit counts them (/memory notmine --session lists them)` : ""}\nCapture origin: ${scope}${hostScope ? ' (set by the host)' : ''}\nRecall: all origins, topic-based${hosted ? `\nHost prompt normalizer: ${dependencies.normalizePrompt ? 'host function' : 'leading HTML comments removed'}${tally.n("normalizePromptFailed") ? '; the host function failed at least once, the default was used' : ''}` : ''}\nRecovery polling: every ${(dependencies.pollMs ?? RECOVERY_POLL_MS) / 1000}s while Pi is running${hostRouting ? "\nPolicy: set by the host; recovery.json, locality.json and dream.json are not read" : ""}${tally.n("filterPromise") ? "\nHost filter: returned a promise at least once; the records it did so for were hidden" : ""}${learnFromStatus(current)}${callbackStatus()}${tally.dropped.reserved.size ? `\nHost request headers: ${[...tally.dropped.reserved].sort().join(", ")} dropped; those names are reserved for credentials, framing or the provider's protocol` : ""}${tally.dropped.present.size ? `\nHost request headers: ${[...tally.dropped.present].sort().join(", ")} skipped; Pi's session or the model's configuration already sets them` : ""}${tally.dropped.tooLong.size ? `\nHost request headers: ${[...tally.dropped.tooLong].sort().join(", ")} dropped; a value may be at most ${MAX_TAG_VALUE_LENGTH} characters and all tags together ${MAX_TAGS_LENGTH}` : ""}${tally.n("requestHeadersPromise") ? "\nHost request headers: the callback returned a promise, so background calls go untagged" : ""}`;
+					text = `${current.status()}\nCurrent model: ${model ?? 'none selected; captured sources wait until one is'}\nRoutes: ${standIns(ctx, current)} (at most ${current.policy.sourceModels} models per source, and always the selected one)\n${model ? current.budgetStatus(model, Date.now(), { provider: ctx.model!.provider, pricing: ctx.model!.cost }) : 'Shared model budget: no model selected.'}\n${dreamStatus(current)}${profileStatus(current, ctx)}${current.disownedSessions().size ? `\nSessions marked not yours: ${current.disownedSessions().size}; no habit counts them (/memory notmine --session lists them)` : ""}\nCapture origin: ${scope}${hostScope ? ' (set by the host)' : ''}\nRecall: all origins, topic-based${hosted ? `\nHost prompt normalizer: ${dependencies.normalizePrompt ? 'host function' : 'leading HTML comments removed'}${tally.n("normalizePromptFailed") ? '; the host function failed at least once, the default was used' : ''}` : ''}\nRecovery polling: every ${(dependencies.pollMs ?? RECOVERY_POLL_MS) / 1000}s while Pi is running${hostRouting ? "\nPolicy: set by the host; recovery.json, locality.json and dream.json are not read" : ""}${tally.n("filterPromise") ? "\nHost filter: returned a promise at least once; the records it did so for were hidden" : ""}${tally.n("learningFilterPromise") ? "\nHost learning filter: returned a promise at least once; the records it did so for were kept out of learning requests" : ""}${gateStatus()}${learnFromStatus(current)}${callbackStatus()}${tally.dropped.reserved.size ? `\nHost request headers: ${[...tally.dropped.reserved].sort().join(", ")} dropped; those names are reserved for credentials, framing or the provider's protocol` : ""}${tally.dropped.present.size ? `\nHost request headers: ${[...tally.dropped.present].sort().join(", ")} skipped; Pi's session or the model's configuration already sets them` : ""}${tally.dropped.tooLong.size ? `\nHost request headers: ${[...tally.dropped.tooLong].sort().join(", ")} dropped; a value may be at most ${MAX_TAG_VALUE_LENGTH} characters and all tags together ${MAX_TAGS_LENGTH}` : ""}${tally.n("requestHeadersPromise") ? "\nHost request headers: the callback returned a promise, so background calls go untagged" : ""}`;
 				}
 				else if (operation === "learning") text = `Last learning capture (transient, not proof of updates):\n${lastLearning}\n${current.processingStatus()}`;
 				else if (operation === "explain") {
@@ -1270,10 +1363,10 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 					// paying for a second call straight away; the next /memory evolve retries it. A background
 					// call for the named source that was only skipped (backoff, route or budget wait) did not
 					// learn it, so the user's explicit request runs it now, as it does without an id.
-					const pending = earlier.includes("failed") || (id && earlier.some((r) => r !== "skipped")) ? undefined : id ?? getStore().pending(undefined, true);
+					const pending = earlier.includes("failed") || (id && earlier.includes("completed")) ? undefined : id ?? getStore().pending(undefined, true);
 					const result = pending ? await enqueue(pending, ctx, true)
 						: earlier.includes("failed") ? "failed" : earlier.includes("completed") ? "completed" : earlier.length ? "skipped" : undefined;
-					text = result === "completed" ? "Memory evolution completed." : result === "failed" ? lastError
+					text = result === "completed" ? "Memory evolution completed." : result === "failed" ? lastError : result === "refused" ? NOT_LET_OUT
 						: result === "skipped" ? "No update applied here: source already processed/claimed/cancelled, or waiting for a route/shared budget. /memory status shows routing and budgets." : "No eligible source.";
 				} else if (operation === "dream") {
 					const loaded = dreamPolicy();
@@ -1293,7 +1386,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 						if (loaded.error) throw new CommandError(`Dreaming is disabled: ${join(stateDir, "dream.json")} is invalid. Fix or remove it.`);
 						const result = await enqueueDream(ctx, loaded.policy, true, loaded.warning);
 						text = !result ? lastError || "Dreaming did not run." : result.skipped && !result.events ? `Dreaming skipped: ${result.skipped}.`
-							: `Dream run ${result.runId}: ${summarize(result)}${result.skipped ? ` (${result.skipped})` : ""}.${result.events ? " /memory dream undo reverts it." : ""}`;
+							: `Dream run ${result.runId}: ${summarize(result)}${result.skipped ? ` (${result.skipped})` : ""}.${result.notLetOut ? " The host application did not let its model calls go out." : ""}${result.events ? " /memory dream undo reverts it." : ""}`;
 					} else throw new CommandError("Usage: /memory dream [preview|undo [run-id]]");
 				} else if (operation === "import") {
 					// Explicit, transactional, repeat-safe. A completed import is never replayed over newer edits.

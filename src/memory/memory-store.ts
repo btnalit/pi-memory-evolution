@@ -129,6 +129,8 @@ function keptTurns(turns: readonly string[]): string[] {
 	}
 	return kept;
 }
+/** Whether a record may go into a learning request; undefined when nobody was asked about it as it stands now. */
+export type Learnable = (memory: DurableMemory) => boolean | undefined;
 export interface EvolutionRun {
 	source: Source;
 	attempt: number;
@@ -898,8 +900,9 @@ export class MemoryStore {
 	 * newer one in the same scope but processed after it (any backoff) hit exactly that. Neither
 	 * has an upside in being shown: reinforcement and alias enrichment both skip pinned records,
 	 * and a newer record is never confirmed by older evidence. They stay in `memories`, so a
-	 * restatement of their content is still deduplicated rather than added beside them. */
-	private selectCandidates(source: Source): { memories: DurableMemory[]; candidates: DurableMemory[] } {
+	 * restatement of their content is still deduplicated rather than added beside them. So does a record
+	 * the host keeps out of learning requests (`learnable`). */
+	private selectCandidates(source: Source, learnable?: Learnable): { memories: DurableMemory[]; candidates: DurableMemory[] } {
 		const targets = source.kind === "progress" ? this.resolveTargets(source) : undefined;
 		// A habit dreaming found is not learning's to edit: it is counted from other records, and stands or
 		// goes by their count (patterns.ts). A source that changes the habit changes those records.
@@ -913,7 +916,7 @@ export class MemoryStore {
 		const vocabulary = source.kind === "progress" ? undefined : features(source.content);
 		const nameable = (m: DurableMemory) => m.layer !== "pinned" && Date.parse(m.updatedAt) <= Date.parse(source.createdAt);
 		const candidates = (vocabulary === undefined ? scoped
-			: scoped.filter((m) => mentions(vocabulary, m.content, m.searchTerms) >= RELATED_CONTAINMENT)).filter(nameable).slice(0, MAX_CANDIDATES);
+			: scoped.filter((m) => mentions(vocabulary, m.content, m.searchTerms) >= RELATED_CONTAINMENT)).filter((m) => nameable(m) && (!learnable || learnable(m))).slice(0, MAX_CANDIDATES);
 		const recent = scoped.slice(0, MAX_CANDIDATES);
 		const known = new Set(recent.map((m) => m.id));
 		// Older shown records follow the recency window in age order, so this stays recency-ordered.
@@ -932,14 +935,23 @@ export class MemoryStore {
 		}
 		return resolved;
 	}
-	beginEvolution(id: string, retry: RetryMode = false, timeoutMs = EVOLUTION_TIMEOUT_MS, now = Date.now(), model?: string, call?: CallOptions): EvolutionRun | undefined {
+	beginEvolution(id: string, retry: RetryMode = false, timeoutMs = EVOLUTION_TIMEOUT_MS, now = Date.now(), model?: string, call?: CallOptions, learnable?: Learnable): EvolutionRun | undefined {
+		return this.claimSource(id, retry, timeoutMs, now, model, call, learnable) as EvolutionRun | undefined;
+	}
+	/** Whether `beginEvolution` would claim the source for a call to this model now. A yes changes nothing in the
+	 * store; a source that needs no call ends here, as it does there. */
+	evolutionReady(id: string, retry: RetryMode, model: string, call: CallOptions, learnable?: Learnable, now = Date.now()): boolean {
+		return this.claimSource(id, retry, EVOLUTION_TIMEOUT_MS, now, model, call, learnable, true) === "ready";
+	}
+	/** With `ask` it stops where the call would be counted, with "ready". */
+	private claimSource(id: string, retry: RetryMode, timeoutMs: number, now: number, model?: string, call?: CallOptions, learnable?: Learnable, ask = false): EvolutionRun | "ready" | undefined {
 		this.assertLearningReady();
 		return this.transaction(() => {
 			const eligibility = retry === true ? `(state='pending' OR (state='running' AND lease<=?) OR state='failed')`
 				: retry === 'fallback' ? `(state IN ('pending','failed') AND NOT ${pausedSQL(this.policy)} AND ? >= 0)` : automaticEligibility(this.policy);
 			const row = this.db.prepare(`SELECT * FROM sources WHERE id=? AND ${eligibility}`).get(id, now);
 			if (!row) return undefined;
-			this.db.prepare('UPDATE sources SET last_checked=? WHERE id=?').run(now, id);
+			if (!ask) this.db.prepare('UPDATE sources SET last_checked=? WHERE id=?').run(now, id);
 			const priorModels = parseModels(row.call_models);
 			const correctOutput = Number(row.corrections) === 0 && Number(row.output_failures) === 1 && ['invalid_output','output_limit'].includes(String(row.last_error));
 			const source = parseSource(row.data);
@@ -948,11 +960,13 @@ export class MemoryStore {
 			// progress source, whose selection decides whether a call is needed at all. The estimate and
 			// the run must see the same set anyway — a cheaper estimate authorizes a larger payload.
 			let selected: { memories: DurableMemory[]; candidates: DurableMemory[] } | undefined;
-			const select = () => (selected ??= this.selectCandidates(source));
+			const select = () => (selected ??= this.selectCandidates(source, learnable));
 			// A progress source only updates records it nominated and may name. When none is left - each
 			// forgotten, retired with no successor, or followed to one newer than the observation - no
 			// reply could change anything, so it ends here instead of spending a call on an empty list.
 			if (source.kind === "progress" && !select().candidates.length) {
+				// Unless one of them changed after the host was asked about it: then the source waits, and is looked at again.
+				if (learnable && this.selectCandidates(source, (m) => learnable(m) !== false).candidates.length) return undefined;
 				this.db.prepare("UPDATE sources SET state='done',lease=0 WHERE id=?").run(id);
 				return undefined;
 			}
@@ -967,6 +981,7 @@ export class MemoryStore {
 				// asked to give aliases, counted on the untrimmed list, so it can only overstate.
 				const reserve = estimatedCost(bytes, call, aliasRequests({ source, candidates: select().candidates }).length);
 				if (budgetUntil(this.db, model, now, this.policy, reserve) > now) return undefined;
+				if (ask) return "ready";
 				reserveCall(this.db, id, Number(row.attempt) + 1, model, now, provider, reserve);
 				this.db.prepare('UPDATE sources SET calls=calls+1,call_models=?,corrections=corrections+? WHERE id=?').run(JSON.stringify([...new Set([...priorModels,model])]), Number(correctOutput), id);
 			}
@@ -1410,17 +1425,19 @@ export class MemoryStore {
 	/** Dream calls share learning's ceilings: reserved in model_calls, so the hourly and daily limits see them. */
 	reserveDreamCall(callId: string, model: string, call: CallOptions, inputBytes: number, now = Date.now()): boolean {
 		return this.transaction(() => {
-			model = modelLabel(model);
-			const provider = modelLabel(call.provider);
-			if (routeUntil(this.db, model, provider, now) > now) return false;
-			const reserve = estimatedCost(inputBytes, call);
-			if (budgetUntil(this.db, model, now, this.policy, reserve) > now) return false;
-			// Leave learning at least half the hourly reservations.
-			const recent = Number(this.db.prepare("SELECT COUNT(*) AS n FROM model_calls WHERE at>?").get(now - 3_600_000)!.n);
-			if (recent >= Math.floor(this.policy.callsPerHour / 2)) return false;
-			reserveCall(this.db, callId, 1, model, now, provider, reserve);
+			if (!this.dreamCallReady(model, call, inputBytes, now)) return false;
+			reserveCall(this.db, callId, 1, modelLabel(model), now, modelLabel(call.provider), estimatedCost(inputBytes, call));
 			return true;
 		});
+	}
+	/** Whether a dream may make this call now. Changes nothing. */
+	dreamCallReady(model: string, call: CallOptions, inputBytes: number, now = Date.now()): boolean {
+		model = modelLabel(model);
+		if (routeUntil(this.db, model, modelLabel(call.provider), now) > now) return false;
+		if (budgetUntil(this.db, model, now, this.policy, estimatedCost(inputBytes, call)) > now) return false;
+		// Leave learning at least half the hourly reservations.
+		const recent = Number(this.db.prepare("SELECT COUNT(*) AS n FROM model_calls WHERE at>?").get(now - 3_600_000)!.n);
+		return recent < Math.floor(this.policy.callsPerHour / 2);
 	}
 	/** Written whoever holds the lease: the call was made, and is counted. */
 	finishDreamCall(callId: string, outcome: "done" | "failed" | "cancelled", code: FailureCode | "" = "", diagnostic: Diagnostic = {}, now = Date.now()): void {
