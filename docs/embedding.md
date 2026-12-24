@@ -404,7 +404,9 @@ export default createMemoryEvolution({ stateDir, filter: mayBeShown, learningFil
 A learning request holds what is being learned from (a statement, a summary, a tool result) and beside it at most
 32 records it may correct, chosen by the words they share (never a habit). `learningFilter` is asked about each active record before
 such a request, and one it does not return `true` for, including when it throws or returns a promise, is not
-in it. It is an option of its own, not a third `use` of `filter`: what a host's `filter` answers was never meant for this.
+in it. With [`beforeRequest`](#asking-before-a-background-call) set it is asked again once that has let the call
+go, and the second answer counts. It is an option of its own, not a third `use` of `filter`: what a host's
+`filter` answers was never meant for this.
 
 - A record kept out is not corrected by what is learned. Something newer the person said about it becomes a record
   beside it, and the old one stays until the person or the host changes it. A tool result that could only have updated records kept out is
@@ -583,8 +585,9 @@ to, the session's `ctx`, and `call`: the `purpose`, `"learning"` or `"dreaming"`
 (`BEFORE_REQUEST_TIMEOUT_MS`). **The call is not sent when it returns `false`, throws, rejects or does not answer in time**;
 anything else lets it go. The user's own turn never waits for it.
 
-It is asked only about a call that could go out now, by the extension's own limits, and before the call is counted. A yes is for that one
-call, which can still come to nothing: a second process may have learned from the source meanwhile. A retry and a
+It is asked only about a call that could go out now, by the extension's own limits, and before the call is counted. The
+one exception is an automatic dream, which is asked about before it begins (below): whether it needs a call, and
+whether this hour has one left, is not known yet. A yes is for that one call, which can still come to nothing: a second process may have learned from the source meanwhile. A retry and a
 stand-in for a model that failed are calls of their own, asked about with their own `model`.
 
 **A call held back is not a failure.** Nothing in the store changes: no attempt, no failed model, nothing
@@ -825,7 +828,7 @@ adds what is new when a turn ends and when the session closes, and writes nothin
 |---|---|
 | `normalizePromptFailed` | reading of a message on which `normalizePrompt` threw or gave no string, so the default was used; a message is read several times |
 | `filterPromise`, `filterFailed` | record for which `filter` returned a promise or threw, and which was hidden for it |
-| `learningFilterPromise`, `learningFilterFailed` | record for which `learningFilter` returned a promise or threw, and each request it was kept out of for it |
+| `learningFilterPromise`, `learningFilterFailed` | record for which `learningFilter` returned a promise or threw, and each time it was asked: once for a request, twice when `beforeRequest` is set too |
 | `beforeRequestRefused`, `beforeRequestFailed`, `beforeRequestTimeout` | background call [not sent](#asking-before-a-background-call), because `beforeRequest` returned `false`, threw or rejected, or did not answer in time |
 | `requestHeadersPromise`, `requestHeadersFailed` | background call that went untagged, because `requestHeaders` returned a promise or threw |
 | `onDigestTimeout`, `onDigestFailed`, `onResidentTimeout`, `onResidentFailed` | prompt that went on without the callback: it had not finished in time, or it threw or rejected |

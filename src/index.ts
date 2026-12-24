@@ -7,7 +7,7 @@ import { memoryQuality, type FeedbackVerdict } from "./memory/quality.ts";
 import { feedbackCue } from "./memory/feedback.ts";
 import { join, resolve } from "node:path";
 import { isSubagentProcess } from "./child-process.ts";
-import { MemoryStore, nothingUndone, type DurableMemory, type MemoryAction, type ProfileUndo, type RetryMode } from "./memory/memory-store.ts";
+import { MemoryStore, nothingUndone, type DurableMemory, type Learnable, type MemoryAction, type ProfileUndo, type RetryMode } from "./memory/memory-store.ts";
 import { ownerOf } from "./memory/patterns.ts";
 import { isPathScope } from "./memory/origin.ts";
 import { recallQuery, resolveRecallQuery, retrieveMemories, selectRelevantMemories } from "./memory/retriever.ts";
@@ -476,11 +476,11 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		} catch { tally.add(`${which}Failed`); return false; }
 	};
 	/** For a host with a `learningFilter`: the records one learning request may carry, asked before the store is
-	 * locked for it. A record that is not word for word the one the host saw waits for another request. */
-	const learnable = (ctx: ExtensionContext) => (): (m: DurableMemory) => boolean => {
+	 * locked for it. A record that is not word for word the one the host saw has no answer, and waits for another request. */
+	const learnable = (ctx: ExtensionContext) => (): Learnable => {
 		const keep = dependencies.learningFilter!, { frozen } = getStore().snapshot();
-		const kept = new Map([...frozen].filter(([, m]) => active(m) && hostKeeps("learningFilter", () => keep(m), ctx)));
-		return (m) => isDeepStrictEqual(kept.get(m.id), m);
+		const kept = new Set([...frozen.values()].filter((m) => active(m) && hostKeeps("learningFilter", () => keep(m), ctx)).map((m) => m.id));
+		return (m) => isDeepStrictEqual(frozen.get(m.id), m) ? kept.has(m.id) : undefined;
 	};
 	/** Every record, and the ones the agent may see for one use: all of them, unless the host filters. */
 	const visible = (use: "digest" | "recall", ctx: ExtensionContext): { all: DurableMemory[]; shown: DurableMemory[] } => {

@@ -130,6 +130,40 @@ test('a record corrected into one the host keeps back, while the host was asked 
 	await e.close();
 }));
 
+test('the learningFilter answers again once the call is let out, and that answer counts', () => using(async (f) => {
+	two(f); f.waiting('user:s1:1', ASKS);
+	let closed = false;
+	const e = await f.session({ learningFilter: (m) => !(closed && m.content === KEPT), beforeRequest: () => { closed = true; } });
+	await e.start(); await until('learning', () => f.done() === 2); await e.close();
+	assert.deepEqual(e.sent[0]!.input.existing.map((m: DurableMemory) => m.content), [OPEN]);
+	f.waiting('user:s1:2', ASKS);
+	const faulty = await f.session({ learningFilter: boom, beforeRequest: () => true });
+	await faulty.start(); await until('learning', () => f.done() === 3); await faulty.close();
+	assert.deepEqual(f.counts(), { learningFilterFailed: 4 }, 'each time it was asked: two records, twice');
+}));
+
+test('a tool result is not given up because its record changed right after the host was asked about it; with every record kept back it ends, and no call is asked about', async () => {
+	// [what the filter says, the record changes at its nth question, `beforeRequest` is set] and what follows.
+	for (const [keep, at, both, asked] of [[true, 0, true, 1], [true, 1, false, 0], [true, 1, true, 1], [true, 2, true, 2], [false, 0, false, 0], [false, 0, true, 0]] as const) await using(async (f) => {
+		const target = f.store((s) => {
+			s.capture({ id: 'compact:s0:1', scope: 'member-1', kind: 'summary', content: '## Progress\n### In Progress\n- Commit the Atlas proxy fix', createdAt: ago(3) });
+			s.finishEvolution(s.beginEvolution('compact:s0:1')!, [], 'test/m');
+			return s.readMemories()[0]!;
+		});
+		f.store((s) => { s.capture({ id: 'progress:s1:1', scope: 'member-1', kind: 'progress', content: '{"tool":"bash","output":"committed"}', createdAt: new Date().toISOString(), targets: [target.id] }); });
+		let filtered = 0, questions = 0;
+		const e = await f.session({ learningFilter: () => {
+			// Marked useful by another process: the same words and the same date, yet not the record the host is looking at.
+			if (++filtered === at) assert.ok(f.store((s) => s.feedback(target.id, 'useful')), 'fixture');
+			return keep;
+		}, ...(both ? { beforeRequest: () => { questions++; } } : {}) });
+		await e.start(); await until('the end of it', () => f.done() === 2); await wait(20); await e.close();
+		assert.deepEqual([e.sent.map((c) => c.input.existing.map((m: DurableMemory) => m.id)), questions], [keep ? [[target.id]] : [], asked], `${keep} ${at} ${both}`);
+		const [source] = f.sources().filter((s) => s.id === 'progress:s1:1');
+		assert.deepEqual([source!.attempt, source!.calls], keep ? [1, 1] : [0, 0]);
+	});
+});
+
 test('the learningFilter is asked while the store is free, about the very text that would go', () => using(async (f) => {
 	two(f);
 	const event = f.store((s) => s.act(s.readMemories().find((m) => m.content === OPEN)!.id, 'correct', 'The Atlas database port is public.'));
@@ -232,6 +266,24 @@ test('/memory evolve while the host still thinks about that very source: a no to
 	assert.equal(await e.run('evolve user:s0:1'), 'Memory evolution completed.');
 	assert.equal(asked, 2);
 	await e.close();
+}));
+
+test('/memory evolve cancelled while the host thinks: nothing is held against the source or the host', () => using(async (f) => {
+	f.waiting('user:s0:1', 'From now on always answer in English.');
+	const before = books(f), stop = new AbortController();
+	let asked = 0;
+	const e = await f.session({ beforeRequestTimeoutMs: 60_000, beforeRequest: () => { asked++; return stop.signal.aborted ? true : never(); } });
+	(e.ctx as { signal?: AbortSignal }).signal = stop.signal;
+	const command = e.run('evolve user:s0:1');
+	await until('the question', () => asked === 1); stop.abort();
+	assert.doesNotMatch(await command, /did not let/u, 'the host said nothing');
+	assert.deepEqual(books(f), before); assert.equal(e.sent.length, 0);
+	// Nor does it start the pause.
+	(e.ctx as { signal?: AbortSignal }).signal = undefined;
+	await e.start(); await until('learning', () => f.done() === 1);
+	assert.deepEqual([asked, e.sent.length], [2, 1]);
+	await e.close();
+	assert.deepEqual(f.counts(), {});
 }));
 
 test('a no to the person\'s own command starts the pause as well', () => using(async (f) => {
@@ -397,6 +449,15 @@ test('an automatic dream is asked about with the model its first call would go t
 	await e.start(); await until('the question', () => asked.length > 0);
 	assert.deepEqual(asked, ['backup'], 'the session\'s own model rests');
 	await e.close();
+}));
+
+test('the yes to begin a dream is for the model it was given for: when the input fits only another, that one is asked about', () => using(async (f) => {
+	habitual(f);
+	const asked: string[] = [];
+	const e = await f.session({ policy: { ...DREAM.policy, routing: { crossProviderFallback: true } }, beforeRequest: (m) => { asked.push(m.provider); } },
+		{ models: [{ ...model('main'), contextWindow: 1500, maxTokens: 500 }, model('backup')] });
+	await e.start(); await until('the dream', () => runs(f).length === 1); await e.close();
+	assert.deepEqual([asked, e.sent.map((c) => c.model)], [['main', 'backup'], ['backup/m']]);
 }));
 
 test('/memory dream asks there and then, once, also in the pause, and says when nothing was let out', () => using(async (f) => {

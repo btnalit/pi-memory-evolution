@@ -129,6 +129,8 @@ function keptTurns(turns: readonly string[]): string[] {
 	}
 	return kept;
 }
+/** Whether a record may go into a learning request; undefined when nobody was asked about it as it stands now. */
+export type Learnable = (memory: DurableMemory) => boolean | undefined;
 export interface EvolutionRun {
 	source: Source;
 	attempt: number;
@@ -900,7 +902,7 @@ export class MemoryStore {
 	 * and a newer record is never confirmed by older evidence. They stay in `memories`, so a
 	 * restatement of their content is still deduplicated rather than added beside them. So does a record
 	 * the host keeps out of learning requests (`learnable`). */
-	private selectCandidates(source: Source, learnable?: (m: DurableMemory) => boolean): { memories: DurableMemory[]; candidates: DurableMemory[] } {
+	private selectCandidates(source: Source, learnable?: Learnable): { memories: DurableMemory[]; candidates: DurableMemory[] } {
 		const targets = source.kind === "progress" ? this.resolveTargets(source) : undefined;
 		// A habit dreaming found is not learning's to edit: it is counted from other records, and stands or
 		// goes by their count (patterns.ts). A source that changes the habit changes those records.
@@ -933,16 +935,16 @@ export class MemoryStore {
 		}
 		return resolved;
 	}
-	beginEvolution(id: string, retry: RetryMode = false, timeoutMs = EVOLUTION_TIMEOUT_MS, now = Date.now(), model?: string, call?: CallOptions, learnable?: (m: DurableMemory) => boolean): EvolutionRun | undefined {
+	beginEvolution(id: string, retry: RetryMode = false, timeoutMs = EVOLUTION_TIMEOUT_MS, now = Date.now(), model?: string, call?: CallOptions, learnable?: Learnable): EvolutionRun | undefined {
 		return this.claimSource(id, retry, timeoutMs, now, model, call, learnable) as EvolutionRun | undefined;
 	}
 	/** Whether `beginEvolution` would claim the source for a call to this model now. A yes changes nothing in the
 	 * store; a source that needs no call ends here, as it does there. */
-	evolutionReady(id: string, retry: RetryMode, model: string, call: CallOptions, learnable?: (m: DurableMemory) => boolean, now = Date.now()): boolean {
+	evolutionReady(id: string, retry: RetryMode, model: string, call: CallOptions, learnable?: Learnable, now = Date.now()): boolean {
 		return this.claimSource(id, retry, EVOLUTION_TIMEOUT_MS, now, model, call, learnable, true) === "ready";
 	}
 	/** With `ask` it stops where the call would be counted, with "ready". */
-	private claimSource(id: string, retry: RetryMode, timeoutMs: number, now: number, model?: string, call?: CallOptions, learnable?: (m: DurableMemory) => boolean, ask = false): EvolutionRun | "ready" | undefined {
+	private claimSource(id: string, retry: RetryMode, timeoutMs: number, now: number, model?: string, call?: CallOptions, learnable?: Learnable, ask = false): EvolutionRun | "ready" | undefined {
 		this.assertLearningReady();
 		return this.transaction(() => {
 			const eligibility = retry === true ? `(state='pending' OR (state='running' AND lease<=?) OR state='failed')`
@@ -963,6 +965,8 @@ export class MemoryStore {
 			// forgotten, retired with no successor, or followed to one newer than the observation - no
 			// reply could change anything, so it ends here instead of spending a call on an empty list.
 			if (source.kind === "progress" && !select().candidates.length) {
+				// Unless one of them changed after the host was asked about it: then the source waits, and is looked at again.
+				if (learnable && this.selectCandidates(source, (m) => learnable(m) !== false).candidates.length) return undefined;
 				this.db.prepare("UPDATE sources SET state='done',lease=0 WHERE id=?").run(id);
 				return undefined;
 			}

@@ -1,7 +1,7 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { originLabel } from "./origin.ts";
 import { completeMemory, type CompleteMemory } from "../adapter/pi-api.ts";
-import { aliasRequests, type DurableMemory, type MemoryStore, type RetryMode } from "./memory-store.ts";
+import { aliasRequests, type DurableMemory, type Learnable, type MemoryStore, type RetryMode } from "./memory-store.ts";
 import { EvolutionError, failureCode, type FailureCode } from "./recovery.ts";
 import type { Claim } from "./extractor.ts";
 import { clipBytes, redact, redactEvidence } from "./privacy.ts";
@@ -52,7 +52,7 @@ export interface CallHooks {
 	/** Whether the host lets a call to this model go out (`HostOptions.beforeRequest`). Asked before anything is claimed for it. */
 	allow?: (model: NonNullable<ExtensionContext["model"]>) => Promise<boolean>;
 	/** Which records may go into the request (`HostOptions.learningFilter`): asked for each call, before the store is locked. */
-	learnable?: () => (memory: DurableMemory) => boolean;
+	learnable?: () => Learnable;
 	/** The call is claimed and will be sent to this model. */
 	onSend?: (model: NonNullable<ExtensionContext["model"]>) => void;
 }
