@@ -9,7 +9,8 @@ import { HORIZON, rng } from "./population.ts";
  * came from that run. */
 export type Rules = "A" | "C" | "Cmax";
 /** Who is in the profile when a clock settles a version; `placed`: each of them as `key@applies`;
- * `resident`: those of them in the resident block at the end of that day (not out on probe). */
+ * `resident`: those of them in the resident block at the end of that day (not out on probe, nor waiting to be said
+ * again, `Dynamic.again`). */
 export interface Snapshot { scope: string; version: number; day: number; members: Set<string>; placed?: Set<string>; resident?: Set<string> }
 /** One session's resident block as it was fixed when the session started: the patterns in it, and the
  * members left out because they were out on probe. */
@@ -34,8 +35,10 @@ export interface Timeline {
 /** Acceptance line 2 (spec section 7): the resident block, its echo and the probe, run over the same
  * evidence. `probeEvery` 0: the probe off, the control. Put back as the code does it (T8 convention 3): the
  * evidence is known once the dream has read the session, so the member is back from the first session
- * after that day's dream. */
-export interface Dynamic { probeEvery: number; echo: BlockEcho; fidelity: Fidelity; seed: number; f18?: F18 }
+ * after that day's dream. `again`: as the code has it since 0.16.0 (`awaiting` in src/memory/profile.ts), a member
+ * is in the block, and its versions there counted, only once a version found it said in a session of a later day
+ * than the one it joined on; without it, from the moment it joins, as what was measured before that rule had it. */
+export interface Dynamic { probeEvery: number; echo: BlockEcho; fidelity: Fidelity; seed: number; f18?: F18; again?: boolean }
 /** F18 (architecture rev 166): a member the block showed that would leave only because F17 set its evidence
  * aside goes out on probe instead, from the settlement day; with the probe off it leaves as before. What F17 set
  * aside: the person's own sayings in sessions that showed it with no words found, and the block's echo the
@@ -94,6 +97,11 @@ export function evaluate(o: Observed, rules: Rules, dynamic?: Dynamic, recentGap
 	for (const [next, old] of o.replaces) for (const key of o.statements.keys()) if (o.itemOf.get(key) === old) replacedBy.set(key, next);
 
 	const members = new Set<string>(), gone = new Set<string>();
+	/** `Dynamic.again`: the day each member joined, and the last day it was said by its last count. */
+	const joinedOn = new Map<string, number>(), lastSaid = new Map<string, number>();
+	const recount = (key: string, today: number) => { lastSaid.set(key, Math.max(...said(key, today).map((e) => e.day))); };
+	const enter = (key: string, today: number) => { if (!members.has(key)) { members.add(key); joinedOn.set(key, today); recount(key, today); } };
+	const awaiting = (key: string) => !!dynamic?.again && lastSaid.get(key)! <= joinedOn.get(key)!;
 	const replaces = new Map<string, string[]>();
 	for (const [old, next] of replacedBy) for (const key of o.statements.keys()) if (o.itemOf.get(key) === next) (replaces.get(key) ?? replaces.set(key, []).get(key)!).push(old);
 	/** F20, with `check`: how it judged each pattern's sessions, and the patterns let in. */
@@ -203,13 +211,14 @@ export function evaluate(o: Observed, rules: Rules, dynamic?: Dynamic, recentGap
 		const worked = [...clocks.entries()].filter(([, days]) => days.includes(today)).map(([scope]) => scope);
 		if (!worked.length) continue;
 		dataDay++;
-		// Each session's block, fixed at its start: the members that apply there, less those out on probe;
+		// Each session's block, fixed at its start: the members that apply there, less those waiting or out on probe;
 		// what it shows and the person does not say may come back as an echo.
 		if (dynamic) for (const s of sessionsOn.get(today) ?? []) {
 			const keys = new Set<string>(), probing = new Set<string>();
 			for (const key of members) {
 				const at = placedAt.get(key) ?? appliesOf(key, today);
 				if (at !== "global" && at !== s.scope) continue;
+				if (awaiting(key)) continue;
 				if (outOnProbe(key, today)) probing.add(key); else keys.add(key);
 			}
 			blocks.push({ session: s.id, day: today, scope: s.scope, keys, probing });
@@ -231,13 +240,13 @@ export function evaluate(o: Observed, rules: Rules, dynamic?: Dynamic, recentGap
 			const ready = by.filter((k) => members.has(k) || (joins(k, today) && admitted(k, today)));
 			if (ready.length) {
 				members.delete(key); gone.add(key);
-				for (const k of ready) if (joins(k, today)) members.add(k);
+				for (const k of ready) if (joins(k, today)) enter(k, today);
 			}
 		}
 		if (rules === "A") {
 			for (const key of evidence.keys()) {
 				if (gone.has(key)) continue;
-				if (members.has(key) ? passes(key, today) : joins(key, today)) members.add(key); else members.delete(key);
+				if (members.has(key) ? passes(key, today) : joins(key, today)) enter(key, today); else members.delete(key);
 			}
 		}
 		// Versions: every 7 data days of a clock (projects, and everywhere as their union).
@@ -259,8 +268,8 @@ export function evaluate(o: Observed, rules: Rules, dynamic?: Dynamic, recentGap
 					const want = (members.has(key) ? passes(key, today) : joins(key, today)) && !replaced && (members.has(key) || admitted(key, today));
 					// F18: leaving only because F17 set its evidence aside: out on probe instead, if not out already.
 					if (!want && members.has(key) && !replaced && dynamic?.f18 && dynamic.probeEvery && (dynamic.echo.keep ?? 1) < 1
-						&& !outOnProbe(key, today) && passes(key, today, unfiltered)) { withdrawn.add(key); continue; }
-					if (want !== members.has(key)) { changed.set(key, want); if (want) members.add(key); else { members.delete(key); if (replacedBy.has(key) && !want) gone.add(key); } }
+						&& !awaiting(key) && !outOnProbe(key, today) && passes(key, today, unfiltered)) { withdrawn.add(key); continue; }
+					if (want !== members.has(key)) { changed.set(key, want); if (want) enter(key, today); else { members.delete(key); if (replacedBy.has(key) && !want) gone.add(key); } }
 				}
 			}
 			for (const k of settling) { if (!members.has(k)) withdrawals.leftNext++; withdrawnOn.delete(k); }
@@ -269,9 +278,9 @@ export function evaluate(o: Observed, rules: Rules, dynamic?: Dynamic, recentGap
 			if (dynamic) {
 				// The clock's members as this version leaves them, each where it now applies; then its probe.
 				const here = [...members].filter((k) => appliesOf(k, today) === scope).sort();
-				for (const k of here) placedAt.set(k, scope);
+				for (const k of here) { placedAt.set(k, scope); if (!withdrawn.has(k)) recount(k, today); }
 				const was = probe.get(scope) ?? { streak: new Map(), probing: new Map() }, next = { streak: new Map<string, number>(), probing: new Map<string, number>() };
-				if (dynamic.probeEvery) for (const k of here) {
+				if (dynamic.probeEvery) for (const k of here.filter((k) => !awaiting(k))) {
 					const n = was.streak.get(k);
 					if (was.probing.has(k)) next.probing.set(k, was.probing.get(k)!);
 					else if (withdrawn.has(k)) { next.probing.set(k, today); probes.set(k, (probes.get(k) ?? 0) + 1); withdrawals.out++; withdrawnOn.set(k, today); }
@@ -289,7 +298,7 @@ export function evaluate(o: Observed, rules: Rules, dynamic?: Dynamic, recentGap
 			if (!members.has(k) || (placedAt.get(k) ?? appliesOf(k, today)) !== scope) continue;
 			if (counted(k).some((e) => e.day > since && e.day <= today)) { p.probing.delete(k); if (withdrawnOn.delete(k)) withdrawals.putBack++; }
 		}
-		for (const snap of snapshots) if (snap.day === today) snap.resident = new Set([...snap.members].filter((k) => !outOnProbe(k, today)));
+		for (const snap of snapshots) if (snap.day === today) snap.resident = new Set([...snap.members].filter((k) => !awaiting(k) && !outOnProbe(k, today)));
 	}
 	return { snapshots, versionEvents, firstPass, ...(dynamic ? { blocks, probes } : {}), ...(dynamic?.f18 ? { withdrawals } : {}), ...(check ? { checked } : {}) };
 }

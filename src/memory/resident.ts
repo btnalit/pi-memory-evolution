@@ -1,6 +1,6 @@
 import type { DurableMemory } from "./memory-store.ts";
 import { GLOBAL } from "./data-days.ts";
-import { member } from "./profile.ts";
+import { awaiting, member } from "./profile.ts";
 import { ownerOf, ownWords, stated, turnedDown, turnedDownAt } from "./patterns.ts";
 import { clipBytes, redact } from "./privacy.ts";
 
@@ -86,14 +86,15 @@ export function residentLine(m: DurableMemory): string | undefined {
 	return `- ${Buffer.byteLength(text) <= room ? text : `${clipBytes(text, room - Buffer.byteLength("…"))}…`}${label}`;
 }
 
-/** The lines a session starts with: the members that apply here, less those being probed and those said
- * outright that the person has since taken back; said outright first, then the most sessions, then the
- * most recent (`habit.lastAt`), then by id (convention 1); cut in that order at `RESIDENT_LINES` lines
- * or `RESIDENT_BYTES` bytes, whichever comes first, never skipping one to fit a shorter (convention 4). */
+/** The lines a session starts with: the members that apply here, less the inferred ones the person has not said
+ * again since they joined (`awaiting`), those being probed and those said outright that they have since taken
+ * back; said outright first, then the most sessions, then the most recent (`habit.lastAt`), then by id
+ * (convention 1); cut in that order at `RESIDENT_LINES` lines or `RESIDENT_BYTES` bytes, whichever comes
+ * first, never skipping one to fit a shorter (convention 4). */
 export function residentRows(input: ResidentInput): ResidentRow[] {
 	const byId = new Map(input.records.map((m) => [m.id, m]));
 	const get: Lookup = (id) => byId.get(id);
-	const candidates = input.records.filter((m) => member(m) && appliesHere(m, input.scope) && !input.probing?.has(m.id)
+	const candidates = input.records.filter((m) => member(m) && !awaiting(m) && appliesHere(m, input.scope) && !input.probing?.has(m.id)
 		&& !takenBack(m, get, input.notOwn, input.disowned));
 	const explicit = (m: DurableMemory) => (m.profile!.basis === "explicit" ? 0 : 1);
 	candidates.sort((a, b) => explicit(a) - explicit(b) || (b.habit?.sessions ?? 0) - (a.habit?.sessions ?? 0)

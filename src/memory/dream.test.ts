@@ -46,12 +46,11 @@ test('dream.json: missing means defaults; anything malformed turns dreaming off 
 		assert.deepEqual(loadDreamPolicy(dir), { policy: DEFAULT_DREAM_POLICY });
 		writeFileSync(join(dir, 'dream.json'), '{"callsPerRun":2,"enabled":true}');
 		assert.equal(loadDreamPolicy(dir).policy.callsPerRun, 2);
-		assert.equal(DEFAULT_DREAM_POLICY.resident, false, 'the resident block is off by default');
-		assert.equal(DEFAULT_DREAM_POLICY.habits, true, 'habits are on by default');
-		writeFileSync(join(dir, 'dream.json'), '{"resident":true}');
-		assert.deepEqual([loadDreamPolicy(dir).policy.habits, loadDreamPolicy(dir).policy.resident], [true, true]);
+		assert.deepEqual([DEFAULT_DREAM_POLICY.habits, DEFAULT_DREAM_POLICY.resident], [true, true], 'habits and the resident block are on by default');
+		writeFileSync(join(dir, 'dream.json'), '{"resident":false}');
+		assert.deepEqual([loadDreamPolicy(dir).policy.habits, loadDreamPolicy(dir).policy.resident], [true, false], 'the block alone turned off');
 		writeFileSync(join(dir, 'dream.json'), '{"habits":false}');
-		assert.deepEqual([loadDreamPolicy(dir).policy.habits, loadDreamPolicy(dir).policy.resident], [false, false]);
+		assert.deepEqual([loadDreamPolicy(dir).policy.habits, loadDreamPolicy(dir).policy.resident], [false, true], 'habits off takes the block with it, whatever its own setting (blockOn)');
 		// The probe (T8 convention 7): on by default, every 4 versions; 0 turns it off; out of range reads as 4, said.
 		assert.equal(DEFAULT_DREAM_POLICY.probeEvery, 4);
 		for (const every of [0, 3, 8]) {

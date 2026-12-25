@@ -190,11 +190,12 @@ turns them on: `crossProviderFallback` is `false`, so learning uses only the act
 `fallbackModels` is ignored; `dream.enabled` is `false`, so dreaming runs only on a manual
 `/memory dream`; `dream.habits` is `false`, so no run looks for habits
 ([dreaming](dreaming.md#phase-3--habits)); and `dream.resident` is `false`, so the system prompt
-gains no resident block. In the standalone defaults habits are on and the block is off; the host
+gains no resident block. In the standalone defaults habits are on, and so is the block from 0.16.0; the host
 defaults are `false` for both whatever the standalone ones are. A host that turns the
 block on gets it in the system prompt, or through `onResident`
 ([below](#where-the-resident-block-goes)), each line asked of its `filter` with `use` `"digest"` on every
-prompt; for a host with `onDigest` and no `onResident` the block is off. The block also needs a session manager with `getBranch`, which gives the session's own turns: they tell the
+prompt; for a host with `onDigest` and no `onResident` the block is off. A standalone install tells its person once that
+the block is there and what is kept for it; a host that turns it on tells its own users. The block also needs a session manager with `getBranch`, which gives the session's own turns: they tell the
 person's words from the block's echo, and without them the block stays off and `/memory status` says so. The
 block's probe (`dream.probeEvery`, [dreaming](dreaming.md#phase-3--habits)) defaults to 4 for a host
 as it does standalone; a value outside 0 or 3 to 8 throws at load, as any other bound does. A host that wants fallback to approved models only sets
@@ -315,6 +316,11 @@ export default async function (pi) {
 	pi.on('context', (event) => ({ messages: [...message(block), ...event.messages, ...message(digest)] }));
 }
 ```
+
+The person's own words decide what is in it: a habit they said outright as soon as it is in the profile, an inferred one
+only once they have said it again since it joined the profile, in a session of a later day, at the version that
+counts it ([the rule](dreaming.md#phase-3--habits)). A host that had `resident` on before 0.16.0 sees the inferred
+lines that have not been said again leave the block when it upgrades, and come back once they are.
 
 The block needs all three settings of `policy.dream`: `habits` and `resident` turn it on, and
 `enabled` lets dreaming build the profile it shows. With any other setting `onResident` is still
@@ -808,7 +814,8 @@ no question here, no `/memory` command for it and no tool the agent could call. 
   again afterwards is learned, also what they once had forgotten: the block on it is gone too.
 - **What stays** is what model calls cost and which models are resting, or erasing would be a way around the call
   limits; no text, and nothing that tells what a call was about. The time of the erase stays, and `/memory status` and
-  [`status()`](#how-the-memory-is-doing) show it.
+  [`status()`](#how-the-memory-is-doing) show it. In the store of a standalone install the time its person was told
+  about the resident block stays too.
 - **`scrubbed`** says whether the database file is clean too. When it is `false`, another process was reading: the
   records are gone and nothing can read them back through memory, but old text may still be in free parts of the file.
   Whoever opens the store next cleans it, a Pi process or `openMemoryAdmin()`; `/memory status` says so until then.
@@ -886,7 +893,8 @@ sessions. Each has `id`, `content`, `basis` (`explicit`: said outright, or `infe
 sessions), `applies` (`"global"`, or the path of one project), `scope` (where the record is filed), `since` (when it joined),
 `version` (the one the profile had there when it joined or last moved), `sessions` (how many it was counted in),
 `lastSaidAt` (null when not known) and `probing` (out of the [resident block](#where-the-resident-block-goes) for a while,
-still in the profile). With a `scope`, these are the members a session there has, the same as in `/memory profile`;
+still in the profile). An inferred one whose `lastSaidAt` is not on a later day than its `since` is not in the block
+yet, as it waits to be said again, unless the person kept it with an undo. With a `scope`, these are the members a session there has, the same as in `/memory profile`;
 without, all in the store.
 
 `version` is not a handle to the one habit. A version can bring several, and `undoProfile()` takes all of them back. What the person said

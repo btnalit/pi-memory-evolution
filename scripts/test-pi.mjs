@@ -10,6 +10,13 @@ import { MemoryStore } from '../src/memory/memory-store.ts';
 import { openDatabase } from '../src/memory/sqlite.ts';
 import { SCHEMA_VERSION } from '../src/memory/limits.ts';
 import { fingerprint } from '../src/memory/privacy.ts';
+import { DEFAULT_DREAM_POLICY } from '../src/memory/dream-policy.ts';
+import { runDream } from '../src/memory/dream.ts';
+import { ENTRY_PROMPT } from '../src/memory/entry.ts';
+import { HABIT_PROMPT } from '../src/memory/patterns.ts';
+import { RESIDENT_HEADER } from '../src/memory/resident.ts';
+import { earlier } from './eval-profile/earlier.ts';
+import { passEntries } from './eval-profile/passed.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'pme-real-pi-'));
 const agentDir = join(dir, 'agent');
@@ -19,6 +26,8 @@ let recoveryCalls = 0;
 let summaries = 0;
 let dreamCalls = 0;
 let longWorkCwd = '';
+// Set for the last section, the resident block: what the model was sent there.
+let block;
 // Never inherit provider keys: automatic fallback must not discover a live provider in a fixture.
 // Git work also must not inherit hooks, repo paths, signing or user configuration.
 const fixtureEnv = { PATH: process.env.PATH, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
@@ -48,6 +57,8 @@ const server = createServer(async (req, res) => {
 			const pair = groups.find((g) => g.records.filter((r) => r.content.includes('Zephyr release notes')).length === 2);
 			answer = JSON.stringify({ operations: pair ? [{ op: 'merge', group: pair.group, ids: pair.records.filter((r) => r.content.includes('Zephyr release notes')).map((r) => r.id),
 				kind: 'project_state', content: '[done] Zephyr release notes for the version 2 rollout plan drafted, then reviewed by docs.' }] : [] });
+		} else if (summarizing && block) {
+			answer = '## Goal\nA synthetic fix.\n## Constraints & Preferences\n- The user wants the full check run before every pull request\n- The user wants pnpm used for installs\n## Progress\n### Done\n- Synthetic fix written';
 		} else if (summarizing) {
 			// The second summary is a later version of the first: the open rollout it resolves must be versioned.
 			answer = ++summaries === 1 ? '## Goal\nSynthetic compaction summary.\n## Progress\n### In Progress\n- Synthetic rollout waiting on review'
@@ -55,7 +66,12 @@ const server = createServer(async (req, res) => {
 		} else if (semantic) {
 			assert.ok(!input.tools?.length, 'memory model must not receive tools');
 			const data = JSON.parse(text(input.messages.at(-1).content));
-			if (data.source.kind === 'summary') {
+			if (block) {
+				// A quote for both lines the summary states: the person said the first in this session, never the second.
+				block.learned.push({ kind: data.source.kind, turns: data.source.turns, asksForQuotes: system.includes('QUOTES:') });
+				const quote = (r) => /full check/.test(r.content) ? 'run the full check before opening the pull request' : /pnpm/.test(r.content) ? 'use pnpm for installs' : undefined;
+				answer = JSON.stringify({ memories: [], quotes: Object.fromEntries(data.existing.filter(quote).map((r) => [r.id, quote(r)])) });
+			} else if (data.source.kind === 'summary') {
 				answer = '{"memories":[]}'; // The compaction below summarizes nothing worth learning.
 			} else if (data.source.id === 'recovery-fixture') {
 				assert.equal(input.max_tokens ?? input.max_completion_tokens, 4096, 'cap must respect the model limit');
@@ -91,6 +107,7 @@ const server = createServer(async (req, res) => {
 			toolCall = { index: 0, id: 'fixture-commit', type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command: `${git} add fixture.txt && ${git} commit -m fixture-checkpoint && ${git} push`, timeout: 15 }) } };
 		} else if (input.messages.at(-1).role === 'tool') answer = 'A local commit was created, but push failed; it is still pending.';
 		const digest = system.includes('# Pi Memory\n') ? system.slice(system.lastIndexOf('# Pi Memory\n')) : '';
+		if (block && !summarizing && !semantic && !dreaming) block.systems.push(system);
 		if (!summarizing) requests.push({ semantic, digest, toolResult: input.messages.at(-1).role === 'tool' ? text(input.messages.at(-1).content) : undefined });
 		res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
 		const chunk = (delta, finish_reason, usage) => `data: ${JSON.stringify({ id: 'test', object: 'chat.completion.chunk', created: 1, model: 'memory-test', choices: [{ index: 0, delta, finish_reason }], ...(usage ? { usage } : {}) })}\n\n`;
@@ -123,10 +140,10 @@ async function stopChild() {
 	const kill = setTimeout(() => child.kill('SIGKILL'), 2000);
 	try { await closed; } finally { clearTimeout(terminate); clearTimeout(kill); }
 }
-async function startChild(cwd) {
+async function startChild(cwd, agent = agentDir) {
 	output = ''; errors = ''; childClosed = false; processError = undefined;
 	child = spawn(process.env.PI_TEST_BINARY ?? 'pi', ['--mode', 'rpc', '--no-session', '--no-extensions', '--tools', 'bash,memory_recall', '-e', fileURLToPath(new URL('../src/index.ts', import.meta.url))], {
-		cwd, env: { ...fixtureEnv, HOME: dir, PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: '1', PI_SUBAGENT_AGENT_ID: '' }, stdio: ['pipe', 'pipe', 'pipe'],
+		cwd, env: { ...fixtureEnv, HOME: dir, PI_CODING_AGENT_DIR: agent, PI_OFFLINE: '1', PI_SUBAGENT_AGENT_ID: '' }, stdio: ['pipe', 'pipe', 'pipe'],
 	});
 	child.on('error', (error) => { processError = error; });
 	child.stdin.on('error', (error) => { processError = error; });
@@ -373,7 +390,65 @@ try {
 	send({ type: 'prompt', message: '/memory status' });
 	await waitFor(() => output.includes('Dreaming: last run'), 'dreaming status line');
 	assert.equal(output.includes('extension_error'), false);
-	console.log('PASS: background learning usage in session totals (Pi 1.8+), post-compaction follow-ups, summary versioning across real compactions, dreaming merge/undo/no-redo on a real host, export and backup from a running host, natural requirement capture, early commit/push evidence after 12 diagnostics, project-name update nomination, partial acceptance preserved, learning diagnostics, evidence labels, feedback/quarantine without paid learning, read-only memory_recall round trip, real Pi model/auth, cross-session recall, natural-language questions, multi-hop focus/subject matching, unknown-topic barriers, explain diagnostics, no recall-time learning calls, topic switch, provenance, forget, tool-backed progress update, failed push not called success, automatic startup/timer recovery, no approval.');
+	await stopChild();
+
+	// The resident block through the real host, on a store of its own with two habits in the profile, both said
+	// again since they joined it, and no dream.json: it is on by default, stands in every prompt of the session, and after a compaction the
+	// person's own turns go to learning, which keeps a quote for what they said and none for what they did not.
+	const blockAgent = join(dir, 'agent-block'), blockState = join(blockAgent, 'agent-suite', 'memory-evolution'), projectC = join(dir, 'project-c');
+	for (const path of [blockAgent, projectC]) mkdirSync(path, { recursive: true });
+	for (const file of ['models.json', 'settings.json']) writeFileSync(join(blockAgent, file), readFileSync(join(agentDir, file)));
+	const habits = [{ statement: 'Run the full check before opening a pull request', match: /check/iu }, { statement: 'Use pnpm for installs', match: /pnpm/iu }];
+	const dreamBlock = (into) => runDream(into, { model: { provider: 'fake', id: 'model' } }, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete: async (_ctx, prompt, input) => {
+		if (prompt === ENTRY_PROMPT) return { model: 'fake/model', text: passEntries(input, habits.map((h) => h.match)) };
+		if (prompt !== HABIT_PROMPT) return { model: 'fake/model', text: '{"operations":[]}' };
+		const { records, habits: known = [] } = JSON.parse(input);
+		return { model: 'fake/model', text: JSON.stringify({ single: [], patterns: habits.map((h) => ({ statement: h.statement, same: known.find((k) => k.statement === h.statement)?.id ?? null,
+			cites: records.filter((r) => h.match.test(r.content)).map((r) => r.id), assistantSaid: [], replaces: null, category: 'process' })).filter((p) => p.cites.length) }) };
+	} });
+	const seedBlock = new MemoryStore(blockState);
+	try {
+		const scope = realpathSync(projectC), ago = (days) => new Date(Date.now() - days * 86_400_000).toISOString();
+		for (let d = 96; d > 89; d--) seedBlock.capture({ id: `user:w${d}:x`, scope, kind: 'user', content: 'go on', createdAt: ago(d) });
+		for (const [session, d] of [['s1', 50], ['s2', 42], ['s3', 35]]) seedBlock.capture({ id: `compact:${session}:${d}`, scope, kind: 'summary', content: `## Constraints & Preferences\n- Run the check before a PR (${session}).\n- Install with pnpm (${session}).`, createdAt: ago(d) });
+		// They joined before the last session; today's run leaves none due while Pi is running.
+		await earlier(36, () => dreamBlock(seedBlock));
+		await dreamBlock(seedBlock);
+		assert.equal(seedBlock.readMemories().filter((m) => m.profile).length, 2, 'fixture: two habits in the profile');
+	} finally { seedBlock.close(); }
+	const blockDb = (fn) => { const db = openDatabase(join(blockState, 'memory.sqlite')); try { return fn(db); } finally { db.close(); } };
+	blockDb((db) => db.exec("UPDATE sources SET state='done'"));
+	block = { systems: [], learned: [] };
+	await startChild(projectC, blockAgent);
+	const firstTurn = 'Fix the login bug, and run the full check before opening the pull request please.';
+	await ask(firstTurn);
+	await ask('Looks fine, go on.');
+	await rpc({ type: 'compact' });
+	await ask('What is left?');
+	assert.equal(block.systems.length, 3);
+	for (const system of block.systems) {
+		const at = system.indexOf(RESIDENT_HEADER);
+		assert.ok(at > 0 && at === block.systems[0].indexOf(RESIDENT_HEADER), 'the block stands after the host\'s own prompt, at the same place on every prompt, after the compaction too');
+		assert.deepEqual(system.slice(at + RESIDENT_HEADER.length).split('\n').slice(0, 2).sort(), ['- Run the full check before opening a pull request (inferred)', '- Use pnpm for installs (inferred)']);
+	}
+	await waitFor(() => block.learned.some((l) => l.kind === 'summary'), 'the summary to be learned from');
+	const learned = block.learned.find((l) => l.kind === 'summary');
+	assert.ok(learned.turns?.includes(firstTurn), `the person's own turns go with the summary: ${JSON.stringify(learned.turns)}`);
+	assert.ok(learned.asksForQuotes, 'and only then is a quote asked for');
+	await waitFor(() => blockDb((db) => Number(db.prepare("SELECT COUNT(*) AS n FROM sources WHERE state IN ('pending','running')").get().n)) === 0, 'learning to finish');
+	const blockStore = new MemoryStore(blockState);
+	try {
+		const quoted = (word) => blockStore.readMemories().find((m) => m.kind === 'preference' && !m.habit && m.content.startsWith('The user wants') && word.test(m.content))?.quotes?.map((q) => q.text);
+		assert.deepEqual(quoted(/full check/u), ['run the full check before opening the pull request'], 'said in this session: kept');
+		assert.equal(quoted(/pnpm/u), undefined, 'never said there: the model\'s quote is dropped');
+		await dreamBlock(blockStore);
+	} finally { blockStore.close(); }
+	assert.equal(blockDb((db) => Number(db.prepare("SELECT COUNT(*) AS n FROM sources WHERE json_extract(data,'$.turns') IS NOT NULL").get().n)), 0, 'the turns are gone once learned from');
+	send({ type: 'prompt', message: '/memory status' });
+	await waitFor(() => output.includes('Resident block so far: shown in 1 session(s); a line it showed came up again in the same session 2 time(s), your own words found in 1 of them'), '/memory status line about the block');
+	assert.equal(output.split('Your habits now stand in front of every session (2 lines here').length, 2, 'said once, over three prompts');
+	assert.equal(output.includes('extension_error'), false);
+	console.log('PASS: the resident block on by default, in every prompt, with the person\'s own turns learned from after a compaction, background learning usage in session totals (Pi 1.8+), post-compaction follow-ups, summary versioning across real compactions, dreaming merge/undo/no-redo on a real host, export and backup from a running host, natural requirement capture, early commit/push evidence after 12 diagnostics, project-name update nomination, partial acceptance preserved, learning diagnostics, evidence labels, feedback/quarantine without paid learning, read-only memory_recall round trip, real Pi model/auth, cross-session recall, natural-language questions, multi-hop focus/subject matching, unknown-topic barriers, explain diagnostics, no recall-time learning calls, topic switch, provenance, forget, tool-backed progress update, failed push not called success, automatic startup/timer recovery, no approval.');
 } finally {
 	store?.close();
 	await stopChild();

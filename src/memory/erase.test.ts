@@ -36,6 +36,7 @@ function lived(s: MemoryStore, word = OLD): void {
 	s.capture(summary('s7', 7, `The ${word} release notes are drafted for the rollout plan, then reviewed by docs`));
 	// A record changed a moment ago waits for a later run.
 	inner(s).prepare("UPDATE events SET data=json_set(data,'$.at',?)").run(ago(1));
+	s.takeResidentNotice();
 }
 function model(word = OLD): CompleteMemory & { calls: number } {
 	const complete: CompleteMemory = async (_ctx, system, input) => {
@@ -115,6 +116,7 @@ test('every table and metadata key is decided on: what an erase leaves, and what
 	assert.ok(calls.some(([id]) => String(id).startsWith('dream:')) && calls.some(([id]) => !String(id).startsWith('dream:')), 'dreams are still told from learning');
 	for (const [id, outcome] of calls) { assert.match(String(id), /^(?:dream:)?erased:[0-9a-f-]{36}$/u); assert.notEqual(outcome, 'running'); }
 	assert.doesNotMatch(bytes(dir), new RegExp(`${OLD}|${fingerprint(OLD)}`, 'iu'));
+	assert.equal(s.takeResidentNotice(), false, 'the person was told about the block once for the store');
 	s.status(); // reads and checks every row
 	assert.throws(() => s.undo('no-such-event'), /Unknown/u);
 }));

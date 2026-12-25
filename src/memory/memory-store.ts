@@ -9,7 +9,7 @@ import { loadLegacyImport, emptyLegacyDigest } from './legacy.ts';
 import { legacyFiles } from './legacy-files.ts';
 import { clipBytes, fingerprint, redact, redactEvidence, REDACTION_VERSION } from "./privacy.ts";
 import { validSearchTerms } from "./search.ts";
-import { mergeQuotes, sourceEvidence, validEvidence, validFeedback, validQuotes, verifyQuote, mayReplace, FEEDBACK_VERDICTS, type Evidence, type MemoryFeedback, type FeedbackVerdict, type Quote } from "./quality.ts";
+import { mergeQuotes, quotesOf, sourceEvidence, validEvidence, validFeedback, validQuotes, verifyQuote, mayReplace, FEEDBACK_VERDICTS, type Evidence, type MemoryFeedback, type FeedbackVerdict, type Quote } from "./quality.ts";
 import { EVOLUTION_TIMEOUT_MS, LEASE_GRACE_MS, MAX_FAILURES, MAX_OUTPUT_FAILURES, PAUSED_SQL, FAILURE_CODES, EvolutionError, retryAt, type FailureCode } from "./recovery.ts";
 import { CommandError } from "./command-error.ts";
 import { isPathScope } from "./origin.ts";
@@ -23,7 +23,7 @@ import { MAX_ANCESTORS, openWork, versionDrafts } from './versions.ts';
 import { CONFLICT_EXPIRY_MS, DREAM_REVERTED, disowned, type DreamContext } from './dream-select.ts';
 import type { DreamEdit } from './originals.ts';
 import { MAX_KEPT, mergeSeen, seenOf, sessionOfSource, validHabit, validProfile, validSeen, withSeen, type Habit, type Profile, type SeenPair } from './seen.ts';
-import { checkProfilePlan, groupHeader, member, onProbe, parseProfileState, probeAfter, probeOf, PROFILE_EVENT_KINDS, recoverClock, restoreStanding, standingOf, undoHeader, undoUnits, validHeader, wentOut, type ProbeOut, type ProfileEventKind, type ProfileHeader, type ProfilePlan, type ProfileState, type Clock } from './profile.ts';
+import { awaiting, checkProfilePlan, groupHeader, member, onProbe, parseProfileState, probeAfter, probeOf, PROFILE_EVENT_KINDS, recoverClock, restoreStanding, standingOf, undoHeader, undoUnits, validHeader, wentOut, type ProbeOut, type ProfileEventKind, type ProfileHeader, type ProfilePlan, type ProfileState, type Clock } from './profile.ts';
 import { habitId, ownerOf, parseHabitState, sessionDays } from './patterns.ts';
 import { mergeNotice, NOTICE_LINES, parseNoticeMarks, saysSomething, TURNED_DOWN_VERSIONS, type NoticeClock, type NoticeEvent, type NoticeMarks } from './profile-notice.ts';
 import { dayBook, type SourceDay } from './data-days.ts';
@@ -1594,6 +1594,37 @@ export class MemoryStore {
 		}
 		return shown;
 	}
+	/** What telling the person's words from the block's echo costs this owner (F17), over their own sessions:
+	 * in how many the block was shown; how often a line it showed came up again in what the same session left
+	 * (`again`, a session once per line, as the pattern's evidence is counted); and how many of those count,
+	 * the person's own words being there (`own`, `countsIn`). An echo is in `again` too, so own/again is about
+	 * a lower bound on how often the words are found when the person did say it. Read from what dreaming has
+	 * grouped so far: a session counts once a dream has read its records. */
+	residentTally(owner: string): { shown: number; again: number; own: number } {
+		const traced = this.residentShown(), tally = { shown: 0, again: 0, own: 0 };
+		if (!traced.size) return tally;
+		const notOwn = this.notOwnSessions(), days = this.sourceDays(), book = dayBook(days, notOwn), byId = new Map(this.readMemories().map((m) => [m.id, m]));
+		tally.shown = new Set(days.filter((d) => traced.has(d.session) && !notOwn.has(d.session) && ownerOf(d.scope) === owner).map((d) => d.session)).size;
+		for (const p of parseHabitState(this.habitState())?.patterns ?? []) {
+			if (p.owner !== owner) continue;
+			const line = [p.key, habitId(owner, p.key)], counted = sessionDays(p.cites, owner, byId, notOwn, book, { shown: traced, key: p.key, owner }, p);
+			for (const session of sessionDays(p.cites, owner, byId, notOwn, book, undefined, p).keys()) {
+				if (!line.some((k) => traced.get(session)?.has(k))) continue;
+				tally.again++;
+				if (counted.has(session)) tally.own++;
+			}
+		}
+		return tally;
+	}
+	/** Whether the person is still to be told that their habits now stand in front of every session: true once
+	 * for the store, whichever process asks first (metadata `resident_notice`: when). */
+	takeResidentNotice(): boolean {
+		return this.transaction(() => {
+			if (this.db.prepare("SELECT 1 FROM metadata WHERE key='resident_notice'").get()) return false;
+			this.db.prepare("INSERT INTO metadata VALUES ('resident_notice',?)").run(new Date().toISOString());
+			return true;
+		});
+	}
 	/** Every captured source as the habit clocks read it (data-days.ts): its session, scope and UTC day.
 	 * Sources are never deleted, so the clocks reach back to the first capture. One without a session
 	 * id or a readable time is left out. */
@@ -1728,14 +1759,15 @@ export class MemoryStore {
 			this.writeNoticeMarks(marks);
 		});
 	}
-	/** Where the owner's profile stands in each of `places`, for /memory status (T9 convention 7). */
-	profileSummary(owner: string, places: readonly string[]): { applies: string; version: number; stated: number; inferred: number; probing: number; turnedDown: number }[] {
+	/** Where the owner's profile stands in each of `places`, for /memory status (T9 convention 7). `waiting`: of the
+	 * inferred ones, those not in the resident block until the person says them again. */
+	profileSummary(owner: string, places: readonly string[]): { applies: string; version: number; stated: number; inferred: number; waiting: number; probing: number; turnedDown: number }[] {
 		const records = this.readMemories(), byId = new Map(records.map((m) => [m.id, m]));
 		const out = onProbe(this.profileState().state, (id) => byId.get(id));
 		return places.map((applies) => {
 			const here = records.filter((m) => member(m) && ownerOf(m.scope) === owner && m.profile!.applies === applies);
 			return { applies, version: this.clockOf(owner, applies)?.version ?? 0, stated: here.filter((m) => m.profile!.basis === "explicit").length,
-				inferred: here.filter((m) => m.profile!.basis === "inferred").length, probing: here.filter((m) => out.has(m.id)).length, turnedDown: this.turnedDown(owner, applies) };
+				inferred: here.filter((m) => m.profile!.basis === "inferred").length, waiting: here.filter(awaiting).length, probing: here.filter((m) => out.has(m.id)).length, turnedDown: this.turnedDown(owner, applies) };
 		});
 	}
 	/** The members of the profile as a person reads them, what they said outright first, then the habits

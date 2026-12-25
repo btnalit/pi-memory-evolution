@@ -14,7 +14,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { MemoryStore, type DurableMemory } from "../../../src/memory/memory-store.ts";
-import { member } from "../../../src/memory/profile.ts";
+import { awaiting, member } from "../../../src/memory/profile.ts";
 import { wordedFrom } from "../../../src/memory/patterns.ts";
 import { RESIDENT_BYTES, RESIDENT_HEADER, residentLine, residentRows } from "../../../src/memory/resident.ts";
 import { seenOf } from "../../../src/memory/seen.ts";
@@ -79,7 +79,7 @@ export function score(dir: string, from = 0, only: readonly string[] = PERSONAS.
 			records = store.readMemories();
 			for (const project of p.persona.projects) {
 				const scope = join(PROJECT_ROOT, id, project), rows = residentRows({ records, scope, notOwn: store.notOwnSessions(), disowned: store.disownedSessions() });
-				const all = records.filter((m) => member(m) && (m.profile!.applies === "global" || m.profile!.applies === scope)).map(residentLine).filter((x): x is string => !!x);
+				const all = records.filter((m) => member(m) && !awaiting(m) && (m.profile!.applies === "global" || m.profile!.applies === scope)).map(residentLine).filter((x): x is string => !!x);
 				blocks.push({ persona: id, project, lines: rows.length, cut: all.length - rows.length, bytes: all.length ? Buffer.byteLength(RESIDENT_HEADER) + all.reduce((n, x) => n + Buffer.byteLength(`${x}\n`), 0) : 0 });
 			}
 		} finally { store.close(); }

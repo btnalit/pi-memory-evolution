@@ -742,7 +742,8 @@ it was said in, with those of the records dreaming merged into it or retired as 
 takes them back), and a summary of another session that restates it word for word adds its session
 instead of being dropped (not a project state, whose seven-day cap nothing but a replacement
 resets). The resident block, a few fixed lines from the person's profile placed at the start of
-every session, is off by default: dream.json `"resident": true` turns it on, with `habits` on,
-and a host that takes the digest itself gets it through `onResident`. See the
+every session, is on by default from 0.16.0 when `habits` is on (an inferred habit is in it once the
+person has said it again since it joined): dream.json `"resident": false` turns
+it off. A host's own default is off, and a host that takes the digest itself gets it through `onResident`. See the
 [Phase 3 profile spec](phase3-profile/phase3-profile-spec.md) and the
 [dreaming design and delivery plan](dreaming.md).

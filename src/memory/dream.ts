@@ -13,7 +13,7 @@ import { callTimeoutMs } from "./locality.ts";
 import { active, packGroups, planHygiene, reverted, selectGroups, type DreamGroup, type HygieneRule } from "./dream-select.ts";
 import { DREAM_PROMPT, dreamPayload, judgeDream } from "./dream-contract.ts";
 import { carryStated, emptyHabitState, habitId, HABIT_INPUT_BYTES, habitInput, habitMaterial, HABIT_PROMPT, isCandidate, joinFound, judgeHabits, listed, listOrder, ownerOf, parseHabitState, restorePatterns, splitReplaced, VOTES, type HabitState, type Pattern } from "./patterns.ts";
-import { member, onProbe, planProfile, PROBE_WHY, recoverClock, turnDown, type Asked, type ProbeOut, type ProfilePlan } from "./profile.ts";
+import { awaiting, member, onProbe, planProfile, PROBE_WHY, recoverClock, turnDown, type Asked, type ProbeOut, type ProfilePlan } from "./profile.ts";
 import { askable, askNow, ENTRY_PROMPT, entryCall, failed, judgeEntries, markWaiting, settleEntries, undecided, type Refused, type Settling } from "./entry.ts";
 import { quotesOf } from "./quality.ts";
 import { handedOn, seenOf, type Gone } from "./seen.ts";
@@ -349,10 +349,11 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 		if (owner && fresh.length) {
 			store.renewDream(report.runId);
 			// The habits in the resident block now are marked, so the model can tell the assistant following one from the
-			// person saying it: none while the block is off, and not those out on probe (T5 convention 11, T8 convention 6).
+			// person saying it: none while the block is off, and not those out on probe or not in it yet (`awaiting`) (T5
+			// convention 11, T8 convention 6).
 			const byId = new Map(all.map((m) => [m.id, m]));
 			const out = probeEvery ? onProbe(store.profileState().state, (id) => byId.get(id)) : new Map();
-			const resident = new Set(on ? all.filter((m) => member(m) && m.habit?.key && ownerOf(m.scope) === owner && !out.has(m.id)).map((m) => m.habit!.key!) : []);
+			const resident = new Set(on ? all.filter((m) => member(m) && !awaiting(m) && m.habit?.key && ownerOf(m.scope) === owner && !out.has(m.id)).map((m) => m.habit!.key!) : []);
 			const call = habitInput(fresh, listOrder(listed(state.patterns, owner, byId), byId), HABIT_INPUT_BYTES, resident);
 			// One answer a run, never two models' groupings joined: only a call that brought none goes to a stand-in.
 			const once: OneAnswer = { what: "habits", still: () => !movedSince(store, byId).size, tried: [] };

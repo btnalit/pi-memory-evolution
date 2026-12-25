@@ -38,8 +38,8 @@ import { checkHostScope, promptNormalizer, type NormalizePrompt } from './host-p
 import { changedSomething, dreamDue, habitsUnanswered, runDream, summarize, type DreamReport } from './memory/dream.ts';
 import { active, planHygiene, selectGroups } from './memory/dream-select.ts';
 import { blockOn, residentDropped, residentRows, residentText, withoutBlock, type ResidentRow } from './memory/resident.ts';
-import { noticeChanges, noticeText, type HostNoticeChange } from './memory/profile-notice.ts';
-import { member, onProbe } from './memory/profile.ts';
+import { noticeChanges, noticeText, residentNoticeText, type HostNoticeChange } from './memory/profile-notice.ts';
+import { awaiting, member, onProbe } from './memory/profile.ts';
 
 export { openMemoryAdmin, provenanceOf, confidenceOf, MemoryAdminError, type MemoryAdmin, type MemoryAdminOptions, type AdminMemory, type AdminMemoryDetail, type AdminEvent, type AdminChange, type AdminQuality, type AdminProfile, type AdminHabit, type AdminProfileMember, type AdminProfileChange, type AdminErased, type AdminSkipped, type AdminStatus, type AdminStillSaid, type MemoryExport, type Provenance } from "./admin.ts";
 
@@ -549,25 +549,32 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	/** Where a habit can apply in this session: everywhere, and this project when it is one. */
 	const placesOf = (scope: string): string[] => (isPathScope(scope) ? ["global", scope] : ["global"]);
 	let noticeReset = false;
-	/** At a session's first prompt: what dreaming changed in the profile that applies here since it was last
-	 * said, once, to the person and never to the model (T9 conventions 1–5). Without a UI, or with habits
-	 * off, nothing is said and nothing is marked said: turned on again, the first session says the newest
-	 * lines of what changed meanwhile (T9 convention 3). To a host it goes with or without a UI, and is
-	 * marked said once the host has taken it. */
-	const announceProfile = (ctx: ExtensionContext): void => {
+	/** What a session's first prompt says to the person: once for the store, that their habits now stand in front
+	 * of every session (`lines`: this one's; a host tells its own users), and the profile's news. One notification
+	 * for both, as Pi shows a second one in a row in place of the first. Without a UI nothing is said or marked
+	 * said; to a host the news goes with or without one. */
+	const announce = (ctx: ExtensionContext, lines: number): void => {
 		if (!onNotice && !ctx.hasUI) return;
-		try {
-			if (!dreamPolicy().policy.habits) return;
-			const scope = scopeOf(ctx), owner = ownerOf(scope), places = placesOf(scope), current = getStore().sinceNow(), taken = current.takeProfileNotices(owner, places, !!onNotice);
-			if (taken.reset) noticeReset = true;
-			const text = noticeText(taken.clocks, { commands, help: commands && !onNotice });
-			if (!text) return;
-			if (!onNotice) { notify(ctx, text, "info"); return; }
-			const changes = noticeChanges(taken.clocks);
-			// Named by its events: with a newer change added it is another notice, and a host that dropped it by id would miss that one.
-			give({ id: `profile:${fingerprint(changes.flatMap((c) => c.eventIds).sort().join(" "))}`, kind: "profile", level: "info", text,
-				ids: [...new Set(changes.flatMap((c) => [...c.added, ...c.removed, ...c.moved, ...c.rebased]))], changes }, () => current.profileNoticesTaken(owner, places, taken.top));
-		} catch (error) { report(ctx, error); }
+		const said: string[] = [];
+		try { if (lines && !hosted && getStore().takeResidentNotice()) said.push(residentNoticeText(lines, join(stateDir, "dream.json"))); } catch (error) { report(ctx, error); }
+		try { const news = profileNews(ctx); if (news) said.push(news); } catch (error) { report(ctx, error); }
+		if (said.length) notify(ctx, said.join("\n"), "info");
+	};
+	/** What dreaming changed in the profile that applies here since it was last said, once, to the person and
+	 * never to the model (T9 conventions 1–5). With habits off nothing is said and nothing is marked said:
+	 * turned on again, the first session says the newest lines of what changed meanwhile (T9 convention 3).
+	 * A host is given it here, marked said once the host has taken it, and there is nothing left to say. */
+	const profileNews = (ctx: ExtensionContext): string | undefined => {
+		if (!dreamPolicy().policy.habits) return undefined;
+		const scope = scopeOf(ctx), owner = ownerOf(scope), places = placesOf(scope), current = getStore().sinceNow(), taken = current.takeProfileNotices(owner, places, !!onNotice);
+		if (taken.reset) noticeReset = true;
+		const text = noticeText(taken.clocks, { commands, help: commands && !onNotice });
+		if (!text || !onNotice) return text;
+		const changes = noticeChanges(taken.clocks);
+		// Named by its events: with a newer change added it is another notice, and a host that dropped it by id would miss that one.
+		give({ id: `profile:${fingerprint(changes.flatMap((c) => c.eventIds).sort().join(" "))}`, kind: "profile", level: "info", text,
+			ids: [...new Set(changes.flatMap((c) => [...c.added, ...c.removed, ...c.moved, ...c.rebased]))], changes }, () => current.profileNoticesTaken(owner, places, taken.top));
+		return undefined;
 	};
 	/** At a session's first prompt, what a host has not taken yet of what does not come up again by itself:
 	 * the results of automatic dreams, and learning that stands paused. */
@@ -879,7 +886,8 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		+ (tally.n("onNoticeMissed") ? `\nHost notice callback: ${tally.n("onNoticeMissed")} notice(s) not taken (it failed, answered false, or did not answer within ${(dependencies.onDigestTimeoutMs ?? ON_DIGEST_TIMEOUT_MS) / 1000}s)` : "")
 		+ (tally.n("blockUnread") ? `\nResident block: could not be read on ${tally.n("blockUnread")} prompt(s); the host was given none for those` : "");
 	/** The profile in /memory status (T9 convention 7): whether habits and the block are on, and where each
-	 * clock that applies here stands, with D; and this session's block as it was fixed. */
+	 * clock that applies here stands, with D; this session's block as it was fixed; and, once a session has
+	 * shown it, in how many it was, how often its lines came up again there, and how many of those count. */
 	const profileStatus = (current: MemoryStore, ctx: ExtensionContext): string => {
 		const loaded = dreamPolicy();
 		if (loaded.error) return "";
@@ -891,11 +899,13 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			const block = on ? `resident block on${dependencies.onResident ? ", handed to the host" : ""}, probe ${policy.probeEvery ? `every ${policy.probeEvery} versions` : "off"}`
 				: `resident block off (${!blockPlaced ? "the host takes the digest itself and has no onResident" : policy.resident && !hasTurns(ctx) ? "the host does not give the session's own turns, needed to tell your words from the block's echo" : hostDream ? "set by the host" : "dream.json"})`;
 			const lines = [`Profile: habits on; ${block}`];
-			for (const c of clocks) lines.push(`Profile ${c.applies === "global" ? "everywhere" : "in this project"}: ${c.version ? `version ${c.version}` : "no version yet"}, ${c.stated + c.inferred} member(s) (${c.stated} stated, ${c.inferred} inferred), ${c.probing} out on probe; turned down in the last 8 versions: ${c.turnedDown}`);
+			for (const c of clocks) lines.push(`Profile ${c.applies === "global" ? "everywhere" : "in this project"}: ${c.version ? `version ${c.version}` : "no version yet"}, ${c.stated + c.inferred} member(s) (${c.stated} stated, ${c.inferred} inferred), ${on ? `${c.waiting} waiting to be said again, ` : ""}${c.probing} out on probe; turned down in the last 8 versions: ${c.turnedDown}`);
 			if (on) {
 				const entry = residentIn.get(sessionOf(ctx) ?? ""), text = entry ? residentText(entry.rows) : undefined;
 				lines.push(entry ? `Resident block this session: ${entry.rows.length} line(s), ${text ? Buffer.byteLength(text) : 0} bytes` : "Resident block this session: not put together yet");
 			}
+			const so = current.residentTally(ownerOf(scope));
+			if (so.shown) lines.push(`Resident block so far: shown in ${so.shown} session(s); a line it showed came up again in the same session ${so.again} time(s), your own words found in ${so.own} of them`);
 			if (noticeReset) lines.push("Profile notices: their record could not be read and was reset; earlier changes are in /memory history");
 			return `\n${lines.join("\n")}`;
 		} catch (error) {
@@ -903,12 +913,12 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		}
 	};
 	/** /memory profile: the members that apply here, each with how it got in and when it was last said
-	 * (Habit.lastAt, T9 convention 8). Read only. */
-	const profileView = (current: MemoryStore, scope: string): string => {
-		const here = current.profileMembers(scope);
-		if (!here.length) return `No profile here yet.${dreamPolicy().policy.habits ? "" : " Habits are off (dream.json \"habits\")."}`;
+	 * (Habit.lastAt, T9 convention 8); with the block on, also which are not in it and why. Read only. */
+	const profileView = (current: MemoryStore, ctx: ExtensionContext): string => {
+		const here = current.profileMembers(scopeOf(ctx)), { policy } = dreamPolicy(), on = blockOn(policy, blockPlaced, hasTurns(ctx));
+		if (!here.length) return `No profile here yet.${policy.habits ? "" : " Habits are off (dream.json \"habits\")."}`;
 		return [`Profile here: ${here.length} member(s). /memory forget <id> takes one out; /memory profile undo [N] [global] undoes a version.`,
-			...here.map(({ memory: m, probing }) => `- ${m.id} (${m.profile!.basis === "explicit" ? "stated" : "inferred"}) ${redact(m.content).replace(/\s+/gu, " ").trim()}; applies ${m.profile!.applies === "global" ? "everywhere" : "in this project"}; since version ${m.profile!.version}; last said ${m.habit?.lastAt?.slice(0, 10) ?? "not known"}${probing ? "; out on probe" : ""}`)].join("\n");
+			...here.map(({ memory: m, probing }) => `- ${m.id} (${m.profile!.basis === "explicit" ? "stated" : "inferred"}) ${redact(m.content).replace(/\s+/gu, " ").trim()}; applies ${m.profile!.applies === "global" ? "everywhere" : "in this project"}; since version ${m.profile!.version}; last said ${m.habit?.lastAt?.slice(0, 10) ?? "not known"}${on && awaiting(m) ? "; not in the block yet: waiting to be said again" : probing ? `; out on probe${on ? ": not in the block until you say it again" : ""}` : ""}`)].join("\n");
 	};
 	/** Cross-provider fallback stays on by default and never blocks a route. But a stand-in that takes
 	 * learning input off the user's own machine or network, to a hosted model they never listed in
@@ -1256,7 +1266,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		let rows: ResidentRow[] = [];
 		const firstPrompt = !residentIn.has(sessionOf(ctx) ?? "");
 		try { rows = residentFor(ctx); } catch (error) { report(ctx, error); if (dependencies.onResident) tally.add("blockUnread"); }
-		if (firstPrompt) announceProfile(ctx);
+		if (firstPrompt) announce(ctx, rows.length);
 		if (firstPrompt) announceWaiting(ctx);
 		const block = residentText(rows);
 		// What the block says, the digest does not say again: its lines and, for one said outright, the person's words it rests on.
@@ -1430,7 +1440,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 					if (!result.event) throw new CommandError(nothingUndone(result.skipped));
 					text = `Undo recorded: ${result.events.join(", ")}${leftAlone(current, result)}`;
 				} else if (operation === "profile" && !id) {
-					text = profileView(current, scope);
+					text = profileView(current, ctx);
 				} else if (operation === "profile") {
 					// Undo one version of the person's profile: by default the newest that changed something
 					// here (everywhere, and this project), or number N of this project's clock (of everywhere's
