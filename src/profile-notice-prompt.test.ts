@@ -13,6 +13,7 @@ import { HABIT_PROMPT } from './memory/patterns.ts';
 import { ENTRY_PROMPT } from './memory/entry.ts';
 import { passEntries } from '../scripts/eval-profile/passed.ts';
 import { openDatabase } from './memory/sqlite.ts';
+import { EvolutionError } from './memory/recovery.ts';
 import type { CompleteMemory } from './adapter/pi-api.ts';
 
 // T9 (design doc "T9 实现约定" 1–9): what dreaming changed in the profile is said once, to the person, at
@@ -40,14 +41,20 @@ const work = (s: MemoryStore, scope: string, from: number, n: number) => {
 };
 const dream = (s: MemoryStore, groups: Group[]) => runDream(s, host, AbortSignal.timeout(5000), { policy: { ...DEFAULT_DREAM_POLICY, habits: true }, manual: true, complete: grouping(groups) });
 
-/** A store whose profile in the project at `dir` got the check habit at version 1 (and, `stated`, a rule
- * said outright that joined between versions), and the extension loaded on it, with habits on. */
-async function load(stated = false, options: Partial<MemoryEvolutionDependencies> = {}) {
+/** A store whose profile in the project at `dir` got the check habit at version 1 (`late`: after it, as no model answered
+ * the entry check in time; and, `stated`, a rule said outright that joined between versions), and the extension loaded
+ * on it, with habits on. */
+async function load(stated = false, options: Partial<MemoryEvolutionDependencies> = {}, late = false) {
 	const dir = mkdtempSync(join(tmpdir(), 'pme-notice-')), stateDir = join(dir, 'state'), project = realpathSync(dir);
 	const seed = new MemoryStore(stateDir);
 	try {
 		work(seed, project, 96, 7);
 		for (const [session, d] of [['s1', 50], ['s2', 42], ['s3', 35]] as const) seed.capture(said(project, session, d, `Run the check before a PR (${session}).`));
+		if (late) {
+			const deaf: CompleteMemory = async (ctx, system, ...rest) => { if (system === ENTRY_PROMPT) throw new EvolutionError('timeout'); return grouping([CHECK])(ctx, system, ...rest); };
+			const { habits } = await runDream(seed, host, AbortSignal.timeout(5000), { policy: { ...DEFAULT_DREAM_POLICY, habits: true }, manual: true, complete: deaf });
+			assert.deepEqual([habits.versions > 0, habits.added], [true, 0], 'fixture: the version settles without it');
+		}
 		await dream(seed, [CHECK]);
 		if (stated) {
 			const id = 'user:u1:3';
@@ -281,6 +288,36 @@ test('/memory status shows the profile that applies here, with D and the session
 		assert.match(e.notes.at(-1)!, /\nProfile: habits on; resident block off \(the host takes the digest itself and has no onResident\)\n/u);
 		await e.shutdown();
 	} finally { h.close(); }
+});
+
+// F39: only what was said outright used to join between two versions.
+test('an inferred habit that joined between two versions is said, listed and given to a host as what it is', async () => {
+	const line = 'Profile (this project): added "Run the full check before opening a pull request". Undo: /memory undo ';
+	const f = await load(false, {}, true);
+	const e = await f.extension();
+	try {
+		await e.prompt('hello');
+		const [notice, ...more] = said_(e.notes, /^Profile/u);
+		assert.deepEqual([more, notice!.startsWith(line), notice!.endsWith(`\n${NOTICE_HELP}`)], [[], true, true], notice);
+		await e.run('profile');
+		assert.match(e.notes.at(-1)!.split('\n')[1]!, /^- \S+ \(inferred\) Run the full check before opening a pull request; applies in this project; since version 1; last said \d{4}-\d{2}-\d{2}$/u);
+		await e.run(notice!.split('\n')[0]!.split('/memory ')[1]!);
+		await e.run('profile');
+		assert.equal(e.notes.at(-1), 'No profile here yet.', 'the command in the line takes it out');
+		await e.run('status');
+		assert.match(e.notes.at(-1)!, /\nProfile in this project: version 1, 0 member\(s\) .*turned down in the last 8 versions: 1\n/u);
+	} finally { await e.shutdown(); f.close(); }
+	const given: HostNotice[] = [], blocks: { lines: { id: string; basis: string }[] }[] = [];
+	const g = await load(false, { onNotice: (n) => { given.push(n); }, onResident: (r) => { blocks.push(r); }, policy: { dream: { habits: true, resident: true } } }, true);
+	const h = await g.extension();
+	try {
+		await h.prompt('hello');
+		const { habit, event } = await g.store((s) => ({ habit: s.readMemories().find((m) => m.profile)!.id, event: (s.history() as { id: string; kind?: string }[]).find((x) => x.kind === 'profile_change')!.id }));
+		const notice = given.find((n) => n.kind === 'profile')!;
+		assert.equal(notice.text, `${line}${event}`);
+		assert.deepEqual(notice.changes, [{ applies: g.project, eventIds: [event], added: [habit], removed: [], moved: [], rebased: [], replaced: [] }], 'a change with no version');
+		assert.deepEqual(blocks.flatMap((b) => b.lines.map((l) => [l.id, l.basis])), [[habit, 'inferred']]);
+	} finally { await h.shutdown(); g.close(); }
 });
 
 // U3 (design doc "NextTime-AI 的第二批嵌入需求"): with `onNotice` the same goes to the host, and is marked said once it has it.

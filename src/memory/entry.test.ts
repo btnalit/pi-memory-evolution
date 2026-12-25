@@ -956,6 +956,17 @@ test('after a failure one is asked at a time, the least tried first; one set dow
 	assert.deepEqual(more.pattern.check!.asks, {});
 });
 
+test('after a call no model answered at most so many are asked: what the person said outright first, then what is to replace a line, else in their order (F39)', () => {
+	const records = [record('A', 'a', 1), record('B', 'b', 9), record('C', 'c', 20)];
+	const [a, b, c, d] = [asked('Do A first', records), asked('Do B first', records, { claims: ['k'] }), asked('Do C first', records), asked('Do D first', records, { said: true })];
+	assert.deepEqual(askNow([a, b, c, d], 2), [d, b]);
+	assert.deepEqual(askNow([a, b, c, d], 3), [d, b, a]);
+	assert.deepEqual(askNow([a, b, c, d], 4), [a, b, c, d], 'nothing to leave out, nothing moved');
+	assert.deepEqual(askNow([a, b, c, d]), [a, b, c, d]);
+	failed(d);
+	assert.deepEqual(askNow([a, b, c, d], 3), [a], 'one that failed alone does not go first');
+});
+
 test('a list written by another release: a check that does not read is dropped, never the pattern', () => {
 	const p = { key: 'k', owner: 'local', statement: 'Do A first', cites: ['r'] };
 	const read = (check: unknown, holds?: unknown) => parseHabitState({ version: 1, read: {}, patterns: [{ ...p, check, ...(holds ? { holds } : {}) }] })!.patterns[0]!;
@@ -963,6 +974,11 @@ test('a list written by another release: a check that does not read is dropped, 
 	assert.deepEqual(read({ yes: ['a'], no: 'b', says: { session: 'a' }, asks: { fails: -1, of: 4, lasting: 'yes' }, claims: { k2: 'x', k3: ['s'] } }, [1]).check, { yes: ['a'], asks: {}, claims: { k3: ['s'] } });
 	assert.deepEqual(read({ yes: ['a'], part: ['c', 4], no: ['b'] }).check, { yes: ['a'], no: ['b'] }, 'the ones in part are asked about again');
 	assert.deepEqual(read({ yes: ['a'], part: ['c'], no: ['b'], says: { session: 'a', text: 'always' }, heard: ['r'], under: 'k9' }).check, { yes: ['a'], part: ['c'], no: ['b'], heard: ['r'], says: { session: 'a', text: 'always' }, under: 'k9' });
+	// F39: what waits for the check with its version behind it, and how many may be asked about.
+	assert.deepEqual(read({ yes: ['a'], asks: { due: true } }).check!.asks, { due: true });
+	assert.deepEqual(read({ yes: ['a'], asks: { due: 'yes' } }).check!.asks, {});
+	const atMost = (value: unknown) => parseHabitState({ version: 1, read: {}, patterns: [], atMost: value })!.atMost;
+	assert.deepEqual([{ local: 3, 'host:user:ann': 0 }, { local: -1 }, { local: 1.5 }, { local: '3' }, {}, 3, '3', null].map(atMost), [{ local: 3 }, ...Array(7).fill(undefined)]);
 });
 
 // F30: a message that also says what the person forgot or corrected since is not shown any more, whole as it is.

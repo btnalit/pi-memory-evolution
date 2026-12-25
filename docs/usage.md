@@ -182,7 +182,8 @@ rename the tool to hide the conflict; an old installation would still run its ho
     one call groups your `preference` and `decision` records into habits
     ([when one is wrong](#when-a-habit-is-wrong)). When one would come in, a second call checks its wording against
     what each session said, so habits take at most two answers a run. When the model gives none (it
-    times out, or is out of credit), one [stand-in](recovery.md#adaptive-stand-ins) is asked instead.
+    times out, or is out of credit), one [stand-in](recovery.md#adaptive-stand-ins) is asked instead, and
+    is asked first for the rest of that run when the model did not answer at all.
     When no model answers in two automatic runs in a row, a notice says so once, with the models
     tried and why. The model only groups and checks the wording; the host checks every record it cites and counts the sessions,
     leaving out what the assistant said and sessions a program ran. Something you said in 3
@@ -190,7 +191,7 @@ rename the tool to hide the conflict; an old installation would still run its ho
     from first to last, qualifies as a habit, and joins your profile as one `preference`
     record the digest and `memory_recall` find like any other at the next version: once
     every 7 days you work in that project (or anywhere, for a habit of several
-    projects). It leaves at a version once it has been absent for more of your working days than
+    projects); one whose wording could not be checked in time for its version joins as soon as it has been. It leaves at a version once it has been absent for more of your working days than
     max(14, twice its longest recent gap), and at once when a newer habit that qualifies replaces
     it. Days off do not count. One you forget, correct or undo leaves at once and is not written
     again; a correction keeps your words as your own preference. The first run reads everything; later runs read only what

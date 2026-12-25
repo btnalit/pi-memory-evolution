@@ -421,7 +421,7 @@ test('a merge call is not taken to a second model with what the person forgot or
 			return { model: `${provider}/model`, text: '{"operations":[]}' };
 		};
 		const report = await runDream(s, two, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, manual: true, complete });
-		assert.deepEqual(asked, what === 'untouched' ? ['primary', 'backup', 'primary'] : ['primary', 'primary'], what);
+		assert.deepEqual(asked, what === 'untouched' ? ['primary', 'backup', 'backup'] : ['primary', 'primary'], what);
 		assert.deepEqual(report.failures, ['primary/model: timeout'], 'only the call that failed');
 		const seen = s.dreamContext().seen;
 		assert.equal(records.filter((m) => seen.has(m.id)).length, what === 'untouched' ? 12 : 4, `${what}: the four groups held back are not marked, the later call is`);

@@ -11,7 +11,8 @@ import { MAX_CLAIM_CHARS } from "./limits.ts";
  * Three things are kept apart. A pattern *qualifies* when the host's count passes (patterns.ts); that
  * can change at every dreaming run and writes nothing. A record is a *member* when it carries
  * `profile` and is live; membership changes only when a version is settled, and at once when the
- * person turns a habit down or a newer pattern replaces one. What reaches the agent (the resident
+ * person turns a habit down, says one outright, or a newer pattern replaces one; one a version settled
+ * without, as the entry check had not read it, joins once it has (F39). What reaches the agent (the resident
  * block, Phase 3 PR-6) is read from the members, never from what merely qualifies.
  *
  * Each place a habit can apply has its own clock of data days (data-days.ts): everywhere (`global`,
@@ -297,12 +298,14 @@ export interface ProfileContext {
 	/** The entry check (F20): `ask` is told each pattern that would come in, become what the person said
 	 * outright, or replace an entry, but has not been judged on what it now rests on; it waits, and what it
 	 * would replace stays. `confirmed`: the older records (ids) the check called replaced, whose claims in
-	 * `replaced` hold. Null: nothing is checked, for tests of the rest alone and for runs of the rules as they were. */
-	entry: { ask: (a: Asked) => void; confirmed: ReadonlySet<string> } | null;
+	 * `replaced` hold. `late`: the patterns (keys) a version settled without, as the check had not read them (F39);
+	 * `moved`: whether the person acted on what a pattern rests on while the check was answered. Null: nothing is checked, for tests of the rest alone and for runs of the rules as they were. */
+	entry: { ask: (a: Asked) => void; confirmed: ReadonlySet<string>; late?: ReadonlySet<string>; moved?: (p: Pattern) => boolean } | null;
 }
 /** A pattern the entry check is asked about. `said`: as what the person said outright; `fixed`: it is in the
- * profile already, so its wording stands; `claims`: the keys of the entries it is said to replace. */
-export interface Asked { pattern: Pattern; id: string; count: Count; said: boolean; fixed: boolean; claims: string[] }
+ * profile already, so its wording stands; `claims`: the keys of the entries it is said to replace; `due`: a version
+ * settles without it, for want of the check alone (F39). */
+export interface Asked { pattern: Pattern; id: string; count: Count; said: boolean; fixed: boolean; claims: string[]; due?: true }
 
 /** How a habit record stands: in the profile, only live, or neither. */
 const rank = (m: DurableMemory | null | undefined): number => !m || !active(m) || !m.habit ? 0 : member(m) ? 2 : 1;
@@ -418,10 +421,11 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 		return opens((s) => whole.has(s)) ? "yes" : unread ? "ask" : "no";
 	};
 	const asked = new Map<string, Asked>();
-	const ask = (id: string, said: boolean, claim?: string) => {
+	const ask = (id: string, said: boolean, claim?: string, due?: true) => {
 		const existing = ctx.byId.get(id);
 		const a = asked.get(id) ?? asked.set(id, { pattern: patternOf.get(id)!, id, count: counts.get(id)!, said: false, fixed: !!existing && member(existing), claims: [] }).get(id)!;
 		a.said ||= said;
+		if (due) a.due = true;
 		if (claim !== undefined && !a.claims.includes(claim)) a.claims.push(claim);
 	};
 	/** About one of the four things a profile holds (T5 convention 6): every way in asks for it. */
@@ -609,6 +613,26 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 		plans.push(change({ owner: p.owner, applies: count.applies, added: [id], removed: [], moved: [] }, [[joined, existing]]));
 	}
 
+	// Its version settled before the entry check had read it: no model answered, or there was no room left in the call.
+	// Waiting a whole version more would be for that alone, so it joins as soon as the check lets it in, as inferred and
+	// at the version its clock is on (F39). It is judged as at that version, on what counts now; one that no longer
+	// qualifies waits for a version like any other.
+	const anew = new Set<string>();
+	if (ctx.join && ctx.entry?.late?.size) for (const p of state.patterns) {
+		const id = habitId(p.owner, p.key), count = counts.get(id)!, existing = ctx.byId.get(id), version = versionOf(p.owner, count.applies);
+		if (!ctx.entry.late.has(p.key) || touched.has(id) || pending.has(id) || p.state === "dismissed" || (existing && (member(existing) || ctx.reverted(existing)))) continue;
+		if (!version || !count.pass || !holdable(p) || count.unvouched) continue;
+		// Not on what the person took back while the check was answered: it is counted anew in the next run, and does
+		// not come in with a version of this one either.
+		if (ctx.entry.moved?.(p)) { anew.add(id); ask(id, false, undefined, true); continue; }
+		// Not read yet: asked about with all that waits, below.
+		if (cleared(p, count, false) !== "yes") continue;
+		const joined = joining(p, count, existing, { basis: "inferred", applies: count.applies, version, since: at }, ctx, at);
+		if (!joined) continue;
+		p.state = undefined;
+		plans.push(change({ owner: p.owner, applies: count.applies, added: [id], removed: [], moved: [] }, [[joined, existing]]));
+	}
+
 	// 3. The versions that are due.
 	const held = [...ctx.byId.values()].filter((m) => active(m) && !!m.habit);
 	const owners = new Set(held.map((m) => ownerOf(m.scope)));
@@ -637,7 +661,7 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 			if (p.owner !== owner) continue;
 			const id = habitId(owner, p.key), count = counts.get(id)!, existing = ctx.byId.get(id);
 			// One waiting to be replaced leaves at this version instead (below).
-			if (touched.has(id) || pending.has(id) || p.state === "dismissed" || (existing && ctx.reverted(existing))) continue;
+			if (touched.has(id) || anew.has(id) || pending.has(id) || p.state === "dismissed" || (existing && ctx.reverted(existing))) continue;
 			// A member said outright stays while it is not past its exit line (T5 convention 4); one coming in
 			// also needs to be about something the profile holds (convention 6).
 			if (existing && member(existing) ? (existing.profile!.basis === "explicit" ? count.standing.gone : !count.pass) : !count.pass || !holdable(p)) continue;
@@ -648,7 +672,7 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 			if (!(existing && member(existing)) && count.unvouched) { if (ctx.join) waits(id); continue; }
 			if (!(existing && member(existing)) && ctx.join) {
 				const may = cleared(p, count, false);
-				if (may !== "yes") { if (may === "ask") ask(id, false); continue; }
+				if (may !== "yes") { if (may === "ask") ask(id, false, undefined, true); continue; }
 			}
 			here.add(id);
 			if (!existing || !active(existing)) {

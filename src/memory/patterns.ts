@@ -140,8 +140,9 @@ export interface Check {
 	claims?: Record<string, string[]>;
 	/** It waits to be asked: `lasting`, the reply that found it called it so; `of`, the entry the person's new
 	 * statement was found under; `fails`, the calls in a row that gave no usable answer; `down`, the sessions it
-	 * had when it was set down after MAX_CHECK_FAILURES of them, until another one says it. */
-	asks?: { lasting?: true; of?: string; fails?: number; down?: string[] };
+	 * had when it was set down after MAX_CHECK_FAILURES of them, until another one says it; `due`, a version settled
+	 * that it would have joined, had the check read it by then (F39). */
+	asks?: { lasting?: true; of?: string; fails?: number; down?: string[]; due?: true };
 }
 /** Calls in a row without a usable answer after which a pattern is set down until it is said again. */
 export const MAX_CHECK_FAILURES = 3;
@@ -164,6 +165,8 @@ export interface HabitState {
 	 * profile.ts keeps the table free of cycles and drops a claim whose newer pattern was turned down or
 	 * has left the list. */
 	replaced?: Record<string, string>;
+	/** By owner, after an entry check no model answered: how many the next one about their lines asks about at most (F39). */
+	atMost?: Record<string, number>;
 }
 const str = (v: unknown, max = 4096): v is string => typeof v === "string" && !!v && v.length <= max;
 const strs = (v: unknown): v is string[] => Array.isArray(v) && v.length <= MAX_CHECK_LIST && v.every((x) => str(x, 512));
@@ -177,7 +180,7 @@ function readCheck(value: unknown): Check | undefined {
 	const plain = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
 	if (plain(v.claims)) out.claims = Object.fromEntries(Object.entries(v.claims).filter((e): e is [string, string[]] => str(e[0], 64) && strs(e[1])));
 	if (plain(v.asks)) out.asks = { ...(v.asks.lasting === true ? { lasting: true as const } : {}), ...(str(v.asks.of, 64) ? { of: v.asks.of } : {}),
-		...(Number.isSafeInteger(v.asks.fails) && v.asks.fails! > 0 ? { fails: v.asks.fails } : {}), ...(strs(v.asks.down) ? { down: v.asks.down } : {}) };
+		...(Number.isSafeInteger(v.asks.fails) && v.asks.fails! > 0 ? { fails: v.asks.fails } : {}), ...(strs(v.asks.down) ? { down: v.asks.down } : {}), ...(v.asks.due === true ? { due: true as const } : {}) };
 	return tidyCheck(out);
 }
 /** A check without its empty parts, its lists cut to the newest; none when nothing is left. */
@@ -201,6 +204,10 @@ export function parseHabitState(value: unknown): HabitState | undefined {
 	if (!s.patterns.every((p) => p && str(p.key, 64) && str(p.owner, 512) && str(p.statement, MAX_CLAIM_CHARS) && Array.isArray(p.cites)
 		&& p.cites.every((id) => str(id, 512)) && (p.state === undefined || p.state === "expired" || p.state === "dismissed"))) return undefined;
 	// Read wide (T5 convention 12): a working field that does not read is dropped, never the list.
+	if (s.atMost !== undefined) {
+		const kept = s.atMost && typeof s.atMost === "object" ? Object.entries(s.atMost).filter(([owner, n]) => str(owner, 512) && Number.isSafeInteger(n) && n > 0) : [];
+		if (kept.length) s.atMost = Object.fromEntries(kept); else delete s.atMost;
+	}
 	for (const p of s.patterns) {
 		if (p.category !== undefined && !CATEGORIES.has(p.category)) delete p.category;
 		if (p.scope !== undefined && !SCOPES.has(p.scope)) delete p.scope;
