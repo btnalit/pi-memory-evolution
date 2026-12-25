@@ -337,7 +337,10 @@ test('undoing the version that judged an older release\'s record again leaves it
 	s.undoChanges(v2.id);
 	const plain = get(s, habit.id);
 	assert.deepEqual([live(plain), plain.profile], [true, undefined]);
-	assert.equal(parseHabitState(s.habitState())!.patterns[0]!.state, 'dismissed');
+	const turnedDown = parseHabitState(s.habitState())!.patterns[0]!;
+	assert.equal(turnedDown.state, 'dismissed');
+	assert.ok(Date.now() - Date.parse(turnedDown.dismissedAt!) < 60_000, 'from now on, not from the version undone');
+	assert.equal(turnedDown.dismissedOn, turnedDown.dismissedAt!.slice(0, 10), 'and the day, for an older release');
 	work(s, days(27, 7));
 	await dream(s, [CHECK]);
 	assert.equal(get(s, habit.id).profile, undefined, 'not judged again');

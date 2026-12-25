@@ -1099,7 +1099,7 @@ test('a record learning worded from an older one has no say when its own source 
 // pattern as before. What the person lays down again brings it back all the same (I7); nothing else does.
 test('a line of the profile the person forgot or corrected comes back when they lay it down again, stays, and can be forgotten again', async () => {
 	const day = 86_400_000, again = 'I was wrong. From now on, put every vault envelope into the blue Harbor drawer.';
-	type Step = (s: MemoryStore, h: { line: () => DurableMemory; later: (days: number) => Promise<void>; say: (content: string, message?: string) => void }) => Promise<void>;
+	type Step = (s: MemoryStore, h: { line: () => DurableMemory; later: (days: number) => Promise<void>; say: (content: string, message?: string, replaces?: string) => void }) => Promise<void>;
 	const cases: [string, Step, boolean][] = [
 		['forgotten, laid down again', async (s, h) => { s.act(h.line().id, 'forget'); await h.later(1); h.say('Every vault envelope goes into the blue Harbor drawer from now on'); await h.later(2); }, true],
 		['the same, some dreams and a version later', async (s, h) => { s.act(h.line().id, 'forget'); await h.later(1); h.say('Every vault envelope goes into the blue Harbor drawer from now on'); await h.later(2); work(s, 1, 1); await h.later(2); work(s, 9, 8); await h.later(9); }, true],
@@ -1108,6 +1108,9 @@ test('a line of the profile the person forgot or corrected comes back when they 
 		['forgotten with the record it rested on, laid down again', async (s, h) => { const line = h.line(); s.act(line.id, 'forget'); for (const id of line.habit!.cites) s.act(id, 'forget'); await h.later(1); h.say('Every vault envelope goes into the blue Harbor drawer from now on'); await h.later(2); }, true],
 		['corrected, the old rule laid down again', async (s, h) => { s.act(h.line().id, 'correct', 'Spare keys hang by the door'); await h.later(1); h.say('Every vault envelope goes into the blue Harbor drawer from now on'); await h.later(2); }, true],
 		['forgotten, nothing said since', async (s, h) => { s.act(h.line().id, 'forget'); await h.later(1); await h.later(9); }, false],
+		['forgotten, a later summary says the first record word for word', async (s, h) => { s.act(h.line().id, 'forget'); await h.later(1); s.capture(said('m', 0, 'Vault envelopes always go into the blue Harbor drawer')); await h.later(2); await h.later(2); }, false],
+		['reworded by a correction, which a later session says', async (s, h) => { const typed = 'Vault envelopes always live in the blue Harbor drawer'; s.act(h.line().id, 'correct', typed); h.say('Toner comes from Lumen', 'Remember: toner comes from Lumen.'); s.capture(said('m', 0, typed)); await h.later(1); }, true],
+		['forgotten, laid down again word for word as the first record', async (s, h) => { const first = h.line().habit!.cites[0]!; s.act(h.line().id, 'forget'); await h.later(1); h.say('Vault envelopes always go into the blue Harbor drawer', undefined, first); await h.later(2); }, true],
 		['forgotten, only summaries say it, in five sessions', async (s, h) => { s.act(h.line().id, 'forget'); await h.later(1);
 			for (let i = 0; i < 5; i++) { s.capture(said(`m${i}`, 0, `The vault envelope is kept in the blue Harbor drawer (${i}).`)); await h.later(4); } }, false],
 		// The same words are not learned again once forgotten, whoever says them; taking the forget back is the way then (docs/usage.md).
@@ -1124,12 +1127,96 @@ test('a line of the profile the person forgot or corrected comes back when they 
 			assert.deepEqual(entries(s).map((m) => [m.content, m.profile!.basis]), [[DRAWER.statement, 'explicit']], 'fixture');
 			await steps(s, { line: () => entries(s)[0]!,
 				later: async (days) => { mock.timers.setTime(now += days * day); await dream(s, f); },
-				say: (content, message = again) => {
+				say: (content, message = again, replaces) => {
 					mock.timers.setTime(now += 2 * day);
 					s.capture({ id: 'user:u2:x', scope: '/p', kind: 'user', content: message, createdAt: ago(0) });
-					s.finishEvolution(s.beginEvolution('user:u2:x')!, [{ kind: 'preference', content }], 'model');
+					s.finishEvolution(s.beginEvolution('user:u2:x')!, [{ kind: 'preference', content, ...(replaces ? { replaces } : {}) }], 'model');
 				} });
 			assert.deepEqual(entries(s).map((m) => [m.content, m.profile!.basis]), back ? [[DRAWER.statement, 'explicit']] : [], what);
+		} finally { mock.timers.reset(); }
+	})();
+});
+
+// F32: what counts is when the person turned the line down, not the day of the dream that saw it, as F30 has it for messages.
+test('a line of the profile comes back on what the person said after they turned it down, though no dream saw that first', async () => {
+	const hour = 3_600_000, rule = 'Every vault envelope goes into the blue Harbor drawer from now on';
+	interface H { line: () => DurableMemory; first: DurableMemory; pass: (hours: number) => void; dream: () => Promise<void>; say: (content?: string, session?: string, learn?: boolean) => () => DurableMemory; since: () => string | undefined }
+	const drawer = (s: MemoryStore) => s.readMemories().find((m) => !m.habit && m.content === rule)!;
+	const cases: [string, (s: MemoryStore, h: H) => void | Promise<void>, boolean][] = [
+		['forgotten, laid down an hour later', (s, h) => { s.act(h.line().id, 'forget'); h.pass(1); h.say(); }, true],
+		['the same, in the session the first rule came from', (s, h) => { s.act(h.line().id, 'forget'); h.pass(1); h.say(rule, 'u1'); }, true],
+		['laid down an hour before it was forgotten', (s, h) => { h.say(); h.pass(1); s.act(h.line().id, 'forget'); }, false],
+		['the same, learned only after', (s, h) => { const learn = h.say(rule, 'u2', false); h.pass(1); s.act(h.line().id, 'forget'); h.pass(1); learn(); }, false],
+		['corrected, the old rule laid down an hour later', (s, h) => { s.act(h.line().id, 'correct', 'Spare keys hang by the door'); h.pass(1); h.say(); }, true],
+		['the first record forgotten, seen by a dream, laid down an hour later', async (s, h) => { s.act(h.first.id, 'forget'); h.pass(1); await h.dream(); assert.deepEqual(entries(s), []); h.pass(1); h.say(); }, true],
+		// Undoing puts the record back as it was, its date too: when that was is in the history only.
+		['laid down again, then its joining undone', (s, h) => { h.say(); h.pass(1); s.undo(s.memoryHistory(h.line().id)[0]!.id); }, false],
+		['its joining undone, laid down an hour later', (s, h) => { s.undo(s.memoryHistory(h.line().id)[0]!.id); h.pass(1); h.say(); }, true],
+		['the first record undone, seen by the next dream', async (s, h) => { const learned = s.memoryHistory(h.first.id).at(-1)!; h.pass(1); s.undo(learned.id); h.pass(1); await h.dream(); assert.deepEqual(entries(s), []); assert.equal(h.since(), new Date(Date.now() - hour).toISOString()); }, false],
+		// It came back on what they said since, so it goes with that; what they had said before they turned it down no longer holds it up.
+		['back, then what brought it back forgotten', async (s, h) => { s.act(h.line().id, 'forget'); h.pass(1); h.say(); h.pass(1); await h.dream(); assert.equal(entries(s).length, 1); h.pass(1); s.act(drawer(s).id, 'forget'); }, false],
+		['back, then the first record forgotten', async (s, h) => { s.act(h.line().id, 'forget'); h.pass(1); h.say(); h.pass(1); await h.dream(); h.pass(1); s.act(h.first.id, 'forget'); }, true],
+		['forgotten, seen by a dream, and that taken back', async (s, h) => { const event = s.act(h.line().id, 'forget'); h.pass(1); await h.dream(); assert.deepEqual(entries(s), []); assert.ok(h.since()); h.pass(1); s.undo(event); h.pass(1); await h.dream(); assert.equal(h.since(), undefined, 'what they had said before counts as ever'); }, true],
+		['forgotten, and that taken back', (s, h) => { const event = s.act(h.line().id, 'forget'); h.pass(1); s.undo(event); }, true],
+	];
+	for (const [what, steps, back] of cases) await using(async (s) => {
+		let now = Date.parse('2026-06-10T08:00:00.000Z');
+		mock.timers.enable({ apis: ['Date'], now });
+		try {
+			work(s, 96, 7);
+			const first = stated(s, 'u1', 1, 'From now on, vault envelopes always go into the blue Harbor drawer.', 'Vault envelopes always go into the blue Harbor drawer');
+			const f = fake([DRAWER]), pass = (hours: number) => { mock.timers.setTime(now += hours * hour); };
+			await dream(s, f);
+			const id = entries(s)[0]!.id;
+			pass(1);
+			await steps(s, { line: () => entries(s)[0]!, first, pass, dream: async () => { await dream(s, f); }, since: () => patternOf(s, id).dismissedAt,
+				say: (content = rule, session = 'u2', learn = true) => {
+					const source = `user:${session}:${now}`;
+					s.capture({ id: source, scope: '/p', kind: 'user', content: 'I was wrong. From now on, put every vault envelope into the blue Harbor drawer.', createdAt: ago(0) });
+					const finish = () => { s.finishEvolution(s.beginEvolution(source)!, [{ kind: 'preference', content }], 'model'); return drawer(s); };
+					if (learn) finish();
+					return finish;
+				} });
+			// One dream, on the same day.
+			pass(1);
+			assert.equal(new Date(now).toISOString().slice(0, 10), '2026-06-10', 'fixture');
+			await dream(s, f);
+			assert.deepEqual(entries(s).map((m) => [m.content, m.profile!.basis]), back ? [[DRAWER.statement, 'explicit']] : [], what);
+			pass(24);
+			assert.deepEqual((await dream(s, f)).failures, [], what);
+			assert.equal(entries(s).length, back ? 1 : 0, `${what}: and so it stays`);
+		} finally { mock.timers.reset(); }
+	})();
+});
+
+test('a line turned down does not come back on a later mention: the check is shown what the person said since, not the rule they had laid down before', async () => {
+	const hour = 3_600_000, first = 'From now on, vault envelopes always go into the blue Harbor drawer.';
+	const cases: [string, string, string, string, boolean][] = [
+		['asked for once', 'u2', 'Put this vault envelope into the blue Harbor drawer, just for today.', 'The vault envelope goes into the blue Harbor drawer today', false],
+		['asked for once, in the session of the rule', 'u1', 'Put this envelope into the Harbor drawer, just for today.', 'Today this one envelope goes into the Harbor drawer', false],
+		['laid down again', 'u2', 'I was wrong. From now on, every vault envelope goes into the blue Harbor drawer.', 'Every vault envelope goes into the blue Harbor drawer from now on', true],
+	];
+	for (const [what, session, message, content, back] of cases) await using(async (s) => {
+		let now = Date.parse('2026-06-10T08:00:00.000Z');
+		mock.timers.enable({ apis: ['Date'], now });
+		try {
+			work(s, 96, 7);
+			stated(s, 'u1', 1, first, 'Vault envelopes always go into the blue Harbor drawer');
+			const f = fake([DRAWER], (c) => ({ says: c.records.map((r) => r.message).find((m) => m && /from now on|always/iu.test(m)) ?? null }));
+			await dream(s, f);
+			mock.timers.setTime(now += hour);
+			s.act(entries(s)[0]!.id, 'forget');
+			mock.timers.setTime(now += hour);
+			stated(s, session, 0, message, content);
+			mock.timers.setTime(now += hour);
+			f.asked.length = 0;
+			await dream(s, f);
+			assert.deepEqual(f.asked.flatMap((a) => a.candidates.flatMap((c) => c.records.flatMap((r) => r.message ?? []))), [message], what);
+			assert.equal(entries(s).length, back ? 1 : 0, what);
+			// Not asked about again on the same words.
+			mock.timers.setTime(now += 24 * hour);
+			await dream(s, f);
+			assert.deepEqual([entries(s).length, f.asked.length], [back ? 1 : 0, 1], what);
 		} finally { mock.timers.reset(); }
 	})();
 });

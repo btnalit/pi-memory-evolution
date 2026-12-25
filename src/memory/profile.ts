@@ -1,7 +1,7 @@
 import type { DurableMemory } from "./memory-store.ts";
 import { isPathScope } from "./origin.ts";
 import { appliesOf, clockOf, GLOBAL, type Applies, type DayBook } from "./data-days.ts";
-import { countPattern, enough, habitId, MAX_PATTERNS, newPatternKey, ownerOf, PROFILE_CATEGORIES, turnedDown, turnedDownAt, wholly, type Count, type HabitState, type Pattern, type Shown } from "./patterns.ts";
+import { countPattern, enough, habitId, MAX_PATTERNS, newPatternKey, ownerOf, PROFILE_CATEGORIES, stated, turnedDown, turnedDownAt, turnedDownFrom, wholly, type Count, type HabitState, type Pattern, type Shown } from "./patterns.ts";
 import type { Profile } from "./seen.ts";
 import { MAX_CLAIM_CHARS } from "./limits.ts";
 
@@ -275,6 +275,9 @@ export interface ProfileContext {
 	blocked: (scope: string, text: string) => boolean;
 	/** The person undid dreaming's change to this record and it has not changed since. */
 	reverted: (m: DurableMemory) => boolean;
+	/** When a record last came to stand for less, as `standing` ranks it (`MemoryStore.droppedAt`): when the person turned
+	 * it down, also by an undo, which leaves the record's own date as it was. */
+	droppedAt?: (id: string, standing: (m: DurableMemory | null | undefined) => number) => string | undefined;
 	/** Habits on: patterns may join. Off: the register only loses, moves and recounts what it holds. */
 	join: boolean;
 	/** Where each clock stands (`MemoryStore.profileState`). */
@@ -301,6 +304,48 @@ export interface ProfileContext {
  * profile already, so its wording stands; `claims`: the keys of the entries it is said to replace. */
 export interface Asked { pattern: Pattern; id: string; count: Count; said: boolean; fixed: boolean; claims: string[] }
 
+/** How a habit record stands: in the profile, only live, or neither. */
+const rank = (m: DurableMemory | null | undefined): number => !m || !active(m) || !m.habit ? 0 : member(m) ? 2 : 1;
+/** How a record of the person's own words stands. */
+const spoken = (m: DurableMemory | null | undefined): number => !!m && active(m) && stated(m) ? 1 : 0;
+/** The person turned the pattern down, at `when`: only what they say outright after that brings it back (I7, T5
+ * convention 3). What the check made of it goes too: they turned the line down as it stood, so it is asked about anew. */
+function dismiss(p: Pattern, when: string): void {
+	if (p.state === "dismissed") return;
+	p.state = "dismissed"; p.dismissedAt = when; p.dismissedOn = when.slice(0, 10);
+	delete p.check; delete p.holds;
+}
+/** Back, on what the person said since they turned it down (`Count.before`). */
+function back(p: Pattern): void {
+	const from = turnedDownFrom(p);
+	p.state = undefined; delete p.dismissedOn;
+	if (from) p.dismissedAt = from;
+}
+/** What the person did to a habit record. Forgetting it, undoing it or marking it wrong took it
+ * out with their own event, and a correction made it their own statement (`act`): the pattern is
+ * turned down, and not written again unless they say it outright later. Taking that back brings the
+ * pattern back, with no event.
+ * (`/memory notmine` takes only records filed as the person's words, so never a habit record; what
+ * a habit said outright rests on is judged in `planProfile`.) */
+export function turnDown(state: HabitState, ctx: Pick<ProfileContext, "byId" | "reverted" | "droppedAt" | "now">): void {
+	const now = new Date(ctx.now).toISOString();
+	for (const p of state.patterns) {
+		const existing = ctx.byId.get(habitId(p.owner, p.key));
+		// A list put back from the records does not know when (`restorePatterns`).
+		if (p.state === "dismissed" && !turnedDownFrom(p)) p.dismissedOn = ((existing && (ctx.droppedAt?.(existing.id, rank) ?? existing.updatedAt)) ?? now).slice(0, 10);
+		if (!existing) continue;
+		if (!active(existing) || !existing.habit) {
+			if (p.state !== "dismissed" && (active(existing) || p.state !== "expired")) dismiss(p, ctx.droppedAt?.(existing.id, rank) ?? now);
+			continue;
+		}
+		// Back in the profile (an undone forget or correction): the person took the turning down back.
+		// A habit record live but out of the profile is one whose joining they undid: still turned down.
+		if (p.state === "dismissed" && member(existing) && !ctx.reverted(existing)) { p.state = undefined; delete p.dismissedOn; delete p.dismissedAt; }
+		// The entry's wording is the line's, from the day it came in (F20 convention 2): also what the habit call is shown.
+		if (member(existing) && p.state !== "dismissed" && existing.content.length <= MAX_CLAIM_CHARS) p.statement = existing.content;
+	}
+}
+
 /** The plans one dreaming run makes, in the order they are to be written: the person's own turning
  * down of a habit first, then replacements, then the versions that are due. Patterns are marked as a
  * side effect (dismissed, expired) and the list is pruned. */
@@ -312,27 +357,8 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 	// A pattern waiting for the person's words is reported once, whichever way it would have come in.
 	const waiting = new Set<string>();
 	const waits = (id: string) => { if (!waiting.has(id)) { waiting.add(id); aside(UNVOUCHED); } };
-	// Turned down on the day of the run that saw it: only what the person says outright in a session that
-	// starts after that day brings the pattern back (I7, T5 convention 3).
-	// What the check made of it goes too: they turned the line down as it stood, so it is asked about anew.
-	const dismiss = (p: Pattern) => { if (p.state !== "dismissed") { p.state = "dismissed"; p.dismissedOn = today; delete p.check; delete p.holds; } };
-	// 1. What the person did to a habit record. Forgetting it, undoing it or marking it wrong took it
-	// out with their own event, and a correction made it their own statement (`act`): the pattern is
-	// turned down, and not written again unless they say it outright later. Taking that back brings the
-	// pattern back, with no event.
-	// (`/memory notmine` takes only records filed as the person's words, so never a habit record; what
-	// a habit said outright rests on is judged below.)
-	for (const p of state.patterns) {
-		const existing = ctx.byId.get(habitId(p.owner, p.key));
-		if (!existing) continue;
-		if (!active(existing)) { if (p.state !== "expired") dismiss(p); continue; }
-		if (!existing.habit) { dismiss(p); continue; }
-		// Back in the profile (an undone forget or correction): the person took the turning down back.
-		// A habit record live but out of the profile is one whose joining they undid: still turned down.
-		if (p.state === "dismissed" && member(existing) && !ctx.reverted(existing)) { p.state = undefined; delete p.dismissedOn; }
-		// The entry's wording is the line's, from the day it came in (F20 convention 2): also what the habit call is shown.
-		if (member(existing) && p.state !== "dismissed" && existing.content.length <= MAX_CLAIM_CHARS) p.statement = existing.content;
-	}
+	// 1. What the person did to a habit record.
+	turnDown(state, ctx);
 
 	// Every pattern counted before anything is judged on it. A pattern claimed to replace another, in this run
 	// or earlier, counts a session that showed the older line as that line would (F17 convention 3).
@@ -396,7 +422,7 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 	const holdable = (p: Pattern): boolean => !!p.category && PROFILE_CATEGORIES.has(p.category);
 	/** Said outright, as this run reads it (T5 convention 3): it rests on the person's own words that
 	 * still stand (I5), this reply called it lasting, it is about something the profile holds, and it is
-	 * not already past its exit line. One the person turned down, only on what they said after that day;
+	 * not already past its exit line. One the person turned down, only on what they said after they did;
 	 * a member the person kept as it was with an undo (`heldAt`), only on what they said after that day
 	 * (convention 8, as convention 15: else undoing its becoming theirs would not hold). */
 	const outright = (id: string): boolean => {
@@ -406,9 +432,7 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 		if (cleared(p, count, true) === "no") return false;
 		const kept = ctx.byId.get(id), heldOn = kept && member(kept) ? kept.profile!.heldAt?.slice(0, 10) : undefined;
 		if (heldOn && !(count.basisLast && count.basisLast > heldOn)) return false;
-		if (p.state !== "dismissed") return true;
-		const on = p.dismissedOn ?? ctx.byId.get(id)?.updatedAt.slice(0, 10) ?? today;
-		return !!count.basisLast && count.basisLast > on;
+		return p.state !== "dismissed" || !count.before;
 	};
 
 	// 2. Replacements the model claimed: this run's, and earlier ones still waiting (`state.replaced`).
@@ -520,7 +544,7 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 		if (may !== "yes") { if (may === "ask") ask(newId, said); continue; }
 		const joined = joining(p, count, current, { basis: said ? "explicit" : "inferred", applies: count.applies, version: versionOf(owner, count.applies), since: at }, ctx, at);
 		if (!joined) continue;
-		p.state = undefined; delete p.dismissedOn;
+		back(p);
 		plans.push({ ...change({ owner, applies: count.applies, added: [newId], removed: [oldId], moved: [], replaced: [oldId] }, [[gone, old], [joined, current]]), retire: [oldId] });
 	}
 
@@ -528,17 +552,18 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 	// they did took it away, it leaves now and is turned down, in its own event; a replacement carried
 	// out above came first. Its habit is left as it was, so the event shows what it rested on. One the
 	// person kept with an undo (`heldAt`) leaves only for what they did after that; what they did before
-	// it is theirs to have kept, and is not reported (convention 15).
+	// it is theirs to have kept, and is not reported (convention 15). One that came back after they turned it
+	// down rests on what they said since, not on what they had said before.
 	for (const p of state.patterns) {
 		const id = habitId(p.owner, p.key), m = ctx.byId.get(id), count = counts.get(id)!;
-		if (!m || !member(m) || m.profile!.basis !== "explicit" || !m.habit || touched.has(id) || count.basis.length || ctx.reverted(m)) continue;
+		if (!m || !member(m) || m.profile!.basis !== "explicit" || !m.habit || touched.has(id) || (count.basis.length && !count.before) || ctx.reverted(m)) continue;
 		const former = [...new Set([...m.habit.cites, ...citedBefore.get(id) ?? []])].map((cid) => ctx.byId.get(cid)).filter((r): r is DurableMemory => !!r && turnedDown(r, ctx.notOwn));
 		const act = former.map((r) => turnedDownAt(r, ctx.disowned ?? new Map())).sort().at(-1);
 		if (m.profile!.heldAt && (!act || act <= m.profile!.heldAt)) continue;
 		if (!act) { ctx.warn?.(`profile: ${id} was said outright and rests on nothing the person said, kept as it is`); continue; }
 		plans.push(change({ owner: ownerOf(m.scope), applies: m.profile!.applies, added: [], removed: [id], moved: [] },
 			[[{ ...m, status: "forgotten", revision: m.revision + 1 }, m]]));
-		dismiss(p);
+		dismiss(p, [act, ...former.map((r) => ctx.droppedAt?.(r.id, spoken) ?? "")].sort().at(-1)!);
 	}
 
 	// The fast lane (T5 convention 3): what the person said outright joins now, between versions, at the
@@ -574,7 +599,7 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 		const count = counts.get(id)!;
 		const joined = joining(p, count, existing, { basis: "explicit", applies: count.applies, version: versionOf(p.owner, count.applies), since: at }, ctx, at);
 		if (!joined) continue;
-		p.state = undefined; delete p.dismissedOn;
+		back(p);
 		plans.push(change({ owner: p.owner, applies: count.applies, added: [id], removed: [], moved: [] }, [[joined, existing]]));
 	}
 

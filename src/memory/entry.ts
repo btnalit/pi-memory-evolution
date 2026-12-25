@@ -10,7 +10,7 @@ import { quotedIn } from "./quality.ts";
 import { sessionOfSource } from "./seen.ts";
 import { CJK, SMALL, halvesOf, saysNoTo } from "./halves.ts";
 import { GLOBAL, type Applies, type DayBook } from "./data-days.ts";
-import { enough, fold, follow, habitId, HABIT_KINDS, MAX_CHECK_FAILURES, sessionDays, stated, tidyCheck, wholly, type Check, type HabitState, type Pattern } from "./patterns.ts";
+import { enough, fold, follow, habitId, HABIT_KINDS, MAX_CHECK_FAILURES, sessionDays, stated, tidyCheck, turnedDownFrom, wholly, type Check, type HabitState, type Pattern } from "./patterns.ts";
 import { member, type Asked } from "./profile.ts";
 import { lineage, originalsOf, type Original } from "./originals.ts";
 
@@ -128,9 +128,10 @@ function wordsOf(o: Original, read: Reader): string | undefined {
 /** What each of `sessions` (with its day) said for a pattern: one record a session, the person's own words before
  * a summary's, then the one closest to the wording. `standing`: the records it cites, as they stand now. Only what
  * can be evidence of a habit testifies: a preference or a decision, not a tool's, not taken back, not a text the
- * person forgot or corrected. */
-export function testimony(statement: string, sessions: ReadonlyMap<string, string>, standing: readonly DurableMemory[], byId: ReadonlyMap<string, DurableMemory>, read: Reader): Evidence {
-	const wanted = features(statement), best = new Map<string, { row: Testimony; rank: number }>();
+ * person forgot or corrected. `from`: when they turned the line down. It comes back on what they said since, so once there
+ * is such a message none from before is shown: a rule they had laid down then would make one of any later mention. */
+export function testimony(statement: string, sessions: ReadonlyMap<string, string>, standing: readonly DurableMemory[], byId: ReadonlyMap<string, DurableMemory>, read: Reader, from?: string): Evidence {
+	const wanted = features(statement), best = new Map<string, { row: Testimony; rank: number; since: boolean }>();
 	for (const m of standing) for (const o of read.originals(m.id)) {
 		const day = sessions.get(o.session), r = o.record, now = byId.get(r.id);
 		if (!day || !HABIT_KINDS.has(r.kind) || r.evidence?.basis === "tool_observation" || disowned(r) || (now && disowned(now)) || read.turnedDown(r.content)) continue;
@@ -139,9 +140,11 @@ export function testimony(statement: string, sessions: ReadonlyMap<string, strin
 		const own = stated(r) && !r.notMine && sessionOfSource(r.sourceEntryId) === o.session;
 		// A correction is typed by the person as the record itself.
 		const message = !own ? undefined : r.evidence!.basis === "manual_correction" ? r.content : read.quote(r.sourceEntryId);
-		const rank = Number(own) * 2 + containment(features(text), wanted), known = best.get(o.session);
-		if (!known || rank > known.rank) best.set(o.session, { rank, row: { session: o.session, day, text, ...(message ? { message } : {}), ...(own ? { own: m.id } : {}) } });
+		const since = !!from && !!message && Date.parse(r.evidence!.at) > Date.parse(from);
+		const rank = Number(own) * 2 + Number(since) + containment(features(text), wanted), known = best.get(o.session);
+		if (!known || rank > known.rank) best.set(o.session, { rank, since, row: { session: o.session, day, text, ...(message ? { message } : {}), ...(own ? { own: m.id } : {}) } });
 	}
+	if ([...best.values()].some((b) => b.since)) for (const b of best.values()) if (!b.since) delete b.row.message;
 	return { rows: [...best.values()].map(({ row }) => row).sort((a, b) => a.day.localeCompare(b.day) || a.session.localeCompare(b.session)),
 		silent: [...sessions.keys()].filter((s) => !best.has(s)) };
 }
@@ -328,7 +331,7 @@ export function entryCall(store: Pick<MemoryStore, "dreamEdits" | "textsTurnedDo
 	const evidence = asked.map((a) => {
 		// What counts now, and what was found not to say it: other words may be said there.
 		const sessions = new Map([...daysOf(a.pattern, c, false)].filter(([s]) => a.count.said.has(s) || a.pattern.check?.no?.includes(s)));
-		return { asked: a, evidence: testimony(a.pattern.statement, sessions, standing(a.pattern), c.byId, read) };
+		return { asked: a, evidence: testimony(a.pattern.statement, sessions, standing(a.pattern), c.byId, read, turnedDownFrom(a.pattern)) };
 	}).filter((x) => !hopeless(x.asked, x.evidence, aside));
 	if (!evidence.length) return undefined;
 	const owner = asked[0]!.pattern.owner;

@@ -381,7 +381,7 @@ notice says nothing about a habit that stays too long, so look there at the ones
 
 | Command | What it does |
 | --- | --- |
-| `/memory forget <id>` | Takes one habit out. It is not inferred again; it comes back only if you state it outright on a day after the next dream, and not in exactly the forgotten words: those are never learned again. To have the same line back, run the command it printed |
+| `/memory forget <id>` | Takes one habit out. It is not inferred again; it comes back only if you state it outright afterwards, at the next dream that finds it, and not in exactly the forgotten words: those are never learned again. To have the same line back, run the command it printed |
 | `/memory correct <id> <replacement>` | Puts your own words in its place, as an ordinary preference: recalled as before, no longer listed as a habit |
 | `/memory profile undo [N] [global]` | Takes back a whole version, what is right in it too; by default the newest. It leaves alone what you changed since |
 | `/memory notmine --session <session>` | Stops counting a session that was not you, such as one a program typed in |
