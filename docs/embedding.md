@@ -260,8 +260,9 @@ export default createMemoryEvolution({
 With `onDigest`, the system prompt is never changed. The callback runs once per prompt, before
 the model call: `text` is exactly what would have been appended (undefined when nothing applies,
 including for an empty prompt, so the host can drop an earlier digest), `ids` are the full ids of the records it
-shows, and `prompt` is the prompt it answers, as memory read it after `normalizePrompt`. When
-recall itself fails, the callback still runs, with `text` undefined, no ids and `failed: true`, and
+shows, `lines` has the same records in the same order, each as `{ id, line }` with the line of `text` it stands on
+(without the line break), and `prompt` is the prompt it answers, as memory read it after `normalizePrompt`. When
+recall itself fails, the callback still runs, with `text` undefined, no ids or lines and `failed: true`, and
 the failure is reported as any other. The callback may be async: its promise is awaited
 before the model call, inside Pi's `before_agent_start` event, which Pi awaits as it does for the
 system-prompt digest. Every prompt waits for it, so keep it to placing the text and leave slow work
@@ -770,6 +771,11 @@ shares with the record ([design](design.md#what-a-summary-may-not-teach-again)).
 - What the user types themselves is not cut. They may be laying the rule down again. Once they have, in a message that
   is [learned from](usage.md#what-happens-automatically) ("remember", "from now on", "always"), summaries may say it too. Mentioned in passing, it is
   not: that may be about what they forgot. A conversation that begins after the forget teaches it again.
+
+A line of the person's profile that they forget, correct or undo leaves the profile at once, and only their saying it
+outright again brings it back. For that to hold, **its text stays in the list of habits found so far, which goes to the
+model with every call that looks for habits**, until `erase()`. New records that say it are filed under it there. Without
+it on the list the model would find the habit in them anew, and it would be written back ([dreaming](dreaming.md#phase-3--habits)).
 
 When nothing said before may come back, move [`learnFrom`](#learning-only-from-a-point-in-time) up to the time of the
 forget, which holds for every summary filed from then on, or use [`erase()`](#erasing-a-users-memory).

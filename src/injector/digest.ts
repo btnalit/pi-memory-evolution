@@ -21,11 +21,13 @@ export const DIGEST_BUDGET = { rows: 3, bytes: 2048 };
  * though, so near the limit an excerpt can be cut at another point, and a last record can fit in one
  * mode and not the other. */
 export type EvidenceWords = "basis" | "provenance";
+/** One record in a digest: its full id and the line it stands on, without the line break. */
+export interface DigestLine { id: string; line: string }
 
 /** No rolling expiry that disguises old data as new; trust guidance is never clipped. */
-/** `shown`, when given, receives the ids of the records the digest actually carries, in order.
+/** `shown`, when given, receives the records the digest actually carries, in order, each with its line.
  * `words` picks the evidence label (see `EvidenceWords`); only an embedded host passes `provenance`. */
-export function buildRuntimeDigest(memories: readonly DurableMemory[], prompt: RecallInput, now = Date.now(), inactiveBranch: ReadonlySet<string> = new Set(), budget = DIGEST_BUDGET, shown?: string[], words: EvidenceWords = "basis"): string | undefined {
+export function buildRuntimeDigest(memories: readonly DurableMemory[], prompt: RecallInput, now = Date.now(), inactiveBranch: ReadonlySet<string> = new Set(), budget = DIGEST_BUDGET, shown?: DigestLine[], words: EvidenceWords = "basis"): string | undefined {
 	if (!memories.length) return undefined;
 	let digest = HEADER;
 	for (const memory of memories.slice(0, budget.rows)) {
@@ -50,7 +52,7 @@ export function buildRuntimeDigest(memories: readonly DurableMemory[], prompt: R
 		if (room < 80) continue;
 		for (let excerptBytes = Math.min(400, room); excerptBytes >= 80; excerptBytes -= 20) {
 			const line = build(excerpt(memory.content, prompt, excerptBytes));
-			if (Buffer.byteLength(digest + line) <= budget.bytes) { digest += line; shown?.push(memory.id); break; }
+			if (Buffer.byteLength(digest + line) <= budget.bytes) { digest += line; shown?.push({ id: memory.id, line: line.trimEnd() }); break; }
 		}
 	}
 	return digest === HEADER ? undefined : digest;
