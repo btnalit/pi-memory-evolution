@@ -74,11 +74,12 @@ test('standalone evidence labels are the 0.12.x basis words, byte for byte',()=>
 	assert.equal(buildRuntimeDigest(evidenceRows,'Atlas database',fixedNow,new Set(),{rows:6,bytes:4096},undefined,'basis'),STANDALONE_0_12);
 });
 test('with room to spare, provenance words change only the evidence label',()=>{
-	const shown:string[]=[];
+	const shown:{id:string;line:string}[]=[];
 	const host=buildRuntimeDigest(evidenceRows,'Atlas database',fixedNow,new Set(),{rows:6,bytes:4096},shown,'provenance')!;
 	const rows=(text:string)=>text.split('\n').filter(l=>l.startsWith('{')).map(l=>JSON.parse(l));
 	assert.deepEqual(rows(host).map(r=>r.evidence),['inferred/local','inferred/model','stated/model','observed/model','corrected/manual','unknown/unknown']);
 	assert.deepEqual(rows(host).map(({evidence:_e,...r})=>r),rows(STANDALONE_0_12).map(({evidence:_e,...r})=>r));
 	assert.equal(host.split('\n').slice(0,2).join('\n'),STANDALONE_0_12.split('\n').slice(0,2).join('\n'));
-	assert.deepEqual(shown,['r1','r2','r3','r4','r5','r6']);
+	assert.deepEqual(shown.map(s=>s.id),['r1','r2','r3','r4','r5','r6']);
+	assert.deepEqual(shown.map(s=>s.line),host.split('\n').filter(l=>l.startsWith('{')),'each with its line, no line break');
 });

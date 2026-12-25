@@ -81,11 +81,13 @@ test('onDigest receives the digest and the system prompt is left alone', async (
 			assert.equal(seen[0].prompt, 'SQLite 数据库端口是多少？');
 			const port = f.ids().find((m) => m.content.includes('5432'))!;
 			assert.ok(seen[0].ids.includes(port.id), 'full record ids of what the text shows');
-			assert.equal(seen[0].ids.length, seen[0].text!.split('\n').filter((l) => l.startsWith('{')).length);
+			const lines = seen[0].text!.split('\n').filter((l) => l.startsWith('{'));
+			assert.deepEqual(seen[0].lines, seen[0].ids.map((id, i) => ({ id, line: lines[i] })), 'each id with its line of the text');
+			assert.ok(lines.length > 0 && seen[0].text!.endsWith(`\n${lines.join('\n')}\n`));
 			// A prompt with nothing to recall still reaches the host, so it can clear an earlier digest.
 			assert.equal(await f.prompt('What do you know about ornithology?'), undefined);
 			const { signal: _s, ...rest } = seen[1];
-			assert.deepEqual(rest, { text: undefined, ids: [], prompt: 'What do you know about ornithology?', seq: 2 });
+			assert.deepEqual(rest, { text: undefined, ids: [], lines: [], prompt: 'What do you know about ornithology?', seq: 2 });
 			assert.equal(seen[0].seq, 1);
 			assert.ok(seen[0].signal.aborted, 'the next prompt aborts the earlier digest');
 			assert.ok(!seen[1].signal.aborted, 'the current digest stays live');
@@ -93,7 +95,7 @@ test('onDigest receives the digest and the system prompt is left alone', async (
 			assert.equal(await f.prompt('   '), undefined);
 			assert.ok(seen[1].signal.aborted, 'an empty prompt supersedes the earlier digest');
 			const { signal: _e, ...blank } = seen[2];
-			assert.deepEqual(blank, { text: undefined, ids: [], prompt: '   ', seq: 3 });
+			assert.deepEqual(blank, { text: undefined, ids: [], lines: [], prompt: '   ', seq: 3 });
 			assert.match(await f.explain(), /"delivery": "host"/u);
 		} finally { await f.close(); }
 	}
@@ -147,7 +149,7 @@ test('when recall fails the host still hears about the prompt, with no text', as
 		try { assert.equal(await f.prompt('SQLite 认证用什么？'), undefined); } finally { proto.cached = read; }
 		assert.equal(seen.length, 2);
 		assert.equal(seen[1].text, undefined);
-		assert.deepEqual(seen[1].ids, []);
+		assert.deepEqual([seen[1].ids, seen[1].lines], [[], []]);
 		assert.equal(seen[1].failed, true);
 		assert.equal(seen[1].prompt, 'SQLite 认证用什么？');
 		assert.ok(f.notes.some((t) => /Memory operation failed/u.test(t)), 'the failure is still reported');

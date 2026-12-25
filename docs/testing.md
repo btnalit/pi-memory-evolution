@@ -149,6 +149,9 @@ PI_TEST_BINARY=/tmp/pi-min/node_modules/.bin/pi npm run test:install
 PI_TEST_BINARY=/tmp/pi-min/node_modules/.bin/pi npm run test:pi
 ```
 
+Do the same for any other version. Do not swap the development dependency for an older Pi instead: the sources are
+type-checked and compiled against it, and before 1.8 its extension types have no `appendUsage`, so both fail.
+
 ## Live-provider validation
 
 A live-provider run must use Pi's actual selected model/auth, synthetic fixtures and

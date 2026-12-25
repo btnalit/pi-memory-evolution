@@ -15,7 +15,7 @@ import { learningIntent } from "./memory/learning.ts";
 import { nominateProgress } from "./memory/progress-targets.ts";
 import { recentUserMessages } from "./adapter/session-context.ts";
 import { inspectProgress } from "./adapter/progress-observation.ts";
-import { buildRuntimeDigest, type EvidenceWords } from "./injector/digest.ts";
+import { buildRuntimeDigest, type DigestLine, type EvidenceWords } from "./injector/digest.ts";
 import { recall } from "./memory/recall-tool.ts";
 import { inactiveBranch } from "./adapter/branch.ts";
 import { ownWordsTail, sessionTail, type OwnWords } from "./adapter/session-tail.ts";
@@ -198,6 +198,8 @@ export interface HostDigest {
 	text: string | undefined;
 	/** Full ids of the records the text shows, in order. */
 	ids: string[];
+	/** The same records, each with the line of the text it stands on, without the line break. Empty when there is no text. */
+	lines: { id: string; line: string }[];
 	/** The prompt the recall answered, as memory read it (after `normalizePrompt`). */
 	prompt: string;
 	/** Counts up by one for each digest, starting at 1 each time the extension is loaded (a new
@@ -1253,7 +1255,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		if (inBlock.size) noteShown(ctx, inBlock);
 		if (empty && !dependencies.onDigest && !dependencies.onResident) return block ? { systemPrompt: `${event.systemPrompt}\n\n${block}` } : undefined;
 		let digest: string | undefined;
-		const ids: string[] = [];
+		const lines: DigestLine[] = [];
 		let failed = false;
 		// An empty prompt has nothing to recall; a host still gets an empty digest for it, so it can drop
 		// the one it shows for the previous prompt.
@@ -1262,19 +1264,20 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			const query = resolveRecallQuery(promptText, recentUserMessages(ctx, normalize));
 			const { all, shown } = query.query ? visible("digest", ctx) : { all: [], shown: [] };
 			const { selected, diagnostics } = retrieveMemories(inBlock.size ? shown.filter((m) => !inBlock.has(m.id)) : shown, query);
-			digest = buildRuntimeDigest(selected, query, Date.now(), inactiveBranch(ctx, selected), undefined, ids, evidenceWords);
+			digest = buildRuntimeDigest(selected, query, Date.now(), inactiveBranch(ctx, selected), undefined, lines, evidenceWords);
 			// The host's fields first: the text is clipped at 8000 bytes, and a long candidate list must not cut them.
 			// The filter is asked only when the prompt gave something to search for; without a query there is no count to give.
 			lastRecall = diagnosticText({ ...(dependencies.filter && query.query ? { hostHiddenRecords: all.length - shown.length } : {}), ...(dependencies.onDigest ? { delivery: 'host' } : {}),
-				...diagnostics, injected: ids.length, digestBytes: digest ? Buffer.byteLength(digest) : 0, ...(block ? { residentLines: rows.length, residentBytes: Buffer.byteLength(block) } : {}) });
+				...diagnostics, injected: lines.length, digestBytes: digest ? Buffer.byteLength(digest) : 0, ...(block ? { residentLines: rows.length, residentBytes: Buffer.byteLength(block) } : {}) });
 		} catch (error) {
 			// Standalone, the guard reports it and the system prompt stays as it is. A host still hears
 			// about this prompt, so it does not keep showing the digest or the block of an earlier one.
 			if (!dependencies.onDigest && !dependencies.onResident) throw error;
 			report(ctx, error);
-			digest = undefined; ids.length = 0; failed = true;
+			digest = undefined; lines.length = 0; failed = true;
 		}
 		// Counted as shown whether or not a host places it: an echo wrongly kept out costs one session.
+		const ids = lines.map((l) => l.id);
 		if (digest && ids.length) noteShown(ctx, ids);
 		const { onResident, onDigest } = dependencies;
 		if (onResident || onDigest) {
@@ -1283,7 +1286,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			await handOver(controller, [
 				...(onResident ? [["onResident", () => onResident({ text: block, hash: block === undefined ? undefined : fingerprint(block),
 					lines: rows.map((r) => ({ id: r.id, line: r.line, basis: r.stated ? "explicit" as const : "inferred" as const })), signal })] as const] : []),
-				...(onDigest ? [["onDigest", () => onDigest({ text: digest, ids: [...ids], prompt: promptText, seq: ++digestSeq, signal, ...(failed ? { failed: true as const } : {}) })] as const] : []),
+				...(onDigest ? [["onDigest", () => onDigest({ text: digest, ids, lines, prompt: promptText, seq: ++digestSeq, signal, ...(failed ? { failed: true as const } : {}) })] as const] : []),
 			]);
 		}
 		if (onDigest) return;

@@ -44,10 +44,10 @@ const memory = createMemoryEvolution({
 	stateDir: ${JSON.stringify(stateOf(member))},
 	scope: ${JSON.stringify(member)},
 	normalizePrompt: (text) => text.replace(/^<!--host:turn_id=\\w+-->\\n?/u, '').replace(/\\n\\n\\[Attachments\\][\\s\\S]*$/u, ''),
-	onDigest: async ({ text, ids, prompt, seq, failed, signal }) => {
+	onDigest: async ({ text, ids, lines, prompt, seq, failed, signal }) => {
 		digest = undefined; // before any wait: if it runs out, the last prompt's digest must not go with this one
 		await new Promise((resolve) => setTimeout(resolve, 20));
-		log({ digest: { text, ids, prompt, seq, failed, aborted: signal.aborted } });
+		log({ digest: { text, ids, lines, prompt, seq, failed, aborted: signal.aborted } });
 		if (!signal.aborted) digest = text;
 	},
 	filter: (record, use) => !record.content.includes('Falcon') || use === 'recall',
@@ -233,6 +233,7 @@ try {
 	assert.match(asked.digest.text ?? '', /# Pi Memory\n[\s\S]*Database port is 7777\./u);
 	assert.match(asked.digest.text, /stated\/model/u, 'an embedded digest says where a claim came from');
 	assert.deepEqual(asked.digest.ids, [port.id]);
+	assert.deepEqual(asked.digest.lines, [{ id: port.id, line: asked.digest.text.trimEnd().split('\n').at(-1) }]);
 	assert.equal(asked.digest.prompt, 'What is the database port?', 'recall reads the prompt without the marker');
 	assert.match(asked.calls[0].conversation.at(-1).text, /Database port is 7777\./u);
 	assert.equal(asked.calls[0].system, told.calls[0].system, 'the system prompt never changes');
