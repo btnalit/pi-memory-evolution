@@ -254,10 +254,10 @@ test('habits are found in the person\'s words, not in what a tool reported; habi
 
 test('the list\'s new working fields are read wide: one that does not read is dropped, never the list', () => {
 	const state = pattern(emptyHabitState(), [pref('x', 's1', 3)]);
-	Object.assign(state.patterns[0]!, { category: 'snacks', scope: 'galaxy', dismissedOn: 'yesterday', dismissedAt: 'November 30, 2026' });
+	Object.assign(state.patterns[0]!, { category: 'snacks', scope: 'galaxy', dismissedOn: 'yesterday', dismissedAt: 'November 30, 2026', dismissedRev: 'two' });
 	const parsed = parseHabitState(JSON.parse(JSON.stringify(state)))!;
 	assert.ok(parsed, 'still read');
 	assert.deepEqual(Object.keys(parsed.patterns[0]!).sort(), ['cites', 'key', 'owner', 'statement']);
-	Object.assign(state.patterns[0]!, { category: 'format', scope: 'project', dismissedOn: '2026-11-30', dismissedAt: '2026-11-30T12:00:00.000Z' });
+	Object.assign(state.patterns[0]!, { category: 'format', scope: 'project', dismissedOn: '2026-11-30', dismissedAt: '2026-11-30T12:00:00.000Z', dismissedRev: 2 });
 	assert.deepEqual(parseHabitState(JSON.parse(JSON.stringify(state)))!.patterns[0], state.patterns[0]);
 });

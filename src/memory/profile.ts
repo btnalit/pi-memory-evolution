@@ -311,7 +311,6 @@ const spoken = (m: DurableMemory | null | undefined): number => !!m && active(m)
 /** The person turned the pattern down, at `when`: only what they say outright after that brings it back (I7, T5
  * convention 3). What the check made of it goes too: they turned the line down as it stood, so it is asked about anew. */
 function dismiss(p: Pattern, when: string): void {
-	if (p.state === "dismissed") return;
 	p.state = "dismissed"; p.dismissedAt = when; p.dismissedOn = when.slice(0, 10);
 	delete p.check; delete p.holds;
 }
@@ -334,13 +333,20 @@ export function turnDown(state: HabitState, ctx: Pick<ProfileContext, "byId" | "
 		// A list put back from the records does not know when (`restorePatterns`).
 		if (p.state === "dismissed" && !turnedDownFrom(p)) p.dismissedOn = ((existing && (ctx.droppedAt?.(existing.id, rank) ?? existing.updatedAt)) ?? now).slice(0, 10);
 		if (!existing) continue;
-		if (!active(existing) || !existing.habit) {
-			if (p.state !== "dismissed" && (active(existing) || p.state !== "expired")) dismiss(p, ctx.droppedAt?.(existing.id, rank) ?? now);
-			continue;
+		const out = !active(existing) || !existing.habit;
+		if (out && p.state !== "dismissed" && (active(existing) || p.state !== "expired")) {
+			dismiss(p, ctx.droppedAt?.(existing.id, rank) ?? now); p.dismissedRev = existing.revision;
 		}
+		// Turned down again after they took that back, and no dream came in between: from the last time.
+		if (p.state === "dismissed" && !member(existing) && p.dismissedRev !== existing.revision) {
+			const last = ctx.droppedAt?.(existing.id, rank);
+			if (last && last > turnedDownFrom(p)!) dismiss(p, last);
+			p.dismissedRev = existing.revision;
+		}
+		if (out) continue;
 		// Back in the profile (an undone forget or correction): the person took the turning down back.
 		// A habit record live but out of the profile is one whose joining they undid: still turned down.
-		if (p.state === "dismissed" && member(existing) && !ctx.reverted(existing)) { p.state = undefined; delete p.dismissedOn; delete p.dismissedAt; }
+		if (p.state === "dismissed" && member(existing) && !ctx.reverted(existing)) { p.state = undefined; delete p.dismissedOn; delete p.dismissedAt; delete p.dismissedRev; }
 		// The entry's wording is the line's, from the day it came in (F20 convention 2): also what the habit call is shown.
 		if (member(existing) && p.state !== "dismissed" && existing.content.length <= MAX_CLAIM_CHARS) p.statement = existing.content;
 	}
@@ -560,7 +566,7 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 		const former = [...new Set([...m.habit.cites, ...citedBefore.get(id) ?? []])].map((cid) => ctx.byId.get(cid)).filter((r): r is DurableMemory => !!r && turnedDown(r, ctx.notOwn));
 		const act = former.map((r) => turnedDownAt(r, ctx.disowned ?? new Map())).sort().at(-1);
 		if (m.profile!.heldAt && (!act || act <= m.profile!.heldAt)) continue;
-		if (!act) { ctx.warn?.(`profile: ${id} was said outright and rests on nothing the person said, kept as it is`); continue; }
+		if (!act) { if (!count.basis.length) ctx.warn?.(`profile: ${id} was said outright and rests on nothing the person said, kept as it is`); continue; }
 		plans.push(change({ owner: ownerOf(m.scope), applies: m.profile!.applies, added: [], removed: [id], moved: [] },
 			[[{ ...m, status: "forgotten", revision: m.revision + 1 }, m]]));
 		dismiss(p, [act, ...former.map((r) => ctx.droppedAt?.(r.id, spoken) ?? "")].sort().at(-1)!);

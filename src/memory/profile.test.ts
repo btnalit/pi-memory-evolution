@@ -4,7 +4,7 @@ import type { DurableMemory } from './memory-store.ts';
 import { fingerprint } from './privacy.ts';
 import { appliesOf, dayBook, EXIT_FLOOR_DAYS, type SourceDay } from './data-days.ts';
 import { countPattern, emptyHabitState, habitId, MAX_BASIS_KEPT, restorePatterns, sessionDays, type HabitState, type Pattern } from './patterns.ts';
-import { checkProfilePlan, member, onProbe, planProfile, PROBE_WHY, probeAfter, probeOf, recoverClock, SETTLE_DATA_DAYS, settleProbe, undoHeader, wentOut, type Clock, type ProfileContext, type ProfilePlan } from './profile.ts';
+import { checkProfilePlan, member, onProbe, planProfile, PROBE_WHY, probeAfter, probeOf, recoverClock, SETTLE_DATA_DAYS, settleProbe, turnDown, undoHeader, wentOut, type Clock, type ProfileContext, type ProfilePlan } from './profile.ts';
 import { summarize, type DreamReport } from './dream.ts';
 import { MAX_HABIT_CITES } from './seen.ts';
 import { seenOf } from './seen.ts';
@@ -683,6 +683,9 @@ test('what it rests on taken back by the person: the next dream archives it in o
 	assert.equal(w.habits.patterns[0]!.state, undefined);
 	assert.deepEqual([w.habits.patterns[0]!.dismissedOn, w.habits.patterns[0]!.dismissedAt], [undefined, ago(10)], 'when they took it back stays: it rests on what they said since');
 	assert.deepEqual(w.run(), []);
+	// Gone for a reason that is no act of theirs: it stays, and as they did say it before, nothing is reported.
+	w.byId.delete(since!.id);
+	assert.deepEqual([w.run(), w.warnings], [[], []]);
 	// That one forgotten too: what they said before does not hold it up.
 	w.byId.set(since!.id, { ...since!, status: 'forgotten', updatedAt: ago(4), revision: 2 });
 	assert.deepEqual(w.run()[0]!.header.removed, [id]);
@@ -739,6 +742,35 @@ test('a line an older release turned down has the day only: it comes back on wha
 	assert.equal(setup({ dismissedOn: day(12), dismissedAt: ago(12) }, elsewhere, ['x2']).back, false);
 	// A summary that says it, however late, is not the person laying it down.
 	assert.equal(setup({ dismissedOn: day(12), dismissedAt: ago(12) }, pref('Installs go through pnpm', 'u2', 3)).back, false);
+});
+
+test('the history is read again for a line turned down only once its record has changed: the time of the last turning down counts, and what the check made of it since goes', () => {
+	const w = between(), [rule] = w.add(own('Always use pnpm for installs', 'u1', 40)), id = outright(w, 'k1', [rule!]);
+	w.run();
+	const p = w.habits.patterns[0]!, line = w.get(id);
+	let read = 0, at: string | undefined;
+	const see = (record: DurableMemory, dropped?: string) => {
+		w.byId.set(id, record); at = dropped; read = 0;
+		turnDown(w.habits, { byId: w.byId, now, reverted: () => false, droppedAt: () => { read++; return at; } });
+		return [p.state, p.dismissedAt, p.dismissedOn, read];
+	};
+	assert.deepEqual(see(line), [undefined, undefined, undefined, 0]);
+	const gone = { ...line, status: 'forgotten' as const, revision: 2 };
+	assert.deepEqual(see(gone, ago(9)), ['dismissed', ago(9), day(9), 1]);
+	assert.deepEqual(see(gone, ago(9)), ['dismissed', ago(9), day(9), 0]);
+	// Taken back and turned down again since.
+	p.check = { asks: { lasting: true } };
+	assert.deepEqual(see({ ...gone, revision: 4 }, ago(6)), ['dismissed', ago(6), day(6), 1]);
+	assert.equal(p.check, undefined);
+	assert.deepEqual(see({ ...gone, revision: 4 }, ago(6)), ['dismissed', ago(6), day(6), 0]);
+	// Changed otherwise, or taken out by a dream: the time stays.
+	assert.deepEqual(see({ ...gone, revision: 5 }, ago(6)), ['dismissed', ago(6), day(6), 1]);
+	assert.deepEqual(see({ ...gone, revision: 6 }), ['dismissed', ago(6), day(6), 1]);
+	// Turned down by an older release, which keeps the day only: a time before the end of it is the same turning down.
+	delete p.dismissedAt; delete p.dismissedRev;
+	assert.deepEqual(see(gone, ago(6)), ['dismissed', undefined, day(6), 1]);
+	assert.deepEqual(see(line), [undefined, undefined, undefined, 0]);
+	assert.equal('dismissedRev' in p, false);
 });
 
 test('what it rests on taken away before the person kept it with an undo stays kept, unreported; taken away after, it leaves; a disowned session counts from when it was disowned', () => {

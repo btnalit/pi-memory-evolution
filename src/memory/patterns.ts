@@ -109,6 +109,9 @@ export interface Pattern {
 	dismissedOn?: string;
 	/** When the person turned it down. It stays once the line is back: that rests on what they said since. */
 	dismissedAt?: string;
+	/** The revision of its habit record when `dismissedAt` was read from the history: read again only once that has changed,
+	 * as they may have taken it back and turned it down again since. */
+	dismissedRev?: number;
 	/** What the entry check (entry.ts) made of it, and what it still has to be asked. Working state. */
 	check?: Check;
 	/** Records of an entry in the profile that learning replaced with something the person said since: they
@@ -203,6 +206,7 @@ export function parseHabitState(value: unknown): HabitState | undefined {
 		if (p.scope !== undefined && !SCOPES.has(p.scope)) delete p.scope;
 		if (p.dismissedOn !== undefined && !(typeof p.dismissedOn === "string" && DAY.test(p.dismissedOn))) delete p.dismissedOn;
 		if (p.dismissedAt !== undefined && !(typeof p.dismissedAt === "string" && DAY.test(p.dismissedAt.slice(0, 10)) && Number.isFinite(Date.parse(p.dismissedAt)))) delete p.dismissedAt;
+		if (p.dismissedRev !== undefined && !Number.isSafeInteger(p.dismissedRev)) delete p.dismissedRev;
 		const check = readCheck(p.check);
 		if (check) p.check = check; else delete p.check;
 		if (p.holds !== undefined && !strs(p.holds)) delete p.holds;

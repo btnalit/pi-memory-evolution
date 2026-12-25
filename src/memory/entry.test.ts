@@ -1157,6 +1157,14 @@ test('a line of the profile comes back on what the person said after they turned
 		['back, then what brought it back forgotten', async (s, h) => { s.act(h.line().id, 'forget'); h.pass(1); h.say(); h.pass(1); await h.dream(); assert.equal(entries(s).length, 1); h.pass(1); s.act(drawer(s).id, 'forget'); }, false],
 		['back, then the first record forgotten', async (s, h) => { s.act(h.line().id, 'forget'); h.pass(1); h.say(); h.pass(1); await h.dream(); h.pass(1); s.act(h.first.id, 'forget'); }, true],
 		['forgotten, seen by a dream, and that taken back', async (s, h) => { const event = s.act(h.line().id, 'forget'); h.pass(1); await h.dream(); assert.deepEqual(entries(s), []); assert.ok(h.since()); h.pass(1); s.undo(event); h.pass(1); await h.dream(); assert.equal(h.since(), undefined, 'what they had said before counts as ever'); }, true],
+		// Turned down twice, with what they said in between: the last time counts, whether or not a dream saw the first.
+		['forgotten, seen by a dream, taken back, laid down again, forgotten again', async (s, h) => { const event = s.act(h.line().id, 'forget'); h.pass(1); await h.dream(); s.undo(event); h.pass(1); h.say(); h.pass(1); s.act(h.line().id, 'forget'); }, false],
+		['the same, corrected the second time', async (s, h) => { const event = s.act(h.line().id, 'forget'); h.pass(1); await h.dream(); s.undo(event); h.pass(1); h.say(); h.pass(1); s.act(h.line().id, 'correct', 'Spare keys hang by the door'); }, false],
+		['the same, the second time by undoing the taking back', async (s, h) => { const event = s.act(h.line().id, 'forget'); h.pass(1); await h.dream(); const taken = s.undo(event); h.pass(1); h.say(); h.pass(1); s.undo(taken); }, false],
+		['the same, though no dream saw the first', (s, h) => { const event = s.act(h.line().id, 'forget'); h.pass(1); s.undo(event); h.pass(1); h.say(); h.pass(1); s.act(h.line().id, 'forget'); }, false],
+		['forgotten twice, then laid down again', async (s, h) => { const event = s.act(h.line().id, 'forget'); h.pass(1); await h.dream(); s.undo(event); h.pass(1); s.act(h.line().id, 'forget'); h.pass(1); h.say(); }, true],
+		// A dream took the line out here, two hours after they forgot what it rested on.
+		['the first record forgotten, laid down an hour later, learned only after the dream', async (s, h) => { s.act(h.first.id, 'forget'); h.pass(1); const learn = h.say(rule, 'u2', false); h.pass(1); await h.dream(); assert.deepEqual(entries(s), []); h.pass(1); learn(); }, true],
 		['forgotten, and that taken back', (s, h) => { const event = s.act(h.line().id, 'forget'); h.pass(1); s.undo(event); }, true],
 	];
 	for (const [what, steps, back] of cases) await using(async (s) => {

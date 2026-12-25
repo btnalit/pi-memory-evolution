@@ -2149,9 +2149,11 @@ export class MemoryStore {
 			.all(id, limit).map((row) => parseEvent(row.data, row.id, row.scope));
 	}
 	/** When a record last came to stand for less, as `standing` ranks it: the time of the change that did it. The record's own
-	 * `updatedAt` does not tell, as an undo puts it back with the rest. */
+	 * `updatedAt` does not tell, as an undo puts it back with the rest. Undefined when dreaming took it out of the profile
+	 * itself: that is not when the person did what it followed from. Reads the whole history when nothing did. */
 	droppedAt(id: string, standing: (m: DurableMemory | null | undefined) => number): string | undefined {
-		return this.memoryHistory(id, 50).find((event) => { const i = event.after.findIndex((m) => m.id === id); return standing(event.after[i]) < standing(event.before[i]); })?.at;
+		const last = this.memoryHistory(id, 50).find((event) => { const i = event.after.findIndex((m) => m.id === id); return standing(event.after[i]) < standing(event.before[i]); });
+		return last?.kind && last.kind !== "profile_undo" ? undefined : last?.at;
 	}
 	/** Dreaming's changes to any of `ids`, oldest first, for reading what was said before them (originals.ts).
 	 * One pass over the history, asked only on a run with a habit to check: no index and nothing kept on the

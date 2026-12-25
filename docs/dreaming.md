@@ -761,12 +761,13 @@ If the person takes away what it rests on (forgets or corrects that record, mark
 disows its sessions, or a newer statement of theirs replaces it), the next run takes it out in one
 `profile_change` event, leaving its record's habit as it was so the event shows what it rested on, and
 turns the pattern down. So it is with a habit they turned down themselves. Either way only what they
-say outright after they did so brings it back, whether or not a run came in between: a message sent
-later, in whatever session. (A correction counts from a session that started on a later day and says
-it.) `dismissedAt` on the pattern keeps that time; a store an older release turned it down in has
-only the day of the run that saw it, `dismissedOn`, and what is said after that day counts. A summary that repeats what they had said
-before does not, and no count of sessions does. The entry check is shown the messages from after that
-time only, so an old rule does not make one of a later mention. It
+say outright after they did so, the last time if they did it more than once, brings it back, whether
+or not a run came in between: a message sent later, in whatever session. (A correction counts from a
+session that started on a later day and says it.) `dismissedAt` on the pattern keeps that time; a
+store an older release turned it down in has only the day of the run that saw it, `dismissedOn`, and
+what is said after that day counts. A summary that repeats what they had said before does not, and no
+count of sessions does. The entry check is shown the messages from after that time only, so an old
+rule does not make one of a later mention. It
 comes back in the wording it had, though that text was forgotten or corrected away, and from then on
 rests on what they said since: if they take that away too, it leaves again, whatever they had said
 before. A statement learned in exactly the forgotten words is the exception: such a text
