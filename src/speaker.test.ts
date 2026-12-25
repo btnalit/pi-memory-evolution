@@ -12,15 +12,18 @@ import { Database } from './memory/sqlite.ts';
 // is marked `automated` so it never counts toward a habit. Programs are other extensions' prompts,
 // a Pi started by another Pi, and a print/JSON run with no terminal at either end; an embedded host
 // is exempt from the last two (its SDK sessions report print mode, and a server has no terminal).
-type Speaker = { mode?: string; hasUI?: boolean; tty?: { stdin: boolean; stdout: boolean }; env?: NodeJS.ProcessEnv; host?: Partial<MemoryEvolutionDependencies> };
+type Speaker = { mode?: string; hasUI?: boolean; tty?: { stdin: boolean; stdout: boolean }; env?: NodeJS.ProcessEnv; host?: Partial<MemoryEvolutionDependencies>;
+	/** `load`: the extension as another session of the process has it. `beside`: in the process of the one before, else in one of its own. */
+	load?: typeof memoryEvolution; beside?: boolean };
 async function speaker(setup: Speaker, fn: (f: any) => Promise<void>) {
+	if (!setup.beside) delete (globalThis as Record<symbol, unknown>)[Symbol.for('pi-memory-evolution.person')];
 	const dir = mkdtempSync(join(tmpdir(), 'pme-speaker-')); const stateDir = join(dir, 'state');
 	const hooks = new Map<string, any>(); const inputs: string[] = []; let session = 'session-a';
 	const pi = { on: (e: string, h: any) => hooks.set(e, h), registerTool() {}, registerCommand() {} } as unknown as ExtensionAPI;
 	const ctx = { cwd: dir, hasUI: setup.hasUI ?? true, ...(setup.mode ? { mode: setup.mode } : {}), model: { provider: 'test', id: 'active' },
 		sessionManager: { getSessionId: () => session }, ui: { notify() {} } } as unknown as ExtensionContext;
 	const env = setup.env ?? {};
-	await memoryEvolution(pi, { stateDir, env, tty: setup.tty ?? { stdin: true, stdout: true }, timeoutMs: 30,
+	await (setup.load ?? memoryEvolution)(pi, { stateDir, env, tty: setup.tty ?? { stdin: true, stdout: true }, timeoutMs: 30,
 		complete: async (_c, _p, input) => { inputs.push(input); return { model: 'test/active', text: '{"memories":[]}' }; }, ...setup.host });
 	const raw = async (name: string, event: any = {}) => { const r = await hooks.get(name)?.(event, ctx); await new Promise((res) => setImmediate(res)); return r; };
 	const say = async (text: string, source: 'interactive' | 'rpc' | 'extension' | undefined, at = Date.now()) => {
@@ -83,6 +86,28 @@ for (const [label, setup, program] of [
 	assert.equal(all.filter((s: any) => s.kind === 'user').length, program ? 0 : 1);
 	assert.equal(all.find((s: any) => s.kind === 'summary').automated, program ? true : undefined);
 }));
+
+test('a session another extension opens inside the person\'s own Pi is a program, terminal or not; opened by a host, or where nobody has a UI, it is as before', async () => {
+	// Pi loads the extension anew for a session opened through its SDK, which reports print mode and no UI, and the terminal is the process's.
+	const { default: load } = await import(new URL('./index.ts?anew', import.meta.url).href) as { default: typeof memoryEvolution };
+	const child = (setup: Speaker, statements: number, why: string) => speaker({ mode: 'print', hasUI: false, load, beside: true, ...setup }, async ({ say, sources, compact }) => {
+		await say(PREF, 'interactive');
+		await compact('c1');
+		assert.equal(sources().filter((s: any) => s.kind === 'user').length, statements, why);
+		assert.equal(sources().find((s: any) => s.kind === 'summary').automated, statements ? undefined : true, why);
+	});
+	for (const mode of ['tui', 'rpc']) await speaker({ mode }, async ({ raw, say, sources }) => {
+		await child({}, 1, 'no session has started');
+		await raw('session_start');
+		await child({}, 0, mode);
+		await child({ mode: undefined }, 0, 'an older Pi without `mode`');
+		await child({ host: { host: true } }, 1, 'a host says who speaks');
+		await say(PREF, 'interactive');
+		assert.equal(sources().filter((s: any) => s.kind === 'user').length, 1, 'the person beside it is still the person');
+	});
+	await speaker({ mode: 'print', hasUI: false }, async ({ raw }) => { await raw('session_start'); await child({}, 1, 'no UI in this process'); });
+	await speaker({ host: { host: true } }, async ({ raw }) => { await raw('session_start'); await child({}, 1, 'a host\'s UI is no terminal'); });
+});
 
 test('a Pi started by another Pi is a program in any mode; a standalone Pi marks itself for the Pis it starts', async () => {
 	const env: NodeJS.ProcessEnv = { [PARENT_PI_ENV]: '1' };

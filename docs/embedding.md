@@ -211,6 +211,9 @@ and the digest may rank it higher than before. Sessions nobody typed in, session
 `/memory notmine --session` (or the admin's `disownSessions`) and records shown to the agent in
 that session do not count.
 
+In a store an older release wrote, sessions from before the upgrade do not count toward a habit newly
+inferred, for a host too; what a user stated in them does.
+
 With habits on, a member's habits join its profile at versions settled on that member's own data
 days, and always apply to the whole member: a member scope has no projects. A habit record in the
 profile carries a `profile` field, and the events that change the profile carry `kind`

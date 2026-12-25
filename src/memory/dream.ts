@@ -393,7 +393,7 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 			else if (!replaced.has(older)) replaced.set(older, { owner: p.owner, by: p.key });
 		}
 	}
-	const disownedAt = store.disownedSessions(), shown = store.residentShown(), confirmed = new Set<string>(), now = Date.now();
+	const known = store.knownSessions(), disownedAt = store.disownedSessions(), shown = store.residentShown(), confirmed = new Set<string>(), now = Date.now();
 	const droppedAt: MemoryStore["droppedAt"] = (id, standing) => store.droppedAt(id, standing);
 	// Before anything is asked: a line turned down is asked about anew, on what the person said since.
 	turnDown(state, { byId, now, droppedAt, reverted: (m) => reverted(m, dctx) });
@@ -405,7 +405,7 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 	/** The plans for a list of patterns, what in it waits for the entry check, and what the run has to say of them. */
 	const plan = (from: HabitState) => {
 		const waiting: Asked[] = [], aside: Record<string, number> = {}, warned: string[] = [];
-		const plans = planProfile(from, replaced, { byId, notOwn, disowned: disownedAt, book,
+		const plans = planProfile(from, replaced, { byId, notOwn, disowned: disownedAt, book, ...(known ? { known } : {}),
 			now, runId: report.runId, blocked: (scope, text) => store.textBlocked(scope, text), reverted: (m) => reverted(m, dctx), droppedAt,
 			join: options.policy.habits, clocks: (owner, applies) => clocks.clocks[owner]?.[applies] ?? recoverClock(versions, owner, applies),
 			warn: (line) => warned.push(line), lasting, probeEvery, shown, entry: { ask: (a) => waiting.push(a), confirmed, late, ...(moved ? { moved } : {}) } }, aside);

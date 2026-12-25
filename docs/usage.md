@@ -114,7 +114,8 @@ rename the tool to hide the conflict; an old installation would still run its ho
   so the user typing the same words later is the user again. A Pi run as a program files no
   statements at all: `pi -p` or `--mode json` with neither stdin nor stdout a terminal, or a Pi
   started by another Pi (each standalone Pi sets `PI_MEMORY_EVOLUTION_PID` for the processes it
-  starts, and a Pi that finds another Pi's value there is a program). Its work and compaction
+  starts, and a Pi that finds another Pi's value there is a program). Nor does a session that
+  another extension opens inside your own Pi, for a subagent for example. Its work and compaction
   summaries are still learned, and their sources carry `automated`, as do those of a session
   only other extensions prompted. Interactive and RPC sessions are a person, as before, and so
   is a Pi embedded through the SDK with a host scope or policy: it neither reads nor sets the
@@ -191,7 +192,8 @@ rename the tool to hide the conflict; an old installation would still run its ho
     tried and why. The model only groups and checks the wording; the host checks every record it cites and counts the sessions,
     leaving out what the assistant said and sessions a program ran. Something you said in 3
     or more of your own sessions, started on 3 or more different days at least 7 days apart
-    from first to last, qualifies as a habit, and joins your profile as one `preference`
+    from first to last (after an upgrade, only sessions since then, as older releases could take a program's words
+    for yours), qualifies as a habit, and joins your profile as one `preference`
     record the digest and `memory_recall` find like any other at the next version: once
     every 7 days you work in that project (or anywhere, for a habit of several
     projects); one whose wording could not be checked in time for its version joins as soon as it has been. It leaves at a version once it has been absent for more of your working days than

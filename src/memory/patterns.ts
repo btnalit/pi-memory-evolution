@@ -655,19 +655,21 @@ export const turnedDownAt = (m: DurableMemory, disowned: ReadonlyMap<string, str
  * the person corrected counts only sessions from the day of the correction on: one an older release
  * corrected still carries the old text's sessions. */
 /** `held`: the person undid dreaming's change to its record at `at`, leaving it where it applies
- * (`applies`); only evidence after that day may move it, and its absence counts from then. */
+ * (`applies`); only evidence after that day may move it, and its absence counts from then.
+ * `known`: only these sessions count (F44, `MemoryStore.knownSessions`). */
 export function countPattern(p: Pattern, byId: ReadonlyMap<string, DurableMemory>, notOwn: ReadonlySet<string>, book: DayBook,
-	held?: { at: string; applies: Applies }, shown?: { shown: Shown; replaces?: readonly string[] }): Count {
+	held?: { at: string; applies: Applies }, shown?: { shown: Shown; replaces?: readonly string[] }, known?: ReadonlySet<string>): Count {
 	const sf: ShownFor | undefined = shown ? { ...shown, key: p.key, owner: p.owner } : undefined;
 	let heldBack = 0, unvouched = false;
 	// The sessions the entry check found not to say it are no evidence of it, in anything counted here (I17).
-	const no = new Set(p.check?.no), own = (m: DurableMemory): SeenPair[] => no.size ? saidIn(m, notOwn).filter(([s]) => !no.has(s)) : saidIn(m, notOwn);
+	const no = new Set(p.check?.no), counts = (s: string): boolean => !no.has(s) && (!known || known.has(s));
+	const own = (m: DurableMemory): SeenPair[] => saidIn(m, notOwn).filter(([s]) => counts(s));
 	const cites: DurableMemory[] = [], basis = new Set<DurableMemory>(), silent: string[] = [];
 	for (const id of p.cites) {
 		const { cited, now: m } = follow(id, byId, p.holds);
 		if (!m || !material(m) || ownerOf(m.scope) !== p.owner) continue;
 		// Kept with the pattern, so the record is not read as a new habit, but nothing it rests on.
-		if (no.size && !own(m).length && saidIn(m, notOwn).length) { if (!silent.includes(m.id)) silent.push(m.id); continue; }
+		if (!own(m).length && saidIn(m, notOwn).length) { if (!silent.includes(m.id)) silent.push(m.id); continue; }
 		if (!cites.some((c) => c.id === m.id)) cites.push(m);
 		// What it was said outright on is the record itself, or one it was merged into; never a newer
 		// record that replaced it, which says something else (T5 convention 2).

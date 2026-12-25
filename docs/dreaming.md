@@ -638,6 +638,13 @@ next run. Only the person's own sessions are counted, each once, on the day it s
 **said in 3 or more of the person's own sessions that started on 3 or more different days, 7 or
 more calendar days from the first to the last**, is a habit.
 
+A release before this one may have filed a program's words as the person's, a brief to a subagent for
+one, and nothing in the store tells the two apart now. So in a store that an older release wrote, a newly
+inferred habit counts only sessions whose first source is not from before the upgrade. The store keeps that
+moment once (`speakers_since` in its metadata; an erase leaves it). What the person stated counts wherever
+they said it, and a line that was in the profile before the upgrade is counted as it was. In a store that
+began with this release, every session counts.
+
 **Data days.** A habit is timed by the days the person worked, not by the calendar. A data day is a
 UTC day on which at least one of the person's own sessions captured something. A habit resting on
 records of one project is timed by that project's data days; one resting on several projects (or on

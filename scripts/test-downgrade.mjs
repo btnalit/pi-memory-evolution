@@ -168,6 +168,7 @@ try {
 		s.act(ids.habit, 'forget');
 		assert.ok(byId.get(ids.brief).notMine, 'the notmine stamp survives');
 		assert.deepEqual([...s.disownedSessions().keys()], ['bot'], 'the marked sessions survive');
+		assert.equal(s.knownSessions(), undefined, 'and every session still counts for a habit: the store began here');
 		const state = parseHabitState(s.habitState());
 		assert.ok(state?.patterns.length, 'the habit state is still readable');
 		assert.deepEqual(state.patterns.find((p) => p.key === ids.key)?.check, ids.check, 'and so is what the entry check found, session by session (F20)');

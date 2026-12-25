@@ -399,6 +399,9 @@ export class MemoryStore {
 				if (imported.state === 'completed' && imported.count === 0 && emptyLegacyDigest(imported.digest)
 					&& !this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.actor')='migration' LIMIT 1").get()) this.setImportState({ state: 'not_found' });
 				this.blockLegacyForgets();
+				// F44: what older releases captured does not say who was talking. Once, with nothing captured yet: from the start.
+				if (!this.db.prepare("SELECT 1 FROM metadata WHERE key='speakers_since'").get()) this.db.prepare("INSERT INTO metadata VALUES ('speakers_since',?)")
+					.run(new Date(this.db.prepare("SELECT 1 FROM sources LIMIT 1").get() ? Date.now() : 0).toISOString());
 				this.db.prepare("INSERT INTO metadata VALUES ('schema',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(SCHEMA_VERSION);
 			});
 			this.reRedact();
@@ -1553,6 +1556,19 @@ export class MemoryStore {
 		}
 		for (const session of typed) automated.delete(session);
 		return automated;
+	}
+	/** F44: a release before `since` may have filed a program's words as the person's, a brief to a subagent for one, so
+	 * a session counts for a newly inferred habit only when its first source is not from before then. One with no source
+	 * here is not known. Undefined in a store that began with this or a later release: all of them are. */
+	knownSessions(): { since: string; sessions: Set<string> } | undefined {
+		const since = String(this.db.prepare("SELECT value FROM metadata WHERE key='speakers_since'").get()?.value);
+		if (Date.parse(since) === 0) return undefined;
+		const first = new Map<string, string>();
+		for (const row of this.db.prepare("SELECT id, json_extract(data,'$.createdAt') AS at FROM sources").all()) {
+			const session = sessionOfSource(String(row.id)), at = String(row.at);
+			if (session && !(first.get(session)! <= at)) first.set(session, at);
+		}
+		return { since, sessions: new Set([...first].filter(([, at]) => at >= since).map(([session]) => session)) };
 	}
 	/** F17 convention 1: what one session's resident block showed, written when the block is frozen, before
 	 * the session's first turn (`rows`: each line's habit record id and pattern key). Written once per line;
