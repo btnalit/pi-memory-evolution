@@ -285,7 +285,8 @@ export interface ProfileContext {
 	clocks: (owner: string, applies: Applies) => Clock | undefined;
 	/** Something in dreaming's own state had to be set right: for the run's report. */
 	warn?: (line: string) => void;
-	/** The patterns (keys) this run's reply called lasting: the fast lane reads only these (T5 convention 3). */
+	/** The patterns (keys) the fast lane reads (T5 convention 3): the statements of the person's own (`Pattern.own`, F43), and
+	 * the entries one of them says again. */
 	lasting?: ReadonlySet<string>;
 	/** Versions in a row in the resident block that take an inferred member out on probe (T8); 0 or
 	 * missing: no probe, nothing counted (also when habits or the resident block is off). */
@@ -349,7 +350,11 @@ export function turnDown(state: HabitState, ctx: Pick<ProfileContext, "byId" | "
 		if (out) continue;
 		// Back in the profile (an undone forget or correction): the person took the turning down back.
 		// A habit record live but out of the profile is one whose joining they undid: still turned down.
-		if (p.state === "dismissed" && member(existing) && !ctx.reverted(existing)) { p.state = undefined; delete p.dismissedOn; delete p.dismissedAt; delete p.dismissedRev; }
+		// It rests on what it did: a record in the same words was forgotten with it, and a run since left that one out.
+		if (p.state === "dismissed" && member(existing) && !ctx.reverted(existing)) {
+			p.state = undefined; delete p.dismissedOn; delete p.dismissedAt; delete p.dismissedRev;
+			p.cites = [...new Set([...existing.habit!.cites, ...p.cites])];
+		}
 		// The entry's wording is the line's, from the day it came in (F20 convention 2): also what the habit call is shown.
 		if (member(existing) && p.state !== "dismissed" && existing.content.length <= MAX_CLAIM_CHARS) p.statement = existing.content;
 	}
@@ -428,17 +433,17 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 		if (due) a.due = true;
 		if (claim !== undefined && !a.claims.includes(claim)) a.claims.push(claim);
 	};
-	/** About one of the four things a profile holds (T5 convention 6): every way in asks for it. */
+	/** About one of the four things a profile holds (T5 convention 6): both ways in as inferred ask for it. What the
+	 * person laid down themselves comes in whatever the habit call takes it to be about (F43). */
 	const holdable = (p: Pattern): boolean => !!p.category && PROFILE_CATEGORIES.has(p.category);
 	/** Said outright, as this run reads it (T5 convention 3): it rests on the person's own words that
-	 * still stand (I5), this reply called it lasting, it is about something the profile holds, and it is
-	 * not already past its exit line. One the person turned down, only on what they said after they did;
+	 * still stand (I5), and it is not already past its exit line. One the person turned down, only on what they said after they did;
 	 * a member the person kept as it was with an undo (`heldAt`), only on what they said after that day
 	 * (convention 8, as convention 15: else undoing its becoming theirs would not hold). */
 	const outright = (id: string): boolean => {
 		const p = patternOf.get(id), count = counts.get(id);
-		if (!p || !count || !lasting.has(p.key) || !holdable(p) || !count.basis.length || count.standing.gone) return false;
-		// Read by the check, and no words of theirs make it a rule: what the habit call took it for does not hold.
+		if (!p || !count || !lasting.has(p.key) || !count.basis.length || count.standing.gone) return false;
+		// Read by the check, and no words of theirs make it a rule.
 		if (cleared(p, count, true) === "no") return false;
 		const kept = ctx.byId.get(id), heldOn = kept && member(kept) ? kept.profile!.heldAt?.slice(0, 10) : undefined;
 		if (heldOn && !(count.basisLast && count.basisLast > heldOn)) return false;
@@ -524,6 +529,8 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 			const g = groups.get(next.scope) ?? groups.set(next.scope, { scope: next.scope, changes: [], expected: new Map() }).get(next.scope)!;
 			g.changes.push(next);
 			if (prior && active(prior)) g.expected.set(prior.id, prior.revision);
+			// Its words are mostly those of the record it rests on: not written once that one is gone (F43).
+			if (active(next) && next.profile?.basis === "explicit") for (const id of next.habit!.cites) g.expected.set(id, ctx.byId.get(id)!.revision);
 			touched.add(next.id);
 		}
 		return { kind: "profile_change", header: { ...header, version: versionOf(header.owner, header.applies) }, groups: [...groups.values()], updated: 0 };
@@ -735,14 +742,12 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 			...(every ? { probe: { every, members, on: today, ...(withdraw.length ? { withdraw } : {}) } } : {}) };
 	}
 
-	// What waits to be asked, whether or not a version is due: a new statement of the person's own found under an
-	// entry, and what an earlier run could not get an answer for (F20 convention 4).
+	// What waits to be asked, whether or not a version is due: what an earlier run could not get an answer for (F20
+	// convention 4).
 	if (ctx.entry && ctx.join) for (const p of state.patterns) {
 		const id = habitId(p.owner, p.key), count = counts.get(id)!, asks = p.check?.asks, existing = ctx.byId.get(id);
 		if (!asks || p.state === "dismissed" || touched.has(id) || (existing && (member(existing) || ctx.reverted(existing)))) continue;
-		const of = asks.of === undefined ? undefined : ctx.byId.get(habitId(p.owner, asks.of));
-		if (of && member(of) && count.said.size) ask(id, outright(id));
-		else if (count.pass && holdable(p) && !count.unvouched && cleared(p, count, false) === "ask") ask(id, false);
+		if (count.pass && holdable(p) && !count.unvouched && cleared(p, count, false) === "ask") ask(id, false);
 	}
 	if (ctx.entry) for (const a of asked.values()) ctx.entry.ask(a);
 
@@ -752,9 +757,10 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 	const standing = new Set(held.map((m) => m.id));
 	state.patterns = state.patterns.filter((p) => p.state === "dismissed" || counts.get(habitId(p.owner, p.key))!.habit.cites.length || (p.check?.no?.length && p.cites.length)
 		|| standing.has(habitId(p.owner, p.key)));
-	// Oldest evidence first out, once an owner keeps more than its share.
+	// Oldest evidence first out, once an owner keeps more than its share. The statements of the person's own take no room
+	// in it: there is one for each record of theirs, and it would only be made again (F43).
 	const byOwner = new Map<string, Pattern[]>();
-	for (const p of state.patterns) (byOwner.get(p.owner) ?? byOwner.set(p.owner, []).get(p.owner)!).push(p);
+	for (const p of state.patterns) if (!p.own) (byOwner.get(p.owner) ?? byOwner.set(p.owner, []).get(p.owner)!).push(p);
 	for (const [, list] of byOwner) if (list.length > MAX_PATTERNS) {
 		const keep = new Set([...list].sort((a, b) => Date.parse(counts.get(habitId(b.owner, b.key))?.habit.lastAt ?? "") - Date.parse(counts.get(habitId(a.owner, a.key))?.habit.lastAt ?? ""))
 			.filter((p, i) => i < MAX_PATTERNS || standing.has(habitId(p.owner, p.key))).map((p) => p.key));

@@ -369,20 +369,16 @@ test('one that was asked about between two versions, as said outright, and found
 	d.s.finishEvolution(d.s.beginEvolution('user:own:1')!, [{ kind: 'preference', content: 'Every walrus is labelled with its owner before it leaves' }], 'primary/model');
 	let dead = true;
 	d.on = (kind, _provider, input) => {
-		if (kind === 'habits') {
-			const answer = JSON.parse(d.group(input)) as { patterns: object[] };
-			return JSON.stringify({ ...answer, patterns: answer.patterns.map((x) => ({ ...x, lasting: true })) });
-		}
 		if (kind !== 'entry') return undefined;
 		if (dead) fails('timeout');
 		const answer = JSON.parse(passEntries(input)) as { candidates: object[] };
 		return JSON.stringify({ candidates: answer.candidates.map((c) => ({ ...c, says: null })) });
 	};
 	await d.dream();
-	assert.deepEqual(d.pattern('walrus').check?.asks, { lasting: true, fails: 1 }, 'no version settled without it');
+	assert.deepEqual(d.state().patterns.filter((p) => p.statement.includes('walrus')).map((p) => [!!p.own, p.check?.asks]), [[false, undefined], [true, { fails: 1 }]], 'no version settled without it');
 	dead = false;
 	d.pass(1);
-	assert.deepEqual([(await d.dream()).asked, d.lines()], [['entry 1 primary'], [rule('parcel')]]);
+	assert.deepEqual([(await d.dream()).asked, d.lines()], [['entry 1 primary', 'entry 1 primary'], [rule('parcel')]]);
 	d.pass(5);
 	assert.ok((await d.dream()).habits.versions > 0);
 	assert.deepEqual(d.changes().map((c) => [c.kind, c.version, c.added.length]), [['profile_version', 1, 1], ['profile_version', 2, 1]]);
@@ -419,39 +415,31 @@ test('one that no longer qualified when the check came waits for a version like 
 }, TOPICS.slice(0, 1)));
 
 test('no answer from any model is no failure of any line: half as many are asked about next, what the person said outright first, and one alone counts', using(async (d) => {
-	const theirs = d.s.readMemories().find((m) => m.content.includes('glacier'))!;
-	d.s.capture({ id: 'user:own:1', scope: '/p', kind: 'user', content: `From now on, always label every glacier with its owner before it leaves`, createdAt: ago(1) });
-	d.s.finishEvolution(d.s.beginEvolution('user:own:1')!, [{ kind: 'preference', content: 'Every glacier is labelled with its owner before it leaves' }], 'primary/model');
-	assert.ok(theirs);
+	const theirs = 'Every lantern is hung by the gate before dusk';
+	d.s.capture({ id: 'user:own:1', scope: '/p', kind: 'user', content: `From now on, always hang every lantern by the gate before dusk`, createdAt: ago(1) });
+	d.s.finishEvolution(d.s.beginEvolution('user:own:1')!, [{ kind: 'preference', content: theirs }], 'primary/model');
 	let dead = true;
-	d.on = (kind, _provider, input) => {
-		if (kind === 'entry' && dead) fails('timeout');
-		if (kind !== 'habits') return undefined;
-		// The habit call finds it last, and says that it was laid down for good.
-		const answer = JSON.parse(d.group(input)) as { patterns: { statement: string; lasting?: true }[] };
-		for (const p of answer.patterns) if (p.statement.includes('glacier')) p.lasting = true;
-		return JSON.stringify(answer);
-	};
+	d.on = (kind) => { if (kind === 'entry' && dead) fails('timeout'); };
 	const sizes: number[] = [];
 	for (let run = 0; run < 4; run++) {
 		d.checks = [];
 		await d.dream();
 		assert.ok(d.checks.every((c) => c.join() === d.checks[0]!.join()), 'the second model is asked the same');
 		sizes.push(d.checks[0]!.length);
-		assert.ok(d.checks[0]!.includes(rule('glacier')), `run ${run}: the one they said outright is among them`);
+		assert.ok(d.checks[0]!.includes(theirs), `run ${run}: the one they said outright is among them`);
 		assert.equal(d.state().patterns.filter((p) => p.check?.asks?.fails).length, run < 3 ? 0 : 1);
 		d.later();
 	}
-	assert.deepEqual(sizes, [6, 3, 2, 1]);
+	assert.deepEqual(sizes, [7, 4, 2, 1]);
 	// The models answer again: the others are not held up by the one that failed alone, and all of them come in.
 	dead = false;
 	const joined: number[] = [];
-	for (let run = 0; run < 8 && d.lines().length < 6; run++) { assert.deepEqual((await d.dream()).failures, []); joined.push(d.lines().length); d.later(); }
-	assert.deepEqual(d.lines(), TOPICS.map(rule).sort());
+	for (let run = 0; run < 8 && d.lines().length < 7; run++) { assert.deepEqual((await d.dream()).failures, []); joined.push(d.lines().length); d.later(); }
+	assert.deepEqual(d.lines(), [theirs, ...TOPICS.map(rule)].sort());
 	assert.equal(d.state().atMost, undefined, 'and nothing is left of it');
 	assert.equal(d.s.profileMembers().filter((m) => m.memory.profile!.basis === 'explicit').length, 1);
-	assert.deepEqual(joined, [1, 2, 3, 4, 5, 6]);
-	assert.deepEqual(d.changes().map((c) => [c.kind, c.added.length]), Array(6).fill(['profile_change', 1]), 'the one said outright once as well');
+	assert.deepEqual(joined, [2, 7], 'one of those that wait, and in the same run the one that failed alone, by itself');
+	assert.deepEqual(d.changes().map((c) => [c.kind, c.added.length]), Array(7).fill(['profile_change', 1]), 'the one said outright once as well');
 }));
 
 test('once a model answers, twice as many are asked about, until none is left out', using(async (d) => {

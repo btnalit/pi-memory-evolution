@@ -180,8 +180,11 @@ rename the tool to hide the conflict; an old installation would still run its ho
     evidence; no protected record touched; evidence never raised.
   - Last, with habits on (the default; `"habits": false` in `dream.json` turns them off),
     one call groups your `preference` and `decision` records into habits
-    ([when one is wrong](#when-a-habit-is-wrong)). When one would come in, a second call checks its wording against
-    what each session said, so habits take at most two answers a run. When the model gives none (it
+    ([when one is wrong](#when-a-habit-is-wrong)). When one would come in, another call checks its wording against
+    what each session said. A rule you stated outright ("from now on", "always") does not wait for that count:
+    the same check reads it in your own message and it joins at that dream, in the words it was recorded in, for the
+    project you said it in. It takes two answers that agree, so habits take at most four answers a run, and one when
+    nothing is new. When the model gives none (it
     times out, or is out of credit), one [stand-in](recovery.md#adaptive-stand-ins) is asked instead, and
     is asked first for the rest of that run when the model did not answer at all.
     When no model answers in two automatic runs in a row, a notice says so once, with the models
@@ -382,7 +385,7 @@ notice says nothing about a habit that stays too long, so look there at the ones
 
 | Command | What it does |
 | --- | --- |
-| `/memory forget <id>` | Takes one habit out. It is not inferred again; it comes back only if you state it outright afterwards, at the next dream that finds it, and not in exactly the forgotten words: those are never learned again. To have the same line back, run the command it printed |
+| `/memory forget <id>` | Takes one habit out. It is not inferred again; it comes back only if you state it outright afterwards, at the next dream, and **not in exactly the forgotten words**: those are never learned again. A line you stated is mostly in your own words, so to have the same one back, run the command it printed (`/memory undo <event-id>`); saying it again word for word does nothing |
 | `/memory correct <id> <replacement>` | Puts your own words in its place, as an ordinary preference: recalled as before, no longer listed as a habit |
 | `/memory profile undo [N] [global]` | Takes back a whole version, what is right in it too; by default the newest. It leaves alone what you changed since |
 | `/memory notmine --session <session>` | Stops counting a session that was not you, such as one a program typed in |

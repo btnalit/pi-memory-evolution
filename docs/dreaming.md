@@ -494,7 +494,8 @@ Every set-aside operation is counted by rule in the run report.
   routing. Dream outcomes are **not** credited to the route ledger, because it is a different
   contract. Refusals and quota still rest a route, since those are provider facts.
 - **One answer, whichever model gives it.** The two questions of [Phase 3](#phase-3--habits), finding
-  habits and the entry check, take one answer a run each, and two models' answers are never joined.
+  habits and the entry check, take one answer each time they are asked, and two models' answers are never joined.
+  Finding habits is asked once a run, the entry check up to three times ([Said outright](#phase-3--habits)).
   - A model that gives none (timeout, outage, authentication, credit, rate limit, refused request,
     too small a window) leaves the question to one stand-in, in the same run.
   - An answer that cannot be used, and a refusal for safety, are not taken to another model: the
@@ -570,7 +571,7 @@ memory. An invalid `dream.json` disables only dreaming, and status names the fil
 { "enabled": true, "minHours": 24, "minSessions": 5, "minChanges": 40, "groupsPerRun": 24, "callsPerRun": 6, "habits": true, "resident": false, "probeEvery": 4 }
 ```
 
-`habits` turns Phase 3's questions (at most two a run), and the weekly run for quiet users, on or off. It is on by
+`habits` turns Phase 3's questions (at most four a run), and the weekly run for quiet users, on or off. It is on by
 default (see [Phase 3](#phase-3--habits)); with it off, nothing new joins the profile, but
 the habits already in it are still counted, and leave at their next version when they no longer pass. Releases before 0.13.0 reject the key, so a
 `dream.json` that sets it turns dreaming off there; leave it out to keep the default. `resident`
@@ -621,7 +622,8 @@ routine it had kept as two is replaced whole). It also says whether the pattern 
 working or a one-off after all, what it is about (how the person works with the assistant, tools,
 format, process, or something else), and whether it is only about the project it was said in. The
 habits in the profile now are marked in what it reads, so it can tell the assistant following one
-from the person saying it. The host then
+from the person saying it. What it finds is only ever inferred: a rule the person said outright does not
+hang on this call ([Said outright](#phase-3--habits)). The host then
 checks everything it was told: every cited id must be one it sent; assistant restatements are
 dropped; a pattern called a one-off is set aside; a statement that shares no word with any record it
 cites is set aside, as the model groups and words but adds nothing, unless one of those records is in
@@ -682,8 +684,9 @@ session said together, or drop what limited it. So before a pattern joins, by an
 model call reads its wording beside what each session said, and the host counts again: a session that
 says no part of it is no evidence, and the whole of it must have been said more than once.
 
-- *When.* At most one such call a run, for one owner, with everything that would come in at that run
-  or has waited since a failed one; with nothing to come in there is none. The owner with the most to ask
+- *When.* One such call a run, for one owner, with everything that would come in at that run
+  or has waited since a failed one; with nothing to come in there is none. A second and a third are only
+  for what the person said outright, when the first has not settled it (below). The owner with the most to ask
   about goes first, and among equals the one whose lines went without an answer less often. A habit that left and
   comes back in the same wording is not asked about again. What a version settles without only because
   the check had not read it does not wait for the next version ([Between versions](#phase-3--habits)).
@@ -711,20 +714,23 @@ says no part of it is no evidence, and the whole of it must have been said more 
   that rules out something else, "as a PDF, not as a spreadsheet", may be put back or left out, and so
   may a bound, "no later than Friday".) Then nothing else in the answer counts, and none of the sessions
   read is taken to say the line; when the person had said the line outright, the run's report gives both
-  wordings, as it is asked about again only once they say it again. (Another language than the given one
-  cannot be compared, and is no answer.) What the host does not catch: a wording about something else
+  wordings, as it is asked about again only once they say it again. Another language than the given one
+  cannot be compared, and is no answer, like a wording with a number, a path or a name the records do not
+  hold; but what the person said outright then keeps the words it was recorded in, and the rest of the
+  answer counts. What the host does not catch: a wording about something else
   that shares a third of its words or more with the given one, and one turned round in other words than
   a "no" ("open on Sundays" as "closed on Sundays"). Either comes in only if it passes the two gates
   below by itself. A session that does not say the wording, not even in part, never counts for that
   pattern again. A pattern then comes in on two gates: the sessions that say it, whole or in part, must
   still pass the rule above (it is a habit), and the whole of it must be said in sessions of 2 different
-  days or more, no fewer sessions than say only part (the wording is right). A habit joins as said
-  outright only when the quoted words are, letter for letter, in the person's message, and the sentence
-  they stand in shares a word with the wording ("From now on" by itself says nothing of what; the words
-  that only lay a rule down do not count, a sentence of nothing else, "do that every time", is read with
-  the one before it, and two languages cannot be compared). Otherwise it waits on the two gates. A rule
-  and a request for the moment in one sentence are not told apart. One the profile already has gives its evidence to that line, which becomes theirs if they laid it down as a rule; one
-  use of a line stays out. A line is replaced only when the check says so and the whole of the newer
+  days or more, no fewer sessions than say only part (the wording is right). What the person said
+  outright needs neither, only the words that make it a rule: they must be, letter for letter, in the
+  person's message, and the sentence they stand in must share a word with the wording ("From now on" by
+  itself says nothing of what; the words that only lay a rule down do not count, a sentence of nothing
+  else, "do that every time", is read with the one before it, and two languages cannot be compared). A
+  rule and a request for the moment in one sentence are not told apart. A candidate the profile already
+  has, as the check says or in the line's very words, gives its evidence to that line, which becomes
+  theirs if they laid it down as a rule; one use of a line stays out. A line is replaced only when the check says so and the whole of the newer
   wording was said, in a session that counts for it, on or after the day the older one was last said; a
   reply that calls it both one use of a line and in its place keeps the line.
 - *Not asked twice.* What was turned down is asked again only when sessions not judged yet could open
@@ -734,8 +740,9 @@ says no part of it is no evidence, and the whole of it must have been said more 
   too many: the next run asks about half as many of that owner's (`atMost` in `dream_habits`), what the person said
   outright first, and twice as many again once a model answers. When a candidate asked about alone gets no
   answer, or a model did answer but refused, sent nothing that can be read, or left the candidate
-  out, that is a failure of each candidate concerned: the next run asks one at a time, and after three
-  failures in a row it waits for another session to say it, which the run reports.
+  out, that is a failure of each candidate concerned. The ones that never failed are asked about first,
+  all together; once there are none, the others one at a time. After three failures in a row a candidate
+  waits for another session to say it, which the run reports.
 
 From then on the wording stands. The habit call can add records to the line, never reword it (the run
 reports how often it tried); something the person says outright about it later is checked by itself
@@ -776,13 +783,31 @@ habit again unless they say it outright later (below); its pattern is kept so th
 state it join it rather than start it over. Taking the forget or the correction back brings the habit back as it was, with no event from
 dreaming. Habits a release before this one wrote are judged again at their clock's first version.
 
-**Said outright.** A habit the person said outright joins sooner. When a pattern rests on a record
-filed as their own words or their correction (`user_statement` or `manual_correction` evidence, not
+**Said outright.** What the person said outright joins sooner, and does not hang on the call that finds
+habits: that one would leave the same statement out in one run, call it a one-off in the next and put it
+under another line in a third. In every run the host makes a candidate of each record filed as their own
+words or their correction that stands (`user_statement` or `manual_correction` evidence, not
 taken back with `/memory notmine`, said in one of their own sessions; a correction counts from the
-day it was made, so only once a session says it again), that run's reply calls it lasting, and the
-check finds the words that make it a rule in their message, it joins at that run, in one `profile_change` event at the version its clock is on, with `basis:
-explicit`: no three sessions, no version to wait for. It is a habit record like any other, and the
-person's own record is left as it is. It leaves by the same exit line as any member, at a version.
+day it was made, so only once a session says it again), worded as that record is. None is made of a
+record a line in the profile already speaks for, nor of one from before the person turned a line down
+that rested on it, or that it says too, by the measure `/memory forget` lists
+[what may still say it](usage.md#local-storage-and-provenance) with. The habit call neither sees these candidates nor
+touches them, no category is asked of them, and they take no place from the habits it finds.
+
+The entry check settles whether such a statement lays a rule down, and not by one answer. One that quotes
+the words that make it a rule is a yes, one that quotes none is a no, and one that cannot be used, or
+quotes what is not in the message, is neither. Two that agree settle it. So a run makes up to three such calls: the first asks about everything that waits, the
+second and the third only about the statements not settled yet and what was said to be the same as one of
+them, the second in the reverse order. It stops when a call brings no answer or the person changes
+something meanwhile, and the next run goes on from the answers there are. A statement none of whose
+messages can be shown waits until there is one.
+
+With two yeses it joins at that run, in one `profile_change` event at the version its clock is on, with `basis:
+explicit`: no three sessions, no version to wait for, in the project it was said in. When a record it rests on
+was forgotten or corrected before that is written, by another process too, it is not, and the next run looks
+again. With two noes only that it was read is kept; a habit counted from several sessions may still say the
+same, and comes in by its count. It is a habit record like any other, and the
+person's own record is left as it is, often in the same words: forgetting either forgets both. It leaves by the same exit line as any member, at a version.
 If the person takes away what it rests on (forgets or corrects that record, marks it not theirs,
 disows its sessions, or a newer statement of theirs replaces it), the next run takes it out in one
 `profile_change` event, leaving its record's habit as it was so the event shows what it rested on, and
@@ -793,20 +818,22 @@ session that started on a later day and says it.) `dismissedAt` on the pattern k
 store an older release turned it down in has only the day of the run that saw it, `dismissedOn`, and
 what is said after that day counts. A summary that repeats what they had said before does not, and no
 count of sessions does. The entry check is shown the messages from after that time only, so an old
-rule does not make one of a later mention. It
-comes back in the wording it had, though that text was forgotten or corrected away, and from then on
-rests on what they said since: if they take that away too, it leaves again, whatever they had said
-before. A statement learned in exactly the forgotten words is the exception: such a text
-is never learned again, whatever it is about, so there is nothing for the pattern to rest on, and
-taking the forget back is the way. If they undo that leaving, it stays: only what they take away after the undo
+rule does not make one of a later mention. It comes back as a line of its own, in the words they used
+this time, and rests on what they said since: if they take that away too, it leaves again, whatever they
+had said before. A statement learned in exactly the forgotten words is the exception: such a text
+is never learned again, whatever it is about, so there is nothing to make a candidate of, and
+taking the forget back is the way. As a line is now mostly worded as they said it, that is met more often. (A
+line forgotten in an earlier release can come back once after the upgrade, when an older statement of theirs
+says it in clearly other words, or in another language. The notice says so, and forgetting it again is for good.) If they undo that leaving, it stays: only what they take away after the undo
 takes it out again. An inferred habit never replaces it, nor one they say outright in the same run
 (a replacement waiting on it is dropped); a newer one said outright does. A habit in the profile that
 the person then says outright becomes theirs in one `profile_change` event listing it as `rebased`,
-its habit counted again so it names what it now rests on;
+its habit counted again so it names what it now rests on. So it does when they type it in its very words;
+a summary that has it word for word has mostly copied it from the digest, and counts for nothing;
 nothing turns one back into an inferred habit but undoing that event, and after that undo only what
-they say outright in a later session makes it theirs again. Every way in (a version, a replacement, said outright) needs the pattern to be
+they say outright in a later session makes it theirs again. Both ways in as inferred (a version, a replacement) need the pattern to be
 about how the person works with the assistant, tools, format or process; a habit already in the
-profile is never taken out for that. The model can narrow where a habit applies to the one project
+profile is never taken out for that. What they said outright comes in whatever it is about. The model can narrow where a habit applies to the one project
 it is about (the project of its newest evidence), never widen it.
 
 **Being told.** What dreaming changed in the profile is said once, as a notice to the person (never

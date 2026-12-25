@@ -806,7 +806,10 @@ export class MemoryStore {
 		const id = claimId(source.scope, item.kind, content);
 		if (this.get(id) || this.isBlocked(source.scope, fingerprint(content))) return undefined;
 		// Also respect forgotten legacy records whose ids predate content-addressing.
-		if (this.db.prepare("SELECT 1 FROM memories WHERE scope=? AND hash=? AND id!=?").get(source.scope, fingerprint(content), refiling ?? "")) return undefined;
+		// A habit dreaming found is no record of what the person said: a message they typed in its very words is filed beside
+		// it (F43). Only that: a summary that has it word for word mostly copied it from the digest.
+		const beside = source.kind === "user" && !source.automated ? " AND NOT (json_type(data,'$.habit') IS NOT NULL AND json_extract(data,'$.status')!='forgotten')" : "";
+		if (this.db.prepare(`SELECT 1 FROM memories WHERE scope=? AND hash=? AND id!=?${beside}`).get(source.scope, fingerprint(content), refiling ?? "")) return undefined;
 		return { id, kind: item.kind, content, scope: source.scope, sourceEntryId: source.id,
 			createdAt: source.createdAt, updatedAt: source.createdAt, revision: 1, layer: "durable", status: "provisional",
 			evidence: sourceEvidence(source, method),
@@ -1740,10 +1743,13 @@ export class MemoryStore {
 		return this.transaction(() => {
 			checkProfilePlan(plan, (id) => this.get(id));
 			const nominated = this.dreamContext().pendingTargets;
-			for (const group of plan.groups) for (const m of group.changes) {
-				const current = this.get(m.id), revision = group.expected.get(m.id);
-				if (revision !== undefined ? !current || current.revision !== revision || !active(current) || nominated.has(m.id)
-					: current && (active(current) || current.revision !== m.revision - 1)) return undefined;
+			const stands = (id: string, revision: number) => { const m = this.get(id); return !!m && m.revision === revision && active(m); };
+			for (const group of plan.groups) {
+				if ([...group.expected].some(([id, revision]) => !stands(id, revision))) return undefined;
+				for (const m of group.changes) {
+					const current = this.get(m.id);
+					if (group.expected.has(m.id) ? nominated.has(m.id) : current && (active(current) || current.revision !== m.revision - 1)) return undefined;
+				}
 			}
 			// One write in several scopes is one change (T4 convention 18): its events share a key.
 			const change = plan.groups.length > 1 ? randomUUID().replaceAll("-", "").slice(0, 12) : undefined;

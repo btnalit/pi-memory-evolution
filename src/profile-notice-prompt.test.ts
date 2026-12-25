@@ -144,7 +144,7 @@ test('a habit said outright joins between versions: said at the next session as 
 		await e.prompt('hello');
 		const lines = said_(e.notes, /^Profile/u)[0]!.split('\n');
 		assert.equal(lines[0], VERSION_LINE);
-		const m = /^Profile \(this project\): added "Use pnpm for installs" \(stated\)\. Undo: \/memory undo (\S+)$/u.exec(lines[1]!);
+		const m = /^Profile \(this project\): added "Always use pnpm for installs\." \(stated\)\. Undo: \/memory undo (\S+)$/u.exec(lines[1]!);
 		assert.ok(m, lines.join('\n'));
 		await e.run(`undo ${m![1]}`);
 		assert.ok(!(await f.store((s) => s.readMemories().some((r) => r.profile?.basis === 'explicit'))), 'undone: no longer in the profile');
@@ -262,7 +262,7 @@ test('/memory status shows the profile that applies here, with D and the session
 		await e.run('profile');
 		const view = e.notes.at(-1)!.split('\n');
 		assert.equal(view[0], 'Profile here: 2 member(s). /memory forget <id> takes one out; /memory profile undo [N] [global] undoes a version.');
-		assert.match(view[1]!, /^- \S+ \(stated\) Use pnpm for installs; applies in this project; since version 1; last said \d{4}-\d{2}-\d{2}$/u);
+		assert.match(view[1]!, /^- \S+ \(stated\) Always use pnpm for installs\.; applies in this project; since version 1; last said \d{4}-\d{2}-\d{2}$/u);
 		assert.match(view[2]!, /^- \S+ \(inferred\) Run the full check before opening a pull request; applies in this project; since version 1; last said \d{4}-\d{2}-\d{2}$/u);
 		// The person forgets the inferred one: D is 1, and the block this session has one line left.
 		await e.run(`forget ${view[2]!.split(' ')[1]}`);
@@ -421,7 +421,7 @@ test('with habits off a host is told nothing and nothing is marked; without /mem
 		writeFileSync(join(f.stateDir, 'dream.json'), JSON.stringify({ habits: true }));
 		const e = await f.extension(); await e.prompt('hello'); await e.shutdown();
 		assert.equal(given.length, 1);
-		assert.equal(given[0]!.text, 'Profile version 1 (this project): added "Run the full check before opening a pull request".\nProfile (this project): added "Use pnpm for installs" (stated).');
+		assert.equal(given[0]!.text, 'Profile version 1 (this project): added "Run the full check before opening a pull request".\nProfile (this project): added "Always use pnpm for installs." (stated).');
 	} finally { f.close(); }
 	const g = await load(false, { commands: false });
 	try {
