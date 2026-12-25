@@ -2,6 +2,24 @@
 
 All notable changes to pi-memory-evolution are documented here.
 
+## [0.15.0](https://github.com/btnalit/pi-memory-evolution/compare/v0.14.0...v0.15.0) (2026-12-25)
+
+
+### Features
+
+* **host:** give each digest line with its record ([#169](https://github.com/btnalit/pi-memory-evolution/issues/169)) ([71037cc](https://github.com/btnalit/pi-memory-evolution/commit/71037cc00d7443a5f7e3b3e0fa96ba11c6fc21ef))
+
+
+### Bug Fixes
+
+* **dream:** date a turned-down habit by the person's own act ([#170](https://github.com/btnalit/pi-memory-evolution/issues/170)) ([5235b11](https://github.com/btnalit/pi-memory-evolution/commit/5235b11c2f0e5c736adba58395343ad92a42db4c))
+* **learning:** keep what the person forgot or corrected out of later summaries ([#167](https://github.com/btnalit/pi-memory-evolution/issues/167)) ([61e63d7](https://github.com/btnalit/pi-memory-evolution/commit/61e63d7793a65b2711381b44a4bea6a87d135584))
+
+
+### Automation
+
+* **release:** wait longer for npm to show a published version ([#171](https://github.com/btnalit/pi-memory-evolution/issues/171)) ([391cc9b](https://github.com/btnalit/pi-memory-evolution/commit/391cc9b6eb9278f5fc2c1f1b3343d5406fe4b72c))
+
 ## [0.14.0](https://github.com/btnalit/pi-memory-evolution/compare/v0.13.1...v0.14.0) (2026-12-24)
 
 
