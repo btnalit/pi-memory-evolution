@@ -225,13 +225,21 @@ test('a reply\'s one-off is set aside; lasting, category and scope are read as g
 	assert.match(HABIT_PROMPT, /"lasting":true,"category":"process","scope":"anywhere"/u);
 });
 
-test('a statement shares a word with a record it cites, or is set aside; one in a script no record shares is kept unchecked', () => {
+test('a statement shares a word with a record it cites, or is set aside; one that a record in another language may say is kept unchecked', () => {
 	assert.equal(wordedFrom('Run the full check before a PR', ['Always run npm run check first']), 'same');
 	assert.equal(wordedFrom('Deploy to production on Fridays', ['Always run npm run check first']), 'other', 'adds what its records do not say');
 	assert.equal(wordedFrom('The user prefers that, always', ['The user would always use it']), 'not compared', 'only common words: nothing to compare');
 	assert.equal(wordedFrom('提交前先跑完整检查', ['Always run npm run check first']), 'not compared', 'Chinese over English records');
 	assert.equal(wordedFrom('提交前先跑完整检查', ['用户希望提交前跑检查', 'Run the check']), 'same', 'CJK pairs');
 	assert.equal(wordedFrom('周五才部署', ['提交前跑检查']), 'other', 'CJK with nothing in common');
+	// F42: an English name in a Chinese sentence does not make it comparable with English, nor its missing word another statement.
+	assert.equal(wordedFrom('装包一律用 pnpm，不用 npm', ['Install dependencies with corepack']), 'not compared', 'mixed over English');
+	assert.equal(wordedFrom('Reply in English', ['用户希望用 PostgreSQL 存数据']), 'not compared', 'English over mixed');
+	assert.equal(wordedFrom('装包一律用 pnpm', ['Always install with pnpm']), 'same', 'a word in common is one in any language');
+	assert.equal(wordedFrom('装包一律用 pnpm', ['周五才部署到 staging']), 'other', 'mixed over mixed');
+	assert.equal(wordedFrom('提交前先跑完整检查', ['周五才部署', 'Run the check']), 'not compared', 'one record may say it');
+	assert.equal(wordedFrom('提交前先跑完整检查', ['周五才部署', '端口改成八千']), 'other', 'none does');
+	assert.equal(wordedFrom('提交前先跑完整检查', []), 'not compared');
 	const records = [pref('Run the check before a PR', 's1', 9), pref('Run the check before pushing', 's2', 5)];
 	const judged = judgeHabits(JSON.stringify({ patterns: [
 		{ statement: 'Run the check before a PR', cites: ['r1', 'r2'] },

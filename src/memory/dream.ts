@@ -46,7 +46,7 @@ export interface DreamReport {
 	/** Operations the host set aside, and why, by rule. */
 	setAside: Record<string, number>;
 	/** Habits (patterns.ts): records read, patterns known after the run, habit records written.
-	 * `notCompared`: statements kept unchecked, as no record they cite shares a script with them. `checked`: the
+	 * `notCompared`: statements kept unchecked: no word shared, and a record in another language (`wordedFrom`). `checked`: the
 	 * patterns the entry check was asked about (F20). `unanswered`: habits were asked for and no usable answer
 	 * came, with each model tried and why (`model: code`). Not set when a call that could have brought one was
 	 * held back: then nothing is known of the models. */

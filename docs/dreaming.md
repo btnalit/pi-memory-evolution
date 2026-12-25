@@ -624,8 +624,10 @@ habits in the profile now are marked in what it reads, so it can tell the assist
 from the person saying it. The host then
 checks everything it was told: every cited id must be one it sent; assistant restatements are
 dropped; a pattern called a one-off is set aside; a statement that shares no word with any record it
-cites, where the two can be compared (both with Latin words, or both with CJK text), is set aside, as
-the model groups and words but adds nothing; numbers in the reply are never read. What a tool
+cites is set aside, as the model groups and words but adds nothing, unless one of those records is in
+another language (one with Chinese, Japanese or Korean text, English names in it or not, the other
+without): that one may say it in other words, so the statement is kept and left to the entry check;
+numbers in the reply are never read. What a tool
 reported (`tool_observation` evidence) is never read for habits. Records said only in sessions that are not the person's own are dropped: sessions nobody
 typed in (see [usage](usage.md#what-happens-automatically)) and sessions the person marked with
 `/memory notmine --session`. So are records the person said are not their words (`/memory notmine`):
