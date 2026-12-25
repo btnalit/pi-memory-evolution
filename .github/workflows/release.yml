@@ -95,7 +95,7 @@ jobs:
     needs: [plan, verify]
     if: needs.plan.outputs.tag != ''
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     environment: npm
     permissions:
       contents: write
