@@ -555,6 +555,8 @@ The default is automatic with occasional observation, so everything a person nee
     undo rule; `/memory correct` and `/memory forget` still work there.
   - Profile events are undone record by record and are not marked this way: see
     [undoing a version](#phase-3--habits).
+- **An undo takes the sessions back too.** A record that stood for another was counted as said where
+  that one was; once they are two again it is not. See [Sessions, not counts](#phase-3--habits).
 - `/memory history` lists one entry per group, and `/memory explain <id>` shows `mergedFrom` and
   `supersededBy`.
 
@@ -877,15 +879,25 @@ a value the person has since changed looking fresh. Not when the session was a p
 session by the digest or `memory_recall`: then the summary is the agent's echo. Not for a project
 state either: its seven-day cap is what retires stale progress, so a later summary that repeats an
 old `[in_progress]` line does not keep it alive (it is dropped as a duplicate, as before). A person's own
-statement that confirms a record adds its session too. Dreaming's hygiene and merges keep the
-sessions of the records they retire on the one that stands, and a reworded record keeps its own. A
+statement that confirms a record adds its session too. What dreaming merges away, or retires because
+another record says the same (hygiene's duplicates and contained records, a model's `duplicate`),
+leaves its sessions with the one that stands, down a chain of them to the last, with what was said
+while the model answered; one replaced by another value does not. A reworded record keeps its own. A
 correction that changes what a record says starts its list afresh (an undo gives the old list back),
 and a later summary repeating the text it replaced, or any text the person forgot, adds nothing;
-one repeating the corrected text word for word adds its session to the corrected record. A record
+nor does any other wording the record had before, only the corrected text itself, word for word. A record
 an older release corrected may still carry the old text's sessions: those before the day of the
-correction are not counted. The 30-day evaluation found this the
-signal that separates a habit from noise: the share of sessions a thing comes up in, never how often
-it was written down.
+correction are not counted.
+
+Undoing dreaming's change says its records are not one, so the sessions go back as well: each record
+has those it had before the change again, and those of a record that came back no longer count for the
+one it had gone for. That counts rather too few than too many. A session that said both is taken from
+the one that stayed, unless it is that one's own source; what was said since a merge counts for
+neither; and undoing the undo does not hand the sessions over a second time. A summary that
+repeats, word for word, a record dreaming merged away or retired adds nothing either.
+
+The 30-day evaluation found this the signal that separates a habit from noise: the share of sessions
+a thing comes up in, never how often it was written down.
 
 **First run, then only what changed.** The first run reads every record (newest first, up to 64 KB;
 the rest waits for the next run): that is the backfill. Later runs read only the records changed since,
@@ -992,7 +1004,7 @@ No process ancestry or session-file checks to tell programs apart; the speaker r
 | Addition | Older releases |
 |---|---|
 | Memory fields `supersededBy` (id) and `mergedFrom` (≤8 ids) | Ignored. Validation does not reject unknown fields, and records keep valid evidence |
-| Memory fields `seen` (≤24 session/day pairs) and `habit` (cites and counts) | Ignored. A habit is an ordinary preference to them, kept until forgotten |
+| Memory fields `seen` (≤24 session/day pairs) and `habit` (cites and counts) | Ignored. A habit is an ordinary preference to them, kept until forgotten. What dreaming in 0.8.0 to 0.12.2 merged or retired lost its sessions, and up to 0.15.0 what a model retired as a duplicate did; they are not filled in after an upgrade, which counts on from there |
 | Events with actor `local` or `model` | Existing values |
 | Evidence `{basis, model}` on merged records | Existing combinations only |
 | Tables `dream_runs` and `dream_seen`; metadata `dream`, `dream_lease`, `dream_habits` | Ignored |

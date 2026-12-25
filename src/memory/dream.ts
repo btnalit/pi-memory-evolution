@@ -16,7 +16,7 @@ import { emptyHabitState, habitId, HABIT_INPUT_BYTES, habitInput, habitMaterial,
 import { member, onProbe, planProfile, PROBE_WHY, recoverClock, turnDown, type Asked, type ProbeOut, type ProfilePlan } from "./profile.ts";
 import { askNow, ENTRY_PROMPT, entryCall, failed, judgeEntries, markWaiting, settleEntries, type Refused, type Settling } from "./entry.ts";
 import { quotesOf } from "./quality.ts";
-import { seenOf } from "./seen.ts";
+import { handedOn, seenOf, type Gone } from "./seen.ts";
 import { dayBook } from "./data-days.ts";
 import { blockOn } from "./resident.ts";
 import { Overtaken } from "./erase.ts";
@@ -204,8 +204,7 @@ export async function runDream(base: MemoryStore, ctx: ExtensionContext, signal:
 			if (store.applyDream(changes, expected, "local", `Dream ${runId} hygiene: ${plan.rule}=${changes.length}`, plan.rule === "conflicts")) {
 				report.hygiene[plan.rule] += changes.length; report.events++;
 				// A duplicate, or a record another says all of, was said where the one that stands now was too.
-				if (plan.rule === "duplicates" || plan.rule === "contained")
-					for (const { id, by } of plan.retire) if (by) store.addSeen(by, seenOf(byIdBefore.get(id)!));
+				if (plan.rule === "duplicates" || plan.rule === "contained") handOn(store, plan.retire.filter((r): r is Gone => !!r.by));
 			}
 		}
 		// Phase 2: the groups worth a model call, packed several to a call.
@@ -266,6 +265,7 @@ export async function runDream(base: MemoryStore, ctx: ExtensionContext, signal:
 					const event = store.applyDream(plan.changes, plan.expected, "model",
 						`Dream ${runId} ${reply.model}: ${plan.label} merged ${plan.merged + plan.mergedAway}→${plan.merged} retired=${plan.retired} rewritten=${plan.rewritten}`);
 					if (!event) continue; // something moved since selection: the group stays for later
+					handOn(store, plan.gone);
 					removed += plan.retired + plan.mergedAway; report.events++;
 					report.merged += plan.merged; report.mergedAway += plan.mergedAway; report.retired += plan.retired; report.rewritten += plan.rewritten;
 				}
@@ -497,6 +497,12 @@ async function checkEntries(store: MemoryStore, ctx: ExtensionContext, primary: 
 	}
 	for (const [label, v] of verdicts) if (typeof v === "string") { aside(`entry check: ${v}`); giveUp(call.candidates.get(label)!.asked, v); }
 	settleEntries(call, verdicts, { ...c, aside, refused: (r) => (report.refused ??= []).push(r) });
+}
+
+/** Where the records that went were said counts for the one that says the same now. Read as the store has them now: one may
+ * have been given another's just before, or been said again while the model answered. */
+function handOn(store: MemoryStore, gone: readonly Gone[]): void {
+	for (const [by, pairs] of handedOn(gone, (id) => { const m = store.memory(id); return m ? seenOf(m) : []; })) store.addSeen(by, pairs);
 }
 
 /** What a profile event says it did, for the person reading history. */
