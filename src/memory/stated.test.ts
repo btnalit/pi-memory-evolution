@@ -459,6 +459,33 @@ test('of two statements read together the later takes the place of the earlier, 
 	})();
 });
 
+test('one answer that names another statement by mistake ends nothing: it takes both that settle the newer, a no or the end of a run between them or not', async () => {
+	const other = 'From now on every branch is named after its ticket';
+	// What each call says of the newer and of the older: `+` a rule, `>` a rule that takes the older's place, `-` none; `|` ends
+	// the run, as the person marks something else not theirs while the call before it is out.
+	for (const [newer, older, lines] of [
+		['>+', '++', [RULE, other]], ['+>', '++', [RULE, other]], ['>>', '++', [other]],
+		['>-+', '+-+', [RULE, other]], ['+->', '+-+', [RULE, other]], ['->+', '+-+', [RULE, other]], ['>->', '+-+', [other]], ['->>', '+-+', [other]],
+		['>|+', '+|+', [RULE, other]], ['+|>', '+|+', [RULE, other]], ['>|>', '+|+', [other]], ['>-|>', '+-|+', [other]],
+		// The older is a line of the profile by the last call, and of a line one answer does.
+		['+->', '++', [other]],
+	] as [string, string, string[]][]) await using(async (s, dir) => {
+		work(s);
+		stated(s, 'u1', 6, RULE); stated(s, 'u2', 5, other);
+		const spare = stated(s, 'u3', 4, 'The spare keys are in the drawer'), said = [older, newer].map((x) => x.replace('|', ''));
+		const m = model((c, call, all) => {
+			if (c.statement === spare.content) return none;
+			if (call === newer.indexOf('|') && !s.memory(spare.id)!.notMine) s.notMine([spare.id]);
+			const answer = said[c.statement === RULE ? 0 : 1]![call - 1];
+			return answer === '-' ? none : { ...whole(c), replaces: answer === '>' ? [...all.entries, ...all.candidates].filter((x) => x.statement === RULE).map((x) => x.id) : [] };
+		});
+		await dream(s, m);
+		assert.equal(m.calls.length, newer.includes('|') ? newer.indexOf('|') : newer.length, 'fixture');
+		for (let run = 0; run < 2; run++) { hourLater(dir); await dream(s, m); }
+		assert.deepEqual([profile(s).map(([content]) => content), m.calls.length], [lines, said[1]!.length], `${newer} ${older}`);
+	})();
+});
+
 test('statements take no place from the habits that are found, and one that was settled is not asked about again', using(async (s, dir) => {
 	work(s);
 	const topics = ['parcel', 'walrus', 'ledger', 'copper', 'saffron', 'glacier', 'lantern', 'harbor', 'thimble', 'juniper'], rule = (t: string) => `Label every ${t} with its owner`;

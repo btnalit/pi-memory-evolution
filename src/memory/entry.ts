@@ -401,27 +401,31 @@ export const HELD = {
 	turned: "entry check: worded as another line than the one asked about",
 } as const;
 
-/** Counts an answer about a statement of the person's own; true when that settles it. */
-function vote(p: Pattern, yes: boolean): boolean {
-	const c = p.check ??= {}, { fails: _fails, down: _down, votes = [0, 0], ...asks } = c.asks ?? {}, at = yes ? 0 : 1;
+/** Counts an answer about a statement of the person's own, and `named`, the other statements it says that one takes the
+ * place of; true when that settles it. */
+function vote(p: Pattern, yes: boolean, named: string[]): boolean {
+	const c = p.check ??= {}, { fails: _fails, down: _down, votes = [0, 0], over, ...asks } = c.asks ?? {}, at = yes ? 0 : 1;
+	// Only what every answer that finds a rule named: one that names a rule by mistake does not end it for good.
+	const agreed = !yes ? over : votes[0] ? (over ?? []).filter((key) => named.includes(key)) : named;
 	const now: [number, number] = [votes[0], votes[1]];
 	now[at]++;
-	c.asks = { ...asks, votes: now };
+	c.asks = { ...asks, votes: now, ...(agreed?.length ? { over: agreed } : {}) };
 	return now[at] >= VOTES;
 }
 /** What the verdicts do to the list of patterns; the profile itself follows when it is planned again. Returns the
  * patterns (keys) said to be the same as, or one use of, a statement of the person's own that is not settled yet: what
  * they are waits for that, and they are asked about once more beside it. */
 export function settleEntries(call: EntryInput, verdicts: ReadonlyMap<string, Verdict | string>, s: Settling): Set<string> {
-	const unsettled = new Set<string>(), waits = new Set<string>();
+	const unsettled = new Set<string>(), waits = new Set<string>(), keyOf = (label: string) => call.candidates.get(label)!.asked.pattern.key;
 	for (const [label, { asked }] of call.candidates) if (byVote(asked)) {
 		const v = verdicts.get(label);
-		if (!v || typeof v === "string" || !vote(asked.pattern, !!v.says)) unsettled.add(label);
+		if (!v || typeof v === "string" || !vote(asked.pattern, !!v.says, (v.over ?? []).map(keyOf))) unsettled.add(label);
 	}
 	// The person changed their mind between two statements read together: the later one, to the message, is the rule once it
-	// is settled, and the other is none, whatever was said of it. Only that it was read is kept.
+	// is settled, by answers that all say so, and the other is none, whatever was said of it. Only that it was read is kept.
 	const gone = new Set<string>(), at = (label: string) => Math.max(...call.candidates.get(label)!.asked.count.basis.map((id) => Date.parse(s.byId.get(id)!.evidence!.at)));
 	for (const [label, v] of verdicts) if (typeof v === "object" && !unsettled.has(label)) for (const older of v.over ?? []) {
+		if (!call.candidates.get(label)!.asked.pattern.check?.asks?.over?.includes(keyOf(older))) continue;
 		if (at(label) > at(older)) gone.add(older); else s.aside(HELD.earlier);
 	}
 	for (const label of gone) { const { pattern, count } = call.candidates.get(label)!.asked; pattern.check = { heard: [...count.basis] }; }
@@ -593,8 +597,8 @@ export function markWaiting(state: HabitState, waiting: readonly Asked[]): void 
 	for (const p of state.patterns) {
 		const a = by.get(p.key);
 		if (a) {
-			const c = p.check ??= {}, { fails, down, due, votes } = c.asks ?? {};
-			c.asks = { ...(fails ? { fails } : {}), ...(down ? { down } : {}), ...(due || a.due ? { due: true as const } : {}), ...(votes ? { votes } : {}) };
+			const c = p.check ??= {}, { fails, down, due, votes, over } = c.asks ?? {};
+			c.asks = { ...(fails ? { fails } : {}), ...(down ? { down } : {}), ...(due || a.due ? { due: true as const } : {}), ...(votes ? { votes } : {}), ...(over ? { over } : {}) };
 			for (const key of a.claims) if (!c.claims?.[key]) (c.claims ??= {})[key] = [];
 		} else if (p.check) delete p.check.asks;
 		if (p.check) { const check = tidyCheck(p.check); if (check) p.check = check; else delete p.check; }

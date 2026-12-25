@@ -805,8 +805,10 @@ messages can be shown waits until there is one.
 
 When the person changed their mind and both records stand, because learning did not see that the one replaces the
 other, the check is asked whether one candidate takes the place of another, too. Only the later comes in then:
-later by the time of the message, and only where the one holds wherever the other does. The host does not
-judge by itself that two rules contradict each other, so when the check does not say so, both come in.
+later by the time of the message, and only where the one holds wherever the other does. Both answers that make
+the later one a rule must say so: one that names another by mistake ends nothing. (Of a line already in the
+profile one answer does, as for any line.) The host does not judge by itself that two rules contradict each
+other, so when the check does not say so, or only once, both come in.
 
 With two yeses it joins at that run, in one `profile_change` event at the version its clock is on, with `basis:
 explicit`: no three sessions, no version to wait for, in the project it was said in. One rule said in two projects

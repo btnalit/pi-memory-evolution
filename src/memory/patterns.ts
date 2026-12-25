@@ -148,8 +148,9 @@ export interface Check {
 	/** It waits to be asked: `fails`, the calls in a row that gave no usable answer; `down`, the sessions it
 	 * had when it was set down after MAX_CHECK_FAILURES of them, until another one says it; `due`, a version settled
 	 * that it would have joined, had the check read it by then (F39); `votes`, how often a statement of the person's own
-	 * was found to lay down a rule, and how often not, until one of them is VOTES (F43). */
-	asks?: { fails?: number; down?: string[]; due?: true; votes?: [yes: number, no: number] };
+	 * was found to lay down a rule, and how often not, until one of them is VOTES, and `over`, the other statements (keys)
+	 * that every answer finding a rule said it takes the place of (F43). */
+	asks?: { fails?: number; down?: string[]; due?: true; votes?: [yes: number, no: number]; over?: string[] };
 }
 /** The same answers it takes to settle whether a statement of the person's own lays down a rule (F43). */
 export const VOTES = 2;
@@ -189,7 +190,7 @@ function readCheck(value: unknown): Check | undefined {
 	const plain = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
 	if (plain(v.claims)) out.claims = Object.fromEntries(Object.entries(v.claims).filter((e): e is [string, string[]] => str(e[0], 64) && strs(e[1])));
 	if (plain(v.asks)) out.asks = { ...(Number.isSafeInteger(v.asks.fails) && v.asks.fails! > 0 ? { fails: v.asks.fails } : {}), ...(strs(v.asks.down) ? { down: v.asks.down } : {}), ...(v.asks.due === true ? { due: true as const } : {}),
-		...(Array.isArray(v.asks.votes) && v.asks.votes.length === 2 && v.asks.votes.every((n) => Number.isSafeInteger(n) && n >= 0 && n < VOTES) ? { votes: v.asks.votes } : {}) };
+		...(Array.isArray(v.asks.votes) && v.asks.votes.length === 2 && v.asks.votes.every((n) => Number.isSafeInteger(n) && n >= 0 && n < VOTES) ? { votes: v.asks.votes } : {}), ...(strs(v.asks.over) ? { over: v.asks.over } : {}) };
 	return tidyCheck(out);
 }
 /** A check without its empty parts, its lists cut to the newest; none when nothing is left. */
