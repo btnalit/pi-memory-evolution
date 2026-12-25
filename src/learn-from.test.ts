@@ -392,3 +392,75 @@ test('createMemoryEvolution refuses a fixed learnFrom that names no time, and pa
 		assert.match(notes[0]!, /\nLearning starts from: 2026-12-23T09:00:00\.000Z \(set by the host\)/u);
 	} finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// F34, invariant I18: the person forgets or corrects one record and erases nothing. The conversation goes on with all of
+// it, and its summaries say it again in other words (src/memory/refused.test.ts has the lines one by one).
+type Step = { chat: Conversation; p: Awaited<ReturnType<typeof boot>>; act: () => void; open: (chat: Conversation, options?: Partial<MemoryEvolutionDependencies>) => ReturnType<typeof boot> };
+type Admin = ReturnType<typeof openMemoryAdmin>;
+const TOLD = `## Constraints & Preferences\n- Deploy ${OLD}, always; ${PERSON} is the contact.`, FOOTER = '\n## Progress\n- The footer is fixed on staging.', WORDED = `Releases switch over ${OLD}.`;
+/** The rule is learned, by a model that puts it in its own words wherever a summary still says it; then `steps`, in which
+ * the person acts on the record; then another session, so what waited is learned from. `since` is what went out after the
+ * act, `left` what memory holds of the rule in the end. */
+async function goingOn(act: (admin: Admin, id: string) => void, steps: (step: Step) => Promise<void>, traced = false): Promise<{ since: Call[]; left: string[]; stored: string }> {
+	const calls: Call[] = [], out = { since: calls, left: [] as string[], stored: '' };
+	const complete: MemoryEvolutionDependencies['complete'] = async (_c, _p, input) => {
+		const call = JSON.parse(input) as Call, { source } = call; calls.push(call);
+		return { model: 'p/main', text: JSON.stringify({ memories: source.content.includes(OLD) ? [{ kind: 'preference', content: source.id.startsWith('user:') ? `Always deploy ${OLD}, the contact is ${PERSON}.` : WORDED }] : [] }) };
+	};
+	const rule = (admin: Admin) => admin.list().filter((m) => m.status !== 'forgotten' && m.content.includes(OLD));
+	await running({ complete }, async ({ stateDir, chat, p }) => {
+		if (traced) rows(stateDir, "INSERT INTO resident_shown VALUES ('old','a-habit','a-pattern','2026-12-23T00:00:00Z')");
+		const open: Step['open'] = (on, options = {}) => boot(on, stateDir, { complete, ...options });
+		await steps({ chat, p, open, act: () => { page(stateDir, (admin) => act(admin, rule(admin)[0]!.id)); calls.length = 0; chat.now = Date.now(); } });
+		const last = await open(new Conversation('last', Date.now())); await last.settled(); await last.stop();
+		assert.equal(pending(stateDir), 0, 'nothing waits');
+		out.left = page(stateDir, rule).map((m) => m.content); out.stored = JSON.stringify(sources(stateDir));
+	});
+	return out;
+}
+const forget = (admin: Admin, id: string) => { admin.forget(id); }, correct = (admin: Admin, id: string) => { admin.correct(id, `Always deploy canary, the contact is ${PERSON}.`); };
+
+test('one record forgotten or corrected, and the conversation goes on: no summary of it brings that back, the rest is learned', async () => {
+	for (const [did, act] of [['forgotten', forget], ['corrected', correct]] as const) for (const [then, steps] of [
+		['compacted', async ({ p, act }) => { act(); await p.turn('Fix the footer.'); await p.compact(TOLD + FOOTER); await p.settled(); await p.stop(); }],
+		['ended', async ({ p, act }) => { act(); await p.turn('Fix the footer.', 12, ECHO); await p.stop(); }],
+		['in another conversation that had recalled it', async ({ p, act, open }) => {
+			await p.stop();
+			const other = await open(new Conversation('other', Date.now() - 60_000)); await other.turn('How do we deploy?', 0, ECHO); act();
+			await other.compact(TOLD + FOOTER); await other.settled(); await other.stop();
+		}],
+		['a summary waited already', async ({ p, chat, act, open }) => {
+			await p.stop();
+			const held = await open(chat, { beforeRequest: () => false }); await held.compact(TOLD.replace('- ', '') + FOOTER); act(); await held.stop();
+		}],
+	] as [string, (step: Step) => Promise<void>][]) {
+		const { since, left } = await goingOn(act, steps), why = `${did}, ${then}`;
+		assert.match(JSON.stringify(since), /footer/u, `${why}: the rest is sent`);
+		assert.doesNotMatch(JSON.stringify(since), new RegExp(OLD, 'u'), why);
+		assert.deepEqual(left, [], why);
+	}
+});
+
+test("forgotten in a session that showed the resident block: the person's own turns do not carry it either", async () => {
+	const { since } = await goingOn(forget, async ({ p, act }) => { act(); await p.turn('Fix the footer.'); await p.compact(TOLD + FOOTER); await p.settled(); await p.stop(); }, true);
+	assert.deepEqual(since.map((call) => call.source.turns), [['Fix the footer.']]);
+	assert.doesNotMatch(JSON.stringify(since), new RegExp(`${OLD}|${PERSON}`, 'u'));
+});
+
+test('a summary with nothing else in it is not sent at all', async () => {
+	const { since, stored } = await goingOn(forget, async ({ p, act }) => { act(); await p.compact(TOLD); await p.settled(); await p.stop(); });
+	assert.deepEqual(since, []);
+	assert.match(stored, /"compact:old:/u, 'but the stretch is filed');
+});
+
+test('what the person says again right after, not learned yet, or takes back, is learned from the summary as before', async () => {
+	const again = await goingOn(forget, async ({ p, chat, act, open }) => {
+		act(); await p.stop();
+		const held = await open(chat, { beforeRequest: () => false }); await held.turn(`Remember again: ${RULE}`); await held.compact(TOLD + FOOTER); await held.stop();
+	});
+	assert.deepEqual(again.since.map((call) => call.source.content), [`Remember again: ${RULE}`, TOLD + FOOTER]);
+	assert.ok(again.left.includes(WORDED));
+	const undone = await goingOn((admin, id) => { admin.correct(id, 'Always deploy canary.'); admin.undo(admin.get(id)!.history[0]!.id); }, async ({ p, act }) => { act(); await p.compact(TOLD + FOOTER); await p.settled(); await p.stop(); });
+	assert.deepEqual(undone.since.map((call) => call.source.content), [TOLD + FOOTER]);
+	assert.ok(undone.left.includes(WORDED));
+});

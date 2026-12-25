@@ -521,6 +521,39 @@ from unrelated origins. Suppression hashes and same-origin conflict controls ret
 boundary. Some truly equivalent cross-origin corrections will consequently coexist;
 explicit controls are available without becoming approval gates for automatic learning.
 
+### What a summary may not teach again
+
+A forget, a correction and an undo block the text of a record by its hash. The conversation
+it was learned in goes on, and the model that summarizes it says the same in other words, which a hash does not catch. So
+`memory/refused.ts` reads such a summary line by line and leaves out what says again something the person turned down:
+
+1. **Which sources.** Summaries only: compaction summaries and session tails, and the person's own turns kept beside them
+   for checking [quotes](dreaming.md). A message the person typed is learned from whole; it may be the very one that lays
+   the rule down anew. It happens twice: when the source is filed, before local drafts are made of it, and again
+   before the learning call, for one that waited. The second time only the request is cut, so an undo of the forget
+   in between has the source learned from as it was. A source with nothing left but headings is filed as done, without a call.
+2. **Which refusals.** What the person forgot, corrected or undid, unless they put it back, and only what they turned down
+   after the oldest message the source tells of: said in a conversation that began later, it is said anew. Not a habit
+   they turned down, which says nothing against the records it was counted from, and not a merge or a rewrite of
+   dreaming's they undid, which gave them back the records themselves. Within the origin, or in the whole store under a host's scope, as for blocks.
+3. **Which lines.** One that holds at least 0.35 of the record's vocabulary, or of its aliases; one that names two of
+   its aliases; one that has a number of the record's with four characters or more (a port, a time, a version); or a short one with hardly
+   a word that the record has not. Not counted: words for the user and the assistant, years and dates, and one everyday
+   concept as the only word in common. Where both name numbers and share none, the line gives another value and stays;
+   so does the news that work once open is done.
+4. **What stays all the same.** A line that something the person put in use since says at least as well: the text of
+   their correction, what they brought back, or what they stated, learned already or not (in a message that is kept as a
+   source; one that only mentions it is not). It must have the numbers of the record that the
+   line has, and not say no to what the line asks for, or the other way round (`memory/halves.ts`, as in the entry check):
+   "never use yarn" does not keep "uses yarn". Other records in use do not protect a line. That was measured: the line closest to the record came through 8 times of 41 instead of 3.
+5. **How much goes.** Of a line of several sentences, only those. With a whole line goes what is indented under it, which
+   would read as said of the line before. Headings stay, and so does fenced code that is not under such a line.
+6. **Open work** that a cut line still lists is not dropped from memory as missing from the newer summary.
+
+It goes by likeness, so it is not a guarantee. On summaries a real model wrote, it found the line for 40 of 41 records; in
+summaries of other conversations it left out about 2% of the lines. A store in which the person turned nothing down
+behaves as it did without it.
+
 ## Persistence and lifecycle
 
 One SQLite database, WAL + FULL synchronous mode and private file permissions.

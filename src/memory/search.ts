@@ -232,7 +232,7 @@ export function mentions(source: Set<string>, content: string, searchTerms?: rea
 }
 /** How many aliases appear in the source whole (every feature of the alias, not a share of them),
  * each adding a feature the ones before it did not cover. Counting stops at the two that matter. */
-function namedBy(source: Set<string>, searchTerms: readonly string[]): number {
+export function namedBy(source: Set<string>, searchTerms: readonly string[]): number {
 	const covered = new Set<string>();
 	let named = 0;
 	for (const term of searchTerms) {
