@@ -524,4 +524,7 @@ export function markWaiting(state: HabitState, waiting: readonly Asked[]): void 
 		} else if (p.check) delete p.check.asks;
 		if (p.check) { const check = tidyCheck(p.check); if (check) p.check = check; else delete p.check; }
 	}
+	// How many to ask an owner about at most is remembered for as long as something of theirs waits.
+	const kept = Object.entries(state.atMost ?? {}).filter(([owner]) => waiting.some((a) => a.pattern.owner === owner));
+	if (kept.length) state.atMost = Object.fromEntries(kept); else delete state.atMost;
 }

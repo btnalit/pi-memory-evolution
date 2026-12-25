@@ -679,7 +679,8 @@ model call reads its wording beside what each session said, and the host counts 
 says no part of it is no evidence, and the whole of it must have been said more than once.
 
 - *When.* At most one such call a run, for one owner, with everything that would come in at that run
-  or has waited since a failed one; with nothing to come in there is none. A habit that left and
+  or has waited since a failed one; with nothing to come in there is none. The owner with the most to ask
+  about goes first, and among equals the one whose lines went without an answer less often. A habit that left and
   comes back in the same wording is not asked about again. What a version settles without only because
   the check had not read it does not wait for the next version ([Between versions](#phase-3--habits)).
 - *What it is shown.* Each candidate's wording and where it would apply; for each session (at most 40:
@@ -726,7 +727,7 @@ says no part of it is no evidence, and the whole of it must have been said more 
   both gates, and then only that session is judged unless the wording changes. When the call fails, or
   leaves a candidate out, the candidate waits with what it was to replace still in the profile. When no
   model answered, or the answer was cut off, that says nothing of any one candidate, and there may have been
-  too many: the next run asks about half as many (`atMost` in `dream_habits`), what the person said
+  too many: the next run asks about half as many of that owner's (`atMost` in `dream_habits`), what the person said
   outright first, and twice as many again once a model answers. When a candidate asked about alone gets no
   answer, or a model did answer but refused, sent nothing that can be read, or left the candidate
   out, that is a failure of each candidate concerned: the next run asks one at a time, and after three

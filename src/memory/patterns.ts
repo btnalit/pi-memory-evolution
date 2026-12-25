@@ -165,8 +165,8 @@ export interface HabitState {
 	 * profile.ts keeps the table free of cycles and drops a claim whose newer pattern was turned down or
 	 * has left the list. */
 	replaced?: Record<string, string>;
-	/** After an entry check no model answered: how many the next one asks about at most (F39). */
-	atMost?: number;
+	/** By owner, after an entry check no model answered: how many the next one about their lines asks about at most (F39). */
+	atMost?: Record<string, number>;
 }
 const str = (v: unknown, max = 4096): v is string => typeof v === "string" && !!v && v.length <= max;
 const strs = (v: unknown): v is string[] => Array.isArray(v) && v.length <= MAX_CHECK_LIST && v.every((x) => str(x, 512));
@@ -204,7 +204,10 @@ export function parseHabitState(value: unknown): HabitState | undefined {
 	if (!s.patterns.every((p) => p && str(p.key, 64) && str(p.owner, 512) && str(p.statement, MAX_CLAIM_CHARS) && Array.isArray(p.cites)
 		&& p.cites.every((id) => str(id, 512)) && (p.state === undefined || p.state === "expired" || p.state === "dismissed"))) return undefined;
 	// Read wide (T5 convention 12): a working field that does not read is dropped, never the list.
-	if (s.atMost !== undefined && !(Number.isSafeInteger(s.atMost) && s.atMost > 0)) delete s.atMost;
+	if (s.atMost !== undefined) {
+		const kept = s.atMost && typeof s.atMost === "object" ? Object.entries(s.atMost).filter(([owner, n]) => str(owner, 512) && Number.isSafeInteger(n) && n > 0) : [];
+		if (kept.length) s.atMost = Object.fromEntries(kept); else delete s.atMost;
+	}
 	for (const p of s.patterns) {
 		if (p.category !== undefined && !CATEGORIES.has(p.category)) delete p.category;
 		if (p.scope !== undefined && !SCOPES.has(p.scope)) delete p.scope;

@@ -38,7 +38,8 @@ class Drill {
 	/** The lines each entry check was asked about. */
 	checks: string[][] = [];
 	on: (kind: Kind, provider: string, input: string) => unknown = () => undefined;
-	private readonly topics: readonly string[];
+	/** What the habit call finds. */
+	topics: readonly string[];
 	private readonly says: (topic: string) => string;
 	private n = 0;
 	constructor(topics: readonly string[] = TOPICS, { scopes = ['/p'], policy, says = rule, days = [28, 21, 14, 7], work = 30 }: { scopes?: string[]; policy?: object; says?: (topic: string) => string; days?: number[]; work?: number } = {}) {
@@ -356,6 +357,37 @@ test('one the check has read still joins only as any habit does: with habits on,
 	}, TOPICS.slice(0, 1), { days: [28] })();
 });
 
+test('one that was asked about between two versions, as said outright, and found no rule of theirs waits for its version, though the check was once unanswered', using(async (d) => {
+	// Said in two sessions, so no habit yet when the version settles.
+	for (const [i, day] of [24, 12].entries()) d.s.capture({ id: `compact:o${i}:1`, scope: '/p', kind: 'summary', createdAt: ago(day), content: `## Constraints & Preferences\n- ${rule('walrus')} (yard ${i})` });
+	d.learned();
+	d.topics = ['parcel', 'walrus'];
+	assert.ok((await d.dream()).habits.versions > 0);
+	assert.deepEqual(d.lines(), [rule('parcel')]);
+	d.pass(1);
+	d.s.capture({ id: 'user:own:1', scope: '/p', kind: 'user', content: 'From now on, always label every walrus with its owner before it leaves', createdAt: ago(0.02) });
+	d.s.finishEvolution(d.s.beginEvolution('user:own:1')!, [{ kind: 'preference', content: 'Every walrus is labelled with its owner before it leaves' }], 'primary/model');
+	let dead = true;
+	d.on = (kind, _provider, input) => {
+		if (kind === 'habits') {
+			const answer = JSON.parse(d.group(input)) as { patterns: object[] };
+			return JSON.stringify({ ...answer, patterns: answer.patterns.map((x) => ({ ...x, lasting: true })) });
+		}
+		if (kind !== 'entry') return undefined;
+		if (dead) fails('timeout');
+		const answer = JSON.parse(passEntries(input)) as { candidates: object[] };
+		return JSON.stringify({ candidates: answer.candidates.map((c) => ({ ...c, says: null })) });
+	};
+	await d.dream();
+	assert.deepEqual(d.pattern('walrus').check?.asks, { lasting: true, fails: 1 }, 'no version settled without it');
+	dead = false;
+	d.pass(1);
+	assert.deepEqual([(await d.dream()).asked, d.lines()], [['entry 1 primary'], [rule('parcel')]]);
+	d.pass(5);
+	assert.ok((await d.dream()).habits.versions > 0);
+	assert.deepEqual(d.changes().map((c) => [c.kind, c.version, c.added.length]), [['profile_version', 1, 1], ['profile_version', 2, 1]]);
+}, TOPICS.slice(0, 1)));
+
 test('a version that settles in the run in which the check comes back does not take the line in twice', using(async (d) => {
 	await d.unanswered();
 	d.pass(7);
@@ -430,7 +462,7 @@ test('once a model answers, twice as many are asked about, until none is left ou
 		if (run === 2) dead = false;
 		d.checks = [];
 		await d.dream();
-		seen.push([d.checks[0]?.length ?? 0, d.state().atMost, d.lines().length]);
+		seen.push([d.checks[0]?.length ?? 0, d.state().atMost?.local, d.lines().length]);
 		d.later();
 	}
 	assert.deepEqual(seen, [[6, 3, 0], [3, 2, 0], [2, 4, 2], [4, undefined, 6], [0, undefined, 6]]);
@@ -449,10 +481,58 @@ test('a model that did answer the check, by a refusal or with nothing to read, c
 	await using(async (d) => {
 		d.on = (kind) => { if (kind === 'entry') fails('output_limit'); };
 		await d.dream();
-		assert.equal(d.state().atMost, 3);
+		assert.deepEqual(d.state().atMost, { local: 3 });
 		assert.ok(d.state().patterns.every((p) => !p.check?.asks?.fails));
 	})();
 	assert.equal(MAX_CHECK_FAILURES, 3);
+});
+
+test('a host member whose lines no model answers about does not hold up another: each is cut to half on its own, and among equals the one that failed less goes first', async () => {
+	const two = async (d: Drill) => {
+		// One member's records are read a run; by the time both have run their seven days, both have habits to check.
+		await d.dream(); d.later(); await d.dream();
+		d.pass(3, 'host:user:ann'); d.pass(3, 'host:user:bob');
+	};
+	const lines = (d: Drill, who: string) => d.s.profileMembers().filter((m) => m.memory.scope === `host:user:${who}`).length;
+	const about = (input: string) => (JSON.parse(input) as Shown).candidates[0]!.records[0]!.text.includes('hall 0') ? 'ann' : 'bob';
+	const how = { scopes: ['host:user:ann', 'host:user:bob'], work: 0 };
+	await using(async (d) => {
+		await two(d);
+		d.on = (kind, _provider, input) => { if (kind === 'entry' && about(input) === 'ann') fails('timeout'); };
+		assert.ok((await d.dream()).habits.versions > 0);
+		assert.deepEqual([d.state().atMost, lines(d, 'bob')], [{ 'host:user:ann': 2 }, 0]);
+		d.later();
+		assert.deepEqual([(await d.dream()).asked, lines(d, 'bob')], [['entry 3 primary'], 3], 'all of the other one at the next run');
+		for (const m of d.s.readMemories()) if (m.scope === 'host:user:ann') d.s.act(m.id, 'forget');
+		d.later();
+		await d.dream();
+		assert.deepEqual([d.state().atMost, lines(d, 'ann')], [undefined, 0], 'nothing of theirs waits, nothing is remembered');
+	}, TOPICS.slice(0, 3), how)();
+	await using(async (d) => {
+		await two(d);
+		const who: string[] = [];
+		let dead = true;
+		d.on = (kind, provider, input) => {
+			if (kind !== 'entry') return;
+			if (provider === 'primary') who.push(about(input));
+			if (dead || about(input) === 'ann') fails('timeout');
+		};
+		for (let run = 0; run < 5; run++) { if (run === 3) dead = false; await d.dream(); d.later(); }
+		assert.deepEqual(who, ['ann', 'bob', 'ann', 'bob', 'bob']);
+		assert.deepEqual([lines(d, 'ann'), lines(d, 'bob')], [0, 2]);
+	}, TOPICS.slice(0, 2), how)();
+	// A line set down is not asked about, so what it failed before does not put its owner last.
+	await using(async (d) => {
+		await two(d);
+		d.on = (kind) => { if (kind === 'entry') fails('timeout'); };
+		await d.dream();
+		const state = d.state();
+		for (const p of state.patterns) p.check = { asks: p.owner.endsWith('bob') ? { fails: 1, due: true } : p.statement.includes('parcel') ? { fails: 3, down: [0, 1, 2, 3].map((i) => `q0-${i}-0`), due: true } : { due: true } };
+		d.s.setHabitState(state);
+		d.on = () => undefined;
+		d.later();
+		assert.deepEqual([(await d.dream()).asked, lines(d, 'ann'), lines(d, 'bob')], [['entry 1 primary'], 1, 0]);
+	}, TOPICS.slice(0, 2), how)();
 });
 
 // Said in the docs as the exception to "with every model well nothing is different from 0.15.0".

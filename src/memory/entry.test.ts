@@ -978,7 +978,7 @@ test('a list written by another release: a check that does not read is dropped, 
 	assert.deepEqual(read({ yes: ['a'], asks: { due: true } }).check!.asks, { due: true });
 	assert.deepEqual(read({ yes: ['a'], asks: { due: 'yes' } }).check!.asks, {});
 	const atMost = (value: unknown) => parseHabitState({ version: 1, read: {}, patterns: [], atMost: value })!.atMost;
-	assert.deepEqual([3, 0, -1, 1.5, '3', null].map(atMost), [3, undefined, undefined, undefined, undefined, undefined]);
+	assert.deepEqual([{ local: 3, 'host:user:ann': 0 }, { local: -1 }, { local: 1.5 }, { local: '3' }, {}, 3, '3', null].map(atMost), [{ local: 3 }, ...Array(7).fill(undefined)]);
 });
 
 // F30: a message that also says what the person forgot or corrected since is not shown any more, whole as it is.

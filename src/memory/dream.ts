@@ -455,11 +455,15 @@ async function checkEntries(store: MemoryStore, ctx: ExtensionContext, primary: 
 	// Told on a copy of the list: the patterns themselves carry the answer.
 	const real = new Map(c.state.patterns.map((p) => [p.key, p]));
 	const all = waiting.flatMap((a) => { const pattern = real.get(a.pattern.key); return pattern ? [{ ...a, pattern }] : []; });
-	// A host's members are never asked about together; the one with the most waiting goes first.
+	// A host's members are never asked about together; the one with the most to ask about goes first, and among equals the
+	// one whose lines went without an answer less often, so one no model answers about does not hold up the others.
 	const owners = new Map<string, Asked[]>();
 	for (const a of all) (owners.get(a.pattern.owner) ?? owners.set(a.pattern.owner, []).get(a.pattern.owner)!).push(a);
-	const asked = [...owners].map(([, list]) => askNow(list, c.state.atMost)).sort((a, b) => b.length - a.length)[0] ?? [];
-	if (!asked.length) return;
+	const tried = (list: readonly Asked[]) => list.reduce((n, { pattern: { check } }) => n + (check?.asks?.down ? 0 : check?.asks?.fails ?? 0), 0);
+	const next = [...owners].map(([owner, list]) => ({ owner, asked: askNow(list, c.state.atMost?.[owner]), tried: tried(list) }))
+		.sort((a, b) => b.asked.length - a.asked.length || a.tried - b.tried)[0];
+	if (!next?.asked.length) return;
+	const { owner, asked } = next;
 	const aside = (why: string) => { report.setAside[why] = (report.setAside[why] ?? 0) + 1; };
 	const call = entryCall(store, asked, c, aside);
 	if (!call) return;
@@ -477,12 +481,12 @@ async function checkEntries(store: MemoryStore, ctx: ExtensionContext, primary: 
 	// asks about half as many, down to one alone, which then counts as a failure of its own (F39). A model that did
 	// answer, by refusing or with nothing to read, counts for each of them, and they are asked one at a time.
 	if (!reply) {
-		if (call.candidates.size > 1 && !question.answered) c.state.atMost = Math.ceil(call.candidates.size / 2);
+		if (call.candidates.size > 1 && !question.answered) (c.state.atMost ??= {})[owner] = Math.ceil(call.candidates.size / 2);
 		else for (const { asked: a } of call.candidates.values()) giveUp(a, "no answer");
 		return;
 	}
-	// Answered: twice as many next time, until none is left out for that.
-	if (c.state.atMost) { if (asked.length < c.state.atMost || asked.length === all.length) delete c.state.atMost; else c.state.atMost *= 2; }
+	// Answered: twice as many next time, until nothing of theirs waits (`markWaiting`).
+	if (c.state.atMost?.[owner]) c.state.atMost[owner]! *= 2;
 	report.habits.checked = call.candidates.size;
 	let verdicts: ReturnType<typeof judgeEntries>;
 	try { verdicts = judgeEntries(reply.text, call); }
