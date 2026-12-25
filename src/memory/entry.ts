@@ -193,7 +193,7 @@ export function entryInput(asked: readonly { asked: Asked; evidence: Evidence }[
 		return [...evidence.rows].reverse().sort((x, y) => rank(x) - rank(y)).slice(0, MAX_CHECK_SESSIONS);
 	};
 	const open: { asked: Asked; evidence: Evidence; rows: Testimony[]; kept: Testimony[] }[] = [], left: Asked[] = [];
-	for (const x of [...asked].sort((a, b) => Number(b.asked.said) - Number(a.asked.said) || b.asked.claims.length - a.asked.claims.length)) {
+	for (const x of [...asked].sort((a, b) => urgent(a.asked, b.asked))) {
 		const rows = order(x), kept = rows.slice(0, FEWEST_RECORDS);
 		const size = kept.reduce((n, r) => n + cost(x.asked, r), Buffer.byteLength(x.asked.pattern.statement) + 160);
 		if (used + size > budget) { left.push(x.asked); continue; }
@@ -485,10 +485,13 @@ export function hopeless(a: Asked, evidence: Evidence, aside: (why: string) => v
 	aside(a.claims.length ? HELD.kept : HELD.few);
 	return true;
 }
+/** What a call asks about first: what the person said outright, then what is said to take a line's place. */
+const urgent = (a: Asked, b: Asked): number => Number(b.said) - Number(a.said) || b.claims.length - a.claims.length;
 /** The candidates one call may ask about. After a call without a usable answer they are asked one at a time, the
  * one with the fewest such calls first, so one that no model answers does not keep the others waiting; after
- * MAX_CHECK_FAILURES in a row it is set down until another session says it. */
-export function askNow(asked: readonly Asked[]): Asked[] {
+ * MAX_CHECK_FAILURES in a row it is set down until another session says it. `atMost`: after a call no model answered
+ * (`HabitState.atMost`). */
+export function askNow(asked: readonly Asked[], atMost = Infinity): Asked[] {
 	const open = asked.filter((a) => {
 		const asks = a.pattern.check?.asks;
 		if (!asks?.down) return true;
@@ -497,7 +500,8 @@ export function askNow(asked: readonly Asked[]): Asked[] {
 		return true;
 	});
 	const fails = (a: Asked) => a.pattern.check?.asks?.fails ?? 0;
-	return open.some((a) => fails(a)) ? [...open].sort((a, b) => fails(a) - fails(b)).slice(0, 1) : open;
+	return open.some((a) => fails(a)) ? [...open].sort((a, b) => fails(a) - fails(b)).slice(0, 1)
+		: open.length > atMost ? [...open].sort(urgent).slice(0, atMost) : open;
 }
 /** A call gave no usable answer for `a`; true when it is now set down. */
 export function failed(a: Asked): boolean {
@@ -514,8 +518,8 @@ export function markWaiting(state: HabitState, waiting: readonly Asked[]): void 
 	for (const p of state.patterns) {
 		const a = by.get(p.key);
 		if (a) {
-			const c = p.check ??= {}, { of, fails, down } = c.asks ?? {};
-			c.asks = { ...(a.said ? { lasting: true as const } : {}), ...(of ? { of } : {}), ...(fails ? { fails } : {}), ...(down ? { down } : {}) };
+			const c = p.check ??= {}, { of, fails, down, due } = c.asks ?? {};
+			c.asks = { ...(a.said ? { lasting: true as const } : {}), ...(of ? { of } : {}), ...(fails ? { fails } : {}), ...(down ? { down } : {}), ...(due || a.due ? { due: true as const } : {}) };
 			for (const key of a.claims) if (!c.claims?.[key]) (c.claims ??= {})[key] = [];
 		} else if (p.check) delete p.check.asks;
 		if (p.check) { const check = tidyCheck(p.check); if (check) p.check = check; else delete p.check; }

@@ -119,7 +119,7 @@ test('a time limit is called a timeout, a provider deaf to the signal does not h
 		const f = fake((kind, provider) => (kind === 'habits' && provider === 'primary' ? new Promise<string>((done) => { late = done; }) : undefined));
 		const report = await dream(s, f, { timeoutMs: 40 });
 		assert.ok(report.failures.includes('primary/model: habits timeout'), report.failures.join());
-		assert.deepEqual(report.models, ['backup/model', 'primary/model'], 'the entry check asks the selected model first again');
+		assert.deepEqual(report.models, ['backup/model'], 'the entry check asks the one that answered, not the silent one again');
 		const calls = () => { const db = openDatabase(join(dir, 'memory.sqlite')); try { return db.prepare('SELECT * FROM model_calls ORDER BY rowid').all().map((c) => ({ ...c })) as Record<string, unknown>[]; } finally { db.close(); } };
 		const all = () => JSON.stringify([s.habitState(), s.readMemories(), s.dreamRuns(5), calls()]), before = all();
 		assert.deepEqual(calls().filter((c) => c.outcome === 'failed').map((c) => [c.model, c.code]), [['primary/model', 'timeout']]);

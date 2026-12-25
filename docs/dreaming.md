@@ -503,7 +503,13 @@ Every set-aside operation is counted by rule in the run report.
     an automatic run), that a call is left this hour, and that the person has forgotten or corrected
     no record since the question was put together: it also carries lines of the profile. Else the
     question waits for the next run.
-  - The entry check that no model answered counts once, however many were asked.
+  - An entry check that no model answered counts against no line by itself: the next one asks about
+    fewer ([Not asked twice](#phase-3--habits)).
+- **Not waited for twice.** When the session model brought no answer (a time limit, an outage, an
+  interrupted reply) and another model has answered since, the later questions of that run go to that one
+  first, under the same limits as any stand-in: its own rest, the calls left this hour, the host's say.
+  If it falls silent too, the session model is asked again. A refusal, or a reply that cannot be used, is
+  no silence. The next run starts with the session model.
 - **A time limit is the run's own.** A call that reaches it is recorded as `timeout`, and the run goes on
   even if the provider ignores the cancellation; what it still sends is dropped.
 - **Budget.** Every call is reserved in `model_calls` as `dream:<run>:<n>`, so `callsPerHour` and
@@ -655,7 +661,7 @@ longer qualify leave (their record is archived and comes back if they qualify ag
 whose evidence now applies elsewhere move. A move to or from everywhere is settled by the
 everywhere clock, since a project's clock may never run again; a move between projects by the
 project it goes to. Counts are brought up to date only then, so the profile stands still between
-versions; the wording of a habit in the profile never changes (below). A version is one event per scope its records are filed in, each naming its kind
+versions, but for the changes named below; the wording of a habit in the profile never changes (below). A version is one event per scope its records are filed in, each naming its kind
 (`profile_version`), the owner, the place, the version number, the data days it covers and what it
 added, removed and moved; a version where nothing changed moves its clock and writes no event. A
 version is written all or nothing: if the person changed one of its records meanwhile, none of it is
@@ -674,7 +680,8 @@ says no part of it is no evidence, and the whole of it must have been said more 
 
 - *When.* At most one such call a run, for one owner, with everything that would come in at that run
   or has waited since a failed one; with nothing to come in there is none. A habit that left and
-  comes back in the same wording is not asked about again.
+  comes back in the same wording is not asked about again. What a version settles without only because
+  the check had not read it does not wait for the next version ([Between versions](#phase-3--habits)).
 - *What it is shown.* Each candidate's wording and where it would apply; for each session (at most 40:
   the first three always, then those not judged yet, the person's own statements first, then the
   newest) the record as it was first filed there, before dreaming merged or reworded it, and the
@@ -717,9 +724,13 @@ says no part of it is no evidence, and the whole of it must have been said more 
   reply that calls it both one use of a line and in its place keeps the line.
 - *Not asked twice.* What was turned down is asked again only when sessions not judged yet could open
   both gates, and then only that session is judged unless the wording changes. When the call fails, or
-  leaves a candidate out, the candidate waits with what it was to replace still in the profile; the
-  next run asks one at a time, and after three failures in a row it waits for another session to say
-  it, which the run reports.
+  leaves a candidate out, the candidate waits with what it was to replace still in the profile. When no
+  model answered, or the answer was cut off, that says nothing of any one candidate, and there may have been
+  too many: the next run asks about half as many (`atMost` in `dream_habits`), what the person said
+  outright first, and twice as many again once a model answers. When a candidate asked about alone gets no
+  answer, or a model did answer but refused, sent nothing that can be read, or left the candidate
+  out, that is a failure of each candidate concerned: the next run asks one at a time, and after three
+  failures in a row it waits for another session to say it, which the run reports.
 
 From then on the wording stands. The habit call can add records to the line, never reword it (the run
 reports how often it tried); something the person says outright about it later is checked by itself
@@ -729,7 +740,17 @@ What a habit in the profile gathers later is not checked session by session. The
 the pattern (`check` in `dream_habits`); a habit an earlier release let in has none and is counted as
 before.
 
-**Between versions.** A newer pattern that replaces a habit in the profile takes its place at once,
+**Between versions.** A habit can miss its version for no other reason than that the entry check had not
+read it: no model answered, more habits were due than one call has room for, or that run's call went to
+another owner. It is marked (`check.asks.due`), and joins at the first run in which the check lets it in,
+as `inferred`, in one `profile_change` event at the version its clock is on, rather than wait out a whole
+version more. It is judged by the same rules, on what counts at that run: one that no longer qualifies,
+say because the person forgot what it rests on, loses the mark and waits for a version like any other. When
+they forget, correct, undo or mark not theirs something it rests on while the check is being answered, it is
+counted anew in the next run. Once undone it does not come back by itself. With one owner, every model
+well and room for all in one call, nothing comes in this way.
+
+A newer pattern that replaces a habit in the profile takes its place at once,
 in one `profile_change` event, as soon as the newer one qualifies (if the newer one is already in
 the profile, only the older one leaves); until then the older one stays, and leaves at its next
 version as replaced. A replacement the habit call names is asked about at that run, before the newer
@@ -788,8 +809,8 @@ to the model), at the first prompt of the next session it applies to: everywhere
 session of the owner's, a project's only in that project. One line per change: a version says what
 it added and removed and how many it moved or made stated, with `/memory profile undo N` (`... N
 global` for everywhere) to take it back; a change between versions (a habit said outright joining or
-becoming stated, a replacement carried out, one archived when the person took back what it rested
-on) says the same with `/memory undo <event-id>`. The notice's last line, always the same, says how one
+becoming stated, one that joined once the entry check had read it, a replacement carried out, one
+archived when the person took back what it rested on) says the same with `/memory undo <event-id>`. The notice's last line, always the same, says how one
 wrong habit is taken out without the version that brought it, and where to report it
 ([when a habit is wrong](usage.md#when-a-habit-is-wrong)). A change whose records are filed in several scopes
 is still one line: a version's events are one line, and so are those of one change between versions
@@ -805,7 +826,7 @@ and counts the rest. What was said is kept per owner and place as the last event
 `/memory status` says so.
 
 **Turned down (D).** For each place, D is how many inferred members the person took out themselves
-(forget, correct, or undoing the version that put one in) within the last 8 versions of that place's
+(forget, correct, or undoing the version or the change that put one in) within the last 8 versions of that place's
 clock, each habit once; a move, a habit said outright and one that left at a settlement do not
 count, nor an act of the person's that stands undone (it counts again if that undo is undone). It is
 a reminder that the profile may be learning the wrong things, said after a place's newest notice

@@ -887,7 +887,7 @@ still in the profile). With a `scope`, these are the members a session there has
 without, all in the store.
 
 `version` is not a handle to the one habit. A version can bring several, and `undoProfile()` takes all of them back. What the person said
-outright often joins between two versions: it then carries the number of the version before it (0 before the first), and undoing
+outright often joins between two versions, and so does a habit whose wording no model had checked in time for its version: it then carries the number of the version before it (0 before the first), and undoing
 that version takes back the others and leaves it. So to take one habit out, `forget` it. To take back the change that brought it,
 find the event in `get(id).history` whose `profile.added` holds its id, and `undo` that event; when it is a version's,
 everything filed with it goes back too.

@@ -12,7 +12,7 @@ import { contextFor, modelKey, routeCandidates, siblingEligible } from "./schedu
 import { callTimeoutMs } from "./locality.ts";
 import { active, packGroups, planHygiene, reverted, selectGroups, type DreamGroup, type HygieneRule } from "./dream-select.ts";
 import { DREAM_PROMPT, dreamPayload, judgeDream } from "./dream-contract.ts";
-import { emptyHabitState, habitId, HABIT_INPUT_BYTES, habitInput, habitMaterial, HABIT_PROMPT, joinFound, judgeHabits, listOrder, ownerOf, parseHabitState, restorePatterns, splitReplaced, type HabitState } from "./patterns.ts";
+import { emptyHabitState, habitId, HABIT_INPUT_BYTES, habitInput, habitMaterial, HABIT_PROMPT, joinFound, judgeHabits, listOrder, ownerOf, parseHabitState, restorePatterns, splitReplaced, type HabitState, type Pattern } from "./patterns.ts";
 import { member, onProbe, planProfile, PROBE_WHY, recoverClock, turnDown, type Asked, type ProbeOut, type ProfilePlan } from "./profile.ts";
 import { askNow, ENTRY_PROMPT, entryCall, failed, judgeEntries, markWaiting, settleEntries, type Refused, type Settling } from "./entry.ts";
 import { quotesOf } from "./quality.ts";
@@ -162,6 +162,15 @@ export interface DreamOptions {
 	 * `untold` until the host has it, so what it missed is told again. */
 	tellHost?: boolean;
 }
+/** The options of a run, and who has answered in it so far. */
+interface Run extends DreamOptions {
+	/** The models (`modelKey`) that brought no answer to a call of this run. */
+	silent: Set<string>;
+	/** The one that answered last, unless it has gone silent since. */
+	answered?: string;
+}
+/** A model that fails so was waited for and said nothing (F39). A refusal is an answer, and a host's no is no failure. */
+const SILENT: readonly FailureCode[] = ["timeout", "provider", "interrupted"];
 /**
  * One run: deterministic hygiene, then model operations over the groups worth a call, each group
  * applied as one undoable event. Learning keeps priority: an automatic run stops when learning has
@@ -171,9 +180,9 @@ export interface DreamOptions {
  * when the memory was erased meanwhile: what the run read is not there any more, and must not come back
  * with what it writes. Then the run ends at its next write, before another call is made.
  */
-export async function runDream(base: MemoryStore, ctx: ExtensionContext, signal: AbortSignal, options: DreamOptions): Promise<DreamReport> {
+export async function runDream(base: MemoryStore, ctx: ExtensionContext, signal: AbortSignal, given: DreamOptions): Promise<DreamReport> {
 	const runId = randomUUID().replace(/-/gu, "").slice(0, 8);
-	const manual = !!options.manual;
+	const options: Run = { ...given, silent: new Set() }, manual = !!options.manual;
 	const report = emptyReport(runId, manual);
 	if (!base.dreamLease(runId)) return { ...report, skipped: "another Pi process is dreaming" };
 	if (options.warning) report.failures.push(`dream.json: ${options.warning}`);
@@ -297,7 +306,7 @@ export async function runDream(base: MemoryStore, ctx: ExtensionContext, signal:
  * really said.
  * With `habits` off nothing is read or asked and no habit is added, but the ones there are still counted,
  * and retired when they no longer pass. */
-async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Model | undefined, signal: AbortSignal, options: DreamOptions, report: DreamReport): Promise<void> {
+async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Model | undefined, signal: AbortSignal, options: Run, report: DreamReport): Promise<void> {
 	const saved = store.habitState(), parsed = parseHabitState(saved);
 	let state = parsed ?? emptyHabitState();
 	// Patterns whose list was lost come back from the members that carry their key, before any model
@@ -373,9 +382,12 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 	const byId = new Map(memories.map((m) => [m.id, m])), book = dayBook(store.sourceDays(), notOwn);
 	splitReplaced(state, byId);
 	// What an earlier run had no answer for is asked again as it was found then (F20 convention 4). A claim is
-	// dropped once the older line is gone.
+	// dropped once the older line is gone. `late`: one its version settled without.
+	const late = new Set<string>();
+	let moved: ((p: Pattern) => boolean) | undefined;
 	for (const p of state.patterns) {
 		if (p.check?.asks?.lasting) lasting.add(p.key);
+		if (p.check?.asks?.due) late.add(p.key);
 		for (const older of Object.keys(p.check?.claims ?? {})) {
 			const m = byId.get(habitId(p.owner, older));
 			if (!m || !active(m) || !m.habit) delete p.check!.claims![older];
@@ -392,7 +404,7 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 		const plans = planProfile(from, replaced, { byId, notOwn, disowned: disownedAt, book,
 			now, runId: report.runId, blocked: (scope, text) => store.textBlocked(scope, text), reverted: (m) => reverted(m, dctx), droppedAt,
 			join: options.policy.habits, clocks: (owner, applies) => clocks.clocks[owner]?.[applies] ?? recoverClock(versions, owner, applies),
-			warn: (line) => warned.push(line), lasting, probeEvery, shown, entry: { ask: (a) => waiting.push(a), confirmed } }, aside);
+			warn: (line) => warned.push(line), lasting, probeEvery, shown, entry: { ask: (a) => waiting.push(a), confirmed, late, ...(moved ? { moved } : {}) } }, aside);
 		return { plans, waiting, aside, warned };
 	};
 	// Planned on a copy first. Only when something waits is a call made, and the profile planned again with its answer.
@@ -400,6 +412,7 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 	let planned = plan(trial);
 	if (planned.waiting.length && primary && options.policy.habits && !signal.aborted) {
 		await checkEntries(store, ctx, primary, signal, options, report, { state, byId, notOwn, book, replaced, confirmed, lasting }, planned.waiting);
+		if (late.size) moved = restsOnMoved(store, byId, notOwn);
 		planned = plan(state);
 	} else state = trial;
 	markWaiting(state, planned.waiting);
@@ -437,7 +450,7 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 
 /** The entry check (F20, entry.ts): one call about what waits, for one owner, and what it answers goes onto the
  * patterns. Whatever gets no usable answer still waits, and the next run asks again. */
-async function checkEntries(store: MemoryStore, ctx: ExtensionContext, primary: Model, signal: AbortSignal, options: DreamOptions, report: DreamReport,
+async function checkEntries(store: MemoryStore, ctx: ExtensionContext, primary: Model, signal: AbortSignal, options: Run, report: DreamReport,
 	c: Omit<Settling, "aside" | "refused">, waiting: readonly Asked[]): Promise<void> {
 	// Told on a copy of the list: the patterns themselves carry the answer.
 	const real = new Map(c.state.patterns.map((p) => [p.key, p]));
@@ -445,14 +458,14 @@ async function checkEntries(store: MemoryStore, ctx: ExtensionContext, primary: 
 	// A host's members are never asked about together; the one with the most waiting goes first.
 	const owners = new Map<string, Asked[]>();
 	for (const a of all) (owners.get(a.pattern.owner) ?? owners.set(a.pattern.owner, []).get(a.pattern.owner)!).push(a);
-	const asked = [...owners].map(([, list]) => askNow(list)).sort((a, b) => b.length - a.length)[0] ?? [];
+	const asked = [...owners].map(([, list]) => askNow(list, c.state.atMost)).sort((a, b) => b.length - a.length)[0] ?? [];
 	if (!asked.length) return;
 	const aside = (why: string) => { report.setAside[why] = (report.setAside[why] ?? 0) + 1; };
 	const call = entryCall(store, asked, c, aside);
 	if (!call) return;
 	store.renewDream(report.runId);
-	const reply = await routedCall(store, ctx, primary, ENTRY_PROMPT, call.input, signal, options, report,
-		{ what: "entry check", still: () => !movedSince(store, c.byId).size && allQuotable(store, call.quoted), tried: [] });
+	const question: OneAnswer = { what: "entry check", still: () => !movedSince(store, c.byId).size && allQuotable(store, call.quoted), tried: [] };
+	const reply = await routedCall(store, ctx, primary, ENTRY_PROMPT, call.input, signal, options, report, question);
 	if (reply === "stop") return;
 	// As with a merge: what it quoted was turned down meanwhile, so what waits is asked about again without it.
 	if (reply && !allQuotable(store, call.quoted)) return;
@@ -460,7 +473,16 @@ async function checkEntries(store: MemoryStore, ctx: ExtensionContext, primary: 
 		const id = habitId(a.pattern.owner, a.pattern.key);
 		if (failed(a)) report.failures.push(`entry check: ${id} set down until another session says it (${why})`);
 	};
-	if (!reply) { for (const { asked: a } of call.candidates.values()) giveUp(a, "no answer"); return; }
+	// No model answered: that says nothing of any one line, and may be because there were too many of them. The next run
+	// asks about half as many, down to one alone, which then counts as a failure of its own (F39). A model that did
+	// answer, by refusing or with nothing to read, counts for each of them, and they are asked one at a time.
+	if (!reply) {
+		if (call.candidates.size > 1 && !question.answered) c.state.atMost = Math.ceil(call.candidates.size / 2);
+		else for (const { asked: a } of call.candidates.values()) giveUp(a, "no answer");
+		return;
+	}
+	// Answered: twice as many next time, until none is left out for that.
+	if (c.state.atMost) { if (asked.length < c.state.atMost || asked.length === all.length) delete c.state.atMost; else c.state.atMost *= 2; }
 	report.habits.checked = call.candidates.size;
 	let verdicts: ReturnType<typeof judgeEntries>;
 	try { verdicts = judgeEntries(reply.text, call); }
@@ -496,6 +518,16 @@ function movedSince(store: MemoryStore, as: ReadonlyMap<string, DurableMemory>):
 	return new Set([...as].filter(([id, a]) => { const b = now.get(id); return !b || a.content !== b.content || active(a) !== active(b); }).map(([id]) => id));
 }
 
+/** Whether a pattern rests on something the person has acted on since the run read the store: a record forgotten,
+ * corrected, undone or marked not theirs, or a session marked so. */
+function restsOnMoved(store: MemoryStore, byId: ReadonlyMap<string, DurableMemory>, notOwn: ReadonlySet<string>): (p: Pattern) => boolean {
+	const moved = movedSince(store, byId), now = new Map(store.readMemories().map((m) => [m.id, m]));
+	for (const [id, m] of byId) if (!!m.notMine !== !!now.get(id)?.notMine) moved.add(id);
+	const sessions = [...store.notOwnSessions()].some((session) => !notOwn.has(session));
+	// Counted already, so its list names the records as they stood then, one that dreaming merged by what it became.
+	return (p) => sessions || p.cites.some((id) => moved.has(id));
+}
+
 /** What a call asks, whichever model answers. */
 interface Question {
 	/** Whether the input may still be sent to a second model. */
@@ -508,6 +540,8 @@ interface OneAnswer extends Question {
 	what: string;
 	/** Each model that gave no usable answer, and why: one resting after an earlier failure counts with that. */
 	tried: string[];
+	/** One of them did answer: it refused, or there was nothing to read in what it sent. */
+	answered?: boolean;
 }
 /** After these no second model is asked where one answer is wanted: the first did answer, though not usably, or
  * the host cannot make the call at all. */
@@ -520,13 +554,15 @@ const NO_SECOND: readonly FailureCode[] = ["invalid_output", "output_limit", "un
  * One that wants one answer is taken to a stand-in only when no answer came at all, and not while learning waits
  * for its turn either; it then ends as "stop". A refusal is never taken to another model. */
 async function routedCall(store: MemoryStore, ctx: ExtensionContext, primary: Model, prompt: string, input: string, signal: AbortSignal,
-	options: DreamOptions, report: DreamReport, question: Question | OneAnswer): Promise<{ text: string; model: string } | "stop" | undefined> {
+	options: Run, report: DreamReport, question: Question | OneAnswer): Promise<{ text: string; model: string } | "stop" | undefined> {
 	const once = "tried" in question ? question : undefined;
 	const complete = options.complete ?? completeMemory;
 	let failed: Model | undefined, code: FailureCode | undefined;
 	for (let attempt = 0; attempt < 2; attempt++) {
 		const candidates = routeCandidates(ctx, store, code, failed);
-		const model = (candidates.length ? candidates : [primary]).find((m) => m !== failed && modelKey(m) !== (failed && modelKey(failed))
+		// The session model brought no answer earlier in this run and another one has: that one is asked first (F39).
+		const stood = !attempt && options.silent.has(modelKey(primary)) ? candidates.filter((m) => modelKey(m) === options.answered) : [];
+		const model = [...stood, ...(candidates.length ? candidates : [primary])].find((m) => m !== failed && modelKey(m) !== (failed && modelKey(failed))
 			&& store.routeAvailable(modelKey(m), m.provider) && !(failed && m.provider === failed.provider && !siblingEligible(code)));
 		if (!model) {
 			// Every model that could be asked is resting after failures of its own: that is no answer from them either.
@@ -569,6 +605,7 @@ async function routedCall(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 			const result = await Promise.race([complete(contextFor(ctx, model), prompt, input, limited, options.onUsage), cancelled]);
 			store.finishDreamCall(callId, "done", "", result.diagnostic ?? {});
 			report.usd += result.diagnostic?.reportedUsd ?? 0;
+			options.answered = modelKey(model);
 			if (!report.models.includes(result.model)) report.models.push(result.model);
 			return { text: result.text, model: result.model };
 		} catch (error) {
@@ -578,7 +615,12 @@ async function routedCall(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 			report.usd += diagnostic.reportedUsd ?? 0;
 			report.failures.push(`${modelKey(model)}: ${once ? `${once.what} ` : ""}${code}`);
 			if (signal.aborted) return "stop";
+			if (SILENT.includes(code)) {
+				options.silent.add(modelKey(model));
+				if (options.answered === modelKey(model)) delete options.answered;
+			}
 			once?.tried.push(`${modelKey(model)}: ${code}`);
+			if (once && (code === "safety" || code === "invalid_output")) once.answered = true;
 			if (code === "safety" || (once && NO_SECOND.includes(code))) return undefined;
 			failed = model;
 		} finally { limited.removeEventListener("abort", cancel!); }

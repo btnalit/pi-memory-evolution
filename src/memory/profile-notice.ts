@@ -6,9 +6,9 @@ import { redact } from "./privacy.ts";
 /**
  * What changed in the person's profile, said once at the start of the next session that it applies to
  * (Phase 3, T9; docs/phase3-profile section 4; design doc "T9 实现约定" 1–9). Every change dreaming made
- * is said, a version's and one made between versions (a habit said outright joining or becoming stated, a
- * replacement carried out, one archived when its basis was taken back); what the person did themselves is
- * not. Each line carries the command that undoes it. Everything here is pure.
+ * is said, a version's and one made between versions (a habit said outright joining or becoming stated, one
+ * joining once the entry check had read it, a replacement carried out, one archived when its basis was taken
+ * back); what the person did themselves is not. Each line carries the command that undoes it. Everything here is pure.
  */
 
 /** The newest lines said per clock at once; older ones are counted. */
