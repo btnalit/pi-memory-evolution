@@ -100,13 +100,18 @@ export interface Pattern {
 	/** expired: retired for want of sessions or recency, and written again when they return.
 	 * dismissed: the person forgot, corrected or undid its record, or learning replaced it: kept so the
 	 * records that state it still join it, never written again, unless the person says it outright
-	 * again after `dismissedOn` (I7, T5 convention 3). */
+	 * again after they turned it down (`turnedDownFrom`; I7, T5 convention 3). */
 	state?: "expired" | "dismissed";
 	/** What the model last said it is about, and where it holds (T5 conventions 6, 7). Working state. */
 	category?: Category;
 	scope?: PatternScope;
-	/** The UTC day it was turned down. Missing on older lists: the day its habit record last changed. */
+	/** The UTC day it was turned down, by an older release the day of the run that saw it. */
 	dismissedOn?: string;
+	/** When the person turned it down. It stays once the line is back: that rests on what they said since. */
+	dismissedAt?: string;
+	/** The revision of its habit record when `dismissedAt` was read from the history: read again only once that has changed,
+	 * as they may have taken it back and turned it down again since. */
+	dismissedRev?: number;
 	/** What the entry check (entry.ts) made of it, and what it still has to be asked. Working state. */
 	check?: Check;
 	/** Records of an entry in the profile that learning replaced with something the person said since: they
@@ -200,12 +205,18 @@ export function parseHabitState(value: unknown): HabitState | undefined {
 		if (p.category !== undefined && !CATEGORIES.has(p.category)) delete p.category;
 		if (p.scope !== undefined && !SCOPES.has(p.scope)) delete p.scope;
 		if (p.dismissedOn !== undefined && !(typeof p.dismissedOn === "string" && DAY.test(p.dismissedOn))) delete p.dismissedOn;
+		if (p.dismissedAt !== undefined && !(typeof p.dismissedAt === "string" && DAY.test(p.dismissedAt.slice(0, 10)) && Number.isFinite(Date.parse(p.dismissedAt)))) delete p.dismissedAt;
+		if (p.dismissedRev !== undefined && !Number.isSafeInteger(p.dismissedRev)) delete p.dismissedRev;
 		const check = readCheck(p.check);
 		if (check) p.check = check; else delete p.check;
 		if (p.holds !== undefined && !strs(p.holds)) delete p.holds;
 	}
 	return s;
 }
+/** From when what the person says brings a pattern back that they turned down. An older release keeps the day only, also
+ * for one it turns down again: then from the end of that day. */
+export const turnedDownFrom = (p: Pattern): string | undefined =>
+	p.dismissedOn && p.dismissedAt?.slice(0, 10) !== p.dismissedOn ? `${p.dismissedOn}T23:59:59.999Z` : p.dismissedAt;
 export const emptyHabitState = (): HabitState => ({ version: 1, read: {}, patterns: [] });
 
 /** The patterns of the live habit records that carry their key but have none in the list (it was lost
@@ -509,13 +520,14 @@ export const wholly = (firstDays: readonly string[], inPart: number): boolean =>
 /** A pattern as the host counted it: what the habit record carries, whether it passes, the scope its
  * newest record is in, where it applies, its evidence days and its place on that clock. */
 /** `basis`: the records it cites that the person said outright and still stand (I5, `stands`), the ids
- * that now carry them; `basisSaid`, their own sessions, and `basisLast`, the latest first day of those. */
+ * that now carry them; `basisSaid`, their own sessions, and `basisLast`, the latest first day of those.
+ * `before`: they said all of it before they last turned the pattern down (`turnedDownFrom`). */
 /** `heldBack`: sessions its records were said in that did not count because the resident block may have
  * echoed them there and the person's own words were not found (F17, `countsIn`). `unvouched`: it counts a
  * session that showed the block, and none of the records it rests on is the person's own words or carries a
  * quote of theirs: it may stay in the profile on that, but not come in (F17 convention 5, `vouched`). */
 /** `said`: the sessions counted, each with its first day. */
-export interface Count { habit: Habit; pass: boolean; said: ReadonlyMap<string, string>; scope?: string; applies: Applies; evidence: string[]; standing: Standing; basis: string[]; basisSaid: string[]; basisLast?: string; heldBack?: number; unvouched?: true }
+export interface Count { habit: Habit; pass: boolean; said: ReadonlyMap<string, string>; scope?: string; applies: Applies; evidence: string[]; standing: Standing; basis: string[]; basisSaid: string[]; basisLast?: string; before?: true; heldBack?: number; unvouched?: true }
 /** The person's own sessions the records `cites` names were said in, each on its first day, as
  * `countPattern` counts a pattern's evidence: each record followed through merges to the one that
  * stands now, habit material of `owner`; less the sessions the entry check found not to say it (`p`). The
@@ -652,7 +664,12 @@ export function countPattern(p: Pattern, byId: ReadonlyMap<string, DurableMemory
 	const habit: Habit = { cites: kept.map((m) => m.id), sessions: firstOf.size, days: span, lastAt: new Date(last).toISOString(), key: p.key };
 	p.cites = silent.length ? [...habit.cites, ...silent.slice(-MAX_HABIT_CITES)] : habit.cites;
 	const basisLast = [...basis].flatMap((m) => said(m).map(([s, day]) => book.firstDay.get(s) ?? day)).sort().at(-1);
+	// Said since they turned it down: a statement by the time of their own message, as a summary that repeats it later is not
+	// them laying it down. A correction is no message; it counts once a session that started on a later day says it.
+	const from = turnedDownFrom(p), after = (m: DurableMemory, at: string) => said(m).some(([s, day]) => m.evidence!.basis === "manual_correction" ? (book.firstDay.get(s) ?? day) > at.slice(0, 10)
+		: s === sessionOfSource(m.evidence!.sourceId) && Date.parse(m.evidence!.at) > Date.parse(at));
+	const before = !!from && basis.size > 0 && ![...basis].some((m) => after(m, from));
 	return { habit, pass: enough(firstOf.values()) && !place.gone, said: firstOf,
-		scope: cites.at(-1)?.scope, applies, evidence, standing: place, basis: keptBasis.map((m) => m.id), basisSaid: [...new Set([...basis].flatMap((m) => said(m).map(([s]) => s)))], ...(basisLast ? { basisLast } : {}),
+		scope: cites.at(-1)?.scope, applies, evidence, standing: place, basis: keptBasis.map((m) => m.id), basisSaid: [...new Set([...basis].flatMap((m) => said(m).map(([s]) => s)))], ...(basisLast ? { basisLast } : {}), ...(before ? { before } : {}),
 		...(heldBack ? { heldBack } : {}), ...(unvouched ? { unvouched: true as const } : {}) };
 }

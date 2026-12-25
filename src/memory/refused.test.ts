@@ -30,6 +30,7 @@ test('a line that says again what was turned down goes: reworded, in another lan
 		[NPM, 'Dependencies are installed with pnpm', false, ['Always use pnpm to install dependencies.']],
 		// But not where the line still holds the number that was turned down.
 		[PORT, 'Database port is 7444, not 8555', true, ['Database port is 8555.']],
+		[PORT, 'Database port is 7444, it was 8555 before', true, ['Database port is 8555.']],
 		// Another value of the same thing is another fact. A path or a hyphenated name is no value.
 		[PORT, 'Database port is 8555', false],
 		['Keep docs/embedding.md in sync with the options.', 'The options and docs/embedding.md are kept in sync for release-v2', true],

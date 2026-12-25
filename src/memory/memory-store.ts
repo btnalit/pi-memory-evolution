@@ -2148,6 +2148,13 @@ export class MemoryStore {
 		return this.db.prepare("SELECT id,scope,data FROM events WHERE EXISTS (SELECT 1 FROM json_each(data,'$.after') WHERE json_extract(value,'$.id')=?) ORDER BY rowid DESC LIMIT ?")
 			.all(id, limit).map((row) => parseEvent(row.data, row.id, row.scope));
 	}
+	/** When a record last came to stand for less, as `standing` ranks it: the time of the change that did it. The record's own
+	 * `updatedAt` does not tell, as an undo puts it back with the rest. Undefined when dreaming took it out of the profile
+	 * itself: that is not when the person did what it followed from. Reads the whole history when nothing did. */
+	droppedAt(id: string, standing: (m: DurableMemory | null | undefined) => number): string | undefined {
+		const last = this.memoryHistory(id, 50).find((event) => { const i = event.after.findIndex((m) => m.id === id); return standing(event.after[i]) < standing(event.before[i]); });
+		return last?.kind && last.kind !== "profile_undo" ? undefined : last?.at;
+	}
 	/** Dreaming's changes to any of `ids`, oldest first, for reading what was said before them (originals.ts).
 	 * One pass over the history, asked only on a run with a habit to check: no index and nothing kept on the
 	 * records, as the events already hold every text dreaming changed. Profile events name habits only. */
@@ -2475,16 +2482,16 @@ export class MemoryStore {
 		// joining was taken back while its record stays live (one an older release wrote) is turned down.
 		const back = new Set([...done.values()].flatMap((g) => Object.keys(g.replacedBy)));
 		const declined = new Set(now.filter((m, i) => member(was[i]!) && active(m) && !m.profile && m.habit?.key).map((m) => m.id));
-		const state = back.size || declined.size ? this.habitState() as { replaced?: Record<string, string>; patterns?: { key: string; owner: string; state?: string; dismissedOn?: string; check?: unknown; holds?: unknown }[] } | null | undefined : undefined;
+		const state = back.size || declined.size ? this.habitState() as { replaced?: Record<string, string>; patterns?: { key: string; owner: string; state?: string; dismissedOn?: string; dismissedAt?: string; check?: unknown; holds?: unknown }[] } | null | undefined : undefined;
 		if (state && typeof state === "object" && !Array.isArray(state)) {
 			let changed = false;
 			if (state.replaced && typeof state.replaced === "object") {
 				for (const rid of back) if (rid in state.replaced) { delete state.replaced[rid]; changed = true; }
 				if (changed && !Object.keys(state.replaced).length) delete state.replaced;
 			}
-			// Turned down today: only what the person says outright after today brings it back (T5 convention 3).
+			// Turned down now: only what the person says outright after this brings it back (T5 convention 3).
 			if (Array.isArray(state.patterns)) for (const p of state.patterns) if (p && declined.has(habitId(p.owner, p.key)) && p.state !== "dismissed") {
-				p.state = "dismissed"; p.dismissedOn = (heldAt ?? new Date().toISOString()).slice(0, 10); changed = true;
+				p.state = "dismissed"; p.dismissedAt = heldAt ?? new Date().toISOString(); p.dismissedOn = p.dismissedAt.slice(0, 10); changed = true;
 				delete p.check; delete p.holds;
 			}
 			if (changed) this.writeHabitState(state);

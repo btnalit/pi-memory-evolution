@@ -13,7 +13,7 @@ import { callTimeoutMs } from "./locality.ts";
 import { active, packGroups, planHygiene, reverted, selectGroups, type DreamGroup, type HygieneRule } from "./dream-select.ts";
 import { DREAM_PROMPT, dreamPayload, judgeDream } from "./dream-contract.ts";
 import { emptyHabitState, habitId, HABIT_INPUT_BYTES, habitInput, habitMaterial, HABIT_PROMPT, joinFound, judgeHabits, listOrder, ownerOf, parseHabitState, restorePatterns, splitReplaced, type HabitState } from "./patterns.ts";
-import { member, onProbe, planProfile, PROBE_WHY, recoverClock, type Asked, type ProbeOut, type ProfilePlan } from "./profile.ts";
+import { member, onProbe, planProfile, PROBE_WHY, recoverClock, turnDown, type Asked, type ProbeOut, type ProfilePlan } from "./profile.ts";
 import { askNow, ENTRY_PROMPT, entryCall, failed, judgeEntries, markWaiting, settleEntries, type Refused, type Settling } from "./entry.ts";
 import { quotesOf } from "./quality.ts";
 import { seenOf } from "./seen.ts";
@@ -383,11 +383,14 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 		}
 	}
 	const disownedAt = store.disownedSessions(), shown = store.residentShown(), confirmed = new Set<string>(), now = Date.now();
+	const droppedAt: MemoryStore["droppedAt"] = (id, standing) => store.droppedAt(id, standing);
+	// Before anything is asked: a line turned down is asked about anew, on what the person said since.
+	turnDown(state, { byId, now, droppedAt, reverted: (m) => reverted(m, dctx) });
 	/** The plans for a list of patterns, what in it waits for the entry check, and what the run has to say of them. */
 	const plan = (from: HabitState) => {
 		const waiting: Asked[] = [], aside: Record<string, number> = {}, warned: string[] = [];
 		const plans = planProfile(from, replaced, { byId, notOwn, disowned: disownedAt, book,
-			now, runId: report.runId, blocked: (scope, text) => store.textBlocked(scope, text), reverted: (m) => reverted(m, dctx),
+			now, runId: report.runId, blocked: (scope, text) => store.textBlocked(scope, text), reverted: (m) => reverted(m, dctx), droppedAt,
 			join: options.policy.habits, clocks: (owner, applies) => clocks.clocks[owner]?.[applies] ?? recoverClock(versions, owner, applies),
 			warn: (line) => warned.push(line), lasting, probeEvery, shown, entry: { ask: (a) => waiting.push(a), confirmed } }, aside);
 		return { plans, waiting, aside, warned };
