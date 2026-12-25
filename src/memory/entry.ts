@@ -442,10 +442,12 @@ export function settleEntries(call: EntryInput, verdicts: ReadonlyMap<string, Ve
 		const stands = (ref: string | undefined): { into: Pattern } | { under: string } | undefined => {
 			if (!ref || asked.fixed) return undefined;
 			const line = call.entries.get(ref);
-			if (line ? !covers(line.applies, asked.count.applies) : !covers(applies.get(ref)!, asked.count.applies)) return undefined;
-			if (!line && typeof verdicts.get(ref) !== "object") return undefined;
 			// Between candidates, a statement that is no rule, or not known to be one yet, stands for nothing.
 			const other = call.candidates.get(ref)?.asked;
+			// A rule they laid down in two projects is one line, for everywhere (`appliesOf`).
+			const both = ref === v.same && p.own && other?.pattern.own && !other.fixed;
+			if (!both && !covers(line ? line.applies : applies.get(ref)!, asked.count.applies)) return undefined;
+			if (!line && typeof verdicts.get(ref) !== "object") return undefined;
 			if (other && (no || (byVote(other) && !other.pattern.check?.says))) return undefined;
 			if (!line) return became.get(ref) ?? { into: call.candidates.get(ref)!.asked.pattern };
 			const into = s.state.patterns.find((q) => q.owner === p.owner && q.key === line.key);

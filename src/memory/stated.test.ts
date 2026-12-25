@@ -48,9 +48,9 @@ async function dream(s: MemoryStore, m: Model) {
 	return runDream(s, host, AbortSignal.timeout(20_000), { policy: HABITS, manual: true, complete: complete as never });
 }
 /** A message the person typed, learned into a record of their own words. */
-function stated(s: MemoryStore, session: string, daysAgo: number, message: string, content = message): DurableMemory {
+function stated(s: MemoryStore, session: string, daysAgo: number, message: string, content = message, scope = '/p'): DurableMemory {
 	const id = `user:${session}:${daysAgo}`;
-	s.capture({ id, scope: '/p', kind: 'user', content: message, createdAt: ago(daysAgo) });
+	s.capture({ id, scope, kind: 'user', content: message, createdAt: ago(daysAgo) });
 	s.finishEvolution(s.beginEvolution(id)!, [{ kind: 'preference', content }], 'model');
 	return s.readMemories().find((m) => m.sourceEntryId === id)!;
 }
@@ -177,6 +177,21 @@ test('two statements that say the same are one line, whichever is asked about fi
 		assert.equal(s.readMemories().find(member)!.habit!.cites.length, 2, 'resting on both');
 		await dream(s, m);
 		assert.deepEqual([m.calls.length, profile(s).length], [2, 1], 'settled, and no second line made of the other');
+	})();
+});
+
+test('a rule laid down in two projects is one line for everywhere when one run reads both, in the same words or in others; read in two runs, or with no rule in one of them, each keeps its place', async () => {
+	const other = 'Never commit without the full check';
+	for (const second of [RULE, other]) for (const how of ['one run', 'two runs', 'no rule there'] as const) await using(async (s) => {
+		work(s);
+		s.capture({ id: 'user:q:x', scope: '/q', kind: 'user', content: 'go on', createdAt: ago(97) });
+		const m = model((c, _call, all) => ({ ...(how === 'no rule there' && c.records.some((r) => r.message?.startsWith('Here')) ? none : whole(c)), same: (c === all.candidates[0] ? all.entries[0] : all.candidates[0]!)?.id ?? null }));
+		stated(s, 'u1', 6, RULE);
+		if (how === 'two runs') await dream(s, m);
+		stated(s, 'u2', 5, `Here too: ${second}`, second, '/q');
+		await dream(s, m);
+		const lines = s.readMemories().filter(member).map((x) => [x.profile!.applies, x.habit!.cites.length]).sort();
+		assert.deepEqual(lines, how === 'one run' ? [['global', 2]] : how === 'two runs' ? [['/p', 1], ['/q', 1]] : [['/p', 1]], `${how}: ${second}`);
 	})();
 });
 

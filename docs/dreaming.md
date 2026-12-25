@@ -803,7 +803,8 @@ something meanwhile, and the next run goes on from the answers there are. A stat
 messages can be shown waits until there is one.
 
 With two yeses it joins at that run, in one `profile_change` event at the version its clock is on, with `basis:
-explicit`: no three sessions, no version to wait for, in the project it was said in. When a record it rests on
+explicit`: no three sessions, no version to wait for, in the project it was said in. One rule said in two projects
+is one line, for everywhere, when the same run reads both; read by two runs, each stays in its own. When a record it rests on
 was forgotten or corrected before that is written, by another process too, it is not, and the next run looks
 again. With two noes only that it was read is kept; a habit counted from several sessions may still say the
 same, and comes in by its count. It is a habit record like any other, and the
