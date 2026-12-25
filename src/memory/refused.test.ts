@@ -301,3 +301,111 @@ test('a cut line that says an open item is done does not keep the item open', us
 	assert.doesNotMatch(h.sum('compact:s1:2', list('x'), { ancestors: ['compact:s1:1'] }).content, /export/u, 'fixture');
 	assert.equal(h.live(/export job/u), 0);
 }));
+
+// F38: a forget or a correction takes one record. What else still says it is shown to the person, and left alone.
+const MAPLE = '演示项目 maple 的备份目录是 /srv/maple-backup。', OTHERS = ['演示项目 orchid 的端口是 47821。', '演示项目 cedar 用 PostgreSQL 16。', '演示项目 birch 的备份目录是 /srv/birch-backup。'];
+const maple = (h: Hand): string[] => {
+	h.say('user:s1:m', '记住这些。', [MAPLE, ...OTHERS]);
+	h.sum('compact:s1:1', '## Progress\n### Done\n- [x] 已确认演示项目 maple 的备份目录是 **/srv/maple-backup**，并向用户确认已记住。\n\n## Critical Context\n- maple：演示项目，备份目录为 /srv/maple-backup');
+	const found = h.s.readMemories().filter((m) => /maple/u.test(m.content) && m.content !== MAPLE).map((m) => m.content);
+	assert.equal(found.length, 2, 'fixture');
+	return found;
+};
+const listed = (h: Hand, ...events: string[]) => h.s.stillSaid(...events).map((m) => m.content);
+
+test('what else says a forgotten record is listed, neighbours of the same shape are not, and nothing happens to them', using((h) => {
+	const others = maple(h), before = h.s.readMemories();
+	const forgotten = h.act(/^演示项目 maple/u, 'forget');
+	assert.deepEqual(listed(h, forgotten).sort(), others.sort());
+	assert.deepEqual(h.s.readMemories().filter((m) => m.content !== MAPLE), before.filter((m) => m.content !== MAPLE));
+	assert.deepEqual(listed(h, h.act(/orchid/u, 'forget')), [], 'nothing else says it');
+	h.undo(forgotten);
+	assert.ok(listed(h, h.act(/^maple/u, 'forget')).includes(MAPLE), 'the person\'s own record, when it was not the one they named');
+}));
+
+test('after a correction: who still has the old value, not who has the new one', using((h) => {
+	const others = maple(h);
+	h.say('user:s2:m', '改了。', ['maple 演示项目的备份目录改成 /data/maple 了']);
+	assert.deepEqual(listed(h, h.act(/^演示项目 maple/u, 'correct', '演示项目 maple 的备份目录是 /data/maple。')).sort(), others.sort());
+}));
+
+for (const [what, old, now, other, expected] of [
+	['the old port', 'The willow gateway listens on port 7443.', 'The willow gateway listens on port 7555.', 'willow gateway: port 7443, TLS on', true],
+	['the new port', 'The willow gateway listens on port 7443.', 'The willow gateway listens on port 7555.', 'willow gateway port is now 7555', false],
+	['the news of the change', 'Postgres port is 5432.', 'Postgres port is 5433.', 'Postgres port changed from 5432 to 5433', false],
+	['the rule that was turned round', '部署 willow 之前必须先跑完整测试。', '部署 willow 之前不要跑完整测试。', 'willow 部署前必须跑完整测试', true],
+	['the rule, turned round by one word', 'Use yarn for installs.', 'Never use yarn for installs.', 'yarn is used for installs', true],
+	['less than the correction, but nothing wrong', 'willow uses PostgreSQL for storage.', 'willow uses PostgreSQL for storage, version 16.', 'willow storage: PostgreSQL', false],
+	// Forgotten: the same in other words. The opposite too: `opposes` finds one in many long records that only add a "not" somewhere.
+	['the same rule', 'Never use yarn for installs.', undefined, 'Installs never go through yarn', true],
+	['the opposite', 'Never use yarn for installs.', undefined, 'Use yarn for installs.', true],
+	['另一种说法', '部署前不要跑完整测试。', undefined, '部署前别跑完整测试了', true],
+	['反过来的规则', '部署前不要跑完整测试。', undefined, '部署前必须跑完整测试', true],
+	['the same subject only', 'Answer in Chinese.', undefined, 'Commit messages are in Chinese', false],
+] as const) test(`still said after a ${now ? 'correction' : 'forget'}? ${what}: ${expected ? 'listed' : 'not listed'}`, using((h) => {
+	h.say('user:s1:m', old, [old]); h.say('user:s2:m', other, [other]);
+	const id = h.s.readMemories().find((m) => m.content === old)!.id;
+	assert.deepEqual(listed(h, h.s.act(id, now ? 'correct' : 'forget', now)), expected ? [other] : []);
+}));
+
+const FROM_FAR = ['Lumen brings toner for the Lisbon printer soon', 'Toner for the Lisbon printer comes late', 'The toner for the printer in Lisbon comes from Lumen by post'];
+test('the list goes by the record\'s own words, not its aliases, and has the closest first', using((h) => {
+	h.say('user:s1:m', 'Remember.');
+	h.s.finishEvolution(h.s.beginEvolution('user:s1:m')!, [
+		{ kind: 'fact', content: 'Toner for the Lisbon printer comes from Lumen.', searchTerms: ['printer supplies', 'office orders'] },
+		{ kind: 'fact', content: 'Office orders and printer supplies are paid by card.' },
+		...FROM_FAR.map((content) => ({ kind: 'fact' as const, content }))], 'model');
+	assert.deepEqual(listed(h, h.act(/^Toner for the Lisbon printer comes from Lumen/u, 'forget')), [...FROM_FAR].reverse());
+}));
+
+test('the list holds records in use of the same origin only: none forgotten, replaced, of another directory, nor a habit', using((h) => {
+	h.say('user:s1:m', RACK, [RACK, 'The rack in Lisbon is named walrus']);
+	const other = h.of(/named walrus/u);
+	assert.ok(h.s.capture({ id: 'user:q:m', scope: '/q', kind: 'user', content: RACK, createdAt: new Date().toISOString() }));
+	h.s.finishEvolution(h.s.beginEvolution('user:q:m')!, [{ kind: 'fact', content: 'In Lisbon the rack is called walrus' }], 'model');
+	const forgotten = h.s.act(h.s.readMemories('/p').find((m) => m.content === RACK)!.id, 'forget');
+	assert.deepEqual(listed(h, forgotten), [other.content]);
+	const gone = h.s.act(other.id, 'forget');
+	assert.deepEqual([listed(h, forgotten), listed(h, gone), listed(h, forgotten, gone)], [[], [], []], 'both are gone now');
+	h.undo(gone);
+	assert.deepEqual(listed(h, h.s.act(h.s.readMemories('/p').find((m) => m.content === RACK)!.id, 'forget')), [other.content], 'forgotten once more');
+}));
+
+test('a conflict that ends with a forget lists what says the forgotten one, not the partner it leaves', using((h) => {
+	h.say('user:s1:m', RACK, [RACK, 'The Lisbon rack is called otter.', 'The rack in Lisbon is named walrus', 'The rack in Lisbon is named otter']);
+	const [walrus, otter] = [h.of(/is called walrus/u), h.of(/called otter/u)];
+	h.s.act(walrus.id, 'conflict', otter.id);
+	assert.equal(h.s.memory(walrus.id)!.status, 'conflicted', 'fixture');
+	assert.deepEqual(listed(h, h.s.act(walrus.id, 'forget')), ['The rack in Lisbon is named walrus']);
+}));
+
+test('several records are forgotten together or not at all; each has an event of its own', using((h) => {
+	h.say('user:s1:m', RACK, [RACK, 'Deploys go out on Tuesdays.', 'The rack in Lisbon is named walrus', 'The parser is written in Rust.']);
+	const [rack, deploys, named, rust] = [h.of(/is called walrus/u), h.of(/Tuesdays/u), h.of(/named walrus/u), h.of(/Rust/u)], all = () => JSON.stringify([h.s.readMemories(), h.s.history()]), before = all();
+	assert.throws(() => h.s.forgetEach([rack.id, 'nosuch', deploys.id, 'nor-this']), /^Error: Nothing changed\. Unknown memory id: nosuch, nor-this$/u);
+	assert.equal(all(), before);
+	// Nor when one fails halfway: no undo of the first would be shown.
+	const db = (h.s as unknown as { db: { exec(q: string): void } }).db;
+	db.exec(`CREATE TRIGGER fails BEFORE UPDATE ON memories WHEN NEW.id='${deploys.id}' BEGIN SELECT RAISE(ABORT,'disk'); END`);
+	assert.throws(() => h.s.forgetEach([rack.id, deploys.id]), /disk/u);
+	db.exec('DROP TRIGGER fails');
+	assert.equal(all(), before);
+	const { events, forgotten, already } = h.s.forgetEach([rack.id, deploys.id, rack.id]);
+	assert.deepEqual([events.length, forgotten, already], [2, 2, []]);
+	assert.deepEqual(listed(h, ...events), [named.content]);
+	h.undo(events[1]!);
+	assert.deepEqual([h.s.memory(rack.id)!.status, h.s.memory(deploys.id)!.status], ['forgotten', 'provisional'], 'one alone is taken back');
+	assert.deepEqual(h.s.forgetEach([rack.id]), { events: [], forgotten: 0, already: [rack.id] });
+	// Of two origins: each is looked for in its own.
+	h.s.capture({ id: 'user:q:m', scope: '/q', kind: 'user', content: 'Noted.', createdAt: new Date().toISOString() });
+	h.s.finishEvolution(h.s.beginEvolution('user:q:m')!, ['Cats sleep a lot.', 'The rack in Lisbon is named walrus', 'Deploys go out on Tuesdays at noon'].map((content) => ({ kind: 'fact' as const, content })), 'model');
+	const cats = h.s.readMemories('/q').find((m) => /Cats/u.test(m.content))!;
+	h.undo(events[0]!);
+	assert.deepEqual(h.s.stillSaid(...h.s.forgetEach([cats.id, rack.id]).events).map((m) => m.id), [named.id]);
+	// The same words twice: the second goes with the first, in its event.
+	h.s.act(rust.id, 'correct', deploys.content);
+	const both = h.s.forgetEach([deploys.id, rack.id, rust.id]);
+	assert.deepEqual([both.events.length, both.forgotten, both.already], [1, 2, [rack.id]]);
+	h.undo(both.events[0]!);
+	assert.deepEqual([h.s.memory(deploys.id)!.status, h.s.memory(rust.id)!.status], ['provisional', 'confirmed']);
+}));

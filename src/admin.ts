@@ -93,6 +93,9 @@ export interface AdminProfileMember {
 	probing: boolean;
 }
 
+/** A record in use that may still say what was forgotten or corrected. `content` passed the same secret filter as `/memory show`. */
+export interface AdminStillSaid { id: string; content: string }
+
 /** A record an undo left as it was, and why. */
 export interface AdminSkipped { id: string; why: UndoSkip }
 
@@ -136,7 +139,9 @@ export interface MemoryAdmin {
 	preferences(): AdminMemory[];
 	/** Every conflicted record, and every record a conflicted record contradicts, newest change first. */
 	conflicts(): AdminMemory[];
-	correct(id: string, content: string): { eventId: string };
+	/** `stillSaid`: other records in use, of the same origin, that may still say it the old way, closest first; empty
+	 * when none is found. Nothing is done to them, and one in entirely other words is not found. */
+	correct(id: string, content: string): { eventId: string; stillSaid: AdminStillSaid[] };
 	/** The user says the record is right: its confidence rises and learning from a summary can no longer
 	 * replace it. `eventId` is null when this changes nothing (it was already confirmed). */
 	confirm(id: string): { eventId: string | null };
@@ -145,7 +150,9 @@ export interface MemoryAdmin {
 	/** Settle a conflict: `keepId` is right. It is confirmed and every record it stands in conflict with
 	 * is forgotten, in one event `undo` reverts. */
 	resolve(keepId: string): { eventId: string };
-	forget(id: string): { eventId: string };
+	/** `stillSaid`: as with `correct`, those that may still say it. Ask the person before forgetting them too: one
+	 * may be about something next to it. */
+	forget(id: string): { eventId: string; stillSaid: AdminStillSaid[] };
 	pin(id: string): { eventId: string };
 	unpin(id: string): { eventId: string };
 	/** Forget everything (or one scope). One event per scope, each undoable with `undo`. A tombstone,
@@ -285,6 +292,7 @@ export function openMemoryAdmin(options: MemoryAdminOptions): MemoryAdmin {
 		const now = Date.now();
 		return records.map((m) => view(m, now, m.status === "forgotten" ? [] : [...index.get(m.id) ?? []]));
 	};
+	const left = (eventId: string) => ({ eventId, stillSaid: store.stillSaid(eventId).map((m) => ({ id: m.id, content: redact(m.content) })) });
 	const newestFirst = (a: DurableMemory, b: DurableMemory) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || a.id.localeCompare(b.id);
 	return {
 		list({ scope, include = "active" } = {}) {
@@ -314,11 +322,11 @@ export function openMemoryAdmin(options: MemoryAdminOptions): MemoryAdmin {
 				...(e.kind && PROFILE_EVENT_KINDS.has(e.kind) && validHeader(e.profile, e.kind) ? { kind: e.kind, profile: copy(e.profile) } : {}) }));
 			return { ...show([m], partnerIndex(store.readMemories(m.scope)))[0]!, history };
 		},
-		correct: (id, content) => ({ eventId: store.act(own(id), "correct", content) }),
+		correct: (id, content) => left(store.act(own(id), "correct", content)),
 		confirm: (id) => ({ eventId: store.feedback(own(id), "accurate" satisfies FeedbackVerdict) ?? null }),
 		conflict: (id, otherId) => ({ eventId: store.act(own(id), "conflict", own(otherId)) }),
 		resolve: (keepId) => ({ eventId: store.settleConflict(own(keepId)) }),
-		forget: (id) => ({ eventId: store.act(own(id), "forget") }),
+		forget: (id) => left(store.act(own(id), "forget")),
 		pin: (id) => ({ eventId: store.act(own(id), "pin") }),
 		unpin: (id) => ({ eventId: store.act(own(id), "unpin") }),
 		clear({ scope } = {}) {

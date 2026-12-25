@@ -642,7 +642,8 @@ it by the same name ([below](#importing-the-package)).
 | `profile({ scope? })` | the members of the person's profile, as `/memory profile` lists them ([below](#a-members-profile)) |
 | `undoProfile(version?, { scope?, applies? })` | `{ version, applies, eventIds, undone, skipped }`: one version of the profile taken back, as `/memory profile undo` |
 | `conflicts()` | conflicted records and the records they contradict |
-| `correct(id, content)`, `forget(id)`, `pin(id)`, `unpin(id)` | `{ eventId }` |
+| `correct(id, content)`, `forget(id)` | `{ eventId, stillSaid }`: `stillSaid` has the `{ id, content }` of the records that may still say it ([below](#what-a-single-forget-keeps-out)) |
+| `pin(id)`, `unpin(id)` | `{ eventId }` |
 | `confirm(id)` | `{ eventId }`, or `{ eventId: null }` when it was already confirmed |
 | `conflict(id, otherId)` | `{ eventId }`: the user says two records contradict each other |
 | `resolve(keepId)` | `{ eventId }`: `keepId` is right; the records it conflicts with are forgotten |
@@ -758,6 +759,11 @@ user. `forget` and `clear` retire records; the text stays in history and backups
 The host `filter` does not apply here: this is the host's own view.
 
 ### What a single forget keeps out
+
+A `forget` or a `correct` takes the one record, and the exact copies of it in its origin. Others there may say the same in other words. They
+stay as they are, and `stillSaid` names them, the closest first: records in use that share most of its words. After a correction
+only those that are closer to the old wording than to the new, or say the opposite of it. It is empty when there are none. Show them to the person and let them
+choose: some are about something next to it, or say the opposite. One in entirely other words is not found.
 
 `forget`, `correct` and the undo of something learned block the text itself. The conversation it was said in still
 holds it, though, and the next summary of that conversation says it again in other words. So in the summaries, and the

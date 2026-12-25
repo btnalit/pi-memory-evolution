@@ -28,7 +28,7 @@ import { habitId, ownerOf, parseHabitState, sessionDays } from './patterns.ts';
 import { mergeNotice, NOTICE_LINES, parseNoticeMarks, saysSomething, TURNED_DOWN_VERSIONS, type NoticeClock, type NoticeEvent, type NoticeMarks } from './profile-notice.ts';
 import { dayBook, type SourceDay } from './data-days.ts';
 import { appliesHere } from './resident.ts';
-import { saysNothing, withoutRefused } from './refused.ts';
+import { saysNothing, stillSaid, withoutRefused } from './refused.ts';
 import { addHostTotals, parseHostTotals, type HostTotals } from './host-counts.ts';
 import { copiesIn, KEPT_METADATA, KEPT_TABLES, Overtaken, parseEraseMark, type Erased, type EraseMark } from './erase.ts';
 
@@ -1958,78 +1958,99 @@ export class MemoryStore {
 			return this.record("manual", `Feedback ${verdict}: ${sourceId}`, changes, old.scope);
 		});
 	}
+	/** What may still say it after these acts, each a forget or a correction: the records in use of the same origin
+	 * (refused.ts), closest first. Habits are left out: they follow what they rest on at the next dream. */
+	stillSaid(...eventIds: string[]): DurableMemory[] {
+		const acts = eventIds.flatMap((id) => { const row = this.db.prepare("SELECT scope,data FROM events WHERE id=?").get(id); return row ? [parseEvent(row.data, id, row.scope)] : []; });
+		// What they took away: not a record that only lost its partner in a conflict.
+		const was = acts.flatMap((e) => e.before.filter((m, i): m is DurableMemory => !!m && (e.after[i]!.status === "forgotten" || e.after[i]!.content !== m.content)));
+		const own = new Set(was.map((m) => m.id));
+		const now = acts.find((e) => e.reason === "correct")?.after.find((m) => m.status === "confirmed" && m.evidence?.basis === "manual_correction");
+		return stillSaid(was, [...new Set(was.map((m) => m.scope))].flatMap((scope) => this.readMemories(scope)).filter((m) => active(m) && !m.habit && !own.has(m.id)), now);
+	}
 	act(id: string, type: MemoryAction, value?: string): string {
+		return this.transaction(() => this.acted(id, type, value));
+	}
+	/** Forgets several records, all of them or none: an unknown id refuses the lot. One event each, so that each can be
+	 * taken back alone; one that went with the one before, being the same words, has none of its own. */
+	forgetEach(ids: readonly string[]): { events: string[]; forgotten: number; already: string[] } {
 		return this.transaction(() => {
-			const old = this.get(id);
-			if (!old) throw new CommandError("Unknown memory id");
-			const at = new Date().toISOString();
-			let next = { ...old, updatedAt: ["pin", "unpin", "adopt", "conflict", "resolve"].includes(type) ? old.updatedAt : at, revision: old.revision + 1 };
-			const changes: DurableMemory[] = [];
-			if (type === "forget" || type === "correct") {
-				this.block(old);
-				next.suppressedHashes = [...new Set([...(old.suppressedHashes ?? []), fingerprint(old.content)])];
-				for (const duplicate of this.readMemories(old.scope)) {
-					if (duplicate.id !== id && duplicate.scope === old.scope && fingerprint(duplicate.content) === fingerprint(old.content)) {
-						const { conflictsWith: _twin, ...rest } = duplicate;
-						changes.push({ ...rest, status: "forgotten", updatedAt: at, revision: duplicate.revision + 1 });
-					}
-				}
-			}
-			switch (type) {
-				case "correct": {
-					const content = redact(value ?? "").trim();
-					if (content.length < MIN_CLAIM_CHARS || content.length > MAX_CLAIM_CHARS || content.includes("[REDACTED")) throw new CommandError(`Correction must be ${MIN_CLAIM_CHARS}–${MAX_CLAIM_CHARS} characters without credentials`);
-					// A habit the person corrects is their own statement now: it leaves the register with this
-					// event and is no longer dreaming's (profile.ts reads it as the person turning the habit down).
-					const { habit: _habit, profile: _profile, ...own } = next;
-					next = { ...own, content, status: "confirmed", searchTerms: undefined, feedback: undefined, conflictsWith: undefined,
-						evidence: { basis: "manual_correction", method: "manual", sourceId: `manual:${randomUUID()}`, at } }; break;
-				}
-				case "forget": next.status = "forgotten"; delete next.conflictsWith; break;
-				case "pin": if (!active(old)) throw new CommandError("Resolve/correct the memory first"); next.layer = "pinned"; break;
-				case "unpin": next.layer = "durable"; break;
-				case "resolve":
-					if (old.status !== "conflicted") throw new CommandError("Memory is not conflicted");
-					next.status = "confirmed"; next.updatedAt = old.updatedAt; delete next.conflictsWith;
-					next.feedback = { ...old.feedback, accuracy: { verdict: "accurate", at, sourceId: `manual:${randomUUID()}` } }; break;
-				case "conflict": {
-					const other = this.get(value ?? "");
-					if (!other || other.id === id || other.scope !== old.scope || !active(other) || !active(old)) throw new CommandError("Conflict needs two active memories in the same scope");
-					// A text another active record still holds is not rejected (as an undo leaves it).
-					const heldBy = (m: DurableMemory) => this.readMemories(old.scope).some((x) => x.id !== id && x.id !== other.id && active(x) && fingerprint(x.content) === fingerprint(m.content));
-					if (!heldBy(old)) this.block(old);
-					if (!heldBy(other)) this.block(other);
-					// Both are active, so each starts a new list: one a record kept from an earlier conflict
-					// (an older release, or a path that left it) must not put a third record at stake.
-					next.status = "conflicted"; next.conflictsWith = conflictPartnersAdd(old, other.id);
-					changes.push({ ...other, status: "conflicted", conflictsWith: conflictPartnersAdd(other, id), revision: other.revision + 1 }); break;
-				}
-				case "adopt":
-					if (old.scope !== "legacy" || !value) throw new CommandError("Only unscoped legacy memories can be adopted");
-					// A working directory is resolved; a host's opaque scope (an account id) is kept as given.
-					next.scope = isPathScope(value) ? resolve(value) : value; break;
-				default: throw new Error("Unknown memory action");
-			}
-			// Resolved, corrected or forgotten: it no longer stands in a conflict, so the records that named
-			// it drop it from their lists (they stay conflicted; each still waits for its own answer). The
-			// same-text twins a forget or correction took with it drop out the same way.
-			// Resolved: another conflicted record with the same words is the same answer held twice, and is
-			// forgotten, as a settle does, so one text is never both confirmed and wrong.
-			if (type === "resolve")
-				for (const m of this.readMemories(old.scope)) if (m.id !== id && m.status === "conflicted" && fingerprint(m.content) === fingerprint(old.content)) {
-					const { conflictsWith: _twin, ...rest } = m;
-					changes.push({ ...rest, status: "forgotten", updatedAt: at, revision: m.revision + 1 });
-				}
-			const gone = new Set([id, ...changes.filter((c) => c.status === "forgotten").map((c) => c.id)]);
-			if (type === "resolve" || type === "correct" || type === "forget")
-				for (const m of this.readMemories(old.scope)) if (!gone.has(m.id) && m.status !== "forgotten" && m.conflictsWith?.some((other) => gone.has(other)) && !changes.some((c) => c.id === m.id)) {
-					const { conflictsWith, ...rest } = m;
-					const left = conflictsWith!.filter((other) => !gone.has(other));
-					changes.push({ ...rest, ...(left.length ? { conflictsWith: left } : {}), revision: m.revision + 1 });
-				}
-			const written = type === "resolve" ? this.liftConfirmed(next.scope, fingerprint(next.content), [...changes, next]) : [...changes, next];
-			return this.record("manual", type, written, next.scope);
+			const all = [...new Set(ids)], unknown = all.filter((id) => !this.get(id));
+			if (unknown.length) throw new CommandError(`Nothing changed. Unknown memory id: ${unknown.join(", ")}`);
+			const gone = (id: string) => this.get(id)!.status === "forgotten", already = all.filter(gone), left = all.filter((id) => !already.includes(id));
+			return { events: left.flatMap((id) => gone(id) ? [] : [this.acted(id, "forget")]), forgotten: left.length, already };
 		});
+	}
+	private acted(id: string, type: MemoryAction, value?: string): string {
+		const old = this.get(id);
+		if (!old) throw new CommandError("Unknown memory id");
+		const at = new Date().toISOString();
+		let next = { ...old, updatedAt: ["pin", "unpin", "adopt", "conflict", "resolve"].includes(type) ? old.updatedAt : at, revision: old.revision + 1 };
+		const changes: DurableMemory[] = [];
+		if (type === "forget" || type === "correct") {
+			this.block(old);
+			next.suppressedHashes = [...new Set([...(old.suppressedHashes ?? []), fingerprint(old.content)])];
+			for (const duplicate of this.readMemories(old.scope)) {
+				if (duplicate.id !== id && duplicate.scope === old.scope && fingerprint(duplicate.content) === fingerprint(old.content)) {
+					const { conflictsWith: _twin, ...rest } = duplicate;
+					changes.push({ ...rest, status: "forgotten", updatedAt: at, revision: duplicate.revision + 1 });
+				}
+			}
+		}
+		switch (type) {
+			case "correct": {
+				const content = redact(value ?? "").trim();
+				if (content.length < MIN_CLAIM_CHARS || content.length > MAX_CLAIM_CHARS || content.includes("[REDACTED")) throw new CommandError(`Correction must be ${MIN_CLAIM_CHARS}–${MAX_CLAIM_CHARS} characters without credentials`);
+				// A habit the person corrects is their own statement now: it leaves the register with this
+				// event and is no longer dreaming's (profile.ts reads it as the person turning the habit down).
+				const { habit: _habit, profile: _profile, ...own } = next;
+				next = { ...own, content, status: "confirmed", searchTerms: undefined, feedback: undefined, conflictsWith: undefined,
+					evidence: { basis: "manual_correction", method: "manual", sourceId: `manual:${randomUUID()}`, at } }; break;
+			}
+			case "forget": next.status = "forgotten"; delete next.conflictsWith; break;
+			case "pin": if (!active(old)) throw new CommandError("Resolve/correct the memory first"); next.layer = "pinned"; break;
+			case "unpin": next.layer = "durable"; break;
+			case "resolve":
+				if (old.status !== "conflicted") throw new CommandError("Memory is not conflicted");
+				next.status = "confirmed"; next.updatedAt = old.updatedAt; delete next.conflictsWith;
+				next.feedback = { ...old.feedback, accuracy: { verdict: "accurate", at, sourceId: `manual:${randomUUID()}` } }; break;
+			case "conflict": {
+				const other = this.get(value ?? "");
+				if (!other || other.id === id || other.scope !== old.scope || !active(other) || !active(old)) throw new CommandError("Conflict needs two active memories in the same scope");
+				// A text another active record still holds is not rejected (as an undo leaves it).
+				const heldBy = (m: DurableMemory) => this.readMemories(old.scope).some((x) => x.id !== id && x.id !== other.id && active(x) && fingerprint(x.content) === fingerprint(m.content));
+				if (!heldBy(old)) this.block(old);
+				if (!heldBy(other)) this.block(other);
+				// Both are active, so each starts a new list: one a record kept from an earlier conflict
+				// (an older release, or a path that left it) must not put a third record at stake.
+				next.status = "conflicted"; next.conflictsWith = conflictPartnersAdd(old, other.id);
+				changes.push({ ...other, status: "conflicted", conflictsWith: conflictPartnersAdd(other, id), revision: other.revision + 1 }); break;
+			}
+			case "adopt":
+				if (old.scope !== "legacy" || !value) throw new CommandError("Only unscoped legacy memories can be adopted");
+				// A working directory is resolved; a host's opaque scope (an account id) is kept as given.
+				next.scope = isPathScope(value) ? resolve(value) : value; break;
+			default: throw new Error("Unknown memory action");
+		}
+		// Resolved, corrected or forgotten: it no longer stands in a conflict, so the records that named
+		// it drop it from their lists (they stay conflicted; each still waits for its own answer). The
+		// same-text twins a forget or correction took with it drop out the same way.
+		// Resolved: another conflicted record with the same words is the same answer held twice, and is
+		// forgotten, as a settle does, so one text is never both confirmed and wrong.
+		if (type === "resolve")
+			for (const m of this.readMemories(old.scope)) if (m.id !== id && m.status === "conflicted" && fingerprint(m.content) === fingerprint(old.content)) {
+				const { conflictsWith: _twin, ...rest } = m;
+				changes.push({ ...rest, status: "forgotten", updatedAt: at, revision: m.revision + 1 });
+			}
+		const gone = new Set([id, ...changes.filter((c) => c.status === "forgotten").map((c) => c.id)]);
+		if (type === "resolve" || type === "correct" || type === "forget")
+			for (const m of this.readMemories(old.scope)) if (!gone.has(m.id) && m.status !== "forgotten" && m.conflictsWith?.some((other) => gone.has(other)) && !changes.some((c) => c.id === m.id)) {
+				const { conflictsWith, ...rest } = m;
+				const left = conflictsWith!.filter((other) => !gone.has(other));
+				changes.push({ ...rest, ...(left.length ? { conflictsWith: left } : {}), revision: m.revision + 1 });
+			}
+		const written = type === "resolve" ? this.liftConfirmed(next.scope, fingerprint(next.content), [...changes, next]) : [...changes, next];
+		return this.record("manual", type, written, next.scope);
 	}
 	/** A record this write replaces (forgotten with `supersededBy`, as learning, dreaming and versions do)
 	 * may be the partner a held-back record waits on. Its successor carries the claim on, so the lists

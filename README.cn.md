@@ -74,7 +74,7 @@ atlas-service 的核心需求是自动备份和故障恢复。
 | `/memory learning` | 查看采集、更新及实际变更结果 |
 | `/memory explain` | 查看上一次自动注入的选择原因 |
 | `/memory correct <id> <内容>` | 纠正记忆 |
-| `/memory forget <id>` | 停止召回该记忆 |
+| `/memory forget <id> [<id> ...]` | 停止召回这些记忆；回复会列出仍在使用的同类记录 |
 | `/memory dream [preview\|undo]` | 立即整理、预览将改动的内容，或撤销上一轮 |
 | `/memory profile` | 查看记下的习惯；`/memory profile undo` 撤销最近一版 |
 | `/memory backup` | 运行中生成数据库的完整私有副本 |

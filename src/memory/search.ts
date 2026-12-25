@@ -49,23 +49,40 @@ const WORDS = new Intl.Segmenter("zh", { granularity: "word" });
 // Paths and filenames are an exact-literal channel. Their components must not turn a
 // repository named pi-memory-evolution into evidence about the meaning of "memory".
 const CJK_SCRIPTS = "\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}\\p{scx=Hangul}\\p{scx=Bopomofo}";
+/** A CJK character of a name. Brackets are part of one ("/资料/【终稿】合同.docx"), but no name begins with one that closes
+ * (「/srv/a/」), and a mark between two of them ("/srv/a/、/srv/b/。") belongs to neither. */
+const CJK_NAME = `(?![、。]|(?<=/)[〉》」』】〕])[${CJK_SCRIPTS}]`;
+/** One step along a rooted path. */
+const STEP = `[^\\s\`"'<>，。！？,;!?${CJK_SCRIPTS}]|(?<=/)(?:${CJK_NAME})+|(?:${CJK_NAME})+(?=/|\\.[A-Za-z])`;
 /** Paths, file names and hyphenated identifiers. A CJK run is part of a path when it is a whole
  * segment or a "/" or an extension follows it; glued to the end of an ASCII name it is the prose
  * after the path ("~/.pi/config.json里，已更新"). A relative path may have CJK folders after an
- * ASCII first one ("docs/设计/readme.md"). */
-export const LITERALS = new RegExp(String.raw`(?<![\p{L}\p{N}_])(?:~?\/|\.\.?\/)(?:[^\s${"`"}"'<>，。！？,;!?${CJK_SCRIPTS}]|(?<=\/)[${CJK_SCRIPTS}]+|[${CJK_SCRIPTS}]+(?=\/|\.[A-Za-z]))+|(?<![\w./-])(?:[\w.-]+\/(?:(?:[\w-]*[${CJK_SCRIPTS}]+[\w.-]*|[\w.-]+)\/)*)?[\w-]+\.(?:[cm]?[jt]sx?|json|md|sqlite|toml|ya?ml|sh|py|go|rs)\b|(?<![a-z0-9-])[a-z][a-z0-9]*(?:-[a-z0-9]+){2,}`, "giu");
+ * ASCII first one ("docs/设计/readme.md"). Two stars right after a name close bold type and end the
+ * path; right after a "/" they are a glob's, unless bold type opened right before the path. */
+export const LITERALS = new RegExp(String.raw`(?<![\p{L}\p{N}_])(?:~?\/|\.\.?\/)(?:(?<=(?<![/\x60])\*\*(?:~|\.\.?)?\/)(?:(?!(?<=[^/*])\*\*|\*\*(?!\/))(?:${STEP}))+|(?:(?!(?<=[^/*])\*\*)(?:${STEP}))+)|(?<![\w./-])(?:[\w.-]+\/(?:(?:[\w-]*[${CJK_SCRIPTS}]+[\w.-]*|[\w.-]+)\/)*)?[\w-]+\.(?:[cm]?[jt]sx?|json|md|sqlite|toml|ya?ml|sh|py|go|rs)\b|(?<![a-z0-9-])[a-z][a-z0-9]*(?:-[a-z0-9]+){2,}`, "giu");
 /** A `file:line:col` or `file:line` reference, as compilers, linters and stack frames print paths,
  * with the frame's closing parenthesis. Not part of the resource's identity. */
 export const LINE_REFERENCE = /(?::\d+){1,2}\)?$/u;
 /** A name written in mixed case, to its end: `WireGuard`, `iPhone`, `PostgreSQL16`. */
 export const MIXED_CASE = /(?<![A-Za-z0-9_])[A-Za-z0-9_]*[a-z][A-Z][A-Za-z0-9_]*/gu;
 const KEBAB = /^[\p{L}\p{N}_]+(?:-[\p{L}\p{N}_]+)+$/u;
+/** A path without what only stands behind it: sentence marks, a closing bracket or quote it does not open itself, and the
+ * "/" of a directory. Inside a name they stay: "合同（初稿）.docx" and "合同（终稿）.docx" are two files. */
+export function withoutTail(path: string): string {
+	const round = path.indexOf("（"), quote = path.indexOf("“");
+	let end = path.length;
+	const opened = (at: number) => at >= 0 && at < end;
+	const behind = (mark: string) => ".:)/：；（“".includes(mark) || (mark === "）" && !opened(round)) || (mark === "”" && !opened(quote));
+	while (end > 0 && behind(path[end - 1]!)) end--;
+	const name = path.slice(0, end);
+	return /[^/.~]/u.test(name) ? name : path.replace(/[.:)]+$/u, "");
+}
 /** The features one raw literal match contributes: the exact resource and, separately, its
  * basename. One definition, so the query side can tell which features a given match produced. */
 export function literalFeatures(literal: string): [string, string] {
-	// Literal resource identity is case-sensitive, unlike prose. A line reference, a closing
-	// parenthesis and sentence punctuation are what surrounds a path, never part of it.
-	let clean = literal.replace(LINE_REFERENCE, '').replace(/[.:)]+$/u, '');
+	// Literal resource identity is case-sensitive, unlike prose. A line reference is what surrounds
+	// a path, never part of it.
+	let clean = withoutTail(literal.replace(LINE_REFERENCE, ''));
 	// A hyphenated name (`pi-claude-supervisor`, `Hermes-Memory-OS`) is one identity in any case, as
 	// people type it; a path or filename keeps its case, since filesystems may not fold it.
 	if (KEBAB.test(clean)) clean = clean.toLowerCase();

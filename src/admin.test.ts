@@ -154,6 +154,41 @@ test('an admin bound to a scope cannot read or change another scope', () => {
 	} finally { a.close(); f.close(); }
 });
 
+// F38: what else may still say it, for the host to show the person beside what it just forgot or corrected.
+test('forget and correct name the records that may still say it, of that origin alone, and leave them as they are', () => {
+	const f = fixture(['/project-a', '/project-b']);
+	const a = openMemoryAdmin({ stateDir: f.stateDir, scope: '/project-a' });
+	try {
+		const seed = new MemoryStore(f.stateDir);
+		try {
+			for (const [i, scope] of ['/project-a', '/project-b'].entries()) {
+				seed.capture({ id: `user:u${i}:m`, scope, kind: 'user', content: 'Noted.', createdAt: new Date().toISOString() });
+				seed.finishEvolution(seed.beginEvolution(`user:u${i}:m`)!, ['A', 'B', 'C', 'D', 'E', 'F'].map((row) => ({ kind: 'fact' as const, content: `Database port 5432 is open in row ${row}` })), 'model');
+			}
+		} finally { seed.close(); }
+		const port = a.list().find((m) => m.content === 'The database port is 5432.')!, report = a.list().find((m) => /weekly report/u.test(m.content))!;
+		const same = a.list().filter((m) => /row/u.test(m.content));
+		assert.equal(same.length, 6, 'fixture');
+		const inRow = (left: { stillSaid: { id: string; content: string }[] }) => [...left.stillSaid].sort((x, y) => x.content.localeCompare(y.content));
+		const expected = same.map(({ id, content }) => ({ id, content })).sort((x, y) => x.content.localeCompare(y.content));
+		for (const admin of [a, f.admin]) {
+			const forgotten = admin.forget(port.id);
+			assert.deepEqual(Object.keys(forgotten), ['eventId', 'stillSaid']);
+			assert.deepEqual(inRow(forgotten), expected, 'all of them, none of the other origin');
+			admin.undo(forgotten.eventId);
+			const corrected = admin.correct(port.id, 'The database port is 6432.');
+			assert.deepEqual(inRow(corrected), expected);
+			admin.undo(corrected.eventId);
+		}
+		assert.ok(same.every((m) => a.get(m.id)!.status === 'provisional' && a.get(m.id)!.history.length === 1));
+		assert.deepEqual(a.forget(report.id).stillSaid, [], 'an empty list when nothing is found');
+		// As everywhere else, a text goes out through the secret filter.
+		const db = new Database(join(f.stateDir, 'memory.sqlite')), leaked = 'Database port 5432 is open.\npassword: hunter2-hunter2';
+		try { db.prepare("UPDATE memories SET data=json_set(data,'$.content',?),hash=? WHERE id=?").run(leaked, fingerprint(leaked), same[0]!.id); } finally { db.close(); }
+		assert.deepEqual(a.forget(port.id).stillSaid.find((m) => m.id === same[0]!.id), { id: same[0]!.id, content: 'Database port 5432 is open.\n[REDACTED sensitive line]' });
+	} finally { a.close(); f.close(); }
+});
+
 const byContent = (admin: ReturnType<typeof openMemoryAdmin>, text: string) => admin.list({ include: 'all' }).find((m) => m.content.includes(text))!;
 
 test('a conflict marked by the user shows its partner both ways round, and resolve settles it in one undoable event', () => {

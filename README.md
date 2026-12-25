@@ -99,7 +99,7 @@ Learning is asynchronous and selective—not every message becomes a memory.
 | `/memory learning` | Inspect capture and actual update results |
 | `/memory explain` | Explain the last automatic injection |
 | `/memory correct <id> <text>` | Correct a record |
-| `/memory forget <id>` | Suppress a record from recall |
+| `/memory forget <id> [<id> ...]` | Suppress records from recall; the reply lists others about the same thing |
 | `/memory dream [preview\|undo]` | Tidy now, preview what would change, or undo the last run |
 | `/memory backup` | Exact private copy of the database, while Pi runs |
 | `/memory export` | Readable JSON of every record and its history |

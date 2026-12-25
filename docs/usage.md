@@ -491,8 +491,16 @@ matching port or path. Cross-origin variants are not automatically merged or ove
 Exact-ID manual corrections/forget work from any session and affect the selected record
 and exact duplicates within its origin, **not identical text from unrelated origins**.
 Suppression hashes likewise remain origin-qualified, except that when a host fixes the
-capture origin a blocked text is blocked in every origin (see [embedding](embedding.md#one-capture-origin-per-user)). Arbitrary paraphrases or semantic
-identity across origins cannot be resolved reliably by a local hash. These safeguards
+capture origin a blocked text is blocked in every origin (see [embedding](embedding.md#one-capture-origin-per-user)).
+
+Other records may say the same in other words: what you typed, and the summary of that conversation. So the reply to a
+`forget` or a `correct` lists the records of the same origin that are still in use and share most of its words, up to
+five, the closest first. After a correction those are the ones that are closer to the old wording than to the new, or say the
+opposite of it. **They are only listed, never forgotten or changed for you**: one may be about something next to it, or say the
+opposite. To forget some of them too, name them in one command: `/memory forget <id> <id>`. A record that says it in entirely
+other words is not found; look for the subject with `/memory search`. When none is found the reply is the undo line alone.
+
+Arbitrary paraphrases or semantic identity across origins cannot be resolved reliably by a local hash. These safeguards
 may leave ambiguous variants for inspection rather than guessing which one to retire.
 Subdirectories and worktrees of one repository are separate origins today; the
 [origin identity note](origin-identity.md) explains why and what a change would require.
@@ -551,7 +559,7 @@ These are optional direct controls, **not approval gates**:
 /memory undo <event-id>               # reverse actual changes, if not modified since
 /memory feedback <id> <verdict>       # useful | unhelpful | accurate | incorrect
 /memory correct <id> <replacement>    # literal replacement, 4–800 characters
-/memory forget <id>
+/memory forget <id> [<id> ...]        # up to 16 IDs, all of them or none; one undo each
 /memory notmine <id> [<id> ...]       # not your words: kept, but as inferred; up to 64 IDs, one undo per scope
 /memory notmine --session [--undo] [<session> ...]  # whole sessions not yours: no habit counts them; no IDs lists them
 /memory pin <id>

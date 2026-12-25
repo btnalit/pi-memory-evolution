@@ -195,7 +195,10 @@ meaning typed as part of the ask. A literal that arrived inside pasted material 
 line, a diff header or hunk, fenced code, or a `file:line:col` reference; `memory/query.ts`)
 keeps its doubled weight but is not a constraint, because traces and diffs always contain paths
 and requiring each of them of every record rejected the whole store before any other gate ran.
-Line references and a frame's closing parenthesis are stripped from the literal itself.
+Line references and a frame's closing parenthesis are stripped from the literal itself, and so is
+what only stands behind a path: bold type, the "/" of a directory, a sentence mark, Chinese ones
+included. Inside a name such marks stay, for they tell two files apart. Dreaming's checks read a
+path the same way.
 Supporting context contributes at 0.35 weight and cannot replace current-focus evidence.
 Named context subject features must match; a concept-only contextual subject needs 60%
 weighted subject coverage. Generic attributes are not subject anchors. Evidence gets mild
@@ -520,6 +523,13 @@ session, affecting the target and exact duplicates within its origin, not identi
 from unrelated origins. Suppression hashes and same-origin conflict controls retain that
 boundary. Some truly equivalent cross-origin corrections will consequently coexist;
 explicit controls are available without becoming approval gates for automatic learning.
+
+What else is about the same thing is listed for the person (`stillSaid` in `memory/refused.ts`): records in use of that
+origin that hold at least 0.6 of the vocabulary of the record they took away, by its own words and not its aliases, with
+the number rules below. After a correction only one that has more of the words it took out than of those it put in, or
+that says the opposite of it. Nothing is done to them. Of 41 rules people typed, 27 had something listed, 2.9 records on average,
+real repetitions and neighbours on the same subject alike; with aliases it would be 12. One that says the opposite is listed too: the
+check for it goes by single words and would hide true repetitions among long records.
 
 ### What a summary may not teach again
 

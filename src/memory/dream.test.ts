@@ -615,6 +615,23 @@ test('a merge or a duplicate retire cannot drop PR #2026 because a date is in 20
 	const zh = [record('[done] 处理了第12张待报销的发票', { updatedAt: day(12) }), record('[done] 10:12 处理了第13张待报销的发票', { updatedAt: day(12) })];
 	assert.deepEqual(merge(zh, '[done] 10:12 处理了第13张待报销的发票'), ['merge: drops a number, version, id or path of its records']);
 });
+// F40: neither bold type nor a slash at the end is part of a path, so such a record says nothing the other does not.
+test('a record that writes the same path in bold and with a slash is a duplicate, and is merged as one', () => {
+	const plain = record('maple 的备份目录是 /srv/maple-backup', { updatedAt: day(12) });
+	const judged = (path: string) => {
+		const m = record(`[done] 已确认 maple 的备份目录是 ${path}`, { updatedAt: day(12) });
+		return [...reasonFor([plain, m], { op: 'retire', group: 'g1', id: m.id, reason: 'duplicate', by: plain.id }),
+			...reasonFor([plain, m], { op: 'merge', group: 'g1', ids: [plain.id, m.id], kind: 'fact', content: '已确认：maple 的备份目录是 /srv/maple-backup', searchTerms: ['maple', 'backup'] })];
+	};
+	for (const path of ['**/srv/maple-backup**', '**/srv/maple-backup/**。', '/srv/maple-backup/', '/srv/maple-backup（每晚一次）', '“/srv/maple-backup”']) assert.deepEqual(judged(path), [], path);
+	for (const path of ['**/srv/maple-old**', '/srv/maple-backup/old/']) assert.deepEqual(judged(path), ['retire duplicate: drops a number, version, id or path', 'merge: drops a number, version, id or path of its records'], path);
+	// Two files that differ in what stands in brackets are two.
+	for (const names of [['【初稿】合同.docx', '【终稿】合同.docx'], ['合同（draft）.docx', '合同（final）.docx'], ['plan（draft）', 'plan（final）']]) {
+		const [first, final] = names.map((name) => record(`合同放在 /资料/${name}`, { updatedAt: day(12) }));
+		assert.deepEqual(reasonFor([first!, final!], { op: 'retire', group: 'g1', id: first!.id, reason: 'duplicate', by: final!.id }), ['retire duplicate: drops a number, version, id or path'], names[0]);
+		assert.deepEqual(reasonFor([first!, final!], { op: 'merge', group: 'g1', ids: [first!.id, final!.id], kind: 'fact', content: final!.content, searchTerms: ['合同', 'contract'] }), ['merge: drops a number, version, id or path of its records'], names[0]);
+	}
+});
 // A calendar version is not a day: "certifi 2024.8.30" is neither kept nor made up by a 2024-08-30 date.
 test('a merge cannot drop or invent a calendar version because a record is dated that day', () => {
 	const merge = (records: DurableMemory[], content: string) =>

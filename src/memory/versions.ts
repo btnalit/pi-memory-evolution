@@ -1,5 +1,5 @@
 import type { DurableMemory, Source } from "./memory-store.ts";
-import { containment, features, LITERALS } from "./search.ts";
+import { containment, features, LITERALS, withoutTail } from "./search.ts";
 
 /** How much of an earlier state's subject a current state must contain to be its successor. The
  * status tag is ignored, because a tag change ("[in progress]" to "[done]") is exactly the update. */
@@ -56,7 +56,7 @@ export function criticalTokens(content: string): Set<string> {
 	// this one included, so every merge, duplicate retire, hygiene cover and successor check of the
 	// record failed on it. A name is kept only when its own text states it: the file name is the item.
 	const own = content.toLowerCase();
-	for (const l of text.match(LITERALS) ?? []) { const t = clean(l); if (t.length > 1 && statesToken(own, t)) tokens.push(t); }
+	for (const l of text.match(LITERALS) ?? []) { const t = clean(withoutTail(l)); if (t.length > 1 && statesToken(own, t)) tokens.push(t); }
 	return new Set(tokens);
 }
 const NUMBER = /[\p{L}\p{N}_@:./#-]*\p{N}[\p{L}\p{N}_@:./#-]*/gu;

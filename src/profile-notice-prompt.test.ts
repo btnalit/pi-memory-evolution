@@ -224,6 +224,17 @@ test('a change by hand answers with the command that takes it back; correcting a
 		assert.deepEqual(await listed(), []);
 		await reply(undo(forgotten[0]!));
 		assert.deepEqual(await listed(), [id]);
+		// A record about the same thing is listed below that sentence (F38).
+		const other = await f.store((s) => {
+			s.capture({ id: 'user:u2:m', scope: f.project, kind: 'user', content: 'Noted.', createdAt: ago(0) });
+			s.finishEvolution(s.beginEvolution('user:u2:m')!, [{ kind: 'fact', content: 'The full check is run before a pull request is opened' }], 'model');
+			return s.readMemories().find((m) => /is opened$/u.test(m.content))!.id;
+		});
+		const beside = await reply(`correct ${id} Run only the quick check before opening a pull request`);
+		assert.deepEqual(beside.slice(1, 4), [corrected[1]!, '1 other record(s) about the same thing are still in use, closest first:', `  ${other} The full check is run before a pull request is opened`]);
+		await reply(undo(beside[0]!));
+		// The habit is not on such a list: it follows the records it rests on.
+		assert.equal((await reply(`forget ${other}`)).length, 1);
 		await reply(`correct ${id} Run the full check before a release`);
 		assert.equal((await reply(`correct ${id} Run the full check before every release`)).length, 1, 'no habit any more: nothing to say about it');
 	} finally { await e.shutdown(); f.close(); }
