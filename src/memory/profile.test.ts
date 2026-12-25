@@ -42,13 +42,15 @@ class World {
 	warnings: string[] = [];
 	/** Versions in a row that take a member out on probe (T8); 0: off. */
 	probeEvery = 0;
+	/** How many days ago the dream runs. */
+	dreamt = 0;
 	add(...records: DurableMemory[]) { for (const m of records) this.byId.set(m.id, m); return records; }
 	pattern(key: string, records: DurableMemory[], statement = `Habit ${key}`, owner = 'local') {
 		this.habits.patterns.push({ key, owner, statement, cites: records.map((m) => m.id), category: 'process' }); return habitId(owner, key);
 	}
 	ctx(join = true): ProfileContext {
 		const said = [...this.byId.values()].filter((m) => !m.habit).flatMap((m) => seenOf(m).map(([session, d]) => ({ session, scope: m.scope, day: d })));
-		return { byId: new Map(this.byId), notOwn: this.notOwn, disowned: this.disowned, book: dayBook([...said, ...this.sources], this.notOwn), now, runId: 'run1',
+		return { byId: new Map(this.byId), notOwn: this.notOwn, disowned: this.disowned, book: dayBook([...said, ...this.sources], this.notOwn), now: now - this.dreamt * 86_400_000, runId: 'run1',
 			blocked: (_scope, text) => this.blocked.has(text), reverted: (m) => this.reverted.has(m.id), join, clocks: (owner, applies) => this.clocks[owner]?.[applies],
 			lasting: this.lasting, warn: (line) => this.warnings.push(line), probeEvery: this.probeEvery, entry: null };
 	}
@@ -1038,7 +1040,7 @@ test('the dream report names each member a version took out on probe, by id, clo
 	assert.ok(summarize({ ...report, outOnProbe: [{ id: 'q', why: 'other' }, null, ...out.slice(0, 1)] as never }).endsWith(`: x (everywhere, version 7)`), 'read wide: an entry out of shape is left out');
 });
 
-test('an inferred member in the block four versions in a row goes out on probe at the fourth; one that joined since starts at none; one said outright is never counted (T8)', () => {
+test('an inferred member in the block four versions in a row goes out on probe at the fourth; one starts at none at the version that puts it in, not where it joined; one said outright is never counted (T8)', () => {
 	const w = new World();
 	w.probeEvery = 4;
 	const check = w.pattern('check', three(w, 'check', '/a', [100, 93, 86]));
@@ -1046,29 +1048,32 @@ test('an inferred member in the block four versions in a row goes out on probe a
 	w.sources.push(...work('/a', ...span(85, 4)));
 	const probe = () => probeOf(w.clocks.local?.['/a']);
 	let next = 81;
-	/** Seven more data days on /a, the habits named said again on the first. */
+	/** Seven more data days on /a, the habits named said again on the first; the dream runs on the last, days ago, which it returns too. */
 	const version = (...again: string[]) => {
 		for (const key of again) w.habits.patterns.find((p) => p.key === key)!.cites.push(w.add(pref(`${key} again ${next}`, `${key}${next}`, next))[0]!.id);
 		w.sources.push(...work('/a', ...span(next - 1, 6)));
-		next -= 7;
+		w.dreamt = next - 6; next -= 7;
 		const [, a] = versions(w.run());
 		assert.ok(a, 'a version of /a');
-		return a!;
+		return { probe: a!.probe, on: day(w.dreamt) };
 	};
+	w.dreamt = 82;
 	w.run();
 	assert.ok(member(w.get(check)) && member(w.get(tabs)));
-	assert.deepEqual(probe(), { streak: { [check]: 0, [tabs]: 0 }, probing: {} }, 'joined at this version: no version in the block yet');
+	assert.deepEqual(probe(), { streak: {}, probing: {} }, 'joined at this version: not in the block before it is said again');
 	w.byId.set(tabs, { ...w.get(tabs), profile: { ...w.get(tabs).profile!, basis: 'explicit' } });
 	assert.deepEqual(version('check', 'tabs').probe?.members, [check], 'only inferred members are counted');
+	assert.deepEqual(probe(), { streak: { [check]: 0 }, probing: {} }, 'said again since: in the block from here, no version there yet');
+	version('check', 'tabs');
 	assert.deepEqual(probe(), { streak: { [check]: 1 }, probing: {} });
 	const pnpm = w.pattern('pnpm', three(w, 'pnpm', '/a', [80, 76, 72]));
 	version('check', 'tabs');
-	assert.ok(member(w.get(pnpm)), 'fixture: pnpm joined at version 3');
-	assert.deepEqual(probe(), { streak: { [check]: 2, [pnpm]: 0 }, probing: {} }, 'pnpm joined at this version: not counted');
+	assert.ok(member(w.get(pnpm)), 'fixture: pnpm joined at version 4');
+	assert.deepEqual(probe(), { streak: { [check]: 2 }, probing: {} }, 'pnpm waits to be said again: not counted');
 	version('check', 'tabs', 'pnpm');
-	assert.deepEqual(probe(), { streak: { [check]: 3, [pnpm]: 1 }, probing: {} });
-	version('check', 'tabs', 'pnpm');
-	assert.deepEqual(probe(), { streak: { [pnpm]: 2 }, probing: { [check]: day(0) } }, 'in the block four full versions: out on probe, from the day of this settlement');
+	assert.deepEqual(probe(), { streak: { [check]: 3, [pnpm]: 0 }, probing: {} });
+	const { on } = version('check', 'tabs', 'pnpm');
+	assert.deepEqual(probe(), { streak: { [pnpm]: 1 }, probing: { [check]: on } }, 'in the block four full versions: out on probe, from the day of this settlement');
 	assert.ok(member(w.get(check)), 'still a member: the register and the record are as they were');
 	assert.deepEqual([...onProbe({ version: 1, clocks: w.clocks }, (id) => w.byId.get(id)).keys()], [check]);
 	// Not said again: it stays out, version after version, until it leaves the profile as any member does.
@@ -1076,10 +1081,11 @@ test('an inferred member in the block four versions in a row goes out on probe a
 	for (let i = 0; i < 4 && !left; i++) {
 		version('tabs', 'pnpm');
 		left = !member(w.get(check));
-		assert.equal(probe().probing[check], left ? undefined : day(0), left ? 'gone: its key is dropped' : 'still out');
+		assert.equal(probe().probing[check], left ? undefined : on, left ? 'gone: its key is dropped' : 'still out');
 	}
 	assert.ok(left, 'it left by absence');
-	assert.deepEqual(probe(), { streak: {}, probing: { [pnpm]: day(0) } }, 'and pnpm, four versions in, is out too');
+	const last = version('tabs', 'pnpm').on;
+	assert.deepEqual(probe(), { streak: {}, probing: { [pnpm]: last } }, 'and pnpm, four versions in, is out too');
 	// The probe turned off: the next version ends every run and every probe.
 	w.probeEvery = 0;
 	assert.equal(version('tabs', 'pnpm').probe, undefined);

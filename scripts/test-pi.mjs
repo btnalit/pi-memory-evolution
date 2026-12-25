@@ -15,6 +15,7 @@ import { runDream } from '../src/memory/dream.ts';
 import { ENTRY_PROMPT } from '../src/memory/entry.ts';
 import { HABIT_PROMPT } from '../src/memory/patterns.ts';
 import { RESIDENT_HEADER } from '../src/memory/resident.ts';
+import { earlier } from './eval-profile/earlier.ts';
 import { passEntries } from './eval-profile/passed.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'pme-real-pi-'));
@@ -391,8 +392,8 @@ try {
 	assert.equal(output.includes('extension_error'), false);
 	await stopChild();
 
-	// The resident block through the real host, on a store of its own with two habits in the profile and no
-	// dream.json: it is on by default, stands in every prompt of the session, and after a compaction the
+	// The resident block through the real host, on a store of its own with two habits in the profile, both said
+	// again since they joined it, and no dream.json: it is on by default, stands in every prompt of the session, and after a compaction the
 	// person's own turns go to learning, which keeps a quote for what they said and none for what they did not.
 	const blockAgent = join(dir, 'agent-block'), blockState = join(blockAgent, 'agent-suite', 'memory-evolution'), projectC = join(dir, 'project-c');
 	for (const path of [blockAgent, projectC]) mkdirSync(path, { recursive: true });
@@ -410,6 +411,8 @@ try {
 		const scope = realpathSync(projectC), ago = (days) => new Date(Date.now() - days * 86_400_000).toISOString();
 		for (let d = 96; d > 89; d--) seedBlock.capture({ id: `user:w${d}:x`, scope, kind: 'user', content: 'go on', createdAt: ago(d) });
 		for (const [session, d] of [['s1', 50], ['s2', 42], ['s3', 35]]) seedBlock.capture({ id: `compact:${session}:${d}`, scope, kind: 'summary', content: `## Constraints & Preferences\n- Run the check before a PR (${session}).\n- Install with pnpm (${session}).`, createdAt: ago(d) });
+		// They joined before the last session; today's run leaves none due while Pi is running.
+		await earlier(36, () => dreamBlock(seedBlock));
 		await dreamBlock(seedBlock);
 		assert.equal(seedBlock.readMemories().filter((m) => m.profile).length, 2, 'fixture: two habits in the profile');
 	} finally { seedBlock.close(); }

@@ -26,7 +26,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { emptyTally, everySevenDataDays, intervals, score, summary, type Tally } from "./metrics.ts";
-import { scoreProbe, summaryProbe, type ProbePerson } from "./metrics-probe.ts";
+import { scoreProbe, summaryAgain, summaryProbe, type ProbePerson } from "./metrics-probe.ts";
 import { observe } from "./model.ts";
 import { BANDS, person } from "./population.ts";
 import { evaluate, RECENT_GAPS, type Block, type Dynamic, type Rules, type Snapshot } from "./reference.ts";
@@ -67,6 +67,12 @@ if (joinKeep !== undefined && (probe || rules === "real" || !(joinKeep >= 0 && j
 // compare it with `--f18 1`.
 const f18 = args.has("f18") ? { speaker: Number(args.get("f18")) } : undefined;
 if (f18 && !(f18.speaker >= 0 && f18.speaker <= 1)) throw new Error("--f18 takes a number in [0, 1]");
+// --again 1 (with --probe or --join-keep): reference C lets a member into the block only once it is said again
+// after it joined, as the code does since 0.16.0 (`awaiting` in src/memory/profile.ts); the report then has `again`,
+// how many of the lasting habits in the profile the block came to show, and how long after they joined. The real
+// code always does so: compare it with --again 1. What was measured before that rule ran without.
+const again = args.get("again") === "1";
+if (again && !probe && joinKeep === undefined) throw new Error("--again takes the block on: --probe or --join-keep");
 // --check part,none (F20, reference C and the real code): the entry check finds each session it reads to say only part of a true habit,
 // or not to say it, with these chances, see `Check` in reference.ts. Reference C's report also has `checked`, the share
 // kept out as first asked about.
@@ -74,8 +80,8 @@ const [part = 0, none = 0] = args.has("check") ? args.get("check")!.split(",").m
 const check = args.has("check") ? { part, none } : undefined;
 if (check && (!["C", "real"].includes(rules) || !(part >= 0 && none >= 0 && part + none <= 1))) throw new Error("--check takes two shares, part,none, that add up to at most 1, with --rules C or real");
 const dynamicFor = (fidelity: Dynamic["fidelity"], seed: number): Dynamic | undefined =>
-	probe ? { probeEvery: probe.every, echo: { e: probe.e, g: probe.g, ...(probe.keep === undefined ? {} : { keep: probe.keep }) }, fidelity, seed, ...(f18 ? { f18 } : {}) }
-	: joinKeep !== undefined ? { probeEvery: 4, echo: { e: 0, g: 1, keep: joinKeep }, fidelity, seed, ...(f18 ? { f18 } : {}) } : undefined;
+	probe ? { probeEvery: probe.every, echo: { e: probe.e, g: probe.g, ...(probe.keep === undefined ? {} : { keep: probe.keep }) }, fidelity, seed, ...(f18 ? { f18 } : {}), ...(again ? { again } : {}) }
+	: joinKeep !== undefined ? { probeEvery: 4, echo: { e: 0, g: 1, keep: joinKeep }, fidelity, seed, ...(f18 ? { f18 } : {}), ...(again ? { again } : {}) } : undefined;
 
 type Row = Record<string, unknown>;
 const results: Record<string, Record<string, Row>> = {};
@@ -100,7 +106,7 @@ if (rules === "A" || rules === "C" || rules === "Cmax") {
 			}
 			// F18 (convention 12): members taken out on probe instead of leaving, put back before their clock's next
 			// version, and left at it.
-			results[name]![band] = { ...(probe ? summaryProbe(people, detail) : summary(tally)), ...(detail && !probe ? { undoMissed: tally.undoMissed, ci: intervals(each) } : {}), ...(f18 ? { f18: withdrawals } : {}), ...(!check ? {} : { checked: { ...checked, share: Math.round((checked.refused / Math.max(1, checked.asked)) * 1000) / 1000 } }) };
+			results[name]![band] = { ...(probe ? { ...summaryProbe(people, detail), ...(again ? { again: summaryAgain(people) } : {}) } : summary(tally)), ...(detail && !probe ? { undoMissed: tally.undoMissed, ci: intervals(each) } : {}), ...(f18 ? { f18: withdrawals } : {}), ...(!check ? {} : { checked: { ...checked, share: Math.round((checked.refused / Math.max(1, checked.asked)) * 1000) / 1000 } }) };
 		}
 	}
 } else {
@@ -156,10 +162,10 @@ if (rules === "A" || rules === "C" || rules === "Cmax") {
 				for (const f of d.failures) { const kind = f.replace(/\d+/gu, "N"); failures.set(kind, (failures.get(kind) ?? 0) + 1); }
 			}
 			results[name]![band] = {
-				...summaryProbe(real, detail), blockAgreement: sessions ? Math.round((sameBlock / sessions) * 1000) / 1000 : null,
+				...summaryProbe(real, detail), ...(again ? { again: summaryAgain(real) } : {}), blockAgreement: sessions ? Math.round((sameBlock / sessions) * 1000) / 1000 : null,
 				residentAgreement: versions ? Math.round((sameResident / versions) * 1000) / 1000 : null,
 				memberAgreement: versions ? Math.round((sameMembers / versions) * 1000) / 1000 : null,
-				dreamRunsPerUser: Math.round((runs / Math.max(1, real.length)) * 10) / 10, failures: Object.fromEntries(failures), referenceC: summaryProbe(reference, detail),
+				dreamRunsPerUser: Math.round((runs / Math.max(1, real.length)) * 10) / 10, failures: Object.fromEntries(failures), referenceC: { ...summaryProbe(reference, detail), ...(again ? { again: summaryAgain(reference) } : {}) },
 			};
 		}
 		if (!dynamic) for (const band of bands) {
@@ -200,6 +206,6 @@ if (rules === "A" || rules === "C" || rules === "Cmax") {
 	}
 }
 
-const report = { rules, ...(rules === "real" ? { gates } : {}), ...(args.has("gaps") ? { gaps } : {}), ...(probe ? { probe } : {}), ...(f18 ? { f18 } : {}), ...(check ? { check } : {}), users, seconds: Math.round((performance.now() - started) / 1000), results };
+const report = { rules, ...(rules === "real" ? { gates } : {}), ...(args.has("gaps") ? { gaps } : {}), ...(probe ? { probe } : {}), ...(f18 ? { f18 } : {}), ...(again ? { again } : {}), ...(check ? { check } : {}), users, seconds: Math.round((performance.now() - started) / 1000), results };
 if (out) writeFileSync(out, `${JSON.stringify(report, null, 1)}\n`);
 else console.log(JSON.stringify(report, null, 1));

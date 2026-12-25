@@ -10,12 +10,12 @@ const DAY = 86_400_000, now = Date.parse('2026-12-01T12:00:00.000Z');
 const ago = (d: number) => new Date(now - d * DAY).toISOString();
 let n = 0;
 /** A habit record in the profile. */
-function member(content: string, extra: { basis?: 'inferred' | 'explicit'; applies?: string; scope?: string; sessions?: number; lastAt?: number; cites?: string[]; heldAt?: string; key?: string } = {}): DurableMemory {
+function member(content: string, extra: { basis?: 'inferred' | 'explicit'; applies?: string; scope?: string; sessions?: number; lastAt?: number; cites?: string[]; heldAt?: string; key?: string; since?: string } = {}): DurableMemory {
 	const key = extra.key ?? `k${n++}`, scope = extra.scope ?? '/a';
 	return { id: habitId(scope.startsWith('/') ? 'local' : scope, key), kind: 'preference', content, scope, sourceEntryId: 'dream:r', createdAt: ago(50), updatedAt: ago(50), revision: 1,
 		layer: 'durable', status: 'provisional', evidence: { basis: 'summary', method: 'model', sourceId: 'dream:r', at: ago(50) },
 		habit: { cites: extra.cites ?? [], sessions: extra.sessions ?? 3, days: 10, lastAt: ago(extra.lastAt ?? 5), key },
-		profile: { basis: extra.basis ?? 'inferred', applies: extra.applies ?? 'global', version: 1, since: ago(40), ...(extra.heldAt ? { heldAt: extra.heldAt } : {}) } };
+		profile: { basis: extra.basis ?? 'inferred', applies: extra.applies ?? 'global', version: 1, since: extra.since ?? ago(extra.basis === 'explicit' ? 40 : (extra.lastAt ?? 5) + 1), ...(extra.heldAt ? { heldAt: extra.heldAt } : {}) } };
 }
 /** A record of the person's own words, said in `session` `daysAgo`. */
 function said(content: string, session: string, daysAgo: number, extra: Partial<DurableMemory> = {}): DurableMemory {
@@ -79,6 +79,19 @@ test('what applies here: everywhere, or this very project, for the same owner; n
 	assert.deepEqual(lines([global, here, there, host, out, gone, probed], { probing: new Set([probed.id]) }).map((l) => l.slice(2, -11)).sort(), ['global', 'here']);
 	assert.deepEqual(lines([global, here, there, host], { scope: '/b' }).map((l) => l.slice(2, -11)).sort(), ['global', 'there']);
 	assert.deepEqual(lines([global, here, there, host], { scope: 'host:x' }).map((l) => l.slice(2, -11)), ['host'], 'a host\'s scope is its own owner');
+});
+
+test('an inferred habit waits until it is said again on a later day than the one it joined on; one said outright, or kept with an undo, does not', () => {
+	const joined = '2026-11-20T09:00:00.000Z', on = (at: string, extra: Parameters<typeof member>[1] = {}) => {
+		const m = member('Run checks', { since: joined, ...extra });
+		return lines([{ ...m, habit: { ...m.habit!, lastAt: at } }]).length;
+	};
+	assert.equal(on('2026-11-17T00:00:00.000Z'), 0, 'just joined, on what was said before');
+	assert.equal(on('2026-11-20T00:00:00.000Z'), 0, 'said again the same day');
+	assert.equal(on('2026-11-21T00:00:00.000Z'), 1, 'said again the next day');
+	assert.equal(on('2026-11-17T00:00:00.000Z', { basis: 'explicit' }), 1, 'said outright: at once');
+	assert.equal(on('2026-11-17T00:00:00.000Z', { heldAt: ago(1) }), 1, 'kept with an undo: at once');
+	assert.equal(on('2026-11-21T00:00:00.000Z', { heldAt: ago(1) }), 1);
 });
 
 test('said outright: in only while some of the person\'s own words it rests on stand; taken back before an undo kept it, it stays', () => {

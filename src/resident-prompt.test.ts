@@ -10,6 +10,7 @@ import { DEFAULT_DREAM_POLICY } from './memory/dream-policy.ts';
 import { runDream } from './memory/dream.ts';
 import { HABIT_PROMPT } from './memory/patterns.ts';
 import { ENTRY_PROMPT } from './memory/entry.ts';
+import { earlier } from '../scripts/eval-profile/earlier.ts';
 import { passEntries } from '../scripts/eval-profile/passed.ts';
 import { RESIDENT_HEADER } from './memory/resident.ts';
 import { residentNoticeText } from './memory/profile-notice.ts';
@@ -44,15 +45,16 @@ const work = (s: MemoryStore, scope: string, from: number, n: number) => {
 /** Dreams with the block off, so what is seeded was settled before any block. */
 const dream = (s: MemoryStore, groups: Group[]) => runDream(s, host, AbortSignal.timeout(5000), { policy: { ...DEFAULT_DREAM_POLICY, resident: false }, manual: true, complete: grouping(groups) });
 
-/** A store whose profile holds the check habit for the project at `dir`, and the extension loaded on it. */
-async function load(dream: Partial<typeof DEFAULT_DREAM_POLICY> | undefined, options: Partial<MemoryEvolutionDependencies> = {}, statedToo = false) {
+/** A store whose profile holds the check habit for the project at `dir`, `joined` days ago (said again since, when
+ * that is before its last session), and the extension loaded on it. */
+async function load(dream: Partial<typeof DEFAULT_DREAM_POLICY> | undefined, options: Partial<MemoryEvolutionDependencies> = {}, statedToo = false, joined = 36) {
 	const dir = mkdtempSync(join(tmpdir(), 'pme-resident-')), stateDir = join(dir, 'state'), project = realpathSync(dir);
 	const seed = new MemoryStore(stateDir);
 	let habit = '';
 	try {
 		work(seed, project, 96, 7);
 		for (const [session, d] of [['s1', 50], ['s2', 42], ['s3', 35]] as const) seed.capture(said(project, session, d, `Run the check before a PR (${session}).`));
-		await dreamWith(seed, [CHECK]);
+		await earlier(joined, () => dreamWith(seed, [CHECK]));
 		habit = seed.readMemories().find((m) => m.habit && m.profile)!.id;
 		if (statedToo) {
 			// Said outright in one session, as a lasting rule: in the profile at the next dream (T5).
@@ -112,6 +114,26 @@ test('the first session that shows the block says so once: what is kept meanwhil
 	} finally { await f.close(); }
 });
 
+test('an inferred habit that has just joined is in the profile and not in the block, where one said outright is at once; nothing is said of a block with no line', async () => {
+	const f = await load(undefined, {}, false, 0);
+	try {
+		assert.equal(await f.prompt('hello'), undefined, 'no line, no block');
+		assert.deepEqual(f.notes.map((n) => n.split('\n')[0]!.replace(/: .*/u, '')), ['Profile version 1 (this project)'], 'told that it joined; not that habits stand in front of every session');
+		assert.ok(await f.store((s) => s.takeResidentNotice()), 'that is still to be said');
+		await f.run('profile');
+		assert.match(f.notes.at(-1)!, /\n- \S+ \(inferred\) Run the full check .*; not in the block yet: waiting to be said again$/u);
+	} finally { await f.close(); }
+	for (const host of [undefined, taking()]) {
+		const g = await load(undefined, host ? { ...ON, ...host.callbacks } : {}, true, 0);
+		try {
+			const out = await g.prompt('hello');
+			assert.equal(host ? host.resident.at(-1)!.text : out!.split('\n\n')[1], `${RESIDENT_HEADER}- Use pnpm for installs (stated)`, 'the same for a host that turned the block on');
+			await g.run('status');
+			assert.match(g.notes.at(-1)!, /\nProfile in this project: version 1, 2 member\(s\) \(1 stated, 1 inferred\), 1 waiting to be said again, 0 out on probe;.*\nResident block this session: 1 line\(s\)/u);
+		} finally { await g.close(); }
+	}
+});
+
 test('it is not said where no line is shown, nor by a host, and neither marks it said', async () => {
 	const told = (f: { store: <T>(fn: (s: MemoryStore) => T) => Promise<T> }) => f.store((s) => !s.takeResidentNotice());
 	const given: string[] = [];
@@ -168,7 +190,7 @@ test('fixed for the session: a version settled since shows from the next session
 		await f.store(async (s) => {
 			for (const [session, d] of [['p1', 30], ['p2', 26], ['p3', 22]] as const) s.capture(said(f.project, session, d, `Install with pnpm (${session}).`));
 			work(s, f.project, 19, 7);
-			await dreamWith(s, [CHECK, PNPM]);
+			await earlier(23, () => dreamWith(s, [CHECK, PNPM]));
 			assert.ok(s.readMemories().some((m) => m.profile && m.content === PNPM.statement), 'fixture: version 2 added pnpm');
 		});
 		assert.equal(await f.prompt('hello again'), first, 'same session: the same block');
@@ -184,7 +206,7 @@ test('a session in use keeps its block however many sessions start beside it in 
 		await f.store(async (s) => {
 			for (const [session, d] of [['p1', 30], ['p2', 26], ['p3', 22]] as const) s.capture(said(f.project, session, d, `Install with pnpm (${session}).`));
 			work(s, f.project, 19, 7);
-			await dreamWith(s, [CHECK, PNPM]);
+			await earlier(23, () => dreamWith(s, [CHECK, PNPM]));
 		});
 		for (let i = 0; i < 20; i++) {
 			f.newSession(`s-x${i}`);
@@ -632,7 +654,7 @@ test('erased: the block is empty from the next prompt on and is not put together
 			await f.store(async (s) => {
 				work(s, f.project, 96, 7);
 				for (const [session, d] of [['s1', 50], ['s2', 42], ['s3', 35]] as const) s.capture(said(f.project, session, d, `Run the check before a PR (${session}).`));
-				await dreamWith(s, [CHECK]);
+				await earlier(36, () => dreamWith(s, [CHECK]));
 				assert.ok(s.readMemories().some((m) => m.habit && m.profile), 'fixture: in the profile again');
 			});
 			assert.equal(await line('hello'), undefined);

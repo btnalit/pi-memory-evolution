@@ -615,6 +615,10 @@ figure is mostly about the list in `/memory profile`: with the echo that line 3 
 habits were still in the block by then. Of all habits dropped while in the profile, .061 to .093 were still
 in the block after four versions with heavy use and .035 at most with less, and none from the sixth version on.
 Line 2 counts only those the block showed when they were dropped: .036 at most, and its line is .05.
+All of these were measured with an inferred habit in the block from the version it joined at. It now waits
+to be said again (below). With that rule, on 1,000 people a cell, line 2 still passes (.026 at most), the
+figure of line 1 that is over its line is .136 where the same people gave .170, and the shares still in the
+block after four versions are .060 to .089 and .048 at most.
 Line 5, how much the block helps, was not run. `"resident": false` turns the block off and leaves habits
 on. `seen` is recorded either way. A host's default is off for both
 ([embedding](embedding.md#host-set-policy)).
@@ -852,7 +856,7 @@ clock, each habit once; a move, a habit said outright and one that left at a set
 count, nor an act of the person's that stands undone (it counts again if that undo is undone). It is
 a reminder that the profile may be learning the wrong things, said after a place's newest notice
 line when above 0 and always in `/memory status`, which shows per place the version, the members
-(stated and inferred), how many are out on probe, and D, whether habits and the resident block are
+(stated and inferred), how many wait to be said again before the block shows them, how many are out on probe, and D, whether habits and the resident block are
 on and why not, and this session's block (lines and bytes). Once a session has shown the block it also
 says in how many sessions it was shown, how often a line it showed came up again in what the same session
 left, and how many of those times count, the person's own words being there: numbers only, over the person's
@@ -862,7 +866,7 @@ so the share that counts is roughly a lower bound on how often the words are fou
 it, not that chance itself.
 `/memory profile` lists the members that apply here, with how each got in, where it applies, the
 version it joined in, when it was last said (the first day of its newest evidence session) and
-whether it is out on probe.
+whether it waits to be said again or is out on probe.
 
 **Undoing a version.** `/memory profile undo [N] [global]` takes back version N of the profile here
 (the project, or everywhere with `global`); without N, the newest version here that changed
@@ -935,7 +939,24 @@ empty prompt included, so the front of the prompt stays the same and can be cach
 session a line only leaves: at once when the person forgets, corrects or undoes it, or takes back
 all the words one said outright rests on; a member a version took out or added shows from the next
 session. Turning `habits` or `resident` off empties the block from the next prompt for the rest of
-the session; turning it on waits for the next session. The digest does not repeat a line, nor the person's words a stated line rests on, and those
+the session; turning it on waits for the next session.
+
+One said outright is in the block as soon as it is in the profile. An inferred one waits: it is in the profile, and
+in the block only once the person has said it again in a session of theirs that started on a later day than the
+one it joined on, and a version has counted that session (counts are brought up to date at versions). Nobody
+confirms anything. It is there because an inferred line rests on a model having grouped what was said in
+several sessions, and a wrong one costs most where every session reads it. One test decides it (`awaiting`,
+from the record's `habit.lastAt` and `profile.since`), for the block, the marks the dream's model is given, the
+probe, `/memory profile` (`waiting to be said again`) and `/memory status`. Until then the digest finds it like
+any record. One the person kept with an undo does not wait, and one that left and joined again waits again. In
+the simulation nearly every lasting habit gets there: .987 or more of those whose person goes on for four more
+versions, mostly at the version after the one it joined at. The median is 8 days of work, and nine in ten
+are in within 15: by the calendar, a median of about a week with daily use, two with four days a week, five with one or two
+([numbers](https://github.com/btnalit/pi-memory-evolution/blob/main/scripts/eval-profile/RESULTS-probe.md)).
+Where the block was on before 0.16.0, an inferred line not said again since it joined leaves it at the upgrade
+and is back once it is.
+
+The digest does not repeat a line, nor the person's words a stated line rests on, and those
 count as shown in the session, so a summary of it repeating them adds no session to them. A host
 can take the block itself, with `onResident` ([embedding](embedding.md#where-the-resident-block-goes)); everything here holds for it too. For one that takes the
 digest itself (`onDigest`) and gives no `onResident`, the block counts as off
@@ -987,7 +1008,7 @@ was found for: an inferred line takes longer to be renewed, and a pattern takes 
 (acceptance line 1 and 2 reruns measure it, [the spec](phase3-profile/phase3-profile-spec.md)).
 So that it does not leave early for that alone (F18): with the probe on, an inferred member past its exit
 line on what counts, but not past it counting the sessions that showed it too, goes out on probe instead
-of leaving, from the day of that version, unless it is out on probe already. Out of the block, what the
+of leaving, from the day of that version, unless it is out on probe already or not in the block yet. Out of the block, what the
 person says counts again: said in a session of theirs that starts after that day, it is back at once; said
 nothing, it leaves at its clock's next version. Nothing is written for it but the probe state. The dream
 report names every member a run took out on probe (`outOnProbe`, kept with the run like the rest of the

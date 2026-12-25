@@ -64,8 +64,8 @@ export interface Clock {
 	version: number;
 	through: string;
 	/** The probe (T8; design doc "T8 实现约定"): an inferred member of this clock in the block at its last
-	 * settlement, and how many versions in a row it has been there since (a member that joined at or since
-	 * that settlement has none yet). */
+	 * settlement, and how many versions in a row it has been there since (one that went in at or since that
+	 * settlement has none yet). */
 	streak?: Record<string, number>;
 	/** Inferred members of this clock taken out of the resident block for a while, and the day of the
 	 * settlement that took each out. Metadata only: the record and the register are as they were. */
@@ -100,9 +100,9 @@ export function probeOf(clock: Clock | undefined): { streak: Record<string, numb
 }
 /** What a settlement does to its clock's probe (T8 conventions 1, 2), applied in the write to what is
  * stored then, not to what the plan read, as a probe may end between the two (`MemoryStore.endProbe`).
- * `members`: the clock's inferred members after the settlement. One out on probe stays out; one that was
- * in at the last settlement counts one more version, and goes out on probe at `every`, from `on`; one
- * that joined at or since that settlement starts at none. Anything else stored is dropped. */
+ * `members`: the clock's inferred members after the settlement that are in the block (not `awaiting`). One out on
+ * probe stays out; one that was in at the last settlement counts one more version, and goes out on probe at
+ * `every`, from `on`; one that went in at or since that settlement starts at none. Anything else stored is dropped. */
 export function settleProbe(current: Clock | undefined, probe: NonNullable<ProfilePlan["probe"]>): Pick<Clock, "streak" | "probing"> {
 	const { streak: was, probing: out } = probeOf(current);
 	const streak: Record<string, number> = {}, probing: Record<string, string> = {};
@@ -182,6 +182,12 @@ const holds = (m: DurableMemory): boolean => !!m.profile && m.kind === "preferen
  * edited out of shape (made a decision, say) keeps the field but is not a member: it is judged again
  * at its clock's next version like any record that release wrote. */
 export const member = (m: DurableMemory): boolean => active(m) && holds(m);
+/** An inferred member the person has not said again since it joined, in a session of a later day: in the profile, not in
+ * the resident block yet. The one test for it (the block, the marks a dream sets, the probe, /memory profile and
+ * /memory status). The count is brought up to date at versions, so it goes in from the version after they said it. One
+ * said outright never waits, nor one they kept with an undo (`heldAt`): that is their word on it. */
+export const awaiting = (m: DurableMemory): boolean => m.profile?.basis === "inferred" && !m.profile.heldAt
+	&& (m.habit?.lastAt.slice(0, 10) ?? "") <= m.profile.since.slice(0, 10);
 /** The report's name for the sessions `countsIn` held back, summed over patterns. */
 export const HELD_BACK = "profile: sessions with the resident block, not counted without the person's words";
 /** The report's name for a pattern that qualifies but rests on sessions that showed the block with no
@@ -256,8 +262,8 @@ export interface ProfilePlan {
 	/** The habits a replacement here carries out: their patterns leave the list once the plan is
 	 * written, and stay if it is not (convention 17). */
 	retire?: string[];
-	/** On a version, with the probe on: the clock's inferred members after it, the versions in a row that
-	 * take one out on probe, and the day (`settleProbe`). `withdraw`: members that go out on probe at this
+	/** On a version, with the probe on: the clock's inferred members after it that are in the block, the versions
+	 * in a row that take one out on probe, and the day (`settleProbe`). `withdraw`: members that go out on probe at this
 	 * version instead of leaving (F18). */
 	probe?: { every: number; members: string[]; on: string; withdraw?: string[] };
 }
@@ -716,10 +722,10 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 			// F18 (F17 convention 12): an inferred member that leaves only because F17 did not count the sessions that
 			// showed it goes out on probe instead. Counted again without that one rule only: what the person disowned,
 			// forgot or turned down, and what the habit call marked as the assistant's, still do not count. Not if it is
-			// out on probe already, by the cadence or by this rule: then it leaves. `every` is the probe as the block
-			// is on (F13's `blockOn`, dream.ts), so with the probe or the block off it leaves as before. The run's
-			// report names it once written (`wentOut`).
-			if (!by && p && count && every && ctx.shown?.size && member(m) && m.profile!.basis === "inferred" && !probingNow[m.id] && countOf(p, false).pass) {
+			// out on probe already, by the cadence or by this rule, or not in the block (`awaiting`): then it leaves.
+			// `every` is the probe as the block is on (F13's `blockOn`, dream.ts), so with the probe or the block off
+			// it leaves as before. The run's report names it once written (`wentOut`).
+			if (!by && p && count && every && ctx.shown?.size && member(m) && m.profile!.basis === "inferred" && !awaiting(m) && !probingNow[m.id] && countOf(p, false).pass) {
 				withdraw.push(m.id); continue;
 			}
 			const heir = by ? ctx.byId.get(by) : undefined;
@@ -728,9 +734,9 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 			if (by) replacedHere.push(m.id); else if (p) p.state = "expired";
 		}
 		const plan = change({ owner, applies, dataDays: [first, clock.through], added, removed, moved, ...(replacedHere.length ? { replaced: replacedHere } : {}) }, records);
-		// The probe (T8 convention 2): this clock's inferred members as this version leaves them.
+		// The probe (T8 convention 2): this clock's inferred members in the block, as this version leaves them.
 		const members = every ? [...new Set([...ctx.byId.keys(), ...planned.keys()])].map((id) => planned.get(id) ?? ctx.byId.get(id)!)
-			.filter((m) => member(m) && m.profile!.basis === "inferred" && m.profile!.applies === applies && ownerOf(m.scope) === owner).map((m) => m.id).sort() : [];
+			.filter((m) => member(m) && m.profile!.basis === "inferred" && !awaiting(m) && m.profile!.applies === applies && ownerOf(m.scope) === owner).map((m) => m.id).sort() : [];
 		return { ...plan, kind: "profile_version", header: { ...plan.header, version: clock.version }, clock, updated, ...(replacedHere.length ? { retire: replacedHere } : {}),
 			...(every ? { probe: { every, members, on: today, ...(withdraw.length ? { withdraw } : {}) } } : {}) };
 	}

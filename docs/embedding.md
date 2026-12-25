@@ -314,6 +314,11 @@ export default async function (pi) {
 }
 ```
 
+The person's own words decide what is in it: a habit they said outright as soon as it is in the profile, an inferred one
+only once they have said it again since it joined the profile, in a session of a later day, at the version that
+counts it ([the rule](dreaming.md#phase-3--habits)). A host that had `resident` on before 0.16.0 sees the inferred
+lines that have not been said again leave the block when it upgrades, and come back once they are.
+
 The block needs all three settings of `policy.dream`: `habits` and `resident` turn it on, and
 `enabled` lets dreaming build the profile it shows. With any other setting `onResident` is still
 called, with `text` undefined. A host that gives `onDigest` and no `onResident` has no block at all, whatever
@@ -885,7 +890,8 @@ sessions. Each has `id`, `content`, `basis` (`explicit`: said outright, or `infe
 sessions), `applies` (`"global"`, or the path of one project), `scope` (where the record is filed), `since` (when it joined),
 `version` (the one the profile had there when it joined or last moved), `sessions` (how many it was counted in),
 `lastSaidAt` (null when not known) and `probing` (out of the [resident block](#where-the-resident-block-goes) for a while,
-still in the profile). With a `scope`, these are the members a session there has, the same as in `/memory profile`;
+still in the profile). An inferred one whose `lastSaidAt` is not on a later day than its `since` is not in the block
+yet, as it waits to be said again, unless the person kept it with an undo. With a `scope`, these are the members a session there has, the same as in `/memory profile`;
 without, all in the store.
 
 `version` is not a handle to the one habit. A version can bring several, and `undoProfile()` takes all of them back. What the person said

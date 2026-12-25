@@ -84,7 +84,7 @@ test('the judged table reads a cell from the run with the most people, and says 
 
 test('line 2: with the block on, its echo and the probe, the real code shows what reference C shows, session by session', async () => {
 	const o = one('sparse', 0);
-	const dynamic = { probeEvery: 4, echo: { e: 0.15, g: 0.9 }, fidelity: FIDELITY, seed };
+	const dynamic = { probeEvery: 4, echo: { e: 0.15, g: 0.9 }, fidelity: FIDELITY, seed, again: true };
 	const real = await drive(o, { gates: 'daily', root: tmpdir(), dynamic });
 	const ref = evaluate(o, 'C', dynamic);
 	const keys = (b) => [[...b.keys].sort(), [...b.probing].sort()];

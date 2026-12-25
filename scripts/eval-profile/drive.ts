@@ -11,7 +11,7 @@ import { dreamDue, runDream } from "../../src/memory/dream.ts";
 import { MemoryStore } from "../../src/memory/memory-store.ts";
 import { ENTRY_PROMPT } from "../../src/memory/entry.ts";
 import { HABIT_PROMPT } from "../../src/memory/patterns.ts";
-import { onProbe } from "../../src/memory/profile.ts";
+import { awaiting, onProbe } from "../../src/memory/profile.ts";
 import { residentRows } from "../../src/memory/resident.ts";
 import { blockEchoes, hash, type Bullet, type Observed } from "./model.ts";
 import { passEntries } from "./passed.ts";
@@ -171,8 +171,8 @@ export async function drive(o: Observed, options: { gates: Gates; root: string; 
 				const settled = Math.max(0, ...Object.values(store.profileState().state.clocks.local ?? {}).map((c) => c.version));
 				while (taken < settled) {
 					const now = members(store, keyOf);
-					snapshots.push({ scope: "global", version: ++taken, day, ...now,
-						...(dynamic ? { resident: new Set([...now.members].filter((key) => !probingKeys(store, keyOf).has(key))) } : {}) });
+					snapshots.push({ scope: "global", version: ++taken, day, members: now.members, placed: now.placed,
+						...(dynamic ? { resident: new Set([...now.members].filter((key) => !now.awaiting.has(key) && !probingKeys(store, keyOf).has(key))) } : {}) });
 				}
 			}
 		}
@@ -193,15 +193,16 @@ function probingKeys(store: MemoryStore, keyOf: Map<string, string>): Set<string
 	return new Set([...probingNow(store)].map((id) => keyOf.get(store.memory(id)?.content ?? "")).filter((key): key is string => !!key));
 }
 
-/** The keys of the patterns in the profile now (live records the profile holds, by their wording), and each as `key@applies`. */
-function members(store: MemoryStore, keyOf: Map<string, string>): { members: Set<string>; placed: Set<string> } {
-	const out = new Set<string>(), placed = new Set<string>();
+/** The keys of the patterns in the profile now (live records the profile holds, by their wording), each as
+ * `key@applies`, and those of them waiting to be said again (`awaiting`). */
+function members(store: MemoryStore, keyOf: Map<string, string>): { members: Set<string>; placed: Set<string>; awaiting: Set<string> } {
+	const out = new Set<string>(), placed = new Set<string>(), again = new Set<string>();
 	for (const m of store.readMemories()) {
 		if (!m.profile || (m.status !== "provisional" && m.status !== "confirmed")) continue;
 		const key = keyOf.get(m.content);
-		if (key) { out.add(key); placed.add(`${key}@${m.profile.applies}`); }
+		if (key) { out.add(key); placed.add(`${key}@${m.profile.applies}`); if (awaiting(m)) again.add(key); }
 	}
-	return { members: out, placed };
+	return { members: out, placed, awaiting: again };
 }
 
 /** Versions that changed something wait until their clock has settled one more, then are undone on a copy. */

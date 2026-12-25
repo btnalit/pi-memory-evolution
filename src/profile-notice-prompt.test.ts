@@ -257,23 +257,25 @@ test('/memory status shows the profile that applies here, with D and the session
 		await e.run('status');
 		let status = e.notes.at(-1)!;
 		assert.match(status, /\nProfile: habits on; resident block on, probe every 4 versions\n/u);
-		assert.match(status, /\nProfile everywhere: version 1, 0 member\(s\) \(0 stated, 0 inferred\), 0 out on probe; turned down in the last 8 versions: 0\n/u);
-		assert.match(status, /\nProfile in this project: version 1, 2 member\(s\) \(1 stated, 1 inferred\), 0 out on probe; turned down in the last 8 versions: 0\n/u);
+		assert.match(status, /\nProfile everywhere: version 1, 0 member\(s\) \(0 stated, 0 inferred\), 0 waiting to be said again, 0 out on probe; turned down in the last 8 versions: 0\n/u);
+		assert.match(status, /\nProfile in this project: version 1, 2 member\(s\) \(1 stated, 1 inferred\), 1 waiting to be said again, 0 out on probe; turned down in the last 8 versions: 0\n/u);
 		assert.match(status, /\nResident block this session: not put together yet\n/u);
 		assert.doesNotMatch(status, /Resident block so far/u, 'no session has shown it');
 		await e.prompt('hello');
+		await e.run('status');
+		assert.match(e.notes.at(-1)!, /\nResident block this session: 1 line\(s\), \d+ bytes/u, 'the stated one: the other is not in the block yet');
 		await e.run('profile');
 		const view = e.notes.at(-1)!.split('\n');
 		assert.equal(view[0], 'Profile here: 2 member(s). /memory forget <id> takes one out; /memory profile undo [N] [global] undoes a version.');
 		assert.match(view[1]!, /^- \S+ \(stated\) Use pnpm for installs; applies in this project; since version 1; last said \d{4}-\d{2}-\d{2}$/u);
-		assert.match(view[2]!, /^- \S+ \(inferred\) Run the full check before opening a pull request; applies in this project; since version 1; last said \d{4}-\d{2}-\d{2}$/u);
-		// The person forgets the inferred one: D is 1, and the block this session has one line left.
+		assert.match(view[2]!, /^- \S+ \(inferred\) Run the full check before opening a pull request; applies in this project; since version 1; last said \d{4}-\d{2}-\d{2}; not in the block yet: waiting to be said again$/u);
+		// The person forgets the inferred one: D is 1, and the block has the line it had.
 		await e.run(`forget ${view[2]!.split(' ')[1]}`);
 		await e.prompt('and again');
 		await f.store((s) => { s.capture({ id: 'user:s-main:1', scope: f.project, kind: 'user', content: 'and again', createdAt: ago(0) }); });
 		await e.run('status');
 		status = e.notes.at(-1)!;
-		assert.match(status, /\nProfile in this project: version 1, 1 member\(s\) \(1 stated, 0 inferred\), 0 out on probe; turned down in the last 8 versions: 1\n/u);
+		assert.match(status, /\nProfile in this project: version 1, 1 member\(s\) \(1 stated, 0 inferred\), 0 waiting to be said again, 0 out on probe; turned down in the last 8 versions: 1\n/u);
 		assert.match(status, /\nResident block this session: 1 line\(s\), \d+ bytes/u);
 		assert.match(status, /\nResident block so far: shown in 1 session\(s\); a line it showed came up again in the same session 0 time\(s\), your own words found in 0 of them/u);
 		await e.shutdown();
@@ -305,7 +307,7 @@ test('an inferred habit that joined between two versions is said, listed and giv
 		const [notice, ...more] = said_(e.notes, /^Profile/u);
 		assert.deepEqual([more, notice!.startsWith(line), notice!.endsWith(`\n${NOTICE_HELP}`)], [[], true, true], notice);
 		await e.run('profile');
-		assert.match(e.notes.at(-1)!.split('\n')[1]!, /^- \S+ \(inferred\) Run the full check before opening a pull request; applies in this project; since version 1; last said \d{4}-\d{2}-\d{2}$/u);
+		assert.match(e.notes.at(-1)!.split('\n')[1]!, /^- \S+ \(inferred\) Run the full check before opening a pull request; applies in this project; since version 1; last said \d{4}-\d{2}-\d{2}; not in the block yet: waiting to be said again$/u);
 		await e.run(notice!.split('\n')[0]!.split('/memory ')[1]!);
 		await e.run('profile');
 		assert.equal(e.notes.at(-1), 'No profile here yet.', 'the command in the line takes it out');
@@ -321,7 +323,7 @@ test('an inferred habit that joined between two versions is said, listed and giv
 		const notice = given.find((n) => n.kind === 'profile')!;
 		assert.equal(notice.text, `${line}${event}`);
 		assert.deepEqual(notice.changes, [{ applies: g.project, eventIds: [event], added: [habit], removed: [], moved: [], rebased: [], replaced: [] }], 'a change with no version');
-		assert.deepEqual(blocks.flatMap((b) => b.lines.map((l) => [l.id, l.basis])), [[habit, 'inferred']]);
+		assert.deepEqual(blocks.flatMap((b) => b.lines.map((l) => [l.id, l.basis])), [], 'told that it joined; not in the block before it is said again');
 	} finally { await h.shutdown(); g.close(); }
 });
 

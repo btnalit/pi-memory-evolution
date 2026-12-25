@@ -8,8 +8,8 @@ repository (only its results, `docs/phase3-profile/data/`). This harness rebuild
 code: `MemoryStore` and `runDream`, unchanged, with the model replaced by a stub.
 
 Nothing here ships: `scripts/` is not in the package, and the results live in `docs/phase3-profile/data/`
-(`final/` for the runs the lines are judged on, `resident-on/` for the same with the resident block on, `t11/`,
-`f17/` and `f18/` for the ones before them), which its
+(`final/` for the runs the lines are judged on, `resident-on/` for the same with the resident block on, its
+`again/` with the block as 0.16.0 has it, `t11/`, `f17/` and `f18/` for the ones before them), which its
 `.npmignore` keeps out too.
 
 ## What is in it
@@ -27,6 +27,7 @@ Nothing here ships: `scripts/` is not in the package, and the results live in `d
 | `final.ts` | The tables the lines are judged on, each cell with its interval. |
 | `windows.ts` | Two windows of the exit line over the same people: how often a habit still in use is missing, how long a stopped one stays. Reported, not judged. |
 | `late.ts` | How many data days later habits come in and leave when dreams run only when `dreamDue` says so. Reported, not judged. |
+| `earlier.ts` | For tests: runs something, a dream say, with the clock set some days back, so that a habit joined the profile before its last session. |
 | `compare.ts`, `compare-probe.ts` | Spec, reference and real code side by side, against the line. |
 
 The stub model answers each habit call from the decisions drawn in `model.ts`, by the record's text: each
@@ -66,6 +67,11 @@ node scripts/eval-profile/final.ts --line1 line1.json,heavy.json --line2 "echo .
 # The real code for longer than one sitting: people already in the --resume file are not run again.
 node scripts/eval-profile/run.ts --rules real --gates real --detail 1 --users 200 --workers 4 --minutes 110 --resume people.jsonl --out gates.json
 ```
+
+`--again 1` (with `--probe` or `--join-keep`) is the block as the code has it since 0.16.0: an inferred member is
+in it only once it was said again after it joined the profile. The report then has `again`: how many of the lasting
+habits in the profile the block came to show, and how long that took. The real code always does so, so compare it
+with `--again 1`. Without it reference C gives back what was measured before that rule.
 
 `--gaps 5` gives back the exit ruler of the runs before December 21, 2026 (`t11/`, `f17/`, `f18/`, and every
 number in the older sections of `RESULTS.md` and `RESULTS-probe.md`).

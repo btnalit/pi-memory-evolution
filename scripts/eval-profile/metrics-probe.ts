@@ -42,7 +42,12 @@ export interface ProbePerson {
 	listed: { ended: number; stillIn: number; measurable: number; lag: number[]; inBlock: number; later: { of: number; inBlock: number } };
 	/** Of `listed`, the habits that had one unusually long break before they stopped (line 1's failing figure). */
 	paused: { measurable: number; stillIn: number; inBlock: number };
+	/** Each lasting habit that was in the profile, from the first version that held it (`Dynamic.again`). */
+	joined: Joined[];
 }
+/** One of them: whether its person has 4 more versions, and, when the block came to show it, the days and data
+ * days from that version to the first session that did. */
+export interface Joined { measurable: boolean; shown?: { days: number; dataDays: number; versions: number } }
 
 /** Is the item in this block (a habit kept as two patterns is in when either is)? */
 const shows = (o: Observed, keys: Set<string>, item: string) => { for (const k of keys) if (o.itemOf.get(k) === item) return true; return false; };
@@ -52,7 +57,7 @@ export function scoreProbe(o: Observed, timeline: Timeline): ProbePerson {
 	const global = timeline.snapshots.filter((s) => s.scope === "global");
 	const versionOn = (day: number) => global.filter((s) => s.day <= day).length;
 	const p: ProbePerson = { ended: 0, stillIn: 0, measurable: 0, exitLag: [], long: 0, everIn: 0, days: 0, out: 0, outSaidAgain: 0, versions: 0, versionsOut: 0, exits: 0, probes: 0, low: { habits: 0, days: 0, out: 0, exits: 0 },
-		listed: { ended: 0, stillIn: 0, measurable: 0, lag: [], inBlock: 0, later: { of: 0, inBlock: 0 } }, paused: { measurable: 0, stillIn: 0, inBlock: 0 } };
+		listed: { ended: 0, stillIn: 0, measurable: 0, lag: [], inBlock: 0, later: { of: 0, inBlock: 0 } }, paused: { measurable: 0, stillIn: 0, inBlock: 0 }, joined: [] };
 	// The day's first session that an item can show in: its own project's, or any.
 	const firstOfDay = (item: Item): Block[] => {
 		const out: Block[] = [];
@@ -92,6 +97,14 @@ export function scoreProbe(o: Observed, timeline: Timeline): ProbePerson {
 			days.forEach((b, i) => { if (shows(o, b.keys, item.id)) last = i; });
 			if (last < days.length - 1) p.exitLag.push(last + 2);
 		}
+		if (item.kind === LONG || LOW.has(item.kind)) {
+			const from = timeline.snapshots.find((s) => shows(o, s.members, item.id))?.day;
+			if (from !== undefined) {
+				const days = firstOfDay(item).map((b) => b.day), shown = blocks.find((b) => shows(o, b.keys, item.id))?.day;
+				p.joined.push({ measurable: global.length - versionOn(from) >= 4,
+					...(shown === undefined ? {} : { shown: { days: shown - from, dataDays: days.filter((d) => d > from && d <= shown).length, versions: versionOn(shown - 1) - versionOn(from) } }) });
+			}
+		}
 		if (LOW.has(item.kind)) {
 			p.low.habits++;
 			const days = firstOfDay(item).map((b) => shows(o, b.keys, item.id)), first = days.indexOf(true);
@@ -127,6 +140,14 @@ const median = (list: number[]) => { if (!list.length) return null; const s = [.
 const sum = (people: ProbePerson[], f: (p: ProbePerson) => number) => people.reduce((n, p) => n + f(p), 0);
 /** Every lasting habit, everyday or not: what the line's "true habits" are once F16 is counted in. */
 const all = (p: ProbePerson): Lasting => ({ habits: p.long + p.low.habits, days: p.days + p.low.days, out: p.out + p.low.out, exits: p.exits + p.low.exits });
+/** `--again` (run.ts): the lasting habits that were in the profile, how many of them the block came to show, the same
+ * over those whose person has 4 more versions, and how long that took: median, and the 9th of 10. */
+export function summaryAgain(people: ProbePerson[]) {
+	const list = people.flatMap((p) => p.joined), late = list.filter((j) => j.measurable), shown = list.flatMap((j) => j.shown ?? []);
+	const spread = (of: (s: NonNullable<Joined["shown"]>) => number) => { const s = shown.map(of).sort((a, b) => a - b); return s.length ? [s[Math.floor(s.length / 2)]!, s[Math.floor(s.length * 0.9)]!] : null; };
+	return { inProfile: list.length, inBlock: ratio(shown.length, list.length), with4MoreVersions: late.length, inBlockOfThose: ratio(late.filter((j) => j.shown).length, late.length),
+		days: spread((s) => s.days), dataDays: spread((s) => s.dataDays), versions: spread((s) => s.versions) };
+}
 /** `detail`: every lasting habit and the low-frequency ones too (F16), and the ended ones by the profile's list. Left out by default, so the files written
  * before it still come out byte for byte. */
 export function summaryProbe(people: ProbePerson[], detail = false) {

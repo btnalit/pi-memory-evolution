@@ -9,8 +9,9 @@ import { DEFAULT_DREAM_POLICY } from './dream-policy.ts';
 import { runDream, summarize } from './dream.ts';
 import { countsIn, HABIT_PROMPT, habitId, judgeHabits, parseHabitState, vouched } from './patterns.ts';
 import { ENTRY_PROMPT } from './entry.ts';
+import { earlier } from '../../scripts/eval-profile/earlier.ts';
 import { passEntries } from '../../scripts/eval-profile/passed.ts';
-import { HELD_BACK, member, PROBE_WHY, UNVOUCHED } from './profile.ts';
+import { awaiting, HELD_BACK, member, PROBE_WHY, UNVOUCHED } from './profile.ts';
 import { mergeQuotes, MAX_QUOTES, quotable, quotesOf, validQuotes, verifyQuote } from './quality.ts';
 import { parseMemoryOutput } from './output.ts';
 import { judgeDream } from './dream-contract.ts';
@@ -455,18 +456,18 @@ test('quotes left on a record that no longer rests on a summary (an older releas
 // F18 (architecture rev 166): a member that would leave only because F17 did not count the sessions that
 // showed it goes out on probe instead; said again while out, it is back; silent, it leaves at the next version.
 const RESIDENT = { ...HABITS, resident: true };
-/** A member (the check) with no block anywhere; then sessions on `shownOn` days whose block showed it, each
+/** A member (the check) since `joined` days ago, said again since unless that is today, with no block anywhere; then sessions on `shownOn` days whose block showed it, each
  * summary saying it again with no words of the person's, and `then` more days of work before the next dream. */
-async function shownUnquoted(s: MemoryStore, policy: typeof HABITS, shownOn: readonly number[], then: [number, number]) {
+async function shownUnquoted(s: MemoryStore, policy: typeof HABITS, shownOn: readonly number[], then: [number, number], joined = 40) {
 	work(s, 140, 7);
 	for (const [session, d] of [['s1', 60], ['s2', 53], ['s3', 46], ['s4', 39]] as const) {
 		s.capture(said(session, d, `Run npm run check before a pull request (${session}).`));
 		learn(s, `compact:${session}:${d}`);
 	}
 	const run = (p: typeof HABITS) => runDream(s, host, AbortSignal.timeout(5000), { policy: p, manual: true, complete: grouping() });
-	await run(policy);
+	await earlier(joined, () => run(policy));
 	const habit = checkHabit(s)!;
-	assert.ok(member(habit), 'fixture: a member, joined with no block anywhere');
+	assert.deepEqual([member(habit), awaiting(habit)], [true, !joined], 'fixture: a member, joined with no block anywhere');
 	const key = parseHabitState(s.habitState())!.patterns[0]!.key;
 	for (const [i, d] of shownOn.entries()) {
 		const session = `e${i + 1}`;
@@ -508,6 +509,12 @@ test('out on probe that way and silent: it leaves at its clock\'s next version, 
 	assert.equal(s.readMemories().find((m) => m.id === habit.id)!.status, 'forgotten', 'leaves');
 	assert.ok(left(s, habit.id));
 	assert.equal(next.outOnProbe, undefined);
+}));
+
+test('one the block showed before it had to be said again to be in it, and that was not, is not in the block: it leaves, with no probe to go out on', using(async (s) => {
+	const { habit, report } = await shownUnquoted(s, RESIDENT, [30, 28, 26, 24, 22, 20, 18, 16], [14, 7], 0);
+	assert.equal(s.readMemories().find((m) => m.id === habit.id)!.status, 'forgotten');
+	assert.deepEqual([report.outOnProbe, probeOf(s)?.probing], [undefined, undefined]);
 }));
 
 test('with the probe off, a member the block showed leaves as before', using(async (s) => {

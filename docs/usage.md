@@ -201,8 +201,11 @@ rename the tool to hide the conflict; an old installation would still run its ho
     you turn them back on. A project state repeated this way keeps its seven-day cap.
   - Your habits reach the agent like every other record: the digest and `memory_recall` find one
     when it is relevant. From 0.16.0 the ones that apply here also stand in front of every session by
-    default, as at most 20 lines and 3 KB (the resident block). A line shown every
-    session can come back as an echo: the agent follows it, and a summary writes that down as if you
+    default, as at most 20 lines and 3 KB (the resident block). What you said outright is there as
+    soon as it is in your profile. One inferred from your sessions is in your profile first (`/memory profile`
+    marks it `waiting to be said again`) and in the block only after you say it again, in a session you start
+    on a later day than the one it joined on; it goes in at the next version, with nothing for you to confirm.
+    A line shown every session can come back as an echo: the agent follows it, and a summary writes that down as if you
     had asked for it again. So a summary counts for a line the block showed only with your
     own words from that session, and a line shown for four versions in a row, or one with too few of
     your own words behind it lately, is taken out of the block for a while. It stays in your profile
@@ -417,8 +420,15 @@ model failed on its first design
 the fix is tested in code and in simulation, not again with a model. How much the lines help was not
 measured. A wrong habit costs more here than it did: the agent reads it in every session.
 
+**Which ones.** What you said outright, as soon as it is in your profile. A habit inferred from your sessions, only once
+you have said it again since it joined your profile, in a session you started on a later day; it goes in at the
+next version (7 days you work there), with nothing for you to confirm. Until then `/memory profile` marks
+it `waiting to be said again`, and it is found when relevant like any record. If you had these lines on before
+0.16.0, an inferred one you have not said again since it joined leaves them when you upgrade, and is back once
+you do.
+
 **See it.** The first session that shows them says so once, with what is kept and how to turn them off.
-`/memory profile` lists them. `/memory status` says whether they are on, how many this session has, and in how
+`/memory profile` lists your habits, those not among the lines marked. `/memory status` says whether they are on, how many this session has, and in how
 many sessions they were shown, counting only sessions that left something to learn from; then how often a line
 came up again in the same session that showed it, and how many of those times your own words were found there.
 Only those count for the habit.

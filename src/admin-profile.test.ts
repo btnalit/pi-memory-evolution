@@ -10,6 +10,7 @@ import { DEFAULT_DREAM_POLICY } from './memory/dream-policy.ts';
 import { runDream } from './memory/dream.ts';
 import { HABIT_PROMPT } from './memory/patterns.ts';
 import { ENTRY_PROMPT } from './memory/entry.ts';
+import { earlier } from '../scripts/eval-profile/earlier.ts';
 import { passEntries } from '../scripts/eval-profile/passed.ts';
 import { openDatabase } from './memory/sqlite.ts';
 import { fingerprint } from './memory/privacy.ts';
@@ -54,11 +55,11 @@ async function using(seed: (s: MemoryStore, project: string) => Promise<void>, f
 		try { await fn({ stateDir, project, admin, store }); } finally { admin.close(); }
 	} finally { rmSync(dir, { recursive: true, force: true }); }
 }
-/** Version 1 has the check habit; version 2 adds yarn and lint, and counts the check once more. */
+/** Version 1 has the check habit; version 2 adds yarn and lint, and counts the check, said again since, once more. */
 async function twoVersions(s: MemoryStore, project: string) {
 	work(s, project, 96, 7);
 	saidOften(s, project, 'c', 'Run the check before a PR');
-	await dream(s, [CHECK]);
+	await earlier(34, () => dream(s, [CHECK]));
 	saidOften(s, project, 'y', 'Install packages with yarn', 30);
 	saidOften(s, project, 'l', 'Run lint before each commit', 29);
 	say(s, project, 'c9', 15, 'Run the check before a PR');
@@ -75,7 +76,9 @@ async function command(stateDir: string, cwd: string) {
 	await run('profile', ctx); await hooks.get('session_shutdown')?.({}, ctx);
 	return notes.at(-1)!;
 }
-const lineOf = (m: AdminProfileMember) => `- ${m.id} (${m.basis === 'explicit' ? 'stated' : 'inferred'}) ${m.content}; applies ${m.applies === 'global' ? 'everywhere' : 'in this project'}; since version ${m.version}; last said ${m.lastSaidAt?.slice(0, 10) ?? 'not known'}${m.probing ? '; out on probe: not in the block until you say it again' : ''}`;
+/** As docs/embedding.md tells a host to read it. */
+const awaiting = (m: AdminProfileMember) => m.basis === 'inferred' && m.lastSaidAt!.slice(0, 10) <= m.since.slice(0, 10);
+const lineOf = (m: AdminProfileMember) => `- ${m.id} (${m.basis === 'explicit' ? 'stated' : 'inferred'}) ${m.content}; applies ${m.applies === 'global' ? 'everywhere' : 'in this project'}; since version ${m.version}; last said ${m.lastSaidAt?.slice(0, 10) ?? 'not known'}${awaiting(m) ? '; not in the block yet: waiting to be said again' : m.probing ? '; out on probe: not in the block until you say it again' : ''}`;
 const json = <T>(value: T): T => { assert.deepStrictEqual(JSON.parse(JSON.stringify(value)), value, 'JSON-shaped'); return value; };
 const names = (members: AdminProfileMember[]) => members.map((m) => m.content).sort();
 const idOf = (admin: MemoryAdmin, statement: string) => admin.list({ include: 'all' }).find((m) => m.content === statement && m.habit)!.id;
@@ -84,11 +87,12 @@ test('profile() lists the members /memory profile lists, and undoProfile() takes
 	const check = idOf(admin, CHECK.statement), yarn = idOf(admin, YARN.statement), lint = idOf(admin, LINT.statement);
 	// One is out on probe, as dreaming's own state says it.
 	store((s) => (s as unknown as { writeProfileState(v: unknown): void }).writeProfileState({ version: 1, clocks: { local: { ...s.profileState().state.clocks.local,
-		[project]: { ...s.profileState().state.clocks.local![project]!, probing: { [lint]: ago(1).slice(0, 10) } } } } }));
+		[project]: { ...s.profileState().state.clocks.local![project]!, probing: { [check]: ago(1).slice(0, 10) } } } } }));
 	const members = json(admin.profile({ scope: project }));
 	assert.deepEqual((await command(stateDir, project)).split('\n').slice(1), members.map(lineOf), 'the same members, in the same order');
 	assert.deepEqual(names(members), [CHECK, LINT, YARN].map((g) => g.statement).sort());
-	assert.deepEqual(members.map((m) => [m.id, m.version, m.sessions, m.probing]).sort(), [[check, 1, 4, false], [yarn, 2, 3, false], [lint, 2, 3, true]].sort());
+	assert.deepEqual(members.map((m) => [m.id, m.version, m.sessions, m.probing]).sort(), [[check, 1, 4, true], [yarn, 2, 3, false], [lint, 2, 3, false]].sort());
+	assert.deepEqual(members.filter(awaiting).map((m) => m.id).sort(), [yarn, lint].sort(), 'the two that joined at the last version are not in the block yet');
 	assert.deepEqual(members.map((m) => m.id), [check, ...[yarn, lint].sort()], 'counted in most sessions first');
 	for (const m of members) {
 		assert.deepEqual([m.applies, m.scope, m.basis], [project, project, 'inferred']);

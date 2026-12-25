@@ -39,7 +39,7 @@ import { changedSomething, dreamDue, habitsUnanswered, runDream, summarize, type
 import { active, planHygiene, selectGroups } from './memory/dream-select.ts';
 import { blockOn, residentDropped, residentRows, residentText, withoutBlock, type ResidentRow } from './memory/resident.ts';
 import { noticeChanges, noticeText, residentNoticeText, type HostNoticeChange } from './memory/profile-notice.ts';
-import { member, onProbe } from './memory/profile.ts';
+import { awaiting, member, onProbe } from './memory/profile.ts';
 
 export { openMemoryAdmin, provenanceOf, confidenceOf, MemoryAdminError, type MemoryAdmin, type MemoryAdminOptions, type AdminMemory, type AdminMemoryDetail, type AdminEvent, type AdminChange, type AdminQuality, type AdminProfile, type AdminHabit, type AdminProfileMember, type AdminProfileChange, type AdminErased, type AdminSkipped, type AdminStatus, type AdminStillSaid, type MemoryExport, type Provenance } from "./admin.ts";
 
@@ -893,7 +893,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			const block = on ? `resident block on${dependencies.onResident ? ", handed to the host" : ""}, probe ${policy.probeEvery ? `every ${policy.probeEvery} versions` : "off"}`
 				: `resident block off (${!blockPlaced ? "the host takes the digest itself and has no onResident" : policy.resident && !hasTurns(ctx) ? "the host does not give the session's own turns, needed to tell your words from the block's echo" : hostDream ? "set by the host" : "dream.json"})`;
 			const lines = [`Profile: habits on; ${block}`];
-			for (const c of clocks) lines.push(`Profile ${c.applies === "global" ? "everywhere" : "in this project"}: ${c.version ? `version ${c.version}` : "no version yet"}, ${c.stated + c.inferred} member(s) (${c.stated} stated, ${c.inferred} inferred), ${c.probing} out on probe; turned down in the last 8 versions: ${c.turnedDown}`);
+			for (const c of clocks) lines.push(`Profile ${c.applies === "global" ? "everywhere" : "in this project"}: ${c.version ? `version ${c.version}` : "no version yet"}, ${c.stated + c.inferred} member(s) (${c.stated} stated, ${c.inferred} inferred), ${c.waiting} waiting to be said again, ${c.probing} out on probe; turned down in the last 8 versions: ${c.turnedDown}`);
 			if (on) {
 				const entry = residentIn.get(sessionOf(ctx) ?? ""), text = entry ? residentText(entry.rows) : undefined;
 				lines.push(entry ? `Resident block this session: ${entry.rows.length} line(s), ${text ? Buffer.byteLength(text) : 0} bytes` : "Resident block this session: not put together yet");
@@ -912,7 +912,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		const here = current.profileMembers(scope);
 		if (!here.length) return `No profile here yet.${dreamPolicy().policy.habits ? "" : " Habits are off (dream.json \"habits\")."}`;
 		return [`Profile here: ${here.length} member(s). /memory forget <id> takes one out; /memory profile undo [N] [global] undoes a version.`,
-			...here.map(({ memory: m, probing }) => `- ${m.id} (${m.profile!.basis === "explicit" ? "stated" : "inferred"}) ${redact(m.content).replace(/\s+/gu, " ").trim()}; applies ${m.profile!.applies === "global" ? "everywhere" : "in this project"}; since version ${m.profile!.version}; last said ${m.habit?.lastAt?.slice(0, 10) ?? "not known"}${probing ? "; out on probe: not in the block until you say it again" : ""}`)].join("\n");
+			...here.map(({ memory: m, probing }) => `- ${m.id} (${m.profile!.basis === "explicit" ? "stated" : "inferred"}) ${redact(m.content).replace(/\s+/gu, " ").trim()}; applies ${m.profile!.applies === "global" ? "everywhere" : "in this project"}; since version ${m.profile!.version}; last said ${m.habit?.lastAt?.slice(0, 10) ?? "not known"}${awaiting(m) ? "; not in the block yet: waiting to be said again" : probing ? "; out on probe: not in the block until you say it again" : ""}`)].join("\n");
 	};
 	/** Cross-provider fallback stays on by default and never blocks a route. But a stand-in that takes
 	 * learning input off the user's own machine or network, to a hosted model they never listed in

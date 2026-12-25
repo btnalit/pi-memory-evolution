@@ -15,6 +15,7 @@ import { runDream } from '../src/memory/dream.ts';
 import { ENTRY_PROMPT } from '../src/memory/entry.ts';
 import { MemoryStore } from '../src/memory/memory-store.ts';
 import { RESIDENT_HEADER } from '../src/memory/resident.ts';
+import { earlier } from './eval-profile/earlier.ts';
 import { passEntries } from './eval-profile/passed.ts';
 
 const { openMemoryAdmin } = await import('pi-memory-evolution'); // not a static import: it is compiled first
@@ -170,7 +171,7 @@ function admin(use, member = 'member-1') {
 }
 const learned = (content) => waitFor(() => existsSync(join(stateOf('member-1'), 'memory.sqlite')) && admin((store) => store.list()).find((record) => record.content.includes(content)), `a record about ${content}`);
 
-/** A store whose profile holds one habit, seen in three sessions weeks ago. */
+/** A store whose profile holds one habit, seen in three sessions weeks ago, the last of them after it joined. */
 async function withHabit(member, habit) {
 	const store = new MemoryStore(stateOf(member));
 	const ago = (days) => new Date(Date.now() - days * 86_400_000).toISOString();
@@ -182,7 +183,9 @@ async function withHabit(member, habit) {
 	try {
 		for (let i = 0; i < 7; i++) store.capture({ id: `user:w${i}:x`, scope: member, kind: 'user', content: 'go on', createdAt: ago(96 - i) });
 		for (const [session, days] of [['s1', 50], ['s2', 42], ['s3', 35]]) store.capture({ id: `compact:${session}:${days}`, scope: member, kind: 'summary', content: `## Constraints & Preferences\n- Run the check before a PR (${session}).`, createdAt: ago(days) });
-		await runDream(store, { model: { provider: 'fake', id: 'model' } }, AbortSignal.timeout(5000), { policy: { ...DEFAULT_DREAM_POLICY, habits: true }, manual: true, complete });
+		const dream = () => runDream(store, { model: { provider: 'fake', id: 'model' } }, AbortSignal.timeout(5000), { policy: { ...DEFAULT_DREAM_POLICY, habits: true }, manual: true, complete });
+		await earlier(36, dream);
+		await dream(); // today's, so that none is due while Pi is running
 		const kept = store.readMemories().find((record) => record.habit && record.profile);
 		assert.equal(kept?.content, habit, 'fixture: the habit is in the profile');
 		return kept.id;

@@ -23,7 +23,7 @@ import { MAX_ANCESTORS, openWork, versionDrafts } from './versions.ts';
 import { CONFLICT_EXPIRY_MS, DREAM_REVERTED, disowned, type DreamContext } from './dream-select.ts';
 import type { DreamEdit } from './originals.ts';
 import { MAX_KEPT, mergeSeen, seenOf, sessionOfSource, validHabit, validProfile, validSeen, withSeen, type Habit, type Profile, type SeenPair } from './seen.ts';
-import { checkProfilePlan, groupHeader, member, onProbe, parseProfileState, probeAfter, probeOf, PROFILE_EVENT_KINDS, recoverClock, restoreStanding, standingOf, undoHeader, undoUnits, validHeader, wentOut, type ProbeOut, type ProfileEventKind, type ProfileHeader, type ProfilePlan, type ProfileState, type Clock } from './profile.ts';
+import { awaiting, checkProfilePlan, groupHeader, member, onProbe, parseProfileState, probeAfter, probeOf, PROFILE_EVENT_KINDS, recoverClock, restoreStanding, standingOf, undoHeader, undoUnits, validHeader, wentOut, type ProbeOut, type ProfileEventKind, type ProfileHeader, type ProfilePlan, type ProfileState, type Clock } from './profile.ts';
 import { habitId, ownerOf, parseHabitState, sessionDays } from './patterns.ts';
 import { mergeNotice, NOTICE_LINES, parseNoticeMarks, saysSomething, TURNED_DOWN_VERSIONS, type NoticeClock, type NoticeEvent, type NoticeMarks } from './profile-notice.ts';
 import { dayBook, type SourceDay } from './data-days.ts';
@@ -1735,14 +1735,15 @@ export class MemoryStore {
 			this.writeNoticeMarks(marks);
 		});
 	}
-	/** Where the owner's profile stands in each of `places`, for /memory status (T9 convention 7). */
-	profileSummary(owner: string, places: readonly string[]): { applies: string; version: number; stated: number; inferred: number; probing: number; turnedDown: number }[] {
+	/** Where the owner's profile stands in each of `places`, for /memory status (T9 convention 7). `waiting`: of the
+	 * inferred ones, those not in the resident block until the person says them again. */
+	profileSummary(owner: string, places: readonly string[]): { applies: string; version: number; stated: number; inferred: number; waiting: number; probing: number; turnedDown: number }[] {
 		const records = this.readMemories(), byId = new Map(records.map((m) => [m.id, m]));
 		const out = onProbe(this.profileState().state, (id) => byId.get(id));
 		return places.map((applies) => {
 			const here = records.filter((m) => member(m) && ownerOf(m.scope) === owner && m.profile!.applies === applies);
 			return { applies, version: this.clockOf(owner, applies)?.version ?? 0, stated: here.filter((m) => m.profile!.basis === "explicit").length,
-				inferred: here.filter((m) => m.profile!.basis === "inferred").length, probing: here.filter((m) => out.has(m.id)).length, turnedDown: this.turnedDown(owner, applies) };
+				inferred: here.filter((m) => m.profile!.basis === "inferred").length, waiting: here.filter(awaiting).length, probing: here.filter((m) => out.has(m.id)).length, turnedDown: this.turnedDown(owner, applies) };
 		});
 	}
 	/** The members of the profile as a person reads them, what they said outright first, then the habits
