@@ -11,7 +11,7 @@ export const KEPT_TABLES: ReadonlySet<string> = new Set([
 	"model_calls", "route_health", "route_stats", "route_yield",
 ]);
 /** `legacy_import` is set to `not_found`, or the old ledgers beside the store would be imported again. */
-export const KEPT_METADATA: ReadonlySet<string> = new Set(["schema", "redaction", "legacy_import", "erased"]);
+export const KEPT_METADATA: ReadonlySet<string> = new Set(["schema", "redaction", "legacy_import", "erased", "speakers_since"]);
 
 /** The last time the memory was erased: metadata `erased`. What is told apart by it is `id`. */
 export interface EraseMark {

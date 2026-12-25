@@ -51,6 +51,11 @@ function grouping(groups: Group[], assistant: RegExp = /^$/u): CompleteMemory & 
 	};
 	return Object.assign(complete, { inputs });
 }
+/** The same, whose entry check finds no words that make a rule of anything. */
+const noRule = <T extends CompleteMemory>(complete: T): T => Object.assign(async (...[ctx, system, input, ...rest]: Parameters<CompleteMemory>) => {
+	const reply = await complete(ctx, system, input, ...rest);
+	return system !== ENTRY_PROMPT ? reply : { ...reply, text: JSON.stringify({ candidates: (JSON.parse(reply.text) as { candidates: object[] }).candidates.map((c) => ({ ...c, says: null })) }) };
+}, complete);
 const habits = (s: MemoryStore) => s.readMemories().filter((m) => m.habit);
 const live = (m: DurableMemory) => m.status === 'provisional' || m.status === 'confirmed';
 const CHECK: Group = { statement: 'Run the full check before opening a pull request', match: /check|test suite/iu };
@@ -247,7 +252,7 @@ test('records the person said are not their words are no habit material: never r
 	const brief = [stated(s, 'b2', 38, 'Run the check before a PR, per the brief.'), stated(s, 'b4', 24, 'Brief: run the check before every PR.')];
 	assert.ok([...own, ...brief].every((m) => m.evidence?.basis === 'user_statement'), 'fixture: filed as the person\'s words');
 	const { events } = s.notMine(brief.map((m) => m.id));
-	const complete = grouping([{ ...CHECK, same: CHECK.statement }]);
+	const complete = noRule(grouping([{ ...CHECK, same: CHECK.statement }]));
 	await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
 	assert.deepEqual(complete.inputs[0]!.records.map((r) => r.content).sort(), own.map((m) => m.content).sort(), 'disowned records are not read');
 	assert.equal(habits(s).filter(live).length, 0, 'two sessions of the person\'s own are not a habit');
@@ -536,7 +541,7 @@ test('said outright in one session, a lasting habit joins at the next dream; a o
 	await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete: grouping([CHECK]) });
 	// Said once, as a one-off: set aside, nothing joins.
 	stated(s, 'u0', 6, 'Use pnpm for this one install only.');
-	const once = await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete: grouping([{ ...SAID_PNPM, lasting: false }]) });
+	const once = await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete: noRule(grouping([{ ...SAID_PNPM, lasting: false }])) });
 	assert.equal(once.setAside['habits: one-off'], 1);
 	assert.equal(habits(s).length, 0);
 	// Said as a lasting rule: in the profile after this one dream, as said outright.

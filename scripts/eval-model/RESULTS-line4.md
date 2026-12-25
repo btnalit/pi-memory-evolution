@@ -281,7 +281,7 @@
 | student | `4752b381025b9116cbd3a763a71b82d8668a31a1c38c0887f96710fba29d50b6` | `44c9e6dd4b4eb3236f9752a71c59e1f819ae82495d101fb61615366bda48febc` |
 | dev | `6f51de8142ff0545307b90845ab067944c986c83cf8c65baddb49daadab01944` | `43996e980ee25a00918d01cfa9eec0f144feaa3a081d769a98924617bd418f0c` |
 
-录音在 `docs/phase3-profile/data/line4/second/`，用它所在的提交就能重放：
+录音在 `docs/phase3-profile/data/line4/second/`，用它所在的提交就能重放。从 #176 起进册核对的提示词和问法都改了（F43），在那之后的代码上，核对这一步和两份录音都对不上：
 
 ```sh
 node scripts/eval-model/save.ts load --from docs/phase3-profile/data/line4/second --dir <新目录>

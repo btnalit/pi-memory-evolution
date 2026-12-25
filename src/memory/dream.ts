@@ -12,9 +12,9 @@ import { contextFor, modelKey, routeCandidates, siblingEligible } from "./schedu
 import { callTimeoutMs } from "./locality.ts";
 import { active, packGroups, planHygiene, reverted, selectGroups, type DreamGroup, type HygieneRule } from "./dream-select.ts";
 import { DREAM_PROMPT, dreamPayload, judgeDream } from "./dream-contract.ts";
-import { emptyHabitState, habitId, HABIT_INPUT_BYTES, habitInput, habitMaterial, HABIT_PROMPT, joinFound, judgeHabits, listOrder, ownerOf, parseHabitState, restorePatterns, splitReplaced, type HabitState, type Pattern } from "./patterns.ts";
+import { carryStated, emptyHabitState, habitId, HABIT_INPUT_BYTES, habitInput, habitMaterial, HABIT_PROMPT, isCandidate, joinFound, judgeHabits, listed, listOrder, ownerOf, parseHabitState, restorePatterns, splitReplaced, VOTES, type HabitState, type Pattern } from "./patterns.ts";
 import { member, onProbe, planProfile, PROBE_WHY, recoverClock, turnDown, type Asked, type ProbeOut, type ProfilePlan } from "./profile.ts";
-import { askNow, ENTRY_PROMPT, entryCall, failed, judgeEntries, markWaiting, settleEntries, type Refused, type Settling } from "./entry.ts";
+import { askable, askNow, ENTRY_PROMPT, entryCall, failed, judgeEntries, markWaiting, settleEntries, undecided, type Refused, type Settling } from "./entry.ts";
 import { quotesOf } from "./quality.ts";
 import { handedOn, seenOf, type Gone } from "./seen.ts";
 import { dayBook } from "./data-days.ts";
@@ -353,7 +353,7 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 			const byId = new Map(all.map((m) => [m.id, m]));
 			const out = probeEvery ? onProbe(store.profileState().state, (id) => byId.get(id)) : new Map();
 			const resident = new Set(on ? all.filter((m) => member(m) && m.habit?.key && ownerOf(m.scope) === owner && !out.has(m.id)).map((m) => m.habit!.key!) : []);
-			const call = habitInput(fresh, listOrder(state.patterns.filter((p) => p.owner === owner), new Map(all.map((m) => [m.id, m]))), HABIT_INPUT_BYTES, resident);
+			const call = habitInput(fresh, listOrder(listed(state.patterns, owner, byId), byId), HABIT_INPUT_BYTES, resident);
 			// One answer a run, never two models' groupings joined: only a call that brought none goes to a stand-in.
 			const once: OneAnswer = { what: "habits", still: () => !movedSince(store, byId).size, tried: [] };
 			const reply = await routedCall(store, ctx, primary, HABIT_PROMPT, call.input, signal, options, report, once);
@@ -363,7 +363,7 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 					const judged = judgeHabits(reply.text, { ...call, quoted: new Set(fresh.filter((m) => quotesOf(m)?.length).map((m) => m.id)) });
 					for (const [why, n] of Object.entries(judged.setAside)) report.setAside[`habits: ${why}`] = (report.setAside[`habits: ${why}`] ?? 0) + n;
 					if (judged.notCompared) report.habits.notCompared = (report.habits.notCompared ?? 0) + judged.notCompared;
-					for (const [older, by] of joinFound(state, owner, judged.found, lasting, byId, report.setAside)) replaced.set(older, { owner, by });
+					for (const [older, by] of joinFound(state, owner, judged.found, byId, report.setAside)) replaced.set(older, { owner, by });
 					state.read[owner] = { watermark, backlog: call.left };
 					report.habits.read += call.sent.length;
 				} catch (error) {
@@ -386,7 +386,6 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 	const late = new Set<string>();
 	let moved: ((p: Pattern) => boolean) | undefined;
 	for (const p of state.patterns) {
-		if (p.check?.asks?.lasting) lasting.add(p.key);
 		if (p.check?.asks?.due) late.add(p.key);
 		for (const older of Object.keys(p.check?.claims ?? {})) {
 			const m = byId.get(habitId(p.owner, older));
@@ -394,25 +393,40 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 			else if (!replaced.has(older)) replaced.set(older, { owner: p.owner, by: p.key });
 		}
 	}
-	const disownedAt = store.disownedSessions(), shown = store.residentShown(), confirmed = new Set<string>(), now = Date.now();
+	const known = store.knownSessions(), disownedAt = store.disownedSessions(), shown = store.residentShown(), confirmed = new Set<string>(), now = Date.now();
 	const droppedAt: MemoryStore["droppedAt"] = (id, standing) => store.droppedAt(id, standing);
 	// Before anything is asked: a line turned down is asked about anew, on what the person said since.
 	turnDown(state, { byId, now, droppedAt, reverted: (m) => reverted(m, dctx) });
+	// What the person said outright is asked about for itself, whatever the habit call made of it (F43).
+	if (options.policy.habits) {
+		carryStated(state, habitMaterial(memories, notOwn), byId, notOwn, book);
+		for (const p of state.patterns) if (isCandidate(p, byId)) lasting.add(p.key);
+	}
 	/** The plans for a list of patterns, what in it waits for the entry check, and what the run has to say of them. */
 	const plan = (from: HabitState) => {
 		const waiting: Asked[] = [], aside: Record<string, number> = {}, warned: string[] = [];
-		const plans = planProfile(from, replaced, { byId, notOwn, disowned: disownedAt, book,
+		const plans = planProfile(from, replaced, { byId, notOwn, disowned: disownedAt, book, ...(known ? { known } : {}),
 			now, runId: report.runId, blocked: (scope, text) => store.textBlocked(scope, text), reverted: (m) => reverted(m, dctx), droppedAt,
 			join: options.policy.habits, clocks: (owner, applies) => clocks.clocks[owner]?.[applies] ?? recoverClock(versions, owner, applies),
 			warn: (line) => warned.push(line), lasting, probeEvery, shown, entry: { ask: (a) => waiting.push(a), confirmed, late, ...(moved ? { moved } : {}) } }, aside);
-		return { plans, waiting, aside, warned };
+		return { plans, waiting: askable(store, waiting, { state: from, byId, notOwn, book }), aside, warned };
 	};
 	// Planned on a copy first. Only when something waits is a call made, and the profile planned again with its answer.
 	const trial = structuredClone(state);
 	let planned = plan(trial);
 	if (planned.waiting.length && primary && options.policy.habits && !signal.aborted) {
-		await checkEntries(store, ctx, primary, signal, options, report, { state, byId, notOwn, book, replaced, confirmed, lasting }, planned.waiting);
-		if (late.size) moved = restsOnMoved(store, byId, notOwn);
+		// Asked about all of it once, then again, in the other order, about the statements of the person's own that are not
+		// settled and what is said to be one of those (F43); not once they changed something meanwhile.
+		let ask: Asked[] | undefined = planned.waiting;
+		for (let calls = 0; ask?.length && calls < MAX_CHECKS; calls++) {
+			if (calls && (signal.aborted || movedMeanwhile(store, byId, notOwn).any)) break;
+			ask = (await checkEntries(store, ctx, primary, signal, options, report, { state, byId, notOwn, book, replaced, confirmed, lasting }, ask))?.reverse();
+		}
+		const { rests } = movedMeanwhile(store, byId, notOwn);
+		if (late.size) moved = rests;
+		// A statement they took back while a call was out does not come in on it, and nothing keeps its words.
+		for (const p of state.patterns) if (rests(p)) lasting.delete(p.key);
+		state.patterns = state.patterns.filter((p) => !isCandidate(p, byId) || !rests(p));
 		planned = plan(state);
 	} else state = trial;
 	markWaiting(state, planned.waiting);
@@ -448,10 +462,13 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 	if (probeEvery) try { store.endProbe(); } catch (error) { if (error instanceof Overtaken) throw error; report.failures.push(`profile: probe not checked (${error instanceof Error ? error.message : String(error)})`); }
 }
 
+/** Calls of the entry check a run makes at most: VOTES answers that agree take that many (F43). */
+const MAX_CHECKS = 2 * VOTES - 1;
 /** The entry check (F20, entry.ts): one call about what waits, for one owner, and what it answers goes onto the
- * patterns. Whatever gets no usable answer still waits, and the next run asks again. */
+ * patterns. Whatever gets no usable answer still waits, and the next run asks again. Returns what is to be asked about
+ * once more in this one, in the order it was sent; undefined when no answer came. */
 async function checkEntries(store: MemoryStore, ctx: ExtensionContext, primary: Model, signal: AbortSignal, options: Run, report: DreamReport,
-	c: Omit<Settling, "aside" | "refused">, waiting: readonly Asked[]): Promise<void> {
+	c: Omit<Settling, "aside" | "refused">, waiting: readonly Asked[]): Promise<Asked[] | undefined> {
 	// Told on a copy of the list: the patterns themselves carry the answer.
 	const real = new Map(c.state.patterns.map((p) => [p.key, p]));
 	const all = waiting.flatMap((a) => { const pattern = real.get(a.pattern.key); return pattern ? [{ ...a, pattern }] : []; });
@@ -487,7 +504,7 @@ async function checkEntries(store: MemoryStore, ctx: ExtensionContext, primary: 
 	}
 	// Answered: twice as many next time, until nothing of theirs waits (`markWaiting`).
 	if (c.state.atMost?.[owner]) c.state.atMost[owner]! *= 2;
-	report.habits.checked = call.candidates.size;
+	report.habits.checked = Math.max(report.habits.checked ?? 0, call.candidates.size);
 	let verdicts: ReturnType<typeof judgeEntries>;
 	try { verdicts = judgeEntries(reply.text, call); }
 	catch (error) {
@@ -496,7 +513,8 @@ async function checkEntries(store: MemoryStore, ctx: ExtensionContext, primary: 
 		return;
 	}
 	for (const [label, v] of verdicts) if (typeof v === "string") { aside(`entry check: ${v}`); giveUp(call.candidates.get(label)!.asked, v); }
-	settleEntries(call, verdicts, { ...c, aside, refused: (r) => (report.refused ??= []).push(r) });
+	const waits = settleEntries(call, verdicts, { ...c, aside, refused: (r) => (report.refused ??= []).push(r) });
+	return all.filter((a) => a.pattern.owner === owner && c.state.patterns.includes(a.pattern) && (undecided(a) || waits.has(a.pattern.key)));
 }
 
 /** Where the records that went were said counts for the one that says the same now. Read as the store has them now: one may
@@ -528,14 +546,14 @@ function movedSince(store: MemoryStore, as: ReadonlyMap<string, DurableMemory>):
 	return new Set([...as].filter(([id, a]) => { const b = now.get(id); return !b || a.content !== b.content || active(a) !== active(b); }).map(([id]) => id));
 }
 
-/** Whether a pattern rests on something the person has acted on since the run read the store: a record forgotten,
- * corrected, undone or marked not theirs, or a session marked so. */
-function restsOnMoved(store: MemoryStore, byId: ReadonlyMap<string, DurableMemory>, notOwn: ReadonlySet<string>): (p: Pattern) => boolean {
+/** What the person has acted on since the run read the store: a record forgotten, corrected, undone or marked not
+ * theirs, or a session marked so. `any` of it, and whether a pattern `rests` on it. */
+function movedMeanwhile(store: MemoryStore, byId: ReadonlyMap<string, DurableMemory>, notOwn: ReadonlySet<string>): { any: boolean; rests: (p: Pattern) => boolean } {
 	const moved = movedSince(store, byId), now = new Map(store.readMemories().map((m) => [m.id, m]));
 	for (const [id, m] of byId) if (!!m.notMine !== !!now.get(id)?.notMine) moved.add(id);
 	const sessions = [...store.notOwnSessions()].some((session) => !notOwn.has(session));
 	// Counted already, so its list names the records as they stood then, one that dreaming merged by what it became.
-	return (p) => sessions || p.cites.some((id) => moved.has(id));
+	return { any: sessions || moved.size > 0, rests: (p) => sessions || p.cites.some((id) => moved.has(id)) };
 }
 
 /** What a call asks, whichever model answers. */

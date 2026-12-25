@@ -3,6 +3,8 @@
 // was first filed, and nothing fills that in. What must hold is what comes after: each time a line is said again counts for
 // the record that says it now, in whatever words, through dreaming's merges, duplicates and chains of them, and nothing
 // counts for a line that was not said. And that release's own run undone here leaves each record what it was said in itself.
+// And that release filed what a program typed, a brief to a subagent for one, as the person's words (F44): nothing is inferred
+// from its sessions, while what the person stated in them comes in, and a habit does once they say it in enough sessions since.
 // Downloads the old release from the npm registry (`npm pack`), so it needs the network; run it in CI.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -13,7 +15,10 @@ import { mock } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import * as here from '../src/memory/dream.ts';
 import { DEFAULT_DREAM_POLICY } from '../src/memory/dream-policy.ts';
+import { ENTRY_PROMPT } from '../src/memory/entry.ts';
 import { MemoryStore } from '../src/memory/memory-store.ts';
+import { HABIT_PROMPT } from '../src/memory/patterns.ts';
+import { member } from '../src/memory/profile.ts';
 import { seenOf } from '../src/memory/seen.ts';
 
 const OLD = process.env.UPGRADE_VERSION ?? '0.12.2';
@@ -115,7 +120,44 @@ try {
 			assert.deepEqual([...sessions].filter((x) => !all.includes(x)), [], `nor any other before it: ${topic}`);
 		}
 	});
-	console.log(`PASS: a store ${OLD} wrote and dreamed over counts, once opened here, every time a line is said again and no other, and that release's run undone leaves each record its own.`);
+
+	// Six reviews whose brief a program typed, and one rule of the person's.
+	const briefs = join(dir, 'briefs'), RULE = 'From now on every branch is named after its ticket', HABIT = 'Findings go into the report file';
+	const typed = (session, content) => using(old, (s) => {
+		const id = `user:${session}:1`;
+		s.capture({ id, scope: '/p', kind: 'user', createdAt: new Date().toISOString(), content });
+		s.finishEvolution(s.beginEvolution(id), [{ kind: 'preference', content }], 'fake/model');
+	}, briefs);
+	for (let i = 0; i < 6; i++) { mock.timers.tick(2 * DAY); await typed(`b${i}`, `Review change ${i} and put the findings into the report file`); }
+	await typed('u1', RULE);
+	const report = (text) => /report file/u.test(text);
+	const profile = async (release = current) => {
+		mock.timers.tick(DAY / 2);
+		const complete = async (_ctx, system, input) => {
+			const sent = JSON.parse(input), cites = sent.records?.filter((r) => report(r.content)).map((r) => r.id);
+			return { model: 'fake/model', text: JSON.stringify(system === HABIT_PROMPT
+				? { single: [], patterns: cites.length ? [{ statement: HABIT, same: sent.habits?.find((h) => h.statement === HABIT)?.id ?? null, cites, assistantSaid: [], replaces: null, category: 'process' }] : [] }
+				: system === ENTRY_PROMPT ? { candidates: sent.candidates.map((c) => ({ id: c.id, statement: c.statement, states: c.records.map((r) => r.id), part: [], same: null, instance: null, replaces: [], says: c.statement === RULE ? RULE : null })) }
+				: { operations: [] }) };
+		};
+		return using(release, async (s) => {
+			const run = await release.runDream(s, { model: { provider: 'fake', id: 'model' } }, AbortSignal.timeout(20_000), { policy: release === old ? old.policy : { ...DEFAULT_DREAM_POLICY, habits: true }, manual: true, complete });
+			assert.deepEqual(run.failures, [], 'fixture: the answer is taken');
+			return s.readMemories().filter(member).map((m) => [m.content, m.profile.basis, m.habit.sessions]).toSorted();
+		}, briefs);
+	};
+	assert.deepEqual(await profile(old), [], `fixture: ${OLD} has no profile`);
+	mock.timers.tick(DAY / 2);
+	assert.deepEqual(await profile(), [[RULE, 'explicit', 1]], 'nothing inferred from sessions it cannot tell the person in');
+	for (const session of ['s1', 's2', 's3']) {
+		assert.deepEqual((await profile()).filter(([, basis]) => basis === 'inferred'), [], `not before ${session}`);
+		await using(current, (s) => s.capture({ id: `compact:${session}:1`, scope: '/p', kind: 'summary', createdAt: new Date().toISOString(), content: `## Constraints & Preferences\n- The findings go into the report file, said in ${session}` }), briefs);
+		for (let i = 0; i < 4; i++) { await using(current, (s) => s.capture({ id: `user:${session}w${i}:1`, scope: '/p', kind: 'user', createdAt: new Date().toISOString(), content: 'go on' }), briefs); mock.timers.tick(DAY); }
+	}
+	let lines = await profile();
+	for (let i = 0; i < 7 && !lines.some(([, basis]) => basis === 'inferred'); i++) { await using(current, (s) => s.capture({ id: `user:e${i}:1`, scope: '/p', kind: 'user', createdAt: new Date().toISOString(), content: 'go on' }), briefs); mock.timers.tick(DAY / 2); lines = await profile(); }
+	assert.deepEqual(lines.filter(([, basis]) => basis === 'inferred'), [[HABIT, 'inferred', 3]], 'by the three sessions since, and no other');
+	console.log(`PASS: a store ${OLD} wrote and dreamed over counts, once opened here, every time a line is said again and no other, that release's run undone leaves each record its own, and no habit is inferred from the sessions it kept.`);
 } finally {
 	mock.timers.reset();
 	rmSync(dir, { recursive: true, force: true });

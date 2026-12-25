@@ -95,6 +95,13 @@ export function stillSaid(was: readonly DurableMemory[], inUse: readonly Durable
 	}).filter(({ how }) => how > 0).sort((a, b) => b.how - a.how).map(({ m }) => m);
 }
 
+/** The records that say what a line of the profile says, by the same measure, wherever they were filed: once the person
+ * turned that line down, one of them from before does not bring it back (F43). */
+export function sayingIt(records: readonly DurableMemory[]): (line: string) => DurableMemory[] {
+	const all = records.map((m) => ({ m, says: readRecord(m) }));
+	return (line) => { const gone = read(untagged(line), stillOpen(statusTag(line))); return all.filter(({ says }) => saysOf(says, gone) >= STILL_SAYS).map(({ m }) => m); };
+}
+
 /** Takes out of a text what says again what was turned down. A line of several sentences loses only those; headings
  * and code stay. `since` is asked for only when something would go. */
 export function withoutRefused(refused: readonly Refused[], since: () => Since): (text: string) => string {

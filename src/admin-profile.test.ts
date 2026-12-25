@@ -206,7 +206,7 @@ test("a member's version is not a handle to the one habit: one said outright bet
 	await dream(s, [CHECK, LINT, PNPM]);
 }, ({ project, admin }) => {
 	const [stated, ...others] = admin.profile({ scope: project });
-	assert.deepEqual([stated!.content, stated!.basis, stated!.version, others.map((m) => m.version)], [PNPM.statement, 'explicit', 1, [1, 1]], 'fixture: the same number, and listed first');
+	assert.deepEqual([stated!.content, stated!.basis, stated!.version, others.map((m) => m.version)], ['Always use pnpm for installs.', 'explicit', 1, [1, 1]], 'fixture: the same number, and listed first');
 	const { undone, eventIds } = admin.undoProfile(stated!.version, { scope: project, applies: stated!.applies });
 	assert.deepEqual(undone.sort(), others.map((m) => m.id).sort(), 'version 1 is what it brought');
 	assert.deepEqual(admin.profile().map((m) => m.id), [stated!.id], 'and not the one that joined after it');

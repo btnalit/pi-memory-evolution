@@ -835,6 +835,8 @@ test('a fresh session in another directory recalls what an earlier one learned, 
 // Background learning is spend by the Pi session that makes the call. Pi 1.x counts it through usage
 // entries; a host without them (0.85) keeps working exactly as before.
 test('background learning usage is recorded in the live session, labeled, and never decides the call',async()=>{
+	// A print run at a terminal, in a process of its own: no session with a UI has started in it.
+	delete (globalThis as Record<symbol,unknown>)[Symbol.for('pi-memory-evolution.person')];
 	const dir=mkdtempSync(join(tmpdir(),'pme-usage-'));const stateDir=join(dir,'state');const cwd=join(dir,'project');mkdirSync(cwd);
 	const usage={input:40,output:8,cacheRead:0,cacheWrite:0,totalTokens:48,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0.01}};
 	const start=async(appendUsage?:(record:any)=>void)=>{

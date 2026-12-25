@@ -26,8 +26,9 @@ assistant to remember them.
     superseded ones and date relative wording;
   - last, one call that finds your habits: something you said in 3 or more sessions, on 3 or more
     days over a week or more, becomes one preference, counted by the host from the sessions and the
-    days you worked, never by the model. Before a new one comes in, a second call checks its wording
-    against what you said in each session; so habits take at most two answers a run. A model that
+    days you worked, never by the model. Before a new one comes in, another call checks its wording
+    against what you said in each session. A rule you state outright ("from now on…") comes in at the
+    next run, once two answers agree that it is one; so habits take at most four answers a run. A model that
     gives none is backed up by one other. One you stop leaves again by itself. The next session tells you what changed and how to undo it.
 
     Habits are on by default from 0.13.0, and some will be wrong: in

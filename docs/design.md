@@ -28,8 +28,9 @@ or automatic changes to project files, system configuration, skills or extension
    results, capture a bounded `progress` source, including operations completed before an
    interrupted final response. Mixed statements/work use separate serialized sources;
    assistant/tool text never becomes a user preference. Text another extension sent, and every
-   message of a Pi run as a program (non-terminal `-p`/`json`, or started by another Pi through the
-   inherited `PI_MEMORY_EVOLUTION_PID`), is not the user's; such sessions' summaries are marked
+   message of a Pi run as a program (non-terminal `-p`/`json`, started by another Pi through the
+   inherited `PI_MEMORY_EVOLUTION_PID`, or a session without a UI opened in a process where one with a UI has
+   started), is not the user's; such sessions' summaries are marked
    `automated`. Pure memory lookup/inspection
    without a recognized work operation cannot trigger progress learning. The background
    model call for a captured source waits until Pi reports itself idle (`ctx.isIdle()`;
