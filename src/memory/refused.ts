@@ -77,6 +77,24 @@ const same = (line: Read, o: Read, how: number): number => how >= SAYS_AGAIN && 
 const says = (line: Read, o: Read): number => same(line, o, byAliases(line, o));
 const saysOf = (line: Read, o: Read): number => same(line, o, byWords(line, o));
 
+/** How much of its words a record must share to be shown to the person beside what they just took away. Above
+ * SAYS_AGAIN, and by its own words only, not by its aliases: a list is read, and a neighbour on it costs attention. */
+export const STILL_SAYS = 0.6;
+/** The records in use about what the person forgot or corrected, of the same origin, closest first. Nothing is
+ * done to them: which of them go is the person's call, and one may be a neighbour, or say the opposite. `now`: the
+ * corrected wording. Then only a record is meant that has more of the words the correction took out than of those it
+ * put in, or says the opposite of it. */
+export function stillSaid(was: readonly DurableMemory[], inUse: readonly DurableMemory[], now?: DurableMemory): DurableMemory[] {
+	const gone = was.map((m) => ({ scope: m.scope, record: readRecord(m) })), corrected = now && readRecord(now);
+	const less = (a: Set<string>, b: Set<string>) => new Set([...a].filter((word) => !b.has(word)));
+	const outdated = (line: Read, o: Read) => !corrected || opposes(corrected.text, line.text)
+		|| containment(line.words, less(o.words, corrected.words)) > containment(line.words, less(corrected.words, o.words));
+	return inUse.map((m) => {
+		const line = readRecord(m);
+		return { m, how: Math.max(0, ...gone.filter((g) => g.scope === m.scope).map(({ record }) => { const how = saysOf(line, record); return how >= STILL_SAYS && outdated(line, record) ? how : 0; })) };
+	}).filter(({ how }) => how > 0).sort((a, b) => b.how - a.how).map(({ m }) => m);
+}
+
 /** Takes out of a text what says again what was turned down. A line of several sentences loses only those; headings
  * and code stay. `since` is asked for only when something would go. */
 export function withoutRefused(refused: readonly Refused[], since: () => Since): (text: string) => string {

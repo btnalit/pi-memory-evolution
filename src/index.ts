@@ -41,7 +41,7 @@ import { blockOn, residentDropped, residentRows, residentText, withoutBlock, typ
 import { noticeChanges, noticeText, type HostNoticeChange } from './memory/profile-notice.ts';
 import { member, onProbe } from './memory/profile.ts';
 
-export { openMemoryAdmin, provenanceOf, confidenceOf, MemoryAdminError, type MemoryAdmin, type MemoryAdminOptions, type AdminMemory, type AdminMemoryDetail, type AdminEvent, type AdminChange, type AdminQuality, type AdminProfile, type AdminHabit, type AdminProfileMember, type AdminProfileChange, type AdminErased, type AdminSkipped, type AdminStatus, type MemoryExport, type Provenance } from "./admin.ts";
+export { openMemoryAdmin, provenanceOf, confidenceOf, MemoryAdminError, type MemoryAdmin, type MemoryAdminOptions, type AdminMemory, type AdminMemoryDetail, type AdminEvent, type AdminChange, type AdminQuality, type AdminProfile, type AdminHabit, type AdminProfileMember, type AdminProfileChange, type AdminErased, type AdminSkipped, type AdminStatus, type AdminStillSaid, type MemoryExport, type Provenance } from "./admin.ts";
 
 /** The `kind` of the session usage entries background learning calls are recorded under. */
 export const USAGE_KIND = "memory-evolution";
@@ -238,6 +238,8 @@ const EXTENSION_TEXTS = 32;
 const SHOWN_IDS = 512, SHOWN_SESSIONS = 16;
 /** Records one `/memory notmine` takes: enough for a batch someone found, few enough to read back. */
 const MAX_NOT_MINE = 64;
+/** Records one `/memory forget` takes, and how many of those left about the same thing its reply shows. */
+const MAX_FORGET = 16, MAX_LEFT = 5;
 /** An HTTP header name (RFC 9110 token). */
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u;
 export { isReservedHeader, RESERVED_HEADERS, RESERVED_HEADER_PREFIXES };
@@ -1485,15 +1487,24 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 					const why = skipped.map(([skip, reason]) => `${skip}: ${reason}`).join("; ");
 					if (!changed) throw new CommandError(`Nothing changed. ${why}`);
 					text = `Not yours: ${changed} record(s) now count as inferred from a summary, not your words. Undo: ${events.map((e) => `/memory undo ${e}`).join(", ")}${why ? `\nSkipped: ${why}` : ""}`;
+				} else if (operation === "forget" && value) {
+					const ids = [id!, ...value.split(/\s+/u).filter(Boolean)];
+					if (new Set(ids).size > MAX_FORGET) throw new CommandError(`Usage: /memory forget <id> [<id> ...] (at most ${MAX_FORGET})`);
+					const { events, forgotten, already } = current.forgetEach(ids);
+					const why = already.map((one) => `${one}: forgotten already`).join("; ");
+					if (!events.length) throw new CommandError(`Nothing changed. ${why}`);
+					text = `Forgotten: ${forgotten} record(s). Undo: ${events.map((e) => `/memory undo ${e}`).join(", ")}${why ? `\nSkipped: ${why}` : ""}${leftovers(current.stillSaid(...events))}`;
 				} else if (["correct", "forget", "pin", "unpin", "conflict", "resolve", "adopt"].includes(operation)) {
 					if (!id) throw new CommandError("A memory id is required");
 					// Only these two read a second argument. Adopt takes the current origin, so a typed
 					// path would otherwise be accepted and thrown away without a word.
 					if (value && !["correct", "conflict"].includes(operation)) throw new CommandError(`Usage: /memory ${operation} <id>`);
 					const habit = operation === "correct" && current.readMemories().some((m) => m.id === id && member(m));
-					text = `Update recorded. Undo: /memory undo ${current.act(id, operation as MemoryAction, operation === "adopt" ? scope : value)}`
+					const event = current.act(id, operation as MemoryAction, operation === "adopt" ? scope : value);
+					text = `Update recorded. Undo: /memory undo ${event}`
 						// It leaves /memory profile with this (memory-store.ts `act`); unsaid, that reads as lost.
-						+ (habit ? "\nThat was a habit. It is now your own preference: still recalled, no longer listed in /memory profile." : "");
+						+ (habit ? "\nThat was a habit. It is now your own preference: still recalled, no longer listed in /memory profile." : "")
+						+ (operation === "forget" || operation === "correct" ? leftovers(current.stillSaid(event)) : "");
 				} else throw new CommandError("Unknown operation. Use /memory list|show|search|explain|learning|status|history|evolve|dream|export|backup|undo|profile|feedback|correct|forget|notmine|pin|unpin|conflict|resolve|adopt");
 				notify(ctx, text, "info");
 			} catch (error) {
@@ -1508,6 +1519,12 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	});
 }
 
+/** What a forget or a correction left in use about the same thing. Shown, never taken: one may be a neighbour, or say the opposite. */
+function leftovers(records: readonly DurableMemory[]): string {
+	if (!records.length) return "";
+	const lines = records.slice(0, MAX_LEFT).map((m) => { const clean = redact(m.content).replace(/\s+/gu, " "), clipped = clipBytes(clean, 320); return `  ${m.id} ${clipped === clean ? clean : `${clipped}…`}`; });
+	return `\n${records.length} other record(s) about the same thing are still in use, ${records.length > MAX_LEFT ? `the ${MAX_LEFT} closest` : "closest first"}:\n${lines.join("\n")}\nThey were left as they are. To forget any of them: /memory forget <id> [<id> ...]`;
+}
 /** The records an undo of a profile change left as they are, and why, for the person. */
 function leftAlone(store: MemoryStore, result: ProfileUndo): string {
 	if (!result.skipped.length) return "";
