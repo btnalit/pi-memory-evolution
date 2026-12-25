@@ -1,5 +1,5 @@
 import type { DurableMemory, Source } from "./memory-store.ts";
-import { containment, features, LITERALS } from "./search.ts";
+import { containment, features, LITERALS, withoutTail } from "./search.ts";
 
 /** How much of an earlier state's subject a current state must contain to be its successor. The
  * status tag is ignored, because a tag change ("[in progress]" to "[done]") is exactly the update. */
@@ -13,7 +13,9 @@ const TAG = /^\s*\[([^\]\n]{1,40})\]\s*/u;
 const OPEN_WORK = /^(?:pending|blocked|in[ _-]?progress|next[ _-]?steps?|to[ -]?do|open|waiting|进行中|阻塞|待办|下一步|未完成)$/iu;
 export const statusTag = (content: string): string | undefined => TAG.exec(content)?.[1].trim().toLowerCase();
 export const openWork = (content: string): boolean => OPEN_WORK.test(statusTag(content) ?? "");
-const subject = (content: string) => features(content.replace(TAG, ""));
+/** A record's text without its status tag. */
+export const untagged = (content: string): string => content.replace(TAG, "");
+const subject = (content: string) => features(untagged(content));
 /** What makes one finished item a different item from its neighbour: numbers, versions, hashes,
  * PR and run ids, paths and package specs. "[done] PR #61 merged" and "[done] PR #62 merged" share
  * most of their words; the number is the item. */
@@ -54,7 +56,7 @@ export function criticalTokens(content: string): Set<string> {
 	// this one included, so every merge, duplicate retire, hygiene cover and successor check of the
 	// record failed on it. A name is kept only when its own text states it: the file name is the item.
 	const own = content.toLowerCase();
-	for (const l of text.match(LITERALS) ?? []) { const t = clean(l); if (t.length > 1 && statesToken(own, t)) tokens.push(t); }
+	for (const l of text.match(LITERALS) ?? []) { const t = clean(withoutTail(l)); if (t.length > 1 && statesToken(own, t)) tokens.push(t); }
 	return new Set(tokens);
 }
 const NUMBER = /[\p{L}\p{N}_@:./#-]*\p{N}[\p{L}\p{N}_@:./#-]*/gu;
@@ -79,7 +81,7 @@ const signAt = (t: string, i: number) => (t[i] === "-" && !(WORD.test(t[i - 1] ?
 	|| (t[i] === "+" && !DIGIT.test(t[i - 1] ?? "") && t[i - 1] !== "+");
 /** Full-width digits as ASCII, and a Chinese or Japanese date ("2027年1月8日") as its ISO day, so it
  * compares with the records' own dates and with ISO dates in their text. */
-function numerals(text: string): string {
+export function numerals(text: string): string {
 	return text.replace(/[\uFF10-\uFF19]/gu, (d) => String.fromCharCode(d.charCodeAt(0) - 0xFF10 + 48))
 		// "1,200" and "$3,000.50" are one number each, not "1" and "200". (A list written "104,105"
 		// without a space reads as one number too; that only ever makes a comparison stricter.)

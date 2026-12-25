@@ -181,14 +181,17 @@ rename the tool to hide the conflict; an old installation would still run its ho
   - Last, with habits on (the default; `"habits": false` in `dream.json` turns them off),
     one call groups your `preference` and `decision` records into habits
     ([when one is wrong](#when-a-habit-is-wrong)). When one would come in, a second call checks its wording against
-    what each session said, so habits take at most two calls a run. The model only groups
-    and checks the wording; the host checks every record it cites and counts the sessions,
+    what each session said, so habits take at most two answers a run. When the model gives none (it
+    times out, or is out of credit), one [stand-in](recovery.md#adaptive-stand-ins) is asked instead, and
+    is asked first for the rest of that run when the model did not answer at all.
+    When no model answers in two automatic runs in a row, a notice says so once, with the models
+    tried and why. The model only groups and checks the wording; the host checks every record it cites and counts the sessions,
     leaving out what the assistant said and sessions a program ran. Something you said in 3
     or more of your own sessions, started on 3 or more different days at least 7 days apart
     from first to last, qualifies as a habit, and joins your profile as one `preference`
     record the digest and `memory_recall` find like any other at the next version: once
     every 7 days you work in that project (or anywhere, for a habit of several
-    projects). It leaves at a version once it has been absent for more of your working days than
+    projects); one whose wording could not be checked in time for its version joins as soon as it has been. It leaves at a version once it has been absent for more of your working days than
     max(14, twice its longest recent gap), and at once when a newer habit that qualifies replaces
     it. Days off do not count. One you forget, correct or undo leaves at once and is not written
     again; a correction keeps your words as your own preference. The first run reads everything; later runs read only what
@@ -197,7 +200,7 @@ rename the tool to hide the conflict; an old installation would still run its ho
     to the agent in that session, whether or not habits are on, so the sessions are there if
     you turn them back on. A project state repeated this way keeps its seven-day cap.
   - Your habits reach the agent like every other record: the digest and `memory_recall` find one
-    when it is relevant. From 0.14.0 the ones that apply here also stand in front of every session by
+    when it is relevant. From 0.16.0 the ones that apply here also stand in front of every session by
     default, as at most 20 lines and 3 KB (the resident block). A line shown every
     session can come back as an echo: the agent follows it, and a summary writes that down as if you
     had asked for it again. So a summary counts for a line the block showed only with your
@@ -260,13 +263,15 @@ rename the tool to hide the conflict; an old installation would still run its ho
 - Recovery is **error-specific**, with persisted source backoff, separate provider/model
   cooldowns, at most one output correction, and bounded cross-provider fallback. Generic
   backoff is 1 minute, 5 minutes, 15 minutes, then 1 hour, plus up to 20% jitter. Defaults
-  cap each source at **4 reserved calls / 2 models / 300 seconds**, and all models and
+  cap each source at **4 reserved calls / 2 models / 300 seconds** (the model you have selected is
+  always allowed), and all models and
   processes share **20 calls per rolling hour**. Three output failures or five generic
   failures also pause work; a write refused on the store's own authority (pinned, cross-origin,
   or a record already newer than the source) pauses immediately, while a model that breaks the
   output contract is corrected and retried like any other invalid output. `/memory status`
   explains routes, budgets and actual outcomes. `/memory evolve` overrides source limits
-  for one attempt, never shared ceilings or settled jobs. [Full policy/configuration](recovery.md).
+  for one attempt with the selected model, never shared ceilings or settled jobs. When that fails,
+  it names the model and suggests choosing another with `/model`. [Full policy/configuration](recovery.md).
 - A job lease lasts the call's deadline plus a 30-second grace: **150 seconds** for a
   hosted model, 330 for a local one. The timer
   detects expired running jobs and schedules them with the same bounded backoff. Shutdown/
@@ -379,7 +384,7 @@ notice says nothing about a habit that stays too long, so look there at the ones
 
 | Command | What it does |
 | --- | --- |
-| `/memory forget <id>` | Takes one habit out. It is not inferred again; it comes back only if you state it outright |
+| `/memory forget <id>` | Takes one habit out. It is not inferred again; it comes back only if you state it outright afterwards, at the next dream that finds it, and not in exactly the forgotten words: those are never learned again. To have the same line back, run the command it printed |
 | `/memory correct <id> <replacement>` | Puts your own words in its place, as an ordinary preference: recalled as before, no longer listed as a habit |
 | `/memory profile undo [N] [global]` | Takes back a whole version, what is right in it too; by default the newest. It leaves alone what you changed since |
 | `/memory notmine --session <session>` | Stops counting a session that was not you, such as one a program typed in |
@@ -401,9 +406,9 @@ project paths.
 
 ## The lines in front of every session
 
-From 0.14.0 the habits that apply where you work are put into the system prompt of every session, as a
+From 0.16.0 the habits that apply where you work are put into the system prompt of every session, as a
 few lines labelled `(stated)` or `(inferred)` under the heading `# Pi Memory: habits`, which tells the
-agent to use one only when it is relevant and that what you say now comes first. Until 0.13 they were only
+agent to use one only when it is relevant and that what you say now comes first. Until 0.15 they were only
 found when a prompt was about them.
 
 **It is on before it is proven.** Of the checks written for it, two were not met. The echo test with a real
@@ -431,7 +436,7 @@ not what else you typed.
 **Turn it off.** Put `{ "resident": false }` in `dream.json` in the
 [state directory](#local-storage-and-provenance), or add the key to the file you have. The lines are gone
 from your next prompt on, in sessions that are running too, and new sessions store none of the above.
-Habits stay on and are found when relevant, as in 0.13. One that you have not said in your own words
+Habits stay on and are found when relevant, as in 0.15. One that you have not said in your own words
 for long may leave your profile one version sooner than with the lines on.
 
 **A line made the agent do the wrong thing?** `/memory forget <id>` takes it out of the session you are in,
@@ -531,12 +536,23 @@ matching port or path. Cross-origin variants are not automatically merged or ove
 Exact-ID manual corrections/forget work from any session and affect the selected record
 and exact duplicates within its origin, **not identical text from unrelated origins**.
 Suppression hashes likewise remain origin-qualified, except that when a host fixes the
-capture origin a blocked text is blocked in every origin (see [embedding](embedding.md#one-capture-origin-per-user)). Arbitrary paraphrases or semantic
-identity across origins cannot be resolved reliably by a local hash. These safeguards
+capture origin a blocked text is blocked in every origin (see [embedding](embedding.md#one-capture-origin-per-user)).
+
+Other records may say the same in other words: what you typed, and the summary of that conversation. So the reply to a
+`forget` or a `correct` lists the records of the same origin that are still in use and share most of its words, up to
+five, the closest first. After a correction those are the ones that are closer to the old wording than to the new, or say the
+opposite of it. **They are only listed, never forgotten or changed for you**: one may be about something next to it, or say the
+opposite. To forget some of them too, name them in one command: `/memory forget <id> <id>`. A record that says it in entirely
+other words is not found; look for the subject with `/memory search`. When none is found the reply is the undo line alone.
+
+Arbitrary paraphrases or semantic identity across origins cannot be resolved reliably by a local hash. These safeguards
 may leave ambiguous variants for inspection rather than guessing which one to retire.
 Subdirectories and worktrees of one repository are separate origins today; the
 [origin identity note](origin-identity.md) explains why and what a change would require.
 Forget is logical suppression, not secure erasure of history or the original Pi transcript.
+A conversation that began before you forgot or corrected something still holds it. Its later summaries are
+learned from without the lines that recognisably say it again; one in entirely other words can slip through, and
+a line next to it on the same subject can be left out with it.
 
 Sensitive lines/blocks are suppressed before capture, edits, model submission and
 recall. This covers common token/password/JSON/Chinese/Bearer/private-key formats,
@@ -588,7 +604,7 @@ These are optional direct controls, **not approval gates**:
 /memory undo <event-id>               # reverse actual changes, if not modified since
 /memory feedback <id> <verdict>       # useful | unhelpful | accurate | incorrect
 /memory correct <id> <replacement>    # literal replacement, 4–800 characters
-/memory forget <id>
+/memory forget <id> [<id> ...]        # up to 16 IDs, all of them or none; one undo each
 /memory notmine <id> [<id> ...]       # not your words: kept, but as inferred; up to 64 IDs, one undo per scope
 /memory notmine --session [--undo] [<session> ...]  # whole sessions not yours: no habit counts them; no IDs lists them
 /memory pin <id>

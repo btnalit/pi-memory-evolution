@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { MemoryStore, type DurableMemory } from './memory-store.ts';
-import { mergeNotice, NOTICE_HELP, noticeLine, noticeText, parseNoticeMarks, turnedDownText, type NoticeEvent } from './profile-notice.ts';
+import { mergeNotice, NOTICE_HELP, noticeChanges, noticeLine, noticeText, parseNoticeMarks, turnedDownText, type NoticeEvent } from './profile-notice.ts';
 import type { ProfileHeader } from './profile.ts';
 import { openDatabase } from './sqlite.ts';
 
@@ -191,5 +191,42 @@ test('D leaves out what the person took back: a forget undone does not count, an
 		assert.equal(s.turnedDown('local', '/p'), 0, 'taken back');
 		put({ actor: 'manual', undoes: 'ev3', before: [a], after: [gone(a)] }); // ev4: undo the undo
 		assert.equal(s.turnedDown('local', '/p'), 1, 'the forget stands again; ev4 itself is the same habit, once');
+	});
+});
+
+test('for a host: every change, the ones the text only counts too, each with its events; and a text that names no command when there is none', () => {
+	const a = record('a', 'A habit'), b = record('b', 'B habit'), x = record('x', 'X habit');
+	const e = (n: number, lists: Partial<ProfileHeader> = { added: ['a'] }): NoticeEvent => ({ id: `e${n}`, kind: 'profile_version', header: header('/p', n, lists), after: [a] });
+	const change = mergeNotice([{ id: 'c1', kind: 'profile_change', header: header('/p', 4, { removed: ['a'], replaced: ['a'] }), after: [a] }, { id: 'c2', kind: 'profile_change', header: header('/p', 4, { added: ['b'], rebased: ['x'], moved: ['y'] }), after: [b, x] }]);
+	const clocks = [{ applies: 'global', events: [], more: 0, turnedDown: 1 }, { applies: '/p', older: [e(1)], events: [e(3), change], more: 1, turnedDown: 2 }];
+	const nothing = { added: [], removed: [], moved: [], rebased: [], replaced: [] };
+	assert.deepEqual(noticeChanges(clocks), [
+		{ applies: '/p', version: 1, eventIds: ['e1'], ...nothing, added: ['a'] }, { applies: '/p', version: 3, eventIds: ['e3'], ...nothing, added: ['a'] },
+		{ applies: '/p', eventIds: ['c1', 'c2'], added: ['b'], removed: ['a'], moved: ['y'], rebased: ['x'], replaced: ['a'] }]);
+	const lines = noticeText(clocks, { help: false })!.split('\n');
+	assert.equal(lines.length, 3);
+	assert.ok(lines[1]!.endsWith('Undo: /memory profile undo 3') && lines[2]!.includes('Undo: /memory undo c1'));
+	assert.equal(noticeText(clocks, { commands: false }), ['Profile (this project): 1 earlier change.', 'Profile version 3 (this project): added "A habit".',
+		'Profile (this project): added "B habit"; "X habit" now stated; removed "A habit"; 1 moved. 2 inferred habits turned down in the last 8 versions.'].join('\n'));
+});
+
+test('read for a host: nothing with news is marked until it has it, and then only up to what it was given, never back', () => {
+	withVersions((s, put) => {
+		const whole = (m: DurableMemory) => ({ ...m, sourceEntryId: m.id, layer: 'durable' }) as DurableMemory;
+		const a = whole(record('a', 'A habit'));
+		const says = (v: number) => put({ actor: 'model', before: [null], after: [a], kind: 'profile_version', profile: header('/p', v, { added: ['a'] }) });
+		const versions = (later = true) => s.takeProfileNotices('local', ['global', '/p'], later).clocks[1]!.events.map((e) => e.header.version);
+		for (let v = 1; v <= 5; v++) says(v);
+		const first = s.takeProfileNotices('local', ['global', '/p'], true);
+		assert.deepEqual([first.clocks[1]!.older!.map((e) => e.header.version), first.clocks[1]!.events.map((e) => e.header.version)], [[1, 2], [3, 4, 5]]);
+		assert.deepEqual(versions(), [3, 4, 5], 'not marked');
+		says(6);
+		s.profileNoticesTaken('local', ['global', '/p'], first.top);
+		assert.deepEqual(versions(), [6], 'what came while the host had it is still to say');
+		const second = s.takeProfileNotices('local', ['global', '/p'], true);
+		says(7);
+		assert.deepEqual(versions(false), [6, 7], 'another process says it all meanwhile');
+		s.profileNoticesTaken('local', ['global', '/p'], second.top);
+		assert.deepEqual(versions(), [], 'a slower yes takes nothing back');
 	});
 });

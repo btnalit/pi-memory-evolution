@@ -8,8 +8,9 @@ import { active, disowned } from "./dream-select.ts";
 import { ungrounded } from "./dream-contract.ts";
 import { quotedIn } from "./quality.ts";
 import { sessionOfSource } from "./seen.ts";
+import { CJK, SMALL, halvesOf, saysNoTo } from "./halves.ts";
 import { GLOBAL, type Applies, type DayBook } from "./data-days.ts";
-import { enough, fold, follow, habitId, HABIT_KINDS, MAX_CHECK_FAILURES, sessionDays, stated, tidyCheck, wholly, type Check, type HabitState, type Pattern } from "./patterns.ts";
+import { enough, fold, follow, habitId, HABIT_KINDS, MAX_CHECK_FAILURES, sessionDays, stated, tidyCheck, turnedDownFrom, wholly, type Check, type HabitState, type Pattern } from "./patterns.ts";
 import { member, type Asked } from "./profile.ts";
 import { lineage, originalsOf, type Original } from "./originals.ts";
 
@@ -76,6 +77,8 @@ export interface Reader {
 	/** The records learning put this one in the place of. */
 	tookPlaceOf: (id: string) => readonly DurableMemory[];
 	source: (id: string) => string | undefined;
+	/** The same to quote from: none when it holds something the person forgot or corrected (`MemoryStore.quotable`). */
+	quote: (id: string) => string | undefined;
 	/** Whether the person forgot or corrected a record that said exactly this. */
 	turnedDown: (text: string) => boolean;
 }
@@ -114,8 +117,9 @@ function wordsOf(o: Original, read: Reader): string | undefined {
 	const mine = features(m.content), from = features(source ?? ""), theirs = features(older.map((x) => x.content).join("\n"));
 	const borrowed = [...mine].filter((w) => !from.has(w) && theirs.has(w)).length;
 	if (!mine.size || borrowed / mine.size <= BORROWED) return m.content;
-	if (stated(m)) return source && closest(source, m.content, TEXT_CHARS);
-	const lines = extractStructuredMemories(source ?? "", Infinity).filter((c) => HABIT_KINDS.has(c.kind))
+	const quoted = read.quote(m.sourceEntryId);
+	if (stated(m)) return quoted && closest(quoted, m.content, TEXT_CHARS);
+	const lines = extractStructuredMemories(quoted ?? "", Infinity).filter((c) => HABIT_KINDS.has(c.kind))
 		.map((c) => ({ text: c.content, near: containment(mine, features(c.content)) })).filter((l) => l.near > OWN_LINE)
 		.sort((a, b) => b.near - a.near).slice(0, 2);
 	return lines.length ? lines.map((l) => l.text).join("\n") : undefined;
@@ -124,9 +128,10 @@ function wordsOf(o: Original, read: Reader): string | undefined {
 /** What each of `sessions` (with its day) said for a pattern: one record a session, the person's own words before
  * a summary's, then the one closest to the wording. `standing`: the records it cites, as they stand now. Only what
  * can be evidence of a habit testifies: a preference or a decision, not a tool's, not taken back, not a text the
- * person forgot or corrected. */
-export function testimony(statement: string, sessions: ReadonlyMap<string, string>, standing: readonly DurableMemory[], byId: ReadonlyMap<string, DurableMemory>, read: Reader): Evidence {
-	const wanted = features(statement), best = new Map<string, { row: Testimony; rank: number }>();
+ * person forgot or corrected. `from`: when they turned the line down. It comes back on what they said since, so once there
+ * is such a message none from before is shown: a rule they had laid down then would make one of any later mention. */
+export function testimony(statement: string, sessions: ReadonlyMap<string, string>, standing: readonly DurableMemory[], byId: ReadonlyMap<string, DurableMemory>, read: Reader, from?: string): Evidence {
+	const wanted = features(statement), best = new Map<string, { row: Testimony; rank: number; since: boolean }>();
 	for (const m of standing) for (const o of read.originals(m.id)) {
 		const day = sessions.get(o.session), r = o.record, now = byId.get(r.id);
 		if (!day || !HABIT_KINDS.has(r.kind) || r.evidence?.basis === "tool_observation" || disowned(r) || (now && disowned(now)) || read.turnedDown(r.content)) continue;
@@ -134,10 +139,12 @@ export function testimony(statement: string, sessions: ReadonlyMap<string, strin
 		if (!text) continue;
 		const own = stated(r) && !r.notMine && sessionOfSource(r.sourceEntryId) === o.session;
 		// A correction is typed by the person as the record itself.
-		const message = !own ? undefined : r.evidence!.basis === "manual_correction" ? r.content : read.source(r.sourceEntryId);
-		const rank = Number(own) * 2 + containment(features(text), wanted), known = best.get(o.session);
-		if (!known || rank > known.rank) best.set(o.session, { rank, row: { session: o.session, day, text, ...(message ? { message } : {}), ...(own ? { own: m.id } : {}) } });
+		const message = !own ? undefined : r.evidence!.basis === "manual_correction" ? r.content : read.quote(r.sourceEntryId);
+		const since = !!from && !!message && Date.parse(r.evidence!.at) > Date.parse(from);
+		const rank = Number(own) * 2 + Number(since) + containment(features(text), wanted), known = best.get(o.session);
+		if (!known || rank > known.rank) best.set(o.session, { rank, since, row: { session: o.session, day, text, ...(message ? { message } : {}), ...(own ? { own: m.id } : {}) } });
 	}
+	if ([...best.values()].some((b) => b.since)) for (const b of best.values()) if (!b.since) delete b.row.message;
 	return { rows: [...best.values()].map(({ row }) => row).sort((a, b) => a.day.localeCompare(b.day) || a.session.localeCompare(b.session)),
 		silent: [...sessions.keys()].filter((s) => !best.has(s)) };
 }
@@ -148,6 +155,8 @@ export interface EntryLine { key: string; statement: string; applies: Applies; l
  * records there was no room for: neither judged nor counted as heard, as with every other session left out. */
 interface Sent { asked: Asked; rows: Map<string, Testimony>; silent: string[]; unshown: string[] }
 export interface EntryInput { input: string; candidates: Map<string, Sent>; entries: Map<string, EntryLine>; left: Asked[] }
+/** `quoted`: the sources read for it, which its answer may draw on. */
+export interface EntryCall extends EntryInput { quoted: ReadonlySet<string> }
 
 /** Whether it still has to be judged on this session: never judged, or judged before the person's own words in
  * it were there to read. */
@@ -184,7 +193,7 @@ export function entryInput(asked: readonly { asked: Asked; evidence: Evidence }[
 		return [...evidence.rows].reverse().sort((x, y) => rank(x) - rank(y)).slice(0, MAX_CHECK_SESSIONS);
 	};
 	const open: { asked: Asked; evidence: Evidence; rows: Testimony[]; kept: Testimony[] }[] = [], left: Asked[] = [];
-	for (const x of [...asked].sort((a, b) => Number(b.asked.said) - Number(a.asked.said) || b.asked.claims.length - a.asked.claims.length)) {
+	for (const x of [...asked].sort((a, b) => urgent(a.asked, b.asked))) {
 		const rows = order(x), kept = rows.slice(0, FEWEST_RECORDS);
 		const size = kept.reduce((n, r) => n + cost(x.asked, r), Buffer.byteLength(x.asked.pattern.statement) + 160);
 		if (used + size > budget) { left.push(x.asked); continue; }
@@ -209,65 +218,6 @@ export function entryInput(asked: readonly { asked: Asked; evidence: Evidence }[
 }
 const clip = (text: string, max: number): string => text.length > max ? `${text.slice(0, max)}…` : text;
 
-/** Words that say no, outright or in what they come to. Compounds that say nothing of the sort (不同, 特别) are left out. */
-const NO = /\b(?:not|no|never|none|nor|neither|without|cannot|avoid(?:s|ed|ing)?|instead\sof|rather\sthan)\b|n['’]t\b|不(?![同仅断过])|没(?!问题)|未(?!来)|无(?!线)|勿|(?<![特分级类区个性识])别(?![人的名])|避免|避开|而非|(?<![门违])禁止?/giu;
-/** Words that take something out of a line. Which of the two is asked for, they do not tell by themselves. */
-const EXCEPT = /\b(?:except|unless)\b|除(?:了|非)|除(?=.+外)/iu;
-/** What holds a "no" and says none, with what stands for it: two that make a yes (不得不), a choice left open (要不要),
- * "whichever it is" (不论), and "not only". A mark is put where the verb said again ("走电话不走邮件") starts a new half. */
-const NO_NO: ReadonlyArray<readonly [RegExp, string]> = [
-	[/\b(?:never|not|cannot)\swithout\b/giu, "with"],
-	[/不[得能可会]?不|(?:没有|无)不|不[能可]没有?/gu, " "],
-	[/(\p{Script=Han})不\1|有没有/gu, "$1"],
-	[/\b(?:not\sonly|no\smatter|whether\sor\snot)\b|不论|无论|不但|不只|不管(?=.*(?:都|也|一律))/giu, " "],
-	[/(\p{Script=Han})([^，；。]{1,12}?)(?=[不别]\1)/gu, "$1$2，"],
-];
-/** A bound says no to going past it, not to what it is the bound of ("no later than Friday", "不超过三句话"). */
-const BOUND = /不(?:[能要得会许准]|可以?|应该?)?(?:超过|多于|少于|晚于|早于|迟于|低于|高于|大于|小于)|\b(?:no|not|never|cannot)\s(?:be\s)?(?:more|less|(?!rather|other)\w+er)\sthan\b|(?:\b(?:not|never|cannot)|n['’]t)\s(?:exceed|go\sover)\b/giu;
-const CJK = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/u;
-/** Where the halves of a wording end: at its punctuation, and before a "no" that only rules something out beside what is
- * asked for, or what is asked for beside it, though no mark says so ("by phone and not by email", "on paper without a
- * cover", "记在表格里而不记邮件"). One that goes with the verb ("is not", "do not") is about the whole of its half,
- * whichever side of it the words are on. */
-const HALVES = new RegExp([
-	String.raw`[，；。！？()（）：—–]|[,;:.!?](?=\s|$|[\u3040-\u9fff])|\s-\s`,
-	String.raw`(?:而|但|且)(?=不|没|别|勿|无)|(?=而[是非]|[以来]?避[免开])`,
-	String.raw`\s(?=(?:and|but|or)\s(?:(?:i|we|you|they|it|the|user|is|are|was|were|do|does|did|has|have|can|should|will|would|must|then|also)\s){0,3}(?:not|no|never|cannot|avoid(?:s|ed|ing)?|\w+n['’]t)\b)`,
-	String.raw`\s(?=(?:with\sno|without|instead\sof|rather\sthan|to\savoid|but)\b)`,
-	String.raw`(?<=\b(?:with\sno|without|instead\sof|rather\sthan)\s(?!\S+ing\b)\S+(?:\s\S+){0,3})\s(?=(?:for|in|on|at|to|by|when|while|if|before|after|during)\b)`,
-	String.raw`(?<=而(?:不是|非)\s?[\w.-]+)\s?(?=\p{Script=Han})`,
-	String.raw`(?<!\b(?:is|are|was|were|be|been|do|does|did|has|have|had|can|could|should|will|would|must|may|might))\s(?=(?:not|never)\s(?:by|in|on|to|with|at|from|for|into|via|as|through|the|an?)\b)`,
-].join("|"), "iu");
-/** Words that say nothing of what a half is about: the small ones, and those that only say who allows it or wants it. */
-const SMALL = /\b(?:an?|the|this|that|it|they|user|i|we|you|do|does|as|by|on|in|into|to|at|for|with|from|of|over|via|through|allow(?:ed|s)?|want(?:ed|s)?|need(?:ed|s)?|accept(?:ed|s)?)\b|用户|允许|同意|需要|接受|可以|再|了(?!解)/giu;
-/** What may be left of a half that is no more than a "no" (不行, 不许). */
-const MAY = /[行可许准能必要]/gu;
-/** `words`: what it is about; `all`: those, and each Han character in it; whether it asks for that or says no to it. */
-interface Half { words: ReadonlySet<string>; all: ReadonlySet<string>; says: "yes" | "no" | "either" }
-/** The halves of a line. One that is no more than a "no" is about the half before it. */
-function halvesOf(text: string): Half[] {
-	const halves: Half[] = [];
-	const add = (half: string, no: boolean, either = false) => {
-		const words = features(half, false, true), chars = half.match(/\p{Script=Han}/gu) ?? [], before = halves.at(-1);
-		// A verb of one character is no word of its own ("不改"), but it is what the half is about.
-		const about = words.size || !no ? words : new Set(half.replace(MAY, "").match(/\p{Script=Han}/gu));
-		if (about.size) halves.push({ words: about, all: new Set([...words, ...chars]), says: either ? "either" : no ? "no" : "yes" });
-		else if (no && before) before.says = "no";
-	};
-	for (const half of NO_NO.reduce((t, [no, stands]) => t.replace(no, stands), text).split(HALVES)) {
-		const rest = half.replace(BOUND, (bound) => { add(bound.replace(NO, " "), true); return " "; }), bare = rest.replace(NO, " ");
-		add(bare.replace(SMALL, " "), bare !== rest, EXCEPT.test(rest));
-	}
-	return halves;
-}
-/** Whether a half of `a` says no to what `b` asks for: one of its words is asked for there, and none only said no to.
- * A word `a` itself also asks for does not tell. */
-function saysNoTo(a: readonly Half[], b: readonly Half[]): boolean {
-	const on = (halves: readonly Half[], ...says: Half["says"][]) => new Set(halves.filter((h) => says.includes(h.says)).flatMap((h) => [...h.all]));
-	const mine = on(a, "yes", "either"), asked = on(b, "yes"), ruledOut = on(b, "no", "either");
-	return a.filter((h) => h.says === "no").map((h) => [...h.words].filter((w) => !mine.has(w)))
-		.some((words) => words.some((w) => asked.has(w)) && !words.some((w) => ruledOut.has(w) && !asked.has(w)));
-}
 /** How much of its words one wording must share with the other, counted from whichever side shares more. */
 const SAME_LINE = 1 / 3;
 /** Whether the wording a reply gives is another line than the one it was asked about, not that line narrowed: one
@@ -366,7 +316,7 @@ const daysOf = (p: Pattern, c: Counting, counted: boolean): Map<string, string> 
 
 /** The call about `asked`, all of one owner, with what each session said read from the store: its history once, for
  * the records dreaming changed and the texts the person turned down. None when there is nothing left to ask. */
-export function entryCall(store: Pick<MemoryStore, "dreamEdits" | "textsTurnedDown" | "sourceContent">, asked: readonly Asked[], c: Counting, aside: (why: string) => void): EntryInput | undefined {
+export function entryCall(store: Pick<MemoryStore, "dreamEdits" | "textsTurnedDown" | "quotable" | "sourceContent">, asked: readonly Asked[], c: Counting, aside: (why: string) => void): EntryCall | undefined {
 	const standing = (p: Pattern): DurableMemory[] => [...new Map(p.cites.map((id) => follow(id, c.byId, p.holds).now).filter((m): m is DurableMemory => !!m && active(m)).map((m) => [m.id, m])).values()];
 	const cited = new Map(asked.flatMap((a) => standing(a.pattern)).map((m) => [m.id, m]));
 	const edits = [...store.dreamEdits(lineage(cited.keys(), c.byId.values()))], originals = originalsOf([...cited.values()], edits);
@@ -374,13 +324,14 @@ export function entryCall(store: Pick<MemoryStore, "dreamEdits" | "textsTurnedDo
 	const tidied = new Set(edits.flatMap((e) => e.after.filter((m) => !active(m)).map((m) => m.id)));
 	const older = new Map<string, DurableMemory[]>();
 	for (const m of c.byId.values()) if (m.supersededBy && !tidied.has(m.id)) (older.get(m.supersededBy) ?? older.set(m.supersededBy, []).get(m.supersededBy)!).push(m);
-	const turnedDown = store.textsTurnedDown(), sources = new Map<string, string | undefined>();
-	const read: Reader = { originals: (id) => originals.get(id) ?? [], tookPlaceOf: (id) => older.get(id) ?? [], turnedDown: (text) => turnedDown.has(fingerprint(text)),
-		source: (id) => { if (!sources.has(id)) sources.set(id, store.sourceContent(id)?.content); return sources.get(id); } };
+	const turnedDown = store.textsTurnedDown(), quotable = store.quotable(), sources = new Map<string, string | undefined>(), quoted = new Set<string>();
+	const source = (id: string) => { if (!sources.has(id)) sources.set(id, store.sourceContent(id)?.content); return sources.get(id); };
+	const read: Reader = { originals: (id) => originals.get(id) ?? [], tookPlaceOf: (id) => older.get(id) ?? [], turnedDown: (text) => turnedDown.has(fingerprint(text)), source,
+		quote: (id) => { if (!quoted.has(id) && !quotable(id)) return undefined; quoted.add(id); return source(id); } };
 	const evidence = asked.map((a) => {
 		// What counts now, and what was found not to say it: other words may be said there.
 		const sessions = new Map([...daysOf(a.pattern, c, false)].filter(([s]) => a.count.said.has(s) || a.pattern.check?.no?.includes(s)));
-		return { asked: a, evidence: testimony(a.pattern.statement, sessions, standing(a.pattern), c.byId, read) };
+		return { asked: a, evidence: testimony(a.pattern.statement, sessions, standing(a.pattern), c.byId, read, turnedDownFrom(a.pattern)) };
 	}).filter((x) => !hopeless(x.asked, x.evidence, aside));
 	if (!evidence.length) return undefined;
 	const owner = asked[0]!.pattern.owner;
@@ -391,7 +342,7 @@ export function entryCall(store: Pick<MemoryStore, "dreamEdits" | "textsTurnedDo
 		return [{ key: p.key, statement: m.content, applies: m.profile!.applies, ...(last ? { last } : {}) }];
 	});
 	const call = entryInput(evidence, lines);
-	return call.candidates.size ? call : undefined;
+	return call.candidates.size ? { ...call, quoted } : undefined;
 }
 
 export interface Settling extends Counting {
@@ -534,10 +485,13 @@ export function hopeless(a: Asked, evidence: Evidence, aside: (why: string) => v
 	aside(a.claims.length ? HELD.kept : HELD.few);
 	return true;
 }
+/** What a call asks about first: what the person said outright, then what is said to take a line's place. */
+const urgent = (a: Asked, b: Asked): number => Number(b.said) - Number(a.said) || b.claims.length - a.claims.length;
 /** The candidates one call may ask about. After a call without a usable answer they are asked one at a time, the
  * one with the fewest such calls first, so one that no model answers does not keep the others waiting; after
- * MAX_CHECK_FAILURES in a row it is set down until another session says it. */
-export function askNow(asked: readonly Asked[]): Asked[] {
+ * MAX_CHECK_FAILURES in a row it is set down until another session says it. `atMost`: after a call no model answered
+ * (`HabitState.atMost`). */
+export function askNow(asked: readonly Asked[], atMost = Infinity): Asked[] {
 	const open = asked.filter((a) => {
 		const asks = a.pattern.check?.asks;
 		if (!asks?.down) return true;
@@ -546,7 +500,8 @@ export function askNow(asked: readonly Asked[]): Asked[] {
 		return true;
 	});
 	const fails = (a: Asked) => a.pattern.check?.asks?.fails ?? 0;
-	return open.some((a) => fails(a)) ? [...open].sort((a, b) => fails(a) - fails(b)).slice(0, 1) : open;
+	return open.some((a) => fails(a)) ? [...open].sort((a, b) => fails(a) - fails(b)).slice(0, 1)
+		: open.length > atMost ? [...open].sort(urgent).slice(0, atMost) : open;
 }
 /** A call gave no usable answer for `a`; true when it is now set down. */
 export function failed(a: Asked): boolean {
@@ -563,10 +518,13 @@ export function markWaiting(state: HabitState, waiting: readonly Asked[]): void 
 	for (const p of state.patterns) {
 		const a = by.get(p.key);
 		if (a) {
-			const c = p.check ??= {}, { of, fails, down } = c.asks ?? {};
-			c.asks = { ...(a.said ? { lasting: true as const } : {}), ...(of ? { of } : {}), ...(fails ? { fails } : {}), ...(down ? { down } : {}) };
+			const c = p.check ??= {}, { of, fails, down, due } = c.asks ?? {};
+			c.asks = { ...(a.said ? { lasting: true as const } : {}), ...(of ? { of } : {}), ...(fails ? { fails } : {}), ...(down ? { down } : {}), ...(due || a.due ? { due: true as const } : {}) };
 			for (const key of a.claims) if (!c.claims?.[key]) (c.claims ??= {})[key] = [];
 		} else if (p.check) delete p.check.asks;
 		if (p.check) { const check = tidyCheck(p.check); if (check) p.check = check; else delete p.check; }
 	}
+	// How many to ask an owner about at most is remembered for as long as something of theirs waits.
+	const kept = Object.entries(state.atMost ?? {}).filter(([owner]) => waiting.some((a) => a.pattern.owner === owner));
+	if (kept.length) state.atMost = Object.fromEntries(kept); else delete state.atMost;
 }

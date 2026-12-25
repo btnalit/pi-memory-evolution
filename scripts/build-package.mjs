@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { validateArtifact } from './release-policy.mjs';
 import { parseNpmPack } from './lib/npm-pack.mjs';
 
-execFileSync(process.execPath, ['scripts/check-package.mjs'], { stdio: 'inherit' });
+execFileSync(process.execPath, ['scripts/check-package.mjs'], { stdio: 'inherit' }); // compiles lib/ first
 const out = resolve('dist');
 mkdirSync(out, { recursive: true });
 assert.ok(readdirSync(out).every(name => ['release-manifest.json', 'SHA256SUMS'].includes(name) || /^pi-memory-evolution-\d+\.\d+\.\d+\.tgz$/.test(name)), 'Unexpected files in dist');

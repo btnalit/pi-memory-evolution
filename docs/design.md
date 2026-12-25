@@ -195,7 +195,10 @@ meaning typed as part of the ask. A literal that arrived inside pasted material 
 line, a diff header or hunk, fenced code, or a `file:line:col` reference; `memory/query.ts`)
 keeps its doubled weight but is not a constraint, because traces and diffs always contain paths
 and requiring each of them of every record rejected the whole store before any other gate ran.
-Line references and a frame's closing parenthesis are stripped from the literal itself.
+Line references and a frame's closing parenthesis are stripped from the literal itself, and so is
+what only stands behind a path: bold type, the "/" of a directory, a sentence mark, Chinese ones
+included. Inside a name such marks stay, for they tell two files apart. Dreaming's checks read a
+path the same way.
 Supporting context contributes at 0.35 weight and cannot replace current-focus evidence.
 Named context subject features must match; a concept-only contextual subject needs 60%
 weighted subject coverage. Generic attributes are not subject anchors. Evidence gets mild
@@ -267,9 +270,13 @@ Revisit only with a measurement: on an Anthropic or OpenAI Responses model, comp
 it is adopted later, it should be opt-in, limited to models that report the capability, and
 keep other projects' records out of the persisted section.
 
-A host application that embeds the extension can take the digest through `onDigest` and keep the
-system prompt unchanged ([embedding](embedding.md#where-the-digest-goes)); where it puts the
-digest, and what that persists, is then the host's decision.
+A host application that embeds the extension can take the digest through `onDigest`, and the resident
+block through `onResident`, and keep the system prompt unchanged
+([embedding](embedding.md#where-the-digest-goes)); where it puts them, and what that persists, is then
+the host's decision. What memory says to the person unprompted goes to its `onNotice`, and is marked said only once the host
+has it: it may come twice, but is not lost
+([embedding](embedding.md#what-memory-tells-the-person)). Pi's own UI has no such answer to wait for, so there a notice is marked first and
+said once.
 
 A record captured on a `/tree` branch of the current session that is not the active one is
 labeled `"branch":"inactive (left via /tree)"`. The anchor is read from the source ID it already
@@ -414,7 +421,9 @@ could not reach it. One alias is not enough, nor one concept said in both langua
 that is one short Latin word: only two words, an identifier, a concept, a number or a word of
 at least four Latin letters or two Han characters names anything. On a real store `PR` and
 `合并` (merged) otherwise named the records of two different pull requests at once. A progress
-source instead uses exactly the records nominated in `targets`.
+source instead uses exactly the records nominated in `targets`. An embedding host can keep records out of this list
+(`learningFilter`), and can hold back each call of learning and dreaming before it is counted (`beforeRequest`); a call
+held back changes nothing in the store ([embedding](embedding.md#asking-before-a-background-call)).
 
 This is a **filter, never a ranking**, and the qualifying records keep the original recency order.
 The cap applies **after** the filter, not before: capping by recency first meant a scope holding more
@@ -515,6 +524,46 @@ from unrelated origins. Suppression hashes and same-origin conflict controls ret
 boundary. Some truly equivalent cross-origin corrections will consequently coexist;
 explicit controls are available without becoming approval gates for automatic learning.
 
+What else is about the same thing is listed for the person (`stillSaid` in `memory/refused.ts`): records in use of that
+origin that hold at least 0.6 of the vocabulary of the record they took away, by its own words and not its aliases, with
+the number rules below. After a correction only one that has more of the words it took out than of those it put in, or
+that says the opposite of it. Nothing is done to them. Of 41 rules people typed, 27 had something listed, 2.9 records on average,
+real repetitions and neighbours on the same subject alike; with aliases it would be 12. One that says the opposite is listed too: the
+check for it goes by single words and would hide true repetitions among long records.
+
+### What a summary may not teach again
+
+A forget, a correction and an undo block the text of a record by its hash. The conversation
+it was learned in goes on, and the model that summarizes it says the same in other words, which a hash does not catch. So
+`memory/refused.ts` reads such a summary line by line and leaves out what says again something the person turned down:
+
+1. **Which sources.** Summaries only: compaction summaries and session tails, and the person's own turns kept beside them
+   for checking [quotes](dreaming.md). A message the person typed is learned from whole; it may be the very one that lays
+   the rule down anew. It happens twice: when the source is filed, before local drafts are made of it, and again
+   before the learning call, for one that waited. The second time only the request is cut, so an undo of the forget
+   in between has the source learned from as it was. A source with nothing left but headings is filed as done, without a call.
+2. **Which refusals.** What the person forgot, corrected or undid, unless they put it back, and only what they turned down
+   after the oldest message the source tells of: said in a conversation that began later, it is said anew. Not a habit
+   they turned down, which says nothing against the records it was counted from, and not a merge or a rewrite of
+   dreaming's they undid, which gave them back the records themselves. Within the origin, or in the whole store under a host's scope, as for blocks.
+3. **Which lines.** One that holds at least 0.35 of the record's vocabulary, or of its aliases; one that names two of
+   its aliases; one that has a number of the record's with four characters or more (a port, a time, a version); or a short one with hardly
+   a word that the record has not. Not counted: words for the user and the assistant, years and dates, and one everyday
+   concept as the only word in common. Where both name numbers and share none, the line gives another value and stays;
+   so does the news that work once open is done.
+4. **What stays all the same.** A line that something the person put in use since says at least as well: the text of
+   their correction, what they brought back, or what they stated, learned already or not (in a message that is kept as a
+   source; one that only mentions it is not). It must have the numbers of the record that the
+   line has, and not say no to what the line asks for, or the other way round (`memory/halves.ts`, as in the entry check):
+   "never use yarn" does not keep "uses yarn". Other records in use do not protect a line. That was measured: the line closest to the record came through 8 times of 41 instead of 3.
+5. **How much goes.** Of a line of several sentences, only those. With a whole line goes what is indented under it, which
+   would read as said of the line before. Headings stay, and so does fenced code that is not under such a line.
+6. **Open work** that a cut line still lists is not dropped from memory as missing from the newer summary.
+
+It goes by likeness, so it is not a guarantee. On summaries a real model wrote, it found the line for 40 of 41 records; in
+summaries of other conversations it left out about 2% of the lines. A store in which the person turned nothing down
+behaves as it did without it.
+
 ## Persistence and lifecycle
 
 One SQLite database, WAL + FULL synchronous mode and private file permissions.
@@ -601,6 +650,23 @@ Undo never reopens jobs. It keeps what the event suppressed suppressed and block
 event brought in; a record whose text the event left alone gets no new block, and one taken back
 out of a conflict has its block lifted (rules in `docs/embedding.md`). Forget/undo is not secure erasure.
 
+`MemoryAdmin.erase()` is. One write transaction with `secure_delete` empties every table and metadata key but a
+short list (`KEPT_TABLES`, `KEPT_METADATA` in `src/memory/erase.ts`; a test names every table and key, so a new one has
+to be decided on) and writes a mark `{ id, at, scrubbed }` under the metadata key `erased`. `VACUUM` and a truncated WAL
+then take the old text out of the files; when a reader is in the way the mark keeps `scrubbed: false`, and the next
+open makes up for it, waiting 100 ms at most. The mark is how everything already under way finds out:
+
+- learning and notices write through a view of the store bound to the mark (`sinceNow`), and dreaming through one
+  bound to its lease (`dreaming`), which the erase deletes. Each of their transactions checks first, and ends with
+  `Overtaken`, which is not a failure. A dream whose lease ran out and was taken by another process ends the same way;
+- capture refuses, in its own transaction, what goes back to before `at`;
+- a running extension compares the mark at each event, and drops what it holds in memory.
+
+What only a running extension knows, that a host's callback failed or ran out of time and which request headers were not
+sent, it counts in memory (`HostTally`, `src/memory/host-counts.ts`) and adds to the metadata key `host_counts` when a turn
+ends and when the session closes, for `MemoryAdmin.status()`. Nothing new writes nothing, so a standalone install never
+has the key. An erase takes it.
+
 ## Existing data and commands
 
 Earlier 0.2 SQLite records, IDs, histories and origin labels stay intact and become
@@ -656,7 +722,8 @@ Cross-origin semantic identity is not
 inferred reliably; subdirectories and worktrees of one repository are separate origins (see the
 [origin identity note](origin-identity.md)). This is
 one user's agent database, not a multi-user access-control boundary. Raw evidence/history
-grows until deliberately managed; no automatic purge or physical secret erasure is claimed.
+grows until deliberately managed; there is no automatic purge, and only `MemoryAdmin.erase()`, which takes the whole
+store, removes text physically.
 Background model usage counts in Pi's session totals only on hosts with `pi.appendUsage` (Pi
 1.8+); older hosts show it in `/memory status` alone.
 
@@ -673,7 +740,7 @@ by default (record fields `seen` and `habit`, metadata `dream_habits`; `"habits"
 it was said in, and a summary of another session that restates it word for word adds its session
 instead of being dropped (not a project state, whose seven-day cap nothing but a replacement
 resets). The resident block, a few fixed lines from the person's profile placed at the start of
-every session, is on by default from 0.14.0 when `habits` is on: dream.json `"resident": false` turns
-it off, a host's own default is off, and a host that takes the digest itself gets none. See the
+every session, is on by default from 0.16.0 when `habits` is on: dream.json `"resident": false` turns
+it off. A host's own default is off, and a host that takes the digest itself gets it through `onResident`. See the
 [Phase 3 profile spec](phase3-profile/phase3-profile-spec.md) and the
 [dreaming design and delivery plan](dreaming.md).

@@ -4,7 +4,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
-import memoryEvolution, { type MemoryEvolutionDependencies } from './index.ts';
+import memoryEvolution, { type HostNotice, type MemoryEvolutionDependencies } from './index.ts';
 import { MemoryStore, type Source } from './memory/memory-store.ts';
 import { NOTICE_HELP } from './memory/profile-notice.ts';
 import { DEFAULT_DREAM_POLICY } from './memory/dream-policy.ts';
@@ -13,6 +13,7 @@ import { HABIT_PROMPT } from './memory/patterns.ts';
 import { ENTRY_PROMPT } from './memory/entry.ts';
 import { passEntries } from '../scripts/eval-profile/passed.ts';
 import { openDatabase } from './memory/sqlite.ts';
+import { EvolutionError } from './memory/recovery.ts';
 import type { CompleteMemory } from './adapter/pi-api.ts';
 
 // T9 (design doc "T9 实现约定" 1–9): what dreaming changed in the profile is said once, to the person, at
@@ -40,14 +41,20 @@ const work = (s: MemoryStore, scope: string, from: number, n: number) => {
 };
 const dream = (s: MemoryStore, groups: Group[]) => runDream(s, host, AbortSignal.timeout(5000), { policy: { ...DEFAULT_DREAM_POLICY, habits: true }, manual: true, complete: grouping(groups) });
 
-/** A store whose profile in the project at `dir` got the check habit at version 1 (and, `stated`, a rule
- * said outright that joined between versions), and the extension loaded on it, with habits on. */
-async function load(stated = false, options: Partial<MemoryEvolutionDependencies> = {}) {
+/** A store whose profile in the project at `dir` got the check habit at version 1 (`late`: after it, as no model answered
+ * the entry check in time; and, `stated`, a rule said outright that joined between versions), and the extension loaded
+ * on it, with habits on. */
+async function load(stated = false, options: Partial<MemoryEvolutionDependencies> = {}, late = false) {
 	const dir = mkdtempSync(join(tmpdir(), 'pme-notice-')), stateDir = join(dir, 'state'), project = realpathSync(dir);
 	const seed = new MemoryStore(stateDir);
 	try {
 		work(seed, project, 96, 7);
 		for (const [session, d] of [['s1', 50], ['s2', 42], ['s3', 35]] as const) seed.capture(said(project, session, d, `Run the check before a PR (${session}).`));
+		if (late) {
+			const deaf: CompleteMemory = async (ctx, system, ...rest) => { if (system === ENTRY_PROMPT) throw new EvolutionError('timeout'); return grouping([CHECK])(ctx, system, ...rest); };
+			const { habits } = await runDream(seed, host, AbortSignal.timeout(5000), { policy: { ...DEFAULT_DREAM_POLICY, habits: true }, manual: true, complete: deaf });
+			assert.deepEqual([habits.versions > 0, habits.added], [true, 0], 'fixture: the version settles without it');
+		}
 		await dream(seed, [CHECK]);
 		// Said once for a store (its own test below); told already, so what is under test here stands alone.
 		seed.takeResidentNotice();
@@ -226,6 +233,17 @@ test('a change by hand answers with the command that takes it back; correcting a
 		assert.deepEqual(await listed(), []);
 		await reply(undo(forgotten[0]!));
 		assert.deepEqual(await listed(), [id]);
+		// A record about the same thing is listed below that sentence (F38).
+		const other = await f.store((s) => {
+			s.capture({ id: 'user:u2:m', scope: f.project, kind: 'user', content: 'Noted.', createdAt: ago(0) });
+			s.finishEvolution(s.beginEvolution('user:u2:m')!, [{ kind: 'fact', content: 'The full check is run before a pull request is opened' }], 'model');
+			return s.readMemories().find((m) => /is opened$/u.test(m.content))!.id;
+		});
+		const beside = await reply(`correct ${id} Run only the quick check before opening a pull request`);
+		assert.deepEqual(beside.slice(1, 4), [corrected[1]!, '1 other record(s) about the same thing are still in use, closest first:', `  ${other} The full check is run before a pull request is opened`]);
+		await reply(undo(beside[0]!));
+		// The habit is not on such a list: it follows the records it rests on.
+		assert.equal((await reply(`forget ${other}`)).length, 1);
 		await reply(`correct ${id} Run the full check before a release`);
 		assert.equal((await reply(`correct ${id} Run the full check before every release`)).length, 1, 'no habit any more: nothing to say about it');
 	} finally { await e.shutdown(); f.close(); }
@@ -272,7 +290,147 @@ test('/memory status shows the profile that applies here, with D and the session
 	try {
 		const e = await h.extension();
 		await e.run('status');
-		assert.match(e.notes.at(-1)!, /\nProfile: habits on; resident block off \(the host takes the digest itself\)\n/u);
+		assert.match(e.notes.at(-1)!, /\nProfile: habits on; resident block off \(the host takes the digest itself and has no onResident\)\n/u);
 		await e.shutdown();
 	} finally { h.close(); }
+});
+
+// F39: only what was said outright used to join between two versions.
+test('an inferred habit that joined between two versions is said, listed and given to a host as what it is', async () => {
+	const line = 'Profile (this project): added "Run the full check before opening a pull request". Undo: /memory undo ';
+	const f = await load(false, {}, true);
+	const e = await f.extension();
+	try {
+		await e.prompt('hello');
+		const [notice, ...more] = said_(e.notes, /^Profile/u);
+		assert.deepEqual([more, notice!.startsWith(line), notice!.endsWith(`\n${NOTICE_HELP}`)], [[], true, true], notice);
+		await e.run('profile');
+		assert.match(e.notes.at(-1)!.split('\n')[1]!, /^- \S+ \(inferred\) Run the full check before opening a pull request; applies in this project; since version 1; last said \d{4}-\d{2}-\d{2}$/u);
+		await e.run(notice!.split('\n')[0]!.split('/memory ')[1]!);
+		await e.run('profile');
+		assert.equal(e.notes.at(-1), 'No profile here yet.', 'the command in the line takes it out');
+		await e.run('status');
+		assert.match(e.notes.at(-1)!, /\nProfile in this project: version 1, 0 member\(s\) .*turned down in the last 8 versions: 1\n/u);
+	} finally { await e.shutdown(); f.close(); }
+	const given: HostNotice[] = [], blocks: { lines: { id: string; basis: string }[] }[] = [];
+	const g = await load(false, { onNotice: (n) => { given.push(n); }, onResident: (r) => { blocks.push(r); }, policy: { dream: { habits: true, resident: true } } }, true);
+	const h = await g.extension();
+	try {
+		await h.prompt('hello');
+		const { habit, event } = await g.store((s) => ({ habit: s.readMemories().find((m) => m.profile)!.id, event: (s.history() as { id: string; kind?: string }[]).find((x) => x.kind === 'profile_change')!.id }));
+		const notice = given.find((n) => n.kind === 'profile')!;
+		assert.equal(notice.text, `${line}${event}`);
+		assert.deepEqual(notice.changes, [{ applies: g.project, eventIds: [event], added: [habit], removed: [], moved: [], rebased: [], replaced: [] }], 'a change with no version');
+		assert.deepEqual(blocks.flatMap((b) => b.lines.map((l) => [l.id, l.basis])), [[habit, 'inferred']]);
+	} finally { await h.shutdown(); g.close(); }
+});
+
+// U3 (design doc "NextTime-AI 的第二批嵌入需求"): with `onNotice` the same goes to the host, and is marked said once it has it.
+test('a host with onNotice is given a settled version once, at the next session\'s first prompt, as data, and Pi\'s UI says nothing', async () => {
+	for (const ui of [true, false]) {
+		const given: HostNotice[] = [], f = await load(false, { onNotice: (n) => { given.push(n); } });
+		const e = await f.extension(ui);
+		try {
+			const out = await e.prompt('hello');
+			assert.ok(!(out?.systemPrompt ?? '').includes('Profile version'), 'never to the model');
+			const { habit, event } = await f.store((s) => ({ habit: s.readMemories().find((m) => m.profile)!.id, event: (s.history() as { id: string; kind?: string }[]).find((x) => x.kind === 'profile_version')!.id }));
+			assert.deepEqual(given, [{ id: given[0]!.id, kind: 'profile', level: 'info', text: VERSION_LINE, ids: [habit],
+				changes: [{ applies: f.project, version: 1, eventIds: [event], added: [habit], removed: [], moved: [], rebased: [], replaced: [] }] }], 'without the line that names our issue tracker');
+			assert.match(given[0]!.id, /^profile:[a-f0-9]+$/u);
+			await e.prompt('hello again'); e.newSession('s-next'); await e.prompt('hello');
+			assert.equal(given.length, 1, 'taken: once');
+			assert.deepEqual(e.notes, []);
+			await e.run('profile');
+			assert.match(e.notes.at(-1)!, /^Profile here: 1 member/u, 'a command\'s reply is still Pi\'s to show');
+		} finally { await e.shutdown(); }
+		const other = await f.extension();
+		await other.prompt('hello'); await other.shutdown();
+		assert.equal(given.length, 1, 'nor in another process');
+		f.close();
+	}
+});
+
+test('a yes to a notice of an erased memory that comes after the erase does not keep the notice of the new one back', async () => {
+	const given: HostNotice[] = [], answers: ((taken: boolean) => void)[] = [];
+	const f = await load(false, { onNotice: (n) => new Promise<boolean>((done) => { given.push(n); answers.push(done); }) });
+	try {
+		const e = await f.extension();
+		await e.prompt('hello');
+		assert.equal(given.length, 1);
+		await f.store(async (s) => {
+			s.erase();
+			// Long ago, so that a profile can have been settled since.
+			const db = openDatabase(join(f.stateDir, 'memory.sqlite'));
+			try { db.prepare("UPDATE metadata SET value=json_set(value,'$.at',0) WHERE key='erased'").run(); } finally { db.close(); }
+			work(s, f.project, 96, 7);
+			for (const [session, d] of [['s1', 50], ['s2', 42], ['s3', 35]] as const) s.capture(said(f.project, session, d, `Run the check before a PR (${session}).`));
+			await dream(s, [CHECK]);
+		});
+		const tick = () => new Promise((done) => setTimeout(done, 5));
+		e.newSession('s-2'); await e.prompt('hello');
+		assert.equal(given.length, 2, 'the new one is told, though the first has no answer yet');
+		assert.deepEqual([given[1]!.text, given[1]!.id === given[0]!.id], [given[0]!.text, false]);
+		// Its events have the numbers the old ones had, and the host cannot reach its person for it.
+		answers[0]!(true); await tick(); answers[1]!(false); await tick();
+		e.newSession('s-3'); await e.prompt('hello');
+		assert.deepEqual(given[2], given[1], 'so it is given again');
+		answers[2]!(true); await tick();
+		e.newSession('s-4'); await e.prompt('hello');
+		assert.equal(given.length, 3, 'taken');
+		await e.shutdown();
+	} finally { f.close(); }
+});
+
+test('a notice the host did not take comes again in the next session under the same id, not within the session; with news added it is another notice', async () => {
+	const misses: (() => unknown)[] = [() => { throw new Error('host bug'); }, async () => { throw new Error('host bug'); }, () => false, () => new Promise(() => {}), () => new Promise((done) => setTimeout(() => done(true), 60))];
+	for (const miss of misses) {
+		const given: HostNotice[] = [];
+		let answer: () => unknown = miss;
+		const f = await load(false, { onNotice: (n) => { given.push(n); return answer(); }, onDigestTimeoutMs: 30 });
+		try {
+			const e = await f.extension();
+			await e.prompt('hello'); await new Promise((r) => setTimeout(r, 90));
+			await e.prompt('hello again');
+			assert.equal(given.length, 1, String(miss));
+			await e.run('status');
+			assert.match(e.notes.at(-1)!, /\nHost notice callback: 1 notice\(s\) not taken/u);
+			await e.shutdown();
+			const next = await f.extension();
+			await next.prompt('hello'); await new Promise((r) => setTimeout(r, 90));
+			assert.deepEqual(given[1], given[0], `the same notice: ${miss}`);
+			// A habit said outright joins meanwhile: both changes, under another id, or a host that drops repeats would miss the new one.
+			await f.store(async (s) => {
+				s.capture({ id: 'user:u1:3', scope: f.project, kind: 'user', content: `${RULE} (said in u1)`, createdAt: ago(3) });
+				s.finishEvolution(s.beginEvolution('user:u1:3')!, [{ kind: 'preference', content: RULE }], 'model');
+				await dream(s, [CHECK, SAID_PNPM]);
+			});
+			answer = () => undefined;
+			next.newSession('s-2'); await next.prompt('hello'); await new Promise((r) => setTimeout(r, 10));
+			assert.equal(given.length, 3);
+			assert.notEqual(given[2]!.id, given[0]!.id);
+			assert.deepEqual(given[2]!.changes!.map((c) => [c.version, c.added.length]), [[1, 1], [undefined, 1]], 'oldest first; a change between versions has no version');
+			assert.deepEqual([...given[2]!.ids].sort(), given[2]!.changes!.flatMap((c) => c.added).sort());
+			next.newSession('s-3'); await next.prompt('hello');
+			assert.equal(given.length, 3, 'taken');
+			await next.shutdown();
+		} finally { f.close(); }
+	}
+});
+
+test('with habits off a host is told nothing and nothing is marked; without /memory the notice names no command', async () => {
+	const given: HostNotice[] = [], f = await load(true, { onNotice: (n) => { given.push(n); }, commands: false });
+	try {
+		writeFileSync(join(f.stateDir, 'dream.json'), JSON.stringify({ habits: false }));
+		const off = await f.extension(); await off.prompt('hello'); await off.shutdown();
+		assert.equal(given.length, 0);
+		writeFileSync(join(f.stateDir, 'dream.json'), JSON.stringify({ habits: true }));
+		const e = await f.extension(); await e.prompt('hello'); await e.shutdown();
+		assert.equal(given.length, 1);
+		assert.equal(given[0]!.text, 'Profile version 1 (this project): added "Run the full check before opening a pull request".\nProfile (this project): added "Use pnpm for installs" (stated).');
+	} finally { f.close(); }
+	const g = await load(false, { commands: false });
+	try {
+		const e = await g.extension(); await e.prompt('hello'); await e.shutdown();
+		assert.deepEqual(e.notes, ['Profile version 1 (this project): added "Run the full check before opening a pull request".'], 'in Pi\'s UI too');
+	} finally { g.close(); }
 });

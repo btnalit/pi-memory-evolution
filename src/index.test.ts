@@ -7,6 +7,7 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import memoryEvolution, { type MemoryEvolutionDependencies } from './index.ts';
 import { Database, openDatabase } from './memory/sqlite.ts';
 import { MemoryStore } from './memory/memory-store.ts';
+import { fingerprint } from './memory/privacy.ts';
 import type { CompleteMemory } from './adapter/pi-api.ts';
 import { EvolutionError } from './memory/recovery.ts';
 import { runDream } from './memory/dream.ts';
@@ -147,14 +148,14 @@ test('a vague follow-up after compaction still inherits the topic from the summa
 		{type:'compaction',id:'cmp',summary:'Kubernetes networking',firstKeptEntryId:'cmp'}];
 	ctx.sessionManager.buildContextEntries=()=>[branch[2]];
 	const lost=(await call('before_agent_start',{prompt:'端口呢？',systemPrompt:'Base'}))?.systemPrompt??'';
-	assert.ok(!(lost.includes('5432')&&!lost.includes('6379')),'without the branch the SQLite topic is lost, as before');
+	assert.ok(!(lost.includes('port is 5432')&&!lost.includes('port is 6379')),'without the branch the SQLite topic is lost, as before');
 	ctx.sessionManager.getBranch=()=>branch;
 	const kept=(await call('before_agent_start',{prompt:'端口呢？',systemPrompt:'Base'})).systemPrompt;
-	assert.match(kept,/5432/);assert.doesNotMatch(kept,/6379/);
+	assert.match(kept,/port is 5432/);assert.doesNotMatch(kept,/port is 6379/); // the whole sentence: a record's id may hold the digits
 	// The summary never stands in for a user turn: a summary-only topic is not inherited.
 	branch[0]={type:'message',id:'u1',message:{role:'user',content:'Hello.'}};branch[2].summary='SQLite database';
 	const summaryOnly=(await call('before_agent_start',{prompt:'端口呢？',systemPrompt:'Base'}))?.systemPrompt??'';
-	assert.ok(!(summaryOnly.includes('5432')&&!summaryOnly.includes('6379')));
+	assert.ok(!(summaryOnly.includes('port is 5432')&&!summaryOnly.includes('port is 6379')));
 }));
 test('global search/list/history and exact-ID actions do not depend on the caller directory',()=>fixture(async({call,ctx,stateDir,command,notifications})=>{
 	await call('session_compact',compact());ctx.cwd='/other-place';
@@ -166,6 +167,65 @@ test('global search/list/history and exact-ID actions do not depend on the calle
 	const s=new MemoryStore(stateDir);try {
 		const id=s.readMemories()[0].id;await command(`forget ${id}`);
 		assert.equal(await call('before_agent_start',{prompt:'database',systemPrompt:'Base'}),undefined);
+	} finally {s.close();}
+}));
+// F38: a forget takes one record and its exact copies. What else is about the same thing is listed, and stays until it is named.
+const LEFT_AS_THEY_ARE='They were left as they are. To forget any of them: /memory forget <id> [<id> ...]';
+const RACKS=['The Lisbon rack is called walrus.','The rack in Lisbon is named walrus','Deploys go out on Tuesdays.'];
+const taught=(stateDir:string,contents:readonly string[])=>{
+	const s=new MemoryStore(stateDir);
+	s.capture({id:'user:sA:1',scope:'/p',kind:'user',content:'Remember these.',createdAt:new Date().toISOString()});
+	s.finishEvolution(s.beginEvolution('user:sA:1')!,contents.map((content)=>({kind:'fact' as const,content})),'model');
+	return {s,ids:contents.map((content)=>s.readMemories().find((m)=>m.content===content)!.id),states:()=>contents.map((content)=>s.readMemories().find((m)=>m.content===content)?.status)};
+};
+test('/memory forget and correct list what else is about the same thing, and leave it alone; with nothing else the reply is what it was',()=>fixture(async({call,command,notifications,stateDir})=>{
+	await call('session_start');
+	const {s,ids:[rack,named,deploys],states}=taught(stateDir,RACKS);
+	try {
+		const reply=async(args:string)=>{await command(args);return String(notifications.at(-1));},event=()=>s.history()[0]!.id;
+		assert.equal(await reply(`forget ${deploys}`),`Update recorded. Undo: /memory undo ${event()}`);
+		assert.equal(await reply(`correct ${deploys} Deploys go out on Mondays.`),`Update recorded. Undo: /memory undo ${event()}`);
+		assert.equal(await reply(`forget ${rack}`),`Update recorded. Undo: /memory undo ${event()}\n1 other record(s) about the same thing are still in use, closest first:\n  ${named} The rack in Lisbon is named walrus\n${LEFT_AS_THEY_ARE}`);
+		assert.deepEqual(states().slice(0,2),['forgotten','provisional']);
+		await reply(`undo ${event()}`);
+		assert.equal(await reply(`correct ${rack} The Lisbon rack is called otter.`),`Update recorded. Undo: /memory undo ${event()}\n1 other record(s) about the same thing are still in use, closest first:\n  ${named} The rack in Lisbon is named walrus\n${LEFT_AS_THEY_ARE}`);
+		assert.equal(await reply(`pin ${named}`),`Update recorded. Undo: /memory undo ${event()}`,'only what takes something away says so');
+	} finally {s.close();}
+}));
+test('/memory forget takes several ids, one undo each: all of them or none',()=>fixture(async({call,command,notifications,stateDir})=>{
+	await call('session_start');
+	const {s,ids:[rack,named,deploys,rust],states}=taught(stateDir,[...RACKS,'The parser is written in Rust.']);
+	try {
+		const reply=async(args:string)=>{await command(args);return String(notifications.at(-1));},all=()=>JSON.stringify([s.readMemories(),s.history()]),before=all();
+		assert.equal(await reply(`forget ${rack} 0123456789abcdef01234567 ${deploys} nosuch`),'Nothing changed. Unknown memory id: 0123456789abcdef01234567, nosuch');
+		assert.equal(await reply(`forget ${Array.from({length:17},(_,i)=>`id${i}`).join(' ')}`),'Usage: /memory forget <id> [<id> ...] (at most 16)');
+		assert.match(await reply(`forget ${Array.from({length:16},(_,i)=>`id${i}`).join(' ')}`),/^Nothing changed\. Unknown memory id: id0, /u);
+		assert.equal(all(),before);
+		// A repeated id counts once, whatever stands between them.
+		const text=await reply(`forget ${rack}  ${deploys} ${rack}`),[second,first]=s.history().slice(0,2).map((e)=>e.id);
+		assert.equal(text,`Forgotten: 2 record(s). Undo: /memory undo ${first}, /memory undo ${second}\n1 other record(s) about the same thing are still in use, closest first:\n  ${named} The rack in Lisbon is named walrus\n${LEFT_AS_THEY_ARE}`);
+		await reply(`undo ${first}`);assert.deepEqual(states(),['provisional','provisional','forgotten','provisional']);
+		assert.equal(await reply(`forget ${rack} ${deploys} ${named}`),`Forgotten: 2 record(s). Undo: /memory undo ${s.history()[1]!.id}, /memory undo ${s.history()[0]!.id}\nSkipped: ${deploys}: forgotten already`);
+		assert.equal(await reply(`forget ${rack} ${named}`),`Nothing changed. ${rack}: forgotten already; ${named}: forgotten already`);
+		// The same words twice: the second went with the first, and one undo brings both back.
+		await reply(`undo ${s.history()[0]!.id}`);await reply(`correct ${rust} The rack in Lisbon is named walrus`);
+		assert.equal(await reply(`forget ${named} ${rust}`),`Forgotten: 2 record(s). Undo: /memory undo ${s.history()[0]!.id}`);
+	} finally {s.close();}
+}));
+test('the list of what is left has the five closest, on one line each, without secrets and cut at a character',()=>fixture(async({call,command,notifications,stateDir})=>{
+	await call('session_start');
+	const hosts=Array.from({length:6},(_,i)=>`The Lisbon rack walrus stands in row ${'ABCDEF'[i]}`);
+	const {s,ids}=taught(stateDir,['The Lisbon rack walrus stands in a row.',...hosts]);
+	const write=(id:string,content:string)=>{const db=new Database(join(stateDir,'memory.sqlite'));try{db.prepare("UPDATE memories SET data=json_set(data,'$.content',?),hash=? WHERE id=?").run(content,fingerprint(content),id);}finally{db.close();}};
+	try {
+		write(ids[1]!,`The Lisbon rack walrus stands in a row.\npassword: hunter2-hunter2`);
+		write(ids[2]!,`The Lisbon rack walrus stands in a row. ${'漆'.repeat(200)}`);
+		await command(`forget ${ids[0]}`);
+		const lines=String(notifications.at(-1)).split('\n');
+		assert.equal(lines[1],'6 other record(s) about the same thing are still in use, the 5 closest:');
+		assert.deepEqual([lines.length,lines.at(-1)],[8,LEFT_AS_THEY_ARE]);
+		assert.equal(lines.find((l)=>l.includes(ids[1]!)),`  ${ids[1]} The Lisbon rack walrus stands in a row. [REDACTED sensitive line]`);
+		assert.equal(lines.find((l)=>l.includes(ids[2]!)),`  ${ids[2]} The Lisbon rack walrus stands in a row. ${'漆'.repeat(93)}…`);
 	} finally {s.close();}
 }));
 // `/memory notmine`: records filed as the person's words that they say are not theirs become inferred,
@@ -277,6 +337,18 @@ test('model hangs are bounded and no late commit occurs after shutdown',()=>fixt
 	await call('session_compact',compact());await new Promise((r)=>setTimeout(r,60));
 	const s=new MemoryStore(stateDir);try{assert.match(s.status(),/failed=1/);}finally{s.close();}
 },async()=>new Promise(()=>{})));
+// /memory evolve asks one model on purpose (docs/recovery.md). A failure therefore says which, and what to do.
+test('a failed /memory evolve names the one model it asked and how to try another; background learning and a refusal do not',async()=>{
+	for(const code of ['timeout','provider','auth','safety'] as const){
+		let calls=0;await fixture(async({call,command,notifications})=>{
+			await call('session_compact',compact());assert.equal(calls,1,'learning in the background');
+			assert.ok(!notifications.some((n:string)=>n.includes('was asked')),'which does go on to a stand-in');
+			await command('evolve');assert.equal(calls,2);
+			const text=`Memory operation failed (${code}); local records retained.${code==='safety'?'':' Only test/active was asked: /memory evolve tries one model. To try another, choose it in Pi with /model and run the command again.'} /memory status shows diagnostics, retry times and paused jobs.`;
+			assert.ok(notifications.includes(text),notifications.join('\n'));
+		},async()=>{calls++;throw new EvolutionError(code);});
+	}
+});
 test('evolve command retries a failed attempt once and then reports no eligible source',()=>{
 	let calls=0;return fixture(async({call,command,notifications})=>{
 		await call('session_compact',compact());await command('evolve');

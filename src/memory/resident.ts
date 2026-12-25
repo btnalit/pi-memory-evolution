@@ -50,12 +50,12 @@ type Lookup = (id: string) => DurableMemory | undefined;
 /** Whether the resident block is on: the one test for it in the whole system (T7 convention 7, F13). The
  * block goes into the prompt, the dream marks the habits in it, and the probe counts and takes members out
  * while, and only while, this holds: `habits` keeps the profile settled, `resident` asks for the block, and
- * the host really places it. A host that takes the digest itself (`onDigest`) places no block yet; when it
- * can (T13), this is the one place that changes. And the host can give the person's own turns of a session
- * (`hasTurns`, F17 convention 5): without them, what a summary of a session with the block says could not be
- * told from the block's own echo. */
-export const blockOn = (policy: { readonly habits: boolean; readonly resident: boolean }, takesDigest: boolean, hasTurns = true): boolean =>
-	policy.habits && policy.resident && !takesDigest && hasTurns;
+ * the block has a place to go (`placed`): the system prompt, or a host's `onResident`. A host that takes the
+ * digest itself (`onDigest`) leaves the system prompt alone, so without `onResident` it has none. And the host
+ * can give the person's own turns of a session (`hasTurns`, F17 convention 5): without them, what a summary of
+ * a session with the block says could not be told from the block's own echo. */
+export const blockOn = (policy: { readonly habits: boolean; readonly resident: boolean }, placed: boolean, hasTurns = true): boolean =>
+	policy.habits && policy.resident && placed && hasTurns;
 
 /** A member of this scope's owner that applies here: everywhere, or in this very project (convention 8). */
 export const appliesHere = (m: DurableMemory, scope: string): boolean =>
@@ -126,6 +126,28 @@ export function residentDropped(rows: readonly ResidentRow[], get: Lookup, touch
 	return dropped;
 }
 
-/** The block as it goes into the system prompt; undefined when no line is left. */
+/** The block as it goes into the system prompt, or to a host; undefined when no line is left. */
 export const residentText = (rows: readonly ResidentRow[]): string | undefined =>
 	rows.length ? `${RESIDENT_HEADER}${rows.map((r) => r.line).join("\n")}` : undefined;
+
+/** One line of the block, up to its label (`residentLine`). */
+const BLOCK_LINE = /^- .* \((?:stated|inferred)\)/u;
+
+/** A user message without any resident block in it. A host places the block where it likes, and one that joins
+ * it to the person's message must not make the block's lines the person's own words, or a habit would feed
+ * itself. Told by the header and the shape of the lines rather than by what this process handed out, so a
+ * message an earlier process left in the session is read the same way. If the header's wording ever changes,
+ * the old one has to be recognized here too: it stays in sessions on disk. */
+export function withoutBlock(text: string): string {
+	for (let at = text.indexOf(RESIDENT_HEADER); at >= 0; at = text.indexOf(RESIDENT_HEADER)) {
+		let end = at + RESIDENT_HEADER.length;
+		for (let line = BLOCK_LINE.exec(text.slice(end)); line; line = BLOCK_LINE.exec(text.slice(end))) {
+			end += line[0].length;
+			if (text[end] !== "\n") break;
+			end++;
+		}
+		const before = text.slice(0, at).trimEnd(), after = text.slice(end).trimStart();
+		text = before && after ? `${before}\n${after}` : before || after;
+	}
+	return text;
+}

@@ -27,8 +27,8 @@ assistant to remember them.
   - last, one call that finds your habits: something you said in 3 or more sessions, on 3 or more
     days over a week or more, becomes one preference, counted by the host from the sessions and the
     days you worked, never by the model. Before a new one comes in, a second call checks its wording
-    against what you said in each session; so habits take at most two calls a run. One you stop
-    leaves again by itself. The next session tells you what changed and how to undo it.
+    against what you said in each session; so habits take at most two answers a run. A model that
+    gives none is backed up by one other. One you stop leaves again by itself. The next session tells you what changed and how to undo it.
 
     Habits are on by default from 0.13.0, and some will be wrong: in
     [two runs of 240 simulated days with a real model](https://github.com/btnalit/pi-memory-evolution/blob/main/scripts/eval-model/RESULTS-line4.md),
@@ -37,7 +37,7 @@ assistant to remember them.
     [see, fix and report a wrong one](docs/usage.md#when-a-habit-is-wrong). `"habits": false` in
     `dream.json` turns them off.
 
-    From 0.14.0 the ones that apply where you work also stand in front of every session, as a few
+    From 0.16.0 the ones that apply where you work also stand in front of every session, as a few
     labelled lines. That is on before it is proven: its echo test failed with a real model on the first
     design, and the fix has been checked in code and simulation only.
     [What it stores and how to turn it off](docs/usage.md#the-lines-in-front-of-every-session).
@@ -104,7 +104,7 @@ Learning is asynchronous and selective—not every message becomes a memory.
 | `/memory learning` | Inspect capture and actual update results |
 | `/memory explain` | Explain the last automatic injection |
 | `/memory correct <id> <text>` | Correct a record |
-| `/memory forget <id>` | Suppress a record from recall |
+| `/memory forget <id> [<id> ...]` | Suppress records from recall; the reply lists others about the same thing |
 | `/memory dream [preview\|undo]` | Tidy now, preview what would change, or undo the last run |
 | `/memory backup` | Exact private copy of the database, while Pi runs |
 | `/memory export` | Readable JSON of every record and its history |

@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -39,7 +39,7 @@ type Group = { statement: string; match: RegExp; same?: string; replaces?: strin
 interface Tidied { group: string; records: { id: string; kind: string; content: string }[] }
 interface Fake { groups: Group[]; check?: (c: Shown['candidates'][number], all: Shown) => Answer | undefined; raw?: () => string; tidy?: (g: Tidied) => object[]; asked: Shown[]; habitCalls: number }
 const fake = (groups: Group[], check?: Fake['check']): Fake => ({ groups, ...(check ? { check } : {}), asked: [], habitCalls: 0 });
-async function dream(s: MemoryStore, f: Fake) {
+async function dream(s: MemoryStore, f: Fake, allow?: () => Promise<boolean>) {
 	const complete = async (_ctx: unknown, system: string, input: string) => {
 		const text = (value: unknown) => ({ model: 'fake/model', text: typeof value === 'string' ? value : JSON.stringify(value) });
 		if (system === ENTRY_PROMPT) {
@@ -56,7 +56,7 @@ async function dream(s: MemoryStore, f: Fake) {
 		return text({ single: [], patterns: f.groups.map((g) => ({ statement: g.statement, same: idOf(g.same ?? g.statement) ?? null, cites: sent.records.filter((r) => g.match.test(r.content)).map((r) => r.id),
 			assistantSaid: [], replaces: idOf(g.replaces) ?? g.replaces ?? null, category: g.category ?? 'process', ...(g.lasting ? { lasting: true } : {}) })).filter((p) => p.cites.length) });
 	};
-	return runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete: complete as never });
+	return runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete: complete as never, ...(allow ? { allow } : {}) });
 }
 const using = (fn: (s: MemoryStore, dir: string) => Promise<void>) => async () => {
 	const dir = mkdtempSync(join(tmpdir(), 'pme-entry-')), s = new MemoryStore(dir);
@@ -793,7 +793,7 @@ function record(content: string, session: string, day: number, extra: Partial<Du
 }
 const reader = (standing: readonly DurableMemory[], of: Record<string, [string, number, DurableMemory][]> = {}, extra: Partial<Reader> = {}): Reader => ({
 	originals: (id) => of[id]?.map(([session, day, r]) => ({ session, day: DAY(day), record: r })) ?? standing.filter((m) => m.id === id).map((m) => ({ session: m.sourceEntryId.split(':')[1]!, day: m.createdAt.slice(0, 10), record: m })),
-	tookPlaceOf: () => [], source: () => undefined, turnedDown: () => false, ...extra });
+	tookPlaceOf: () => [], source: () => undefined, quote: extra.source ?? (() => undefined), turnedDown: () => false, ...extra });
 const testify = (statement: string, sessions: [string, number][], standing: DurableMemory[], read: Reader): Evidence =>
 	testimony(statement, new Map(sessions.map(([s, d]) => [s, DAY(d)])), standing, new Map(standing.map((m) => [m.id, m])), read);
 
@@ -956,6 +956,17 @@ test('after a failure one is asked at a time, the least tried first; one set dow
 	assert.deepEqual(more.pattern.check!.asks, {});
 });
 
+test('after a call no model answered at most so many are asked: what the person said outright first, then what is to replace a line, else in their order (F39)', () => {
+	const records = [record('A', 'a', 1), record('B', 'b', 9), record('C', 'c', 20)];
+	const [a, b, c, d] = [asked('Do A first', records), asked('Do B first', records, { claims: ['k'] }), asked('Do C first', records), asked('Do D first', records, { said: true })];
+	assert.deepEqual(askNow([a, b, c, d], 2), [d, b]);
+	assert.deepEqual(askNow([a, b, c, d], 3), [d, b, a]);
+	assert.deepEqual(askNow([a, b, c, d], 4), [a, b, c, d], 'nothing to leave out, nothing moved');
+	assert.deepEqual(askNow([a, b, c, d]), [a, b, c, d]);
+	failed(d);
+	assert.deepEqual(askNow([a, b, c, d], 3), [a], 'one that failed alone does not go first');
+});
+
 test('a list written by another release: a check that does not read is dropped, never the pattern', () => {
 	const p = { key: 'k', owner: 'local', statement: 'Do A first', cites: ['r'] };
 	const read = (check: unknown, holds?: unknown) => parseHabitState({ version: 1, read: {}, patterns: [{ ...p, check, ...(holds ? { holds } : {}) }] })!.patterns[0]!;
@@ -963,4 +974,273 @@ test('a list written by another release: a check that does not read is dropped, 
 	assert.deepEqual(read({ yes: ['a'], no: 'b', says: { session: 'a' }, asks: { fails: -1, of: 4, lasting: 'yes' }, claims: { k2: 'x', k3: ['s'] } }, [1]).check, { yes: ['a'], asks: {}, claims: { k3: ['s'] } });
 	assert.deepEqual(read({ yes: ['a'], part: ['c', 4], no: ['b'] }).check, { yes: ['a'], no: ['b'] }, 'the ones in part are asked about again');
 	assert.deepEqual(read({ yes: ['a'], part: ['c'], no: ['b'], says: { session: 'a', text: 'always' }, heard: ['r'], under: 'k9' }).check, { yes: ['a'], part: ['c'], no: ['b'], heard: ['r'], says: { session: 'a', text: 'always' }, under: 'k9' });
+	// F39: what waits for the check with its version behind it, and how many may be asked about.
+	assert.deepEqual(read({ yes: ['a'], asks: { due: true } }).check!.asks, { due: true });
+	assert.deepEqual(read({ yes: ['a'], asks: { due: 'yes' } }).check!.asks, {});
+	const atMost = (value: unknown) => parseHabitState({ version: 1, read: {}, patterns: [], atMost: value })!.atMost;
+	assert.deepEqual([{ local: 3, 'host:user:ann': 0 }, { local: -1 }, { local: 1.5 }, { local: '3' }, {}, 3, '3', null].map(atMost), [{ local: 3 }, ...Array(7).fill(undefined)]);
+});
+
+// F30: a message that also says what the person forgot or corrected since is not shown any more, whole as it is.
+const COMMITS: Group = { statement: 'Write commit messages in the imperative mood', match: /commit/iu, lasting: true };
+const DRAWER: Group = { statement: 'Keep the vault envelope in the blue Harbor drawer', match: /envelope/iu, lasting: true };
+const TWO_RULES = 'From now on, always write commit messages in the imperative mood.\nFrom now on, always keep the vault envelope in the blue Harbor drawer.';
+/** One message with two rules, learned into a record each. */
+function twoRules(s: MemoryStore, session: string, daysAgo: number): { commits: DurableMemory; drawer: DurableMemory } {
+	const id = `user:${session}:${daysAgo}`;
+	s.capture({ id, scope: '/p', kind: 'user', content: TWO_RULES, createdAt: ago(daysAgo) });
+	s.finishEvolution(s.beginEvolution(id)!, [{ kind: 'preference', content: 'Commit messages are written in the imperative mood' }, { kind: 'preference', content: 'The vault envelope is kept in the blue Harbor drawer' }], 'model');
+	const of = (match: RegExp) => s.readMemories().find((m) => m.sourceEntryId === id && match.test(m.content))!;
+	return { commits: of(/^Commit/u), drawer: of(/envelope/u) };
+}
+const inputOf = (f: Fake) => JSON.stringify(f.asked);
+
+test('a message is not shown to the check once something else in it was forgotten or corrected; the record itself still testifies', async () => {
+	for (const [what, act] of [['untouched', () => {}], ['forgotten', (s, id) => { s.act(id, 'forget'); }], ['corrected', (s, id) => { s.act(id, 'correct', 'The spare key hangs by the door'); }],
+		['put back', (s, id) => { s.undo(s.act(id, 'forget')); }]] as [string, (s: MemoryStore, id: string) => void][]) await using(async (s) => {
+		work(s, 96, 7);
+		s.capture(said('s1', 40, 'Write commit messages in the imperative mood (parser).'));
+		s.capture(said('s2', 32, 'Write commit messages in the imperative mood (lexer).'));
+		const { commits, drawer } = twoRules(s, 'u1', 25), shown = what === 'untouched' || what === 'put back';
+		act(s, drawer.id);
+		const f = fake([{ ...COMMITS, lasting: false }]);
+		await dream(s, f);
+		assert.equal(f.asked.length, 1, what);
+		const own = f.asked[0]!.candidates[0]!.records.find((r) => r.text === commits.content)!;
+		assert.equal(own.message, shown ? TWO_RULES : undefined, what);
+		assert.equal(/envelope/u.test(inputOf(f)), shown, what);
+		assert.deepEqual(entries(s).map((m) => m.habit!.sessions), [3], `${what}: its session counts all the same`);
+	})();
+});
+
+test('of two rules in one message, one forgotten first: the other is not taken as laid down there, but comes in when it is said again', using(async (s) => {
+	work(s, 96, 7);
+	const { drawer } = twoRules(s, 'u1', 6), f = fake([COMMITS, DRAWER]);
+	s.act(drawer.id, 'forget');
+	const report = await dream(s, f);
+	assert.deepEqual([f.asked.length, entries(s).length, report.setAside[HELD.few]], [0, 0, 1], 'nothing to show for it as a rule');
+	assert.equal(s.readMemories().filter((m) => m.status === 'provisional' && /Commit/u.test(m.content)).length, 1, 'the record stands');
+	stated(s, 'u2', 2, 'As I said: always write commit messages in the imperative mood.', 'Commit messages always use the imperative mood');
+	await dream(s, f);
+	assert.deepEqual(entries(s).map((m) => [m.content, m.profile!.basis]), [[COMMITS.statement, 'explicit']]);
+	assert.doesNotMatch(inputOf(f), /envelope/u);
+}));
+
+test('what the person forgot and then lays down again comes back: the message they say it in is theirs, and is shown', using(async (s) => {
+	const start = Date.now(), day = 86_400_000;
+	mock.timers.enable({ apis: ['Date'], now: start });
+	try {
+		work(s, 96, 7);
+		const { drawer } = twoRules(s, 'u1', 6), f = fake([DRAWER]);
+		await dream(s, f);
+		const [line] = entries(s);
+		assert.equal(line!.profile!.basis, 'explicit', 'fixture');
+		s.act(drawer.id, 'forget');
+		mock.timers.setTime(start + day);
+		await dream(s, f);
+		assert.deepEqual(entries(s), []);
+		mock.timers.setTime(start + 3 * day);
+		const again = `I was wrong. ${drawer.content}, always.`;
+		stated(s, 'u2', 0.5, again, 'From now on the vault envelope always goes in the blue Harbor drawer');
+		f.asked = [];
+		await dream(s, f);
+		assert.deepEqual(f.asked[0]!.candidates[0]!.records.map((r) => r.message), [again]);
+		assert.deepEqual(entries(s).map((m) => [m.id, m.profile!.basis]), [[line!.id, 'explicit']]);
+	} finally { mock.timers.reset(); }
+}));
+
+test('what a shown message says, forgotten while the check is answered: the answer is not used, that is no failure, and it is asked again without it', using(async (s) => {
+	work(s, 96, 7);
+	s.capture(said('s1', 40, 'Write commit messages in the imperative mood (parser).'));
+	s.capture(said('s2', 32, 'Write commit messages in the imperative mood (lexer).'));
+	const { drawer } = twoRules(s, 'u1', 25), f = fake([{ ...COMMITS, lasting: false }]);
+	f.check = () => { if (f.asked.length === 1) s.act(drawer.id, 'forget'); return { statement: 'Write commit messages in the imperative mood, and keep the envelope in the blue Harbor drawer' }; };
+	const report = await dream(s, f);
+	assert.match(inputOf(f), /envelope/u, 'fixture');
+	assert.deepEqual([entries(s).length, report.failures, report.habits.unanswered, report.habits.checked], [0, [], undefined, undefined]);
+	assert.ok(patternsOf(s).every((p) => !/envelope/u.test(p.statement) && !p.check?.asks?.fails));
+	f.asked = []; f.check = () => ({});
+	await dream(s, f);
+	assert.equal(f.asked.length, 1);
+	assert.doesNotMatch(inputOf(f), /envelope/u);
+	// It comes in with the next version, as after a call without an answer.
+	work(s, 20, 7);
+	await dream(s, f);
+	assert.deepEqual(entries(s).map((m) => m.content), [COMMITS.statement]);
+}));
+
+// F34: saying no to a habit says nothing against the records it was counted from, nor against a summary that says them again.
+test('a line of the profile turned down takes nothing out of a later summary; a record forgotten does', using(async (s) => {
+	work(s, 96, 7);
+	for (const [session, days] of [['s1', 40], ['s2', 32], ['s3', 25]] as const) s.capture(said(session, days, `Write commit messages in the imperative mood (${session}).`));
+	await dream(s, fake([{ ...COMMITS, lasting: false }]));
+	const [line] = entries(s), next = (n: number) => ({ ...said('s4', 0, 'Write commit messages in the imperative mood, as ever.'), id: `compact:s4:${n}` });
+	s.act(line!.id, 'forget');
+	const filed = (n: number) => { assert.ok(s.capture(next(n), { earliest: () => 0 })); return s.sourceContent(`compact:s4:${n}`)!.content; };
+	assert.equal(filed(1), next(1).content);
+	s.act(s.readMemories().find((m) => /\(s1\)/u.test(m.content))!.id, 'forget');
+	assert.equal(filed(2), '## Constraints & Preferences');
+}));
+
+// F35: the record of what the message says may have been replaced by a newer one before the person forgot it.
+test('a replaced record the person forgets takes its message out of the check too: before the run, or while the host is asked about the call', async () => {
+	for (const when of ['never', 'before', 'asked'] as const) await using(async (s) => {
+		work(s, 96, 7);
+		s.capture(said('s1', 40, 'Write commit messages in the imperative mood (parser).'));
+		s.capture(said('s2', 32, 'Write commit messages in the imperative mood (lexer).'));
+		const { drawer } = twoRules(s, 'u1', 25), f = fake([{ ...COMMITS, lasting: false }]);
+		stated(s, 'u9', 20, 'From now on the vault envelope is kept in the red Harbor cabinet.', 'The vault envelope is kept in the red Harbor cabinet', drawer.id);
+		assert.ok(s.memory(drawer.id)!.supersededBy, 'fixture');
+		if (when === 'before') s.act(drawer.id, 'forget');
+		const report = await dream(s, f, async () => { if (when === 'asked' && f.habitCalls === 1 && s.quotable()('user:u1:25')) s.act(drawer.id, 'forget'); return true; });
+		assert.deepEqual([f.asked.length, /blue Harbor/u.test(inputOf(f))], [when === 'asked' ? 0 : 1, when === 'never'], when);
+		assert.deepEqual(report.failures, []);
+		if (when !== 'asked') return;
+		await dream(s, f);
+		assert.deepEqual([f.asked.length, /blue Harbor/u.test(inputOf(f))], [1, false], 'asked again without it');
+	})();
+});
+
+test('a record learning worded from an older one has no say when its own source may not be quoted', () => {
+	const older = record('Customer mail is short, signed Sam, with no attachment ever', 'a', 1);
+	for (const method of ['summary', 'user_statement'] as const) {
+		const newer = record('Customer mail is short, signed Sam, with no attachment ever; asked again', 'b', 9, { evidence: { basis: method, method: 'model', sourceId: 'compact:b:x', at: `${DAY(9)}T10:00:00.000Z` } });
+		const read = reader([newer], {}, { tookPlaceOf: (id) => id === newer.id ? [older] : [], source: () => '## Constraints & Preferences\n- Customer mail is short again' });
+		assert.equal(testify(newer.content, [['b', 9]], [newer], read).rows.length, 1, 'fixture');
+		assert.deepEqual(testify(newer.content, [['b', 9]], [newer], { ...read, quote: () => undefined }), { rows: [], silent: ['b'] });
+	}
+});
+
+// F31: forgetting a line of the profile blocks its text, as forgetting any record does, and the habit call mostly words the
+// pattern as before. What the person lays down again brings it back all the same (I7); nothing else does.
+test('a line of the profile the person forgot or corrected comes back when they lay it down again, stays, and can be forgotten again', async () => {
+	const day = 86_400_000, again = 'I was wrong. From now on, put every vault envelope into the blue Harbor drawer.';
+	type Step = (s: MemoryStore, h: { line: () => DurableMemory; later: (days: number) => Promise<void>; say: (content: string, message?: string, replaces?: string) => void }) => Promise<void>;
+	const cases: [string, Step, boolean][] = [
+		['forgotten, laid down again', async (s, h) => { s.act(h.line().id, 'forget'); await h.later(1); h.say('Every vault envelope goes into the blue Harbor drawer from now on'); await h.later(2); }, true],
+		['the same, some dreams and a version later', async (s, h) => { s.act(h.line().id, 'forget'); await h.later(1); h.say('Every vault envelope goes into the blue Harbor drawer from now on'); await h.later(2); work(s, 1, 1); await h.later(2); work(s, 9, 8); await h.later(9); }, true],
+		['the same, forgotten again', async (s, h) => { s.act(h.line().id, 'forget'); await h.later(1); h.say('Every vault envelope goes into the blue Harbor drawer from now on'); await h.later(2); s.act(h.line().id, 'forget'); await h.later(2); await h.later(2); }, false],
+		['the same, its coming back undone', async (s, h) => { s.act(h.line().id, 'forget'); await h.later(1); h.say('Every vault envelope goes into the blue Harbor drawer from now on'); await h.later(2); s.undo(s.memoryHistory(h.line().id)[0]!.id); await h.later(2); }, false],
+		['forgotten with the record it rested on, laid down again', async (s, h) => { const line = h.line(); s.act(line.id, 'forget'); for (const id of line.habit!.cites) s.act(id, 'forget'); await h.later(1); h.say('Every vault envelope goes into the blue Harbor drawer from now on'); await h.later(2); }, true],
+		['corrected, the old rule laid down again', async (s, h) => { s.act(h.line().id, 'correct', 'Spare keys hang by the door'); await h.later(1); h.say('Every vault envelope goes into the blue Harbor drawer from now on'); await h.later(2); }, true],
+		['forgotten, nothing said since', async (s, h) => { s.act(h.line().id, 'forget'); await h.later(1); await h.later(9); }, false],
+		['forgotten, a later summary says the first record word for word', async (s, h) => { s.act(h.line().id, 'forget'); await h.later(1); s.capture(said('m', 0, 'Vault envelopes always go into the blue Harbor drawer')); await h.later(2); await h.later(2); }, false],
+		['reworded by a correction, which a later session says', async (s, h) => { const typed = 'Vault envelopes always live in the blue Harbor drawer'; s.act(h.line().id, 'correct', typed); h.say('Toner comes from Lumen', 'Remember: toner comes from Lumen.'); s.capture(said('m', 0, typed)); await h.later(1); }, true],
+		['forgotten, laid down again word for word as the first record', async (s, h) => { const first = h.line().habit!.cites[0]!; s.act(h.line().id, 'forget'); await h.later(1); h.say('Vault envelopes always go into the blue Harbor drawer', undefined, first); await h.later(2); }, true],
+		['forgotten, only summaries say it, in five sessions', async (s, h) => { s.act(h.line().id, 'forget'); await h.later(1);
+			for (let i = 0; i < 5; i++) { s.capture(said(`m${i}`, 0, `The vault envelope is kept in the blue Harbor drawer (${i}).`)); await h.later(4); } }, false],
+		// The same words are not learned again once forgotten, whoever says them; taking the forget back is the way then (docs/usage.md).
+		['forgotten, laid down again word for word', async (s, h) => { s.act(h.line().id, 'forget'); await h.later(1); h.say(DRAWER.statement, `I was wrong. From now on: ${DRAWER.statement}.`); await h.later(2); }, false],
+	];
+	for (const [what, steps, back] of cases) await using(async (s) => {
+		let now = Date.now();
+		mock.timers.enable({ apis: ['Date'], now });
+		try {
+			work(s, 96, 7);
+			stated(s, 'u1', 1, 'From now on, vault envelopes always go into the blue Harbor drawer.', 'Vault envelopes always go into the blue Harbor drawer');
+			const f = fake([DRAWER]);
+			await dream(s, f);
+			assert.deepEqual(entries(s).map((m) => [m.content, m.profile!.basis]), [[DRAWER.statement, 'explicit']], 'fixture');
+			await steps(s, { line: () => entries(s)[0]!,
+				later: async (days) => { mock.timers.setTime(now += days * day); await dream(s, f); },
+				say: (content, message = again, replaces) => {
+					mock.timers.setTime(now += 2 * day);
+					s.capture({ id: 'user:u2:x', scope: '/p', kind: 'user', content: message, createdAt: ago(0) });
+					s.finishEvolution(s.beginEvolution('user:u2:x')!, [{ kind: 'preference', content, ...(replaces ? { replaces } : {}) }], 'model');
+				} });
+			assert.deepEqual(entries(s).map((m) => [m.content, m.profile!.basis]), back ? [[DRAWER.statement, 'explicit']] : [], what);
+		} finally { mock.timers.reset(); }
+	})();
+});
+
+// F32: what counts is when the person turned the line down, not the day of the dream that saw it, as F30 has it for messages.
+test('a line of the profile comes back on what the person said after they turned it down, though no dream saw that first', async () => {
+	const hour = 3_600_000, rule = 'Every vault envelope goes into the blue Harbor drawer from now on';
+	interface H { line: () => DurableMemory; first: DurableMemory; pass: (hours: number) => void; dream: () => Promise<void>; say: (content?: string, session?: string, learn?: boolean) => () => DurableMemory; since: () => string | undefined }
+	const drawer = (s: MemoryStore) => s.readMemories().find((m) => !m.habit && m.content === rule)!;
+	const cases: [string, (s: MemoryStore, h: H) => void | Promise<void>, boolean][] = [
+		['forgotten, laid down an hour later', (s, h) => { s.act(h.line().id, 'forget'); h.pass(1); h.say(); }, true],
+		['the same, in the session the first rule came from', (s, h) => { s.act(h.line().id, 'forget'); h.pass(1); h.say(rule, 'u1'); }, true],
+		['laid down an hour before it was forgotten', (s, h) => { h.say(); h.pass(1); s.act(h.line().id, 'forget'); }, false],
+		['the same, learned only after', (s, h) => { const learn = h.say(rule, 'u2', false); h.pass(1); s.act(h.line().id, 'forget'); h.pass(1); learn(); }, false],
+		['corrected, the old rule laid down an hour later', (s, h) => { s.act(h.line().id, 'correct', 'Spare keys hang by the door'); h.pass(1); h.say(); }, true],
+		['the first record forgotten, seen by a dream, laid down an hour later', async (s, h) => { s.act(h.first.id, 'forget'); h.pass(1); await h.dream(); assert.deepEqual(entries(s), []); h.pass(1); h.say(); }, true],
+		// Undoing puts the record back as it was, its date too: when that was is in the history only.
+		['laid down again, then its joining undone', (s, h) => { h.say(); h.pass(1); s.undo(s.memoryHistory(h.line().id)[0]!.id); }, false],
+		['its joining undone, laid down an hour later', (s, h) => { s.undo(s.memoryHistory(h.line().id)[0]!.id); h.pass(1); h.say(); }, true],
+		['the first record undone, seen by the next dream', async (s, h) => { const learned = s.memoryHistory(h.first.id).at(-1)!; h.pass(1); s.undo(learned.id); h.pass(1); await h.dream(); assert.deepEqual(entries(s), []); assert.equal(h.since(), new Date(Date.now() - hour).toISOString()); }, false],
+		// It came back on what they said since, so it goes with that; what they had said before they turned it down no longer holds it up.
+		['back, then what brought it back forgotten', async (s, h) => { s.act(h.line().id, 'forget'); h.pass(1); h.say(); h.pass(1); await h.dream(); assert.equal(entries(s).length, 1); h.pass(1); s.act(drawer(s).id, 'forget'); }, false],
+		['back, then the first record forgotten', async (s, h) => { s.act(h.line().id, 'forget'); h.pass(1); h.say(); h.pass(1); await h.dream(); h.pass(1); s.act(h.first.id, 'forget'); }, true],
+		['forgotten, seen by a dream, and that taken back', async (s, h) => { const event = s.act(h.line().id, 'forget'); h.pass(1); await h.dream(); assert.deepEqual(entries(s), []); assert.ok(h.since()); h.pass(1); s.undo(event); h.pass(1); await h.dream(); assert.equal(h.since(), undefined, 'what they had said before counts as ever'); }, true],
+		// Turned down twice, with what they said in between: the last time counts, whether or not a dream saw the first.
+		['forgotten, seen by a dream, taken back, laid down again, forgotten again', async (s, h) => { const event = s.act(h.line().id, 'forget'); h.pass(1); await h.dream(); s.undo(event); h.pass(1); h.say(); h.pass(1); s.act(h.line().id, 'forget'); }, false],
+		['the same, corrected the second time', async (s, h) => { const event = s.act(h.line().id, 'forget'); h.pass(1); await h.dream(); s.undo(event); h.pass(1); h.say(); h.pass(1); s.act(h.line().id, 'correct', 'Spare keys hang by the door'); }, false],
+		['the same, the second time by undoing the taking back', async (s, h) => { const event = s.act(h.line().id, 'forget'); h.pass(1); await h.dream(); const taken = s.undo(event); h.pass(1); h.say(); h.pass(1); s.undo(taken); }, false],
+		['the same, though no dream saw the first', (s, h) => { const event = s.act(h.line().id, 'forget'); h.pass(1); s.undo(event); h.pass(1); h.say(); h.pass(1); s.act(h.line().id, 'forget'); }, false],
+		['forgotten twice, then laid down again', async (s, h) => { const event = s.act(h.line().id, 'forget'); h.pass(1); await h.dream(); s.undo(event); h.pass(1); s.act(h.line().id, 'forget'); h.pass(1); h.say(); }, true],
+		// A dream took the line out here, two hours after they forgot what it rested on.
+		['the first record forgotten, laid down an hour later, learned only after the dream', async (s, h) => { s.act(h.first.id, 'forget'); h.pass(1); const learn = h.say(rule, 'u2', false); h.pass(1); await h.dream(); assert.deepEqual(entries(s), []); h.pass(1); learn(); }, true],
+		['forgotten, and that taken back', (s, h) => { const event = s.act(h.line().id, 'forget'); h.pass(1); s.undo(event); }, true],
+	];
+	for (const [what, steps, back] of cases) await using(async (s) => {
+		let now = Date.parse('2026-06-10T08:00:00.000Z');
+		mock.timers.enable({ apis: ['Date'], now });
+		try {
+			work(s, 96, 7);
+			const first = stated(s, 'u1', 1, 'From now on, vault envelopes always go into the blue Harbor drawer.', 'Vault envelopes always go into the blue Harbor drawer');
+			const f = fake([DRAWER]), pass = (hours: number) => { mock.timers.setTime(now += hours * hour); };
+			await dream(s, f);
+			const id = entries(s)[0]!.id;
+			pass(1);
+			await steps(s, { line: () => entries(s)[0]!, first, pass, dream: async () => { await dream(s, f); }, since: () => patternOf(s, id).dismissedAt,
+				say: (content = rule, session = 'u2', learn = true) => {
+					const source = `user:${session}:${now}`;
+					s.capture({ id: source, scope: '/p', kind: 'user', content: 'I was wrong. From now on, put every vault envelope into the blue Harbor drawer.', createdAt: ago(0) });
+					const finish = () => { s.finishEvolution(s.beginEvolution(source)!, [{ kind: 'preference', content }], 'model'); return drawer(s); };
+					if (learn) finish();
+					return finish;
+				} });
+			// One dream, on the same day.
+			pass(1);
+			assert.equal(new Date(now).toISOString().slice(0, 10), '2026-06-10', 'fixture');
+			await dream(s, f);
+			assert.deepEqual(entries(s).map((m) => [m.content, m.profile!.basis]), back ? [[DRAWER.statement, 'explicit']] : [], what);
+			pass(24);
+			assert.deepEqual((await dream(s, f)).failures, [], what);
+			assert.equal(entries(s).length, back ? 1 : 0, `${what}: and so it stays`);
+		} finally { mock.timers.reset(); }
+	})();
+});
+
+test('a line turned down does not come back on a later mention: the check is shown what the person said since, not the rule they had laid down before', async () => {
+	const hour = 3_600_000, first = 'From now on, vault envelopes always go into the blue Harbor drawer.';
+	const cases: [string, string, string, string, boolean][] = [
+		['asked for once', 'u2', 'Put this vault envelope into the blue Harbor drawer, just for today.', 'The vault envelope goes into the blue Harbor drawer today', false],
+		['asked for once, in the session of the rule', 'u1', 'Put this envelope into the Harbor drawer, just for today.', 'Today this one envelope goes into the Harbor drawer', false],
+		['laid down again', 'u2', 'I was wrong. From now on, every vault envelope goes into the blue Harbor drawer.', 'Every vault envelope goes into the blue Harbor drawer from now on', true],
+	];
+	for (const [what, session, message, content, back] of cases) await using(async (s) => {
+		let now = Date.parse('2026-06-10T08:00:00.000Z');
+		mock.timers.enable({ apis: ['Date'], now });
+		try {
+			work(s, 96, 7);
+			stated(s, 'u1', 1, first, 'Vault envelopes always go into the blue Harbor drawer');
+			const f = fake([DRAWER], (c) => ({ says: c.records.map((r) => r.message).find((m) => m && /from now on|always/iu.test(m)) ?? null }));
+			await dream(s, f);
+			mock.timers.setTime(now += hour);
+			s.act(entries(s)[0]!.id, 'forget');
+			mock.timers.setTime(now += hour);
+			stated(s, session, 0, message, content);
+			mock.timers.setTime(now += hour);
+			f.asked.length = 0;
+			await dream(s, f);
+			assert.deepEqual(f.asked.flatMap((a) => a.candidates.flatMap((c) => c.records.flatMap((r) => r.message ?? []))), [message], what);
+			assert.equal(entries(s).length, back ? 1 : 0, what);
+			// Not asked about again on the same words.
+			mock.timers.setTime(now += 24 * hour);
+			await dream(s, f);
+			assert.deepEqual([entries(s).length, f.asked.length], [back ? 1 : 0, 1], what);
+		} finally { mock.timers.reset(); }
+	})();
 });

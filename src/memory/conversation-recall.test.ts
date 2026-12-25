@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rankMemories, recallQuery, resolveRecallQuery, retrieveMemories, selectRelevantMemories } from './retriever.ts';
 import { pastedLiterals, queryFeatures, queryText } from './query.ts';
+import { LITERALS, withoutTail } from './search.ts';
 import { buildRuntimeDigest } from '../injector/digest.ts';
 import type { DurableMemory } from './memory-store.ts';
 
@@ -479,6 +480,48 @@ test('literal extraction strips frame suffixes and closing punctuation', () => {
  assert.deepEqual([...queryFeatures('see src/export.ts:12 and (also /srv/atlas.json).')].filter(w => w.startsWith('literal:')), ['literal:src/export.ts', 'literal:/srv/atlas.json']);
  // A digit-bearing name is not a line reference.
  assert.deepEqual([...queryFeatures('/srv/py3/config.json')].filter(w => w.startsWith('literal:')), ['literal:/srv/py3/config.json']);
+});
+
+// F40: "**/srv/x**" was read with its stars and "/srv/x/。" with its full stop, so a question did not find the record, dreaming
+// took the path for another one, and every directory written with a "/" at its end shared the empty name behind it.
+test('a path is read the same in bold, with a slash at its end or a Chinese mark behind it; the stars of a glob stay', () => {
+ const literals = (text: string) => [...queryFeatures(text)].filter(w => w.startsWith('literal:')).map(w => w.slice(8));
+ for (const written of ['**/srv/maple-backup**', '**/srv/maple-backup/**', '**/srv/maple-backup.**', '**/srv/maple-backup。**', '***/srv/maple-backup/***', '`/srv/maple-backup/`', '「/srv/maple-backup/」', '/srv/maple-backup/'])
+  for (const text of [`目录是 ${written}，已记住`, `目录是 ${written}。`, `目录是 ${written}、`, `The directory is ${written}.`, `- ${written}: every night`, `(${written})`])
+   assert.deepEqual(literals(text), ['/srv/maple-backup'], text);
+ for (const [text, ...paths] of [
+  ['Copy **/srv/maple/a.json** to **~/backup/b/**, then **./run** it', '/srv/maple/a.json', '~/backup/b', './run'],
+  ['从**/srv/a/**到**/srv/b/**、/srv/c/、/srv/d/', '/srv/a', '/srv/b', '/srv/c', '/srv/d'],
+  ['**/srv/a** / **/srv/b**', '/srv/a', '/srv/b'],
+  ['**Backups are in /srv/maple** since May', '/srv/maple'],
+  ['**/srv/备份/每日/**里，/srv/备份/每日。', '/srv/备份/每日'],
+  ['src/**/x and /srv/** and /srv/x/** and /srv/**/*.log', '/x', '/srv/**', '/srv/x/**', '/srv/**/*.log'],
+  ['`src/**/x/**` and `**/dist/**` and **/srv/**/x/**', '/x/**', '/dist/**', '/srv/**/x'],
+  ['/srv/maple* and /srv/*/data', '/srv/maple*', '/srv/*/data'],
+  ['备份（/srv/v/）在 /srv/x（每晚一次），日志在 /srv/y：见 /srv/z/；配置在“/srv/w”', '/srv/v', '/srv/x', '/srv/y', '/srv/z', '/srv/w'],
+  // Only at the end: inside a name every mark tells two files apart, and so does a bracket that the name opens itself.
+  ['/资料/【终稿】合同.docx 和 /资料/《手册》/a.md', '/资料/【终稿】合同.docx', '/资料/《手册》/a.md'],
+  ['/srv/plan（draft）.docx、/srv/plan（final）； /srv/“v2”', '/srv/plan（draft）.docx', '/srv/plan（final）', '/srv/“v2”'],
+  ['/ and ./ and ../ and ~/'],
+  ['../../ 和 /：', '../../', '/：'],
+ ]) assert.deepEqual(literals(text!), paths, text);
+});
+
+test('a question that names a directory finds the record however either writes it, and no record of another directory', () => {
+ for (const written of ['/srv/maple-backup', '/srv/maple-backup/', '/srv/maple-backup/。', '**/srv/maple-backup**。', '**/srv/maple-backup/**，每晚一次']) {
+  const store = [memory('maple', `[done] 夜间备份放在 ${written}`), memory('kite', '日志保存在 /var/log/kite/ 里。')];
+  for (const asked of ['/srv/maple-backup', '/srv/maple-backup/', '**/srv/maple-backup/**'])
+   assert.deepEqual(retrieveMemories(store, `${asked} 里有什么？`, 3, now).diagnostics.selected, ['maple'], `${written} / ${asked}`);
+  assert.deepEqual(retrieveMemories(store, '/srv/photos/ 里有什么？', 3, now).diagnostics.selected, [], 'another directory');
+ }
+});
+
+test('a pasted run of path characters costs no time', () => {
+ for (const text of [`/${'a'.repeat(200_000)}`, `**/${'a'.repeat(200_000)}`, `/a${'*'.repeat(200_000)}`, `**/a${'*'.repeat(200_000)}`, '**/srv/a**'.repeat(20_000), '**/srv/a/'.repeat(20_000), `/${'备'.repeat(200_000)}`, `**/${'备'.repeat(200_000)}`, `**/a${'**/'.repeat(60_000)}`, `/a${'）'.repeat(200_000)}`, `/a${'/'.repeat(200_000)}`]) {
+  // The best of three: 1 to 10 ms; a look back over the path at every step takes 200.
+  const took = Math.min(...[1, 2, 3].map(() => { const began = performance.now(); for (const [path] of text.matchAll(LITERALS)) withoutTail(path); return performance.now() - began; }));
+  assert.ok(took < 100, `${text.slice(0, 12)} took ${took} ms`);
+ }
 });
 
 // The widened live-prompt budget admits far more DISTINCT words than one repeated sentence does,

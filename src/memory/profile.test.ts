@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import type { DurableMemory } from './memory-store.ts';
 import { fingerprint } from './privacy.ts';
 import { appliesOf, dayBook, EXIT_FLOOR_DAYS, type SourceDay } from './data-days.ts';
-import { countPattern, emptyHabitState, habitId, MAX_BASIS_KEPT, restorePatterns, sessionDays, type HabitState } from './patterns.ts';
-import { checkProfilePlan, member, onProbe, planProfile, PROBE_WHY, probeAfter, probeOf, recoverClock, SETTLE_DATA_DAYS, settleProbe, undoHeader, wentOut, type Clock, type ProfileContext, type ProfilePlan } from './profile.ts';
+import { countPattern, emptyHabitState, habitId, MAX_BASIS_KEPT, restorePatterns, sessionDays, type HabitState, type Pattern } from './patterns.ts';
+import { checkProfilePlan, member, onProbe, planProfile, PROBE_WHY, probeAfter, probeOf, recoverClock, SETTLE_DATA_DAYS, settleProbe, turnDown, undoHeader, wentOut, type Clock, type ProfileContext, type ProfilePlan } from './profile.ts';
 import { summarize, type DreamReport } from './dream.ts';
 import { MAX_HABIT_CITES } from './seen.ts';
 import { seenOf } from './seen.ts';
@@ -34,6 +34,8 @@ class World {
 	/** Sessions the person disowned, and when. */
 	disowned = new Map<string, string>();
 	reverted = new Set<string>();
+	/** Texts the person forgot or corrected away, wherever they would be filed. */
+	blocked = new Set<string>();
 	setAside: Record<string, number> = {};
 	/** Patterns this run's reply called lasting (T5 convention 3), and what the run reported. */
 	lasting = new Set<string>();
@@ -47,7 +49,7 @@ class World {
 	ctx(join = true): ProfileContext {
 		const said = [...this.byId.values()].filter((m) => !m.habit).flatMap((m) => seenOf(m).map(([session, d]) => ({ session, scope: m.scope, day: d })));
 		return { byId: new Map(this.byId), notOwn: this.notOwn, disowned: this.disowned, book: dayBook([...said, ...this.sources], this.notOwn), now, runId: 'run1',
-			blocked: () => false, reverted: (m) => this.reverted.has(m.id), join, clocks: (owner, applies) => this.clocks[owner]?.[applies],
+			blocked: (_scope, text) => this.blocked.has(text), reverted: (m) => this.reverted.has(m.id), join, clocks: (owner, applies) => this.clocks[owner]?.[applies],
 			lasting: this.lasting, warn: (line) => this.warnings.push(line), probeEvery: this.probeEvery, entry: null };
 	}
 	plan(join = true, replaced = new Map<string, { owner: string; by: string }>()): ProfilePlan[] { return planProfile(this.habits, replaced, this.ctx(join), this.setAside); }
@@ -650,7 +652,7 @@ test('an inferred habit never replaces one said outright, whatever record carrie
 	assert.equal(x.setAside['profile: inferred cannot replace explicit'], 2);
 });
 
-test('what it rests on taken back by the person: the next dream archives it in one change and turns it down; only what they say outright after the day of that dream brings it back', () => {
+test('what it rests on taken back by the person: the next dream archives it in one change and turns it down; only what they say outright after they took it back brings it back', () => {
 	const w = between();
 	const [rule] = w.add(own('Always use pnpm for installs', 'u1', 40));
 	const id = outright(w, 'k1', [rule!]);
@@ -665,19 +667,29 @@ test('what it rests on taken back by the person: the next dream archives it in o
 	assert.equal(w.get(id).status, 'forgotten');
 	assert.ok(w.get(id).habit!.cites.includes(rule!.id), 'its habit is left as it was: the event shows what it rested on');
 	assert.equal(w.habits.patterns[0]!.state, 'dismissed');
-	assert.equal(w.habits.patterns[0]!.dismissedOn, day(0), 'turned down on the day of the run that saw it (T5 convention 3)');
+	assert.deepEqual([w.habits.patterns[0]!.dismissedAt, w.habits.patterns[0]!.dismissedOn], [ago(10), day(10)], 'turned down when they took it back, not when the run saw it (F32)');
 	assert.deepEqual(w.run(), [], 'one event for one leaving');
 
-	// Said again the day it was turned down: not back (that is what undo is for). A later session: back, on the same record.
-	w.habits.patterns[0]!.cites.push(w.add(own('pnpm for installs, really', 'u2', 0))[0]!.id);
+	// Said an hour before that: not back. An hour after, on the same day: back, on the same record.
+	const hour = 1 / 24;
+	w.habits.patterns[0]!.cites.push(w.add(own('pnpm for installs, really', 'u2', 10 + hour))[0]!.id);
 	w.lasting.add('k1');
-	assert.deepEqual(w.run(), [], 'not on what was said that day');
-	w.habits.patterns[0]!.cites.push(w.add(own('Installs go through pnpm', 'u3', -1))[0]!.id);
+	assert.deepEqual(w.run(), [], 'not on what was said before');
+	const [since] = w.add(own('Installs go through pnpm', 'u3', 10 - hour));
+	w.habits.patterns[0]!.cites.push(since!.id);
 	const [back] = w.run();
 	assert.deepEqual(back!.header.added, [id]);
 	assert.equal(w.get(id).profile!.basis, 'explicit');
 	assert.equal(w.habits.patterns[0]!.state, undefined);
-	assert.equal(w.habits.patterns[0]!.dismissedOn, undefined);
+	assert.deepEqual([w.habits.patterns[0]!.dismissedOn, w.habits.patterns[0]!.dismissedAt], [undefined, ago(10)], 'when they took it back stays: it rests on what they said since');
+	assert.deepEqual(w.run(), []);
+	// Gone for a reason that is no act of theirs: it stays, and as they did say it before, nothing is reported.
+	w.byId.delete(since!.id);
+	assert.deepEqual([w.run(), w.warnings], [[], []]);
+	// That one forgotten too: what they said before does not hold it up.
+	w.byId.set(since!.id, { ...since!, status: 'forgotten', updatedAt: ago(4), revision: 2 });
+	assert.deepEqual(w.run()[0]!.header.removed, [id]);
+	assert.equal(w.habits.patterns[0]!.dismissedAt, ago(4));
 
 	// Forgotten by the person: the same. Gone for a reason that is no act of theirs: reported, kept as it is.
 	const v = between();
@@ -691,7 +703,74 @@ test('what it rests on taken back by the person: the next dream archives it in o
 	assert.ok(member(v.get(vid)));
 	v.byId.set(said!.id, { ...said!, status: 'forgotten', updatedAt: ago(5), revision: 2 });
 	assert.deepEqual(v.run()[0]!.header.removed, [vid]);
-	assert.equal(v.habits.patterns[0]!.dismissedOn, day(0));
+	assert.equal(v.habits.patterns[0]!.dismissedAt, ago(5));
+});
+
+test('a line an older release turned down has the day only: it comes back on what the person said after that day, never on a summary', () => {
+	const setup = (extra: Partial<Pattern>, record: DurableMemory, notOwn: string[] = []) => {
+		const w = between(), [rule] = w.add(own('Always use pnpm for installs', 'u1', 40)), id = outright(w, 'k1', [rule!]);
+		w.run();
+		w.byId.set(id, { ...w.get(id), status: 'forgotten', updatedAt: ago(20), revision: 2 });
+		Object.assign(w.habits.patterns[0]!, { state: 'dismissed', ...extra });
+		w.habits.patterns[0]!.cites.push(w.add(record)[0]!.id);
+		for (const session of notOwn) w.notOwn.add(session);
+		return { p: w.habits.patterns[0]!, back: w.run().length > 0 };
+	};
+	const hour = 1 / 24, started = now - Date.parse(`${day(0)}T00:00:00.000Z`), into = started / DAY;
+	/** `h` hours into the day `d` days ago. */
+	const on = (d: number, h: number) => d + into - h * hour;
+	assert.equal(setup({ dismissedOn: day(12) }, own('Installs go through pnpm', 'u2', on(12, 23))).back, false, 'that same day');
+	const next = setup({ dismissedOn: day(12) }, own('Installs go through pnpm', 'u2', on(11, 1)));
+	assert.ok(next.back, 'the day after');
+	assert.equal(next.p.dismissedAt, `${day(12)}T23:59:59.999Z`, 'and that day stays with it');
+	// Turned down again by an older release, which leaves the time of the first in place: the day is the later one.
+	assert.equal(setup({ dismissedOn: day(12), dismissedAt: ago(30) }, own('Installs go through pnpm', 'u2', on(20, 1))).back, false);
+	assert.ok(setup({ dismissedOn: day(12), dismissedAt: ago(30) }, own('Installs go through pnpm', 'u2', on(11, 1))).back);
+	// A summary of a later session that says their old statement again, word for word: they did not.
+	const repeated = own('Installs go through pnpm', 'u2', 40, '/a', { seen: [['u2', day(40)], ['u3', day(3)]] });
+	assert.equal(setup({ dismissedOn: day(12), dismissedAt: ago(12) }, repeated).back, false);
+	// What they typed as a correction is theirs, once a session since says it.
+	const corrected = (d: number): DurableMemory => ({ ...repeated, seen: [['u2', day(40)], ['u3', day(d)]], evidence: { basis: 'manual_correction', method: 'manual', sourceId: 'manual:x', at: ago(30) } });
+	assert.equal(setup({ dismissedOn: day(12), dismissedAt: ago(12) }, corrected(12)).back, false);
+	assert.ok(setup({ dismissedOn: day(12), dismissedAt: ago(12) }, corrected(11)).back);
+	// No day at all, on a list put back from the records: the day the record last changed.
+	assert.equal(setup({}, own('Installs go through pnpm', 'u2', on(20, 23))).back, false);
+	assert.ok(setup({}, own('Installs go through pnpm', 'u2', on(19, 1))).back);
+	// Said since in a session that is not theirs after all: only the earlier one counts.
+	const elsewhere = own('Installs go through pnpm', 'x2', 5, '/a', { seen: [['u2', day(40)], ['x2', day(5)]] });
+	assert.ok(setup({ dismissedOn: day(12), dismissedAt: ago(12) }, elsewhere).back, 'fixture');
+	assert.equal(setup({ dismissedOn: day(12), dismissedAt: ago(12) }, elsewhere, ['x2']).back, false);
+	// A summary that says it, however late, is not the person laying it down.
+	assert.equal(setup({ dismissedOn: day(12), dismissedAt: ago(12) }, pref('Installs go through pnpm', 'u2', 3)).back, false);
+});
+
+test('the history is read again for a line turned down only once its record has changed: the time of the last turning down counts, and what the check made of it since goes', () => {
+	const w = between(), [rule] = w.add(own('Always use pnpm for installs', 'u1', 40)), id = outright(w, 'k1', [rule!]);
+	w.run();
+	const p = w.habits.patterns[0]!, line = w.get(id);
+	let read = 0, at: string | undefined;
+	const see = (record: DurableMemory, dropped?: string) => {
+		w.byId.set(id, record); at = dropped; read = 0;
+		turnDown(w.habits, { byId: w.byId, now, reverted: () => false, droppedAt: () => { read++; return at; } });
+		return [p.state, p.dismissedAt, p.dismissedOn, read];
+	};
+	assert.deepEqual(see(line), [undefined, undefined, undefined, 0]);
+	const gone = { ...line, status: 'forgotten' as const, revision: 2 };
+	assert.deepEqual(see(gone, ago(9)), ['dismissed', ago(9), day(9), 1]);
+	assert.deepEqual(see(gone, ago(9)), ['dismissed', ago(9), day(9), 0]);
+	// Taken back and turned down again since.
+	p.check = { asks: { lasting: true } };
+	assert.deepEqual(see({ ...gone, revision: 4 }, ago(6)), ['dismissed', ago(6), day(6), 1]);
+	assert.equal(p.check, undefined);
+	assert.deepEqual(see({ ...gone, revision: 4 }, ago(6)), ['dismissed', ago(6), day(6), 0]);
+	// Changed otherwise, or taken out by a dream: the time stays.
+	assert.deepEqual(see({ ...gone, revision: 5 }, ago(6)), ['dismissed', ago(6), day(6), 1]);
+	assert.deepEqual(see({ ...gone, revision: 6 }), ['dismissed', ago(6), day(6), 1]);
+	// Turned down by an older release, which keeps the day only: a time before the end of it is the same turning down.
+	delete p.dismissedAt; delete p.dismissedRev;
+	assert.deepEqual(see(gone, ago(6)), ['dismissed', undefined, day(6), 1]);
+	assert.deepEqual(see(line), [undefined, undefined, undefined, 0]);
+	assert.equal('dismissedRev' in p, false);
 });
 
 test('what it rests on taken away before the person kept it with an undo stays kept, unreported; taken away after, it leaves; a disowned session counts from when it was disowned', () => {
@@ -707,11 +786,11 @@ test('what it rests on taken away before the person kept it with an undo stays k
 		w.disowned.set('u1', ago(3));
 		return { w, id, rule: rule! };
 	};
-	// Disowned after the anchor: it leaves, turned down on the day of this run, though the record itself last changed 40 days ago.
+	// Disowned after the anchor: it leaves, turned down when the session was disowned, though the record itself last changed 40 days ago.
 	const after = setup(5);
 	assert.equal(after.rule.updatedAt, ago(40), 'fixture: the record is older than the act');
 	assert.deepEqual(after.w.run()[0]!.header.removed, [after.id]);
-	assert.equal(after.w.habits.patterns[0]!.dismissedOn, day(0));
+	assert.equal(after.w.habits.patterns[0]!.dismissedAt, ago(3));
 	// Disowned before the anchor: what the person kept stays, and nothing is reported, run after run, even once its count no longer cites the record.
 	const before = setup(1);
 	assert.deepEqual(before.w.run(), []);
@@ -818,6 +897,46 @@ test('the model may narrow where a habit applies to one project, never widen it 
 	v.pattern('k1', three(v, 'lint'));
 	v.habits.patterns[0]!.scope = 'anywhere';
 	assert.equal(countPattern(v.habits.patterns[0]!, v.byId, v.notOwn, v.ctx().book).applies, '/a', 'never widened');
+});
+
+test('a line the person forgot comes back in the same wording once they say it outright again, and by no count (I7, F31)', () => {
+	const statement = 'Install with pnpm';
+	/** In the profile as said outright, then forgotten by the person twelve days ago: its text is blocked, as every forgotten one is. */
+	const forgotten = () => {
+		const w = between(), id = outright(w, 'k1', w.add(own('Always use pnpm for installs', 'u1', 40)));
+		w.habits.patterns[0]!.statement = statement;
+		w.run();
+		assert.equal(w.get(id).content, statement, 'fixture');
+		w.byId.set(id, { ...w.get(id), status: 'forgotten', revision: 2 });
+		Object.assign(w.habits.patterns[0]!, { state: 'dismissed', dismissedOn: day(12) });
+		w.blocked.add(statement);
+		return { w, id };
+	};
+	const cite = (w: World, ...records: DurableMemory[]) => w.habits.patterns[0]!.cites.push(...w.add(...records).map((m) => m.id));
+
+	const { w, id } = forgotten();
+	assert.deepEqual(w.run(), [], 'not on what was said before');
+	cite(w, own('From now on install with pnpm after all', 'u2', 5));
+	const [back, ...more] = w.run();
+	assert.deepEqual([back!.header.added, more.length], [[id], 0]);
+	assert.deepEqual([w.get(id).content, w.get(id).status, w.get(id).profile!.basis], [statement, 'provisional', 'explicit']);
+	assert.equal(w.habits.patterns[0]!.state, undefined);
+	assert.deepEqual(w.run(), [], 'and stays');
+
+	// Said in as many sessions as make a habit, but never outright: not back.
+	const counted = forgotten();
+	counted.w.lasting.clear();
+	cite(counted.w, ...[11, 6, 2].map((d, i) => pref(`Install with pnpm ${i}`, `s${i}`, d)));
+	counted.w.sources.push(...work('/a', ...span(11, 9)));
+	assert.ok(countPattern(counted.w.habits.patterns[0]!, counted.w.byId, counted.w.notOwn, counted.w.ctx().book).pass, 'fixture: it qualifies');
+	assert.ok(counted.w.run().every((p) => !p.header.added.length));
+	assert.equal(counted.w.get(counted.id).status, 'forgotten');
+
+	// The wording of a line that was never in the profile, forgotten elsewhere: the exception is not for it.
+	const other = between();
+	outright(other, 'k1', other.add(own('Always use pnpm for installs', 'u1', 5)));
+	other.blocked.add(other.habits.patterns[0]!.statement);
+	assert.deepEqual(other.run(), []);
 });
 
 test('a pattern whose record the person corrected into their own takes a new key when they say it outright again later (T5 convention 1)', () => {

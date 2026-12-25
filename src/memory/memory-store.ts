@@ -1,6 +1,6 @@
 import { openDatabase, type Database } from "./sqlite.ts";
 import { containment, features, mentions } from "./search.ts";
-import { MAX_ALIAS_RECORDS, MAX_CANDIDATES, MAX_CLAIMS, RELATED_CONTAINMENT } from "./limits.ts";
+import { BUSY_TIMEOUT_MS, MAX_ALIAS_RECORDS, MAX_CANDIDATES, MAX_CLAIMS, RELATED_CONTAINMENT } from "./limits.ts";
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -16,10 +16,10 @@ import { isPathScope } from "./origin.ts";
 import { rejection, salvageable, type DroppedClaim, type RecordAliases, type RecordQuote } from './output.ts';
 import { modelLabel, OUTPUT_PROTOCOL_VERSION, parseDiagnostic, validDiagnostic, type Diagnostic, type DiagnosticReason } from './diagnostics.ts';
 import { SCHEMA_VERSION, SUPPORTED_SCHEMAS } from './limits.ts';
-import { budgetUntil, reserveCall, finishCall, takeNotice, routeUntil, routeCode, estimatedCost, type CallOptions } from './processing-state.ts';
+import { budgetUntil, reserveCall, finishCall, takeNotice, noticeTaken, routeUntil, routeCode, estimatedCost, type CallOptions } from './processing-state.ts';
 import { emptyUntil, reliability, routeRecords, routeYields, seedFromHistory, unreliable, EMPTY_MIN_CHARS, ROUTE_STATS_HALF_LIFE_MS, type RouteRecord, type RouteYield } from './route-stats.ts';
 import { loadRoutingPolicy, type RoutingPolicy } from './routing-policy.ts';
-import { MAX_ANCESTORS, versionDrafts } from './versions.ts';
+import { MAX_ANCESTORS, openWork, versionDrafts } from './versions.ts';
 import { CONFLICT_EXPIRY_MS, DREAM_REVERTED, disowned, type DreamContext } from './dream-select.ts';
 import type { DreamEdit } from './originals.ts';
 import { MAX_KEPT, mergeSeen, seenOf, sessionOfSource, validHabit, validProfile, validSeen, withSeen, type Habit, type Profile, type SeenPair } from './seen.ts';
@@ -27,6 +27,10 @@ import { checkProfilePlan, groupHeader, member, onProbe, parseProfileState, prob
 import { habitId, ownerOf, parseHabitState, sessionDays } from './patterns.ts';
 import { mergeNotice, NOTICE_LINES, parseNoticeMarks, saysSomething, TURNED_DOWN_VERSIONS, type NoticeClock, type NoticeEvent, type NoticeMarks } from './profile-notice.ts';
 import { dayBook, type SourceDay } from './data-days.ts';
+import { appliesHere } from './resident.ts';
+import { saysNothing, stillSaid, withoutRefused } from './refused.ts';
+import { addHostTotals, parseHostTotals, type HostTotals } from './host-counts.ts';
+import { copiesIn, KEPT_METADATA, KEPT_TABLES, Overtaken, parseEraseMark, type Erased, type EraseMark } from './erase.ts';
 
 export type RetryMode = boolean | 'auto' | 'fallback';
 const pausedSQL = (p: RoutingPolicy) => `(${PAUSED_SQL} OR calls>=${p.sourceCalls} OR call_ms>=${p.sourceTimeMs})`;
@@ -126,6 +130,8 @@ function keptTurns(turns: readonly string[]): string[] {
 	}
 	return kept;
 }
+/** Whether a record may go into a learning request; undefined when nobody was asked about it as it stands now. */
+export type Learnable = (memory: DurableMemory) => boolean | undefined;
 export interface EvolutionRun {
 	source: Source;
 	attempt: number;
@@ -144,6 +150,8 @@ export interface EvolutionRun {
 	 * MAX_ALIAS_RECORDS: the reply is asked about this many and aliases for no others are taken. */
 	aliasLimit?: number;
 }
+/** A record the person turned down (`MemoryStore.textsActedOn`). */
+interface TurnedDown { was: DurableMemory; at: number; row: number; read: boolean; undid?: string }
 interface Event {
 	id: string;
 	at: string;
@@ -166,6 +174,63 @@ export type UndoSkip = "changed by you since" | "changed since by a later change
 /** What an undo wrote (`events`, the first as `event`; none when nothing could be undone), the records
  * it changed back, and the records it left as they are. */
 export interface ProfileUndo { event?: string; events: string[]; undone: string[]; skipped: { id: string; why: UndoSkip }[] }
+/** Everything `/memory export` writes, as one JSON-shaped object. */
+export interface MemoryExport {
+	format: "pi-memory-evolution/export";
+	version: 1;
+	schema: string;
+	exportedAt: string;
+	notice: string;
+	/** Every record, forgotten ones too, content through the secret filter. */
+	memories: Omit<DurableMemory, "suppressedHashes">[];
+	/** The whole history, oldest first. */
+	events: (Omit<Event, "before" | "after" | "blocks"> & { before: (Omit<DurableMemory, "suppressedHashes"> | null)[]; after: Omit<DurableMemory, "suppressedHashes">[] })[];
+	/** What each captured source is and where its learning stands, never its text. */
+	sources: (Omit<Source, "content" | "turns"> & { state: string })[];
+}
+/** How the store is doing, for a host's page or monitoring: numbers, times, fixed codes and the host's own
+ * header names, never a text, an id or a model's name. Times are ISO. */
+export interface StoreStatus {
+	at: string;
+	/** Sources (messages, summaries, tool results) by where their learning stands; one that is done is in none. */
+	learning: {
+		/** An import of old ledgers a standalone Pi began has failed or not finished, and a standalone Pi learns
+		 * nothing until it is repaired. An embedded extension is not held up by it. */
+		blocked: "legacy_import" | null;
+		/** Not tried yet, or broken off by a shutdown. */
+		waiting: number;
+		running: number;
+		/** Failed, or its process ended in the middle: tried again by itself. */
+		failed: number;
+		/** Not tried again by itself: failed too often, or used up its calls or time. By the policy given. */
+		paused: number;
+		/** The time of the oldest source that is `waiting` or `failed`. It stays until that source is learned from,
+		 * so it shows learning that is stuck; sources also wait while no Pi runs. */
+		oldestWaitingAt: string | null;
+		/** When a source was last learned from, whether or not that changed a record. */
+		lastLearnedAt: string | null;
+		/** The latest failure of a source that is still not learned from, one that is `paused` too. */
+		lastFailure: { at: string; code: FailureCode } | null;
+	};
+	/** The model calls of learning and dreaming, by every process, beside the ceilings of the policy given. The cost
+	 * is the provider's or an estimate from its prices; a call with neither counts as 0. */
+	calls: { lastHour: number; perHour: number; lastDay: number; usdLastDay: number; usdPerDay: number | null };
+	dreaming: {
+		/** When the last run began, a manual one too. */
+		lastRunAt: string | null;
+	};
+	/** The last time the memory was erased. */
+	erased: { at: string; scrubbed: boolean } | null;
+	/** What went wrong with the host's own callbacks since the store was made or last erased, over every process. A
+	 * running extension adds to it when a turn ends and when the session closes. */
+	host: {
+		/** By `HostCount`, how often and when last; one that never happened is not there. */
+		counts: Record<string, { n: number; last: string }>;
+		/** Header names of `requestHeaders` that were not sent (at most 50 each): `reserved` for credentials, framing or
+		 * the provider's protocol; already `present` in what Pi or the model's configuration sends; `tooLong`. */
+		droppedHeaders: { reserved: string[]; present: string[]; tooLong: string[] };
+	};
+}
 /** Why nothing was undone, for the person. */
 export function nothingUndone(skipped: ProfileUndo["skipped"]): string {
 	const by = new Map<UndoSkip, number>();
@@ -203,6 +268,17 @@ export function aliasRequests(run: Pick<EvolutionRun, "source" | "candidates" | 
 /** Records changed this recently may be in flight in another process; dreaming leaves them for later. */
 const DREAM_SETTLE_MS = 10 * 60_000;
 const DREAM_LEASE_MS = 15 * 60_000;
+/** How long opening a store waits for other processes to finish an erase they kept from the file. */
+const SCRUB_ON_OPEN_MS = 100;
+/** Whether an event stands undone: it was undone, and that undo was not itself undone, and so on.
+ * `undoneBy` gives the newest event that undid one. */
+function standsUndone(id: string, undoneBy: (id: string) => string | undefined): boolean {
+	let undone = false;
+	for (let at = undoneBy(id), n = 0; at !== undefined && n < 64; at = undoneBy(at), n++) undone = !undone;
+	return undone;
+}
+/** Dream results a host has not taken that are given again at a session's first prompt, the newest ones. */
+const UNTOLD_RUNS = 20;
 
 export interface DreamState { lastRunAt?: string; watermark: number; waiting: number }
 /** Content-addressed: the same claim of the same kind in the same origin is one record. */
@@ -222,6 +298,8 @@ export class MemoryStore {
 	private readonly autoImport: boolean;
 	/** A host set the routing policy, so recovery.json is not read and messages must not point to it. */
 	private readonly hostPolicy: boolean;
+	/** On a view for one piece of work (`guarded`): run first in each of its transactions, and refuses by throwing. */
+	private check?: () => void;
 	/** `policy`: a host-set routing policy (routing-policy.ts `hostRoutingPolicy`). Given, recovery.json
 	 * and locality.json are not read. Absent, the files apply as they always have.
 	 * `legacyImport: false`: JSONL ledgers found in the store directory are never imported
@@ -330,6 +408,8 @@ export class MemoryStore {
 			if (this.autoImport && this.importState().state === 'pending') {
 				try { this.importLegacy(); } catch { /* Persisted failure blocks learning but leaves status/repair commands available. */ }
 			}
+			const erased = this.eraseMark();
+			if (erased && !erased.scrubbed) this.scrub(erased.id, SCRUB_ON_OPEN_MS);
 		} catch (error) { this.db.close(); throw error; }
 	}
 	close(): void { this.db.close(); }
@@ -425,10 +505,79 @@ export class MemoryStore {
 		const setAside = !this.autoImport && ['pending', 'failed'].includes(state.state);
 		return `Legacy import: ${state.state}${state.count === undefined ? '' : `; imported=${state.count}`}. ${setAside ? `Set aside while embedded: ${state.state === 'failed' ? 'not retried automatically' : 'not run'}, learning goes on; ` : state.state === 'failed' ? 'Learning blocked until repaired; ' : ''}/memory import [directory] imports one ledger set, never replays a completed import.\nLegacy inactive files: ${obsolete.join(', ') || 'none'}; never executed/imported. /memory archive-legacy creates a copy-only backup.`;
 	}
-	private transaction<T>(fn: () => T): T {
+	/** `always`: not for the view's check to refuse. */
+	private transaction<T>(fn: () => T, always = false): T {
 		this.db.exec("BEGIN IMMEDIATE");
-		try { const value = fn(); this.db.exec("COMMIT"); this.cache.clear(); return value; }
+		try { if (!always) this.check?.(); const value = fn(); this.db.exec("COMMIT"); this.cache.clear(); return value; }
 		catch (error) { this.db.exec("ROLLBACK"); this.cache.clear(); throw error; }
+	}
+	/** This same store, for one piece of work that must not write once what it was made for is over. Reading
+	 * is as ever; each transaction runs `check` first, so nothing can come between the two. */
+	private guarded(check: () => void): MemoryStore {
+		return Object.create(this, { check: { value: check } }) as MemoryStore;
+	}
+	/** The store for work that begins now from what is in it, or for a notice about it: refused (`Overtaken`)
+	 * once the memory was erased, whatever has been learned since under the same id or number. */
+	sinceNow(): MemoryStore {
+		const id = this.eraseMark()?.id;
+		return this.guarded(() => { if (this.eraseMark()?.id !== id) throw new Overtaken("The memory was erased meanwhile"); });
+	}
+	/** The store for one dream run: refused (`Overtaken`) once the run does not hold the lease any more. */
+	dreaming(owner: string): MemoryStore {
+		return this.guarded(() => { if (this.leaseHolder()?.owner !== owner) throw new Overtaken("The dream's lease is gone"); });
+	}
+	/** When the memory was last erased; undefined when it never was. */
+	eraseMark(): EraseMark | undefined {
+		const row = this.db.prepare("SELECT value FROM metadata WHERE key='erased'").get();
+		return row ? parseEraseMark(row.value) : undefined;
+	}
+	private writeEraseMark(mark: EraseMark): void {
+		this.db.prepare("INSERT INTO metadata VALUES ('erased',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(mark));
+	}
+	/** Takes everything out for good, records, history, sources and what dreaming knows: it cannot be undone.
+	 * Left are the store's own versions, what calls cost and which routes rest (`KEPT_TABLES`), and the time,
+	 * before which nothing is learned again (`capture`). Then the file is rewritten without the old bytes. */
+	erase(): Erased {
+		const id = randomUUID(), secure = Number(this.db.prepare('PRAGMA secure_delete').get()?.secure_delete ?? 0);
+		this.db.exec('PRAGMA secure_delete=ON');
+		let done: Omit<Erased, "scrubbed" | "files">;
+		try {
+			done = this.transaction(() => {
+				const count = (table: string) => Number(this.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()!.n);
+				const now = Date.now(), at = Math.max(now, this.eraseMark()?.at ?? 0);
+				const counted = { at: new Date(at).toISOString(), memories: count("memories"), events: count("events"), sources: count("sources") };
+				for (const { name } of this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'").all())
+					if (!KEPT_TABLES.has(String(name))) this.db.exec(`DELETE FROM "${String(name).replaceAll('"', '""')}"`);
+				for (const { key } of this.db.prepare("SELECT key FROM metadata").all())
+					if (!KEPT_METADATA.has(String(key))) this.db.prepare("DELETE FROM metadata WHERE key=?").run(key!);
+				this.setImportState({ state: 'not_found' });
+				// A call still out is counted at what was reserved for it: its source is gone, so nothing will finish it.
+				this.db.prepare("UPDATE model_calls SET outcome='cancelled',code='cancelled',finished_at=? WHERE outcome='running'").run(now);
+				for (const { source_id: source } of this.db.prepare("SELECT DISTINCT source_id FROM model_calls").all())
+					this.db.prepare("UPDATE model_calls SET source_id=? WHERE source_id=?").run(`${String(source).startsWith("dream:") ? "dream:" : ""}erased:${randomUUID()}`, source!);
+				this.writeEraseMark({ id, at, scrubbed: false });
+				return counted;
+			});
+		} catch { throw new CommandError("The memory could not be erased; nothing was deleted. Try again"); }
+		finally { this.db.exec(`PRAGMA secure_delete=${secure ? 'ON' : 'OFF'}`); }
+		return { ...done, scrubbed: this.scrub(id), files: copiesIn(this.stateDir) };
+	}
+	/** The second half of the erase `id`: the file rewritten without its free pages, and the log emptied into it.
+	 * A process that is reading keeps the log from being emptied; then this is false, and is made up for later.
+	 * Rowids stay: events are never deleted one by one, so they still count from 1 without a gap. */
+	private scrub(id: string, waitMs?: number): boolean {
+		try {
+			if (waitMs !== undefined) this.db.exec(`PRAGMA busy_timeout=${waitMs}`);
+			this.db.exec("VACUUM");
+			if (Number(this.db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get()?.busy ?? 1) !== 0) return false;
+			return this.transaction(() => {
+				const mark = this.eraseMark();
+				if (mark?.id !== id) return false; // erased again meanwhile, and that one is not scrubbed yet
+				this.writeEraseMark({ ...mark, scrubbed: true });
+				return true;
+			});
+		} catch { return false; }
+		finally { if (waitMs !== undefined) this.db.exec(`PRAGMA busy_timeout=${BUSY_TIMEOUT_MS}`); }
 	}
 	readMemories(scope?: string): DurableMemory[] {
 		return this.cached(scope).memories.map((m) => structuredClone(m));
@@ -540,13 +689,14 @@ export class MemoryStore {
 	 * record that stands. No event, like `restate`; an undo of the retirement brings the duplicate back
 	 * with its own sessions, and counting distinct sessions over both is unchanged by the overlap. */
 	addSeen(id: string, pairs: readonly SeenPair[]): void {
-		const memory = this.get(id);
-		if (!memory || !active(memory) || memory.habit || !pairs.length) return;
-		const next = withSeen(memory, mergeSeen(seenOf(memory), pairs));
-		if (JSON.stringify(next) === JSON.stringify(memory)) return;
-		if (!isMemory(next)) throw new Error("Invalid memory update");
-		this.db.prepare("UPDATE memories SET data=? WHERE id=?").run(JSON.stringify(next), id);
-		this.cache.clear();
+		this.transaction(() => {
+			const memory = this.get(id);
+			if (!memory || !active(memory) || memory.habit || !pairs.length) return;
+			const next = withSeen(memory, mergeSeen(seenOf(memory), pairs));
+			if (JSON.stringify(next) === JSON.stringify(memory)) return;
+			if (!isMemory(next)) throw new Error("Invalid memory update");
+			this.db.prepare("UPDATE memories SET data=? WHERE id=?").run(JSON.stringify(next), id);
+		});
 	}
 	private record(actor: string, reason: string, after: DurableMemory[], scope: string, profile?: { kind: ProfileEventKind; profile: ProfileHeader; undoes?: string }): string {
 		after = this.followReplacements(after);
@@ -660,8 +810,9 @@ export class MemoryStore {
 	/** Persist raw evidence + bounded local claims once, atomically. Raw sources are never recalled.
 	 * `ancestors` names the earlier compaction summaries of this session on the active branch: their
 	 * heading-heuristic state drafts are earlier versions of this summary's (see versions.ts). Without
-	 * it - a host with no branch to read - nothing is versioned, because branches cannot be told apart. */
-	capture(input: Source, options: { ancestors?: readonly string[]; shown?: Iterable<string>; turns?: readonly string[] } = {}): boolean {
+	 * it - a host with no branch to read - nothing is versioned, because branches cannot be told apart.
+	 * `earliest`: the time of the oldest thing the source tells of, when that is not its own time. */
+	capture(input: Source, options: { ancestors?: readonly string[]; shown?: Iterable<string>; turns?: readonly string[]; earliest?: () => number } = {}): boolean {
 		this.assertLearningReady();
 		if (!isSource(input)) throw new Error("Invalid memory source");
 		const ancestors = input.kind === "summary" && Array.isArray(options.ancestors)
@@ -669,6 +820,9 @@ export class MemoryStore {
 		const { turns: _given, ...rest } = input;
 		const source: Source = { ...rest, createdAt: new Date(input.createdAt).toISOString(), content: clipBytes(redact(input.content), 32_000) };
 		return this.transaction(() => {
+			// Whoever still has it in hand, nothing from before an erase comes in again.
+			const erased = this.eraseMark(), from = () => Math.min(Date.parse(source.createdAt), options.earliest?.() ?? Infinity);
+			if (erased && !(from() >= erased.at)) return false;
 			// F17 convention 7: the person's turns are kept only with a summary of a session that showed the
 			// block (one with a trace), so learning's quotes can be checked; nowhere else, and not for long.
 			const session = sessionOfSource(source.id);
@@ -677,7 +831,11 @@ export class MemoryStore {
 				if (turns.length) source.turns = turns;
 			}
 			if (this.db.prepare("SELECT 1 FROM sources WHERE id=?").get(source.id)) return false;
-			this.db.prepare("INSERT INTO sources(id,data) VALUES (?,?)").run(source.id, JSON.stringify(source));
+			// What the person turned down since the conversation began is not taken from its summary again (F34).
+			const whole = source.content, nothing = this.leaveOutRefused(source, from) === "nothing";
+			// With nothing left to learn it is filed as done: it still marks the stretch as filed and the day as worked.
+			if (nothing) delete source.turns;
+			this.db.prepare("INSERT INTO sources(id,data,state) VALUES (?,?,?)").run(source.id, JSON.stringify(source), nothing ? "done" : "pending");
 			const claims = source.kind === "summary" ? extractStructuredMemories(source.content) : [];
 			const memories = new Map<string, DurableMemory>();
 			// What each record this summary repeats is repeated as: the id is content-addressed from the text
@@ -695,6 +853,8 @@ export class MemoryStore {
 				const all = extractStructuredMemories(source.content, Infinity);
 				const restated = new Set(all.map((claim) => claimId(source.scope, claim.kind, redact(claim.content).trim())));
 				const blocked = (m: DurableMemory) => this.isBlocked(m.scope, fingerprint(m.content));
+				// Work the summary still lists as open is not dropped either because its line was left out above.
+				if (whole !== source.content) all.push(...extractStructuredMemories(whole, Infinity).filter((claim) => openWork(claim.content)));
 				const versioned = versionDrafts(source, this.readMemories(source.scope), [...memories.values()], restated, ancestors, blocked,
 					all.filter((claim) => claim.kind === "project_state").map((claim) => claim.content));
 				for (const change of versioned.changes) memories.set(`version:${change.id}`, change);
@@ -749,8 +909,9 @@ export class MemoryStore {
 	 * newer one in the same scope but processed after it (any backoff) hit exactly that. Neither
 	 * has an upside in being shown: reinforcement and alias enrichment both skip pinned records,
 	 * and a newer record is never confirmed by older evidence. They stay in `memories`, so a
-	 * restatement of their content is still deduplicated rather than added beside them. */
-	private selectCandidates(source: Source): { memories: DurableMemory[]; candidates: DurableMemory[] } {
+	 * restatement of their content is still deduplicated rather than added beside them. So does a record
+	 * the host keeps out of learning requests (`learnable`). */
+	private selectCandidates(source: Source, learnable?: Learnable): { memories: DurableMemory[]; candidates: DurableMemory[] } {
 		const targets = source.kind === "progress" ? this.resolveTargets(source) : undefined;
 		// A habit dreaming found is not learning's to edit: it is counted from other records, and stands or
 		// goes by their count (patterns.ts). A source that changes the habit changes those records.
@@ -764,7 +925,7 @@ export class MemoryStore {
 		const vocabulary = source.kind === "progress" ? undefined : features(source.content);
 		const nameable = (m: DurableMemory) => m.layer !== "pinned" && Date.parse(m.updatedAt) <= Date.parse(source.createdAt);
 		const candidates = (vocabulary === undefined ? scoped
-			: scoped.filter((m) => mentions(vocabulary, m.content, m.searchTerms) >= RELATED_CONTAINMENT)).filter(nameable).slice(0, MAX_CANDIDATES);
+			: scoped.filter((m) => mentions(vocabulary, m.content, m.searchTerms) >= RELATED_CONTAINMENT)).filter((m) => nameable(m) && (!learnable || learnable(m))).slice(0, MAX_CANDIDATES);
 		const recent = scoped.slice(0, MAX_CANDIDATES);
 		const known = new Set(recent.map((m) => m.id));
 		// Older shown records follow the recency window in age order, so this stays recency-ordered.
@@ -783,14 +944,23 @@ export class MemoryStore {
 		}
 		return resolved;
 	}
-	beginEvolution(id: string, retry: RetryMode = false, timeoutMs = EVOLUTION_TIMEOUT_MS, now = Date.now(), model?: string, call?: CallOptions): EvolutionRun | undefined {
+	beginEvolution(id: string, retry: RetryMode = false, timeoutMs = EVOLUTION_TIMEOUT_MS, now = Date.now(), model?: string, call?: CallOptions, learnable?: Learnable): EvolutionRun | undefined {
+		return this.claimSource(id, retry, timeoutMs, now, model, call, learnable) as EvolutionRun | undefined;
+	}
+	/** Whether `beginEvolution` would claim the source for a call to this model now. A yes changes nothing in the
+	 * store; a source that needs no call ends here, as it does there. */
+	evolutionReady(id: string, retry: RetryMode, model: string, call: CallOptions, learnable?: Learnable, now = Date.now()): boolean {
+		return this.claimSource(id, retry, EVOLUTION_TIMEOUT_MS, now, model, call, learnable, true) === "ready";
+	}
+	/** With `ask` it stops where the call would be counted, with "ready". */
+	private claimSource(id: string, retry: RetryMode, timeoutMs: number, now: number, model?: string, call?: CallOptions, learnable?: Learnable, ask = false): EvolutionRun | "ready" | undefined {
 		this.assertLearningReady();
 		return this.transaction(() => {
 			const eligibility = retry === true ? `(state='pending' OR (state='running' AND lease<=?) OR state='failed')`
 				: retry === 'fallback' ? `(state IN ('pending','failed') AND NOT ${pausedSQL(this.policy)} AND ? >= 0)` : automaticEligibility(this.policy);
 			const row = this.db.prepare(`SELECT * FROM sources WHERE id=? AND ${eligibility}`).get(id, now);
 			if (!row) return undefined;
-			this.db.prepare('UPDATE sources SET last_checked=? WHERE id=?').run(now, id);
+			if (!ask) this.db.prepare('UPDATE sources SET last_checked=? WHERE id=?').run(now, id);
 			const priorModels = parseModels(row.call_models);
 			const correctOutput = Number(row.corrections) === 0 && Number(row.output_failures) === 1 && ['invalid_output','output_limit'].includes(String(row.last_error));
 			const source = parseSource(row.data);
@@ -799,25 +969,36 @@ export class MemoryStore {
 			// progress source, whose selection decides whether a call is needed at all. The estimate and
 			// the run must see the same set anyway — a cheaper estimate authorizes a larger payload.
 			let selected: { memories: DurableMemory[]; candidates: DurableMemory[] } | undefined;
-			const select = () => (selected ??= this.selectCandidates(source));
+			const select = () => (selected ??= this.selectCandidates(source, learnable));
 			// A progress source only updates records it nominated and may name. When none is left - each
 			// forgotten, retired with no successor, or followed to one newer than the observation - no
 			// reply could change anything, so it ends here instead of spending a call on an empty list.
 			if (source.kind === "progress" && !select().candidates.length) {
+				// Unless one of them changed after the host was asked about it: then the source waits, and is looked at again.
+				if (learnable && this.selectCandidates(source, (m) => learnable(m) !== false).candidates.length) return undefined;
+				this.db.prepare("UPDATE sources SET state='done',lease=0 WHERE id=?").run(id);
+				return undefined;
+			}
+			if (model !== undefined) model = modelLabel(model);
+			const provider = model === undefined ? "" : modelLabel(call?.provider ?? model.split('/')[0]);
+			if (model !== undefined) {
+				if (retry !== true && !call?.selected && !priorModels.includes(model) && priorModels.length >= this.policy.sourceModels) return undefined;
+				if (retry !== true && routeUntil(this.db, model, provider, now) > now) return undefined;
+			}
+			// What the person turned down while it waited is not sent (F34). The stored source keeps it, as they may take
+			// that back before it is learned from. With nothing left to learn it ends here.
+			if (this.leaveOutRefused(source, () => Date.parse(source.createdAt)) === "nothing") {
 				this.db.prepare("UPDATE sources SET state='done',lease=0 WHERE id=?").run(id);
 				return undefined;
 			}
 			if (model !== undefined) {
-				model = modelLabel(model);
-				if (retry !== true && !priorModels.includes(model) && priorModels.length >= this.policy.sourceModels) return undefined;
-				const provider = modelLabel(call?.provider ?? model.split('/')[0]);
-				if (retry !== true && routeUntil(this.db, model, provider, now) > now) return undefined;
 				const bytes = Buffer.byteLength(JSON.stringify(source)) + select().candidates
 					.reduce((sum,m) => sum + Buffer.byteLength(JSON.stringify(m)), 0);
 				// The output estimate includes the room evolution reserves for each record this reply is
 				// asked to give aliases, counted on the untrimmed list, so it can only overstate.
 				const reserve = estimatedCost(bytes, call, aliasRequests({ source, candidates: select().candidates }).length);
 				if (budgetUntil(this.db, model, now, this.policy, reserve) > now) return undefined;
+				if (ask) return "ready";
 				reserveCall(this.db, id, Number(row.attempt) + 1, model, now, provider, reserve);
 				this.db.prepare('UPDATE sources SET calls=calls+1,call_models=?,corrections=corrections+? WHERE id=?').run(JSON.stringify([...new Set([...priorModels,model])]), Number(correctOutput), id);
 			}
@@ -1094,9 +1275,11 @@ export class MemoryStore {
 	pausedJobs(): number {
 		return Number(this.db.prepare(`SELECT COUNT(*) AS n FROM sources WHERE state IN ('pending','failed') AND ${pausedSQL(this.policy)}`).get()!.n);
 	}
-	takeNotice(identity: string, now = Date.now()): boolean {
-		return this.transaction(() => takeNotice(this.db, identity, now));
+	takeNotice(identity: string, now = Date.now(), keepMs?: number): boolean {
+		return this.transaction(() => takeNotice(this.db, identity, now, keepMs));
 	}
+	/** Whether `takeNotice` would say no, without marking anything: a host's notice is marked only once it is taken. */
+	noticeTaken(identity: string, now = Date.now()): boolean { return noticeTaken(this.db, identity, now); }
 	jobNoticeKey(id: string): string {
 		const row = this.db.prepare(`SELECT last_error,diagnostic,${pausedSQL(this.policy)} AS paused FROM sources WHERE id=?`).get(id);
 		return JSON.stringify([id, row?.last_error, row ? parseDiagnostic(row.diagnostic).reason : '', !!row?.paused]);
@@ -1194,15 +1377,28 @@ export class MemoryStore {
 	learningBusy(now = Date.now()): boolean {
 		return !!this.db.prepare("SELECT 1 FROM sources WHERE state IN ('pending','running') LIMIT 1").get() || this.pending(undefined, "auto", now) !== undefined;
 	}
+	private leaseHolder(): { owner: string; until: number } | undefined {
+		const row = this.db.prepare("SELECT value FROM metadata WHERE key='dream_lease'").get();
+		return row ? JSON.parse(String(row.value)) as { owner: string; until: number } : undefined;
+	}
+	private writeLease(owner: string, now: number): void {
+		this.db.prepare("INSERT INTO metadata VALUES ('dream_lease',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({ owner, until: now + DREAM_LEASE_MS }));
+	}
 	/** One dreaming Pi process at a time; a crashed owner's lease simply expires. */
 	dreamLease(owner: string, now = Date.now(), release = false): boolean {
 		return this.transaction(() => {
-			const row = this.db.prepare("SELECT value FROM metadata WHERE key='dream_lease'").get();
-			const lease = row ? JSON.parse(String(row.value)) as { owner: string; until: number } : undefined;
+			const lease = this.leaseHolder();
 			if (release) { if (lease?.owner === owner) this.db.prepare("DELETE FROM metadata WHERE key='dream_lease'").run(); return true; }
 			if (lease && lease.owner !== owner && lease.until > now) return false;
-			this.db.prepare("INSERT INTO metadata VALUES ('dream_lease',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({ owner, until: now + DREAM_LEASE_MS }));
+			this.writeLease(owner, now);
 			return true;
+		});
+	}
+	/** The run that holds the lease goes on with it. It never takes one: an erase deletes the lease to end the run. */
+	renewDream(owner: string, now = Date.now()): void {
+		this.transaction(() => {
+			if (this.leaseHolder()?.owner !== owner) throw new Overtaken("The dream's lease is gone");
+			this.writeLease(owner, now);
 		});
 	}
 	dreamState(): DreamState {
@@ -1246,20 +1442,23 @@ export class MemoryStore {
 	/** Dream calls share learning's ceilings: reserved in model_calls, so the hourly and daily limits see them. */
 	reserveDreamCall(callId: string, model: string, call: CallOptions, inputBytes: number, now = Date.now()): boolean {
 		return this.transaction(() => {
-			model = modelLabel(model);
-			const provider = modelLabel(call.provider);
-			if (routeUntil(this.db, model, provider, now) > now) return false;
-			const reserve = estimatedCost(inputBytes, call);
-			if (budgetUntil(this.db, model, now, this.policy, reserve) > now) return false;
-			// Leave learning at least half the hourly reservations.
-			const recent = Number(this.db.prepare("SELECT COUNT(*) AS n FROM model_calls WHERE at>?").get(now - 3_600_000)!.n);
-			if (recent >= Math.floor(this.policy.callsPerHour / 2)) return false;
-			reserveCall(this.db, callId, 1, model, now, provider, reserve);
+			if (!this.dreamCallReady(model, call, inputBytes, now)) return false;
+			reserveCall(this.db, callId, 1, modelLabel(model), now, modelLabel(call.provider), estimatedCost(inputBytes, call));
 			return true;
 		});
 	}
+	/** Whether a dream may make this call now. Changes nothing. */
+	dreamCallReady(model: string, call: CallOptions, inputBytes: number, now = Date.now()): boolean {
+		model = modelLabel(model);
+		if (routeUntil(this.db, model, modelLabel(call.provider), now) > now) return false;
+		if (budgetUntil(this.db, model, now, this.policy, estimatedCost(inputBytes, call)) > now) return false;
+		// Leave learning at least half the hourly reservations.
+		const recent = Number(this.db.prepare("SELECT COUNT(*) AS n FROM model_calls WHERE at>?").get(now - 3_600_000)!.n);
+		return recent < Math.floor(this.policy.callsPerHour / 2);
+	}
+	/** Written whoever holds the lease: the call was made, and is counted. */
 	finishDreamCall(callId: string, outcome: "done" | "failed" | "cancelled", code: FailureCode | "" = "", diagnostic: Diagnostic = {}, now = Date.now()): void {
-		this.transaction(() => finishCall(this.db, callId, 1, outcome, now, code, diagnostic, null));
+		this.transaction(() => finishCall(this.db, callId, 1, outcome, now, code, diagnostic, null), true);
 	}
 	/** The entry each filed session tail ends at, whichever session filed it: a /clone copies its
 	 * parent's entries, ids included, and must not file the parent's last stretch again. */
@@ -1426,7 +1625,8 @@ export class MemoryStore {
 		const row = this.db.prepare("SELECT value FROM metadata WHERE key='dream_habits'").get();
 		try { return row ? JSON.parse(String(row.value)) : undefined; } catch { return null; }
 	}
-	setHabitState(value: object): void {
+	setHabitState(value: object): void { this.transaction(() => this.writeHabitState(value)); }
+	private writeHabitState(value: object): void {
 		this.db.prepare("INSERT INTO metadata VALUES ('dream_habits',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(value));
 	}
 	/** Where each profile clock stands (profile.ts): metadata `profile_state`. `lost` when it is there
@@ -1482,8 +1682,9 @@ export class MemoryStore {
 	 * newest last, at most `NOTICE_LINES` per place with the rest counted; and marked said, in the same
 	 * transaction, so two processes starting a session together say it once. Events the person wrote, ones
 	 * that stand undone and ones that changed nothing are passed over. An unreadable record of what was said
-	 * is set to now, saying nothing older (`reset`). */
-	takeProfileNotices(owner: string, places: readonly string[]): { clocks: NoticeClock[]; reset: boolean } {
+	 * is set to now, saying nothing older (`reset`). `later`: a place with something to say is not marked;
+	 * `profileNoticesTaken` does that with `top` once a host has it, so it may be given twice, never lost. */
+	takeProfileNotices(owner: string, places: readonly string[], later = false): { clocks: NoticeClock[]; reset: boolean; top: number } {
 		return this.transaction(() => {
 			const row = this.db.prepare("SELECT value FROM metadata WHERE key='profile_notice'").get();
 			let value: unknown;
@@ -1510,11 +1711,28 @@ export class MemoryStore {
 				}
 				// Merged first, then judged: a unit that says nothing or stands undone is passed over.
 				const events = [...units.values()].filter((u) => !u.undone).map((u) => mergeNotice(u.events)).filter((e) => saysSomething(e.header));
-				clocks.push({ applies, events: events.slice(-NOTICE_LINES), more: Math.max(0, events.length - NOTICE_LINES), turnedDown: events.length ? this.turnedDown(owner, applies) : 0 });
-				(marks.seen[owner] ??= {})[applies] = top;
+				clocks.push({ applies, events: events.slice(-NOTICE_LINES), more: Math.max(0, events.length - NOTICE_LINES), turnedDown: events.length ? this.turnedDown(owner, applies) : 0,
+					...(events.length > NOTICE_LINES ? { older: events.slice(0, -NOTICE_LINES) } : {}) });
+				if (!later || !events.length) (marks.seen[owner] ??= {})[applies] = top;
 			}
-			this.db.prepare("INSERT INTO metadata VALUES ('profile_notice',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(marks));
-			return { clocks, reset };
+			this.writeNoticeMarks(marks);
+			return { clocks, reset, top };
+		});
+	}
+	private writeNoticeMarks(marks: NoticeMarks): void {
+		this.db.prepare("INSERT INTO metadata VALUES ('profile_notice',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(marks));
+	}
+	/** A host took what `takeProfileNotices` read for it: said there up to `top`, and no further back than
+	 * what another process marked meanwhile. */
+	profileNoticesTaken(owner: string, places: readonly string[], top: number): void {
+		this.transaction(() => {
+			const row = this.db.prepare("SELECT value FROM metadata WHERE key='profile_notice'").get();
+			let marks: NoticeMarks | undefined;
+			try { marks = row && parseNoticeMarks(JSON.parse(String(row.value))); } catch { /* unreadable: the next read resets it */ }
+			if (!marks) return;
+			const seen = marks.seen[owner] ??= {};
+			for (const applies of places) seen[applies] = Math.max(seen[applies] ?? 0, top);
+			this.writeNoticeMarks(marks);
 		});
 	}
 	/** Where the owner's profile stands in each of `places`, for /memory status (T9 convention 7). */
@@ -1526,6 +1744,17 @@ export class MemoryStore {
 			return { applies, version: this.clockOf(owner, applies)?.version ?? 0, stated: here.filter((m) => m.profile!.basis === "explicit").length,
 				inferred: here.filter((m) => m.profile!.basis === "inferred").length, probing: here.filter((m) => out.has(m.id)).length, turnedDown: this.turnedDown(owner, applies) };
 		});
+	}
+	/** The members of the profile as a person reads them, what they said outright first, then the habits
+	 * counted in most sessions: with `scope`, those a session there has (its owner's that apply everywhere
+	 * or in that very project); without, every owner's. `probing`: out of the resident block for a while
+	 * (T8). `/memory profile` and the admin's `profile()` both read this one list. */
+	profileMembers(scope?: string): { memory: DurableMemory; probing: boolean }[] {
+		const records = this.readMemories(), byId = new Map(records.map((m) => [m.id, m]));
+		const out = onProbe(this.profileState().state, (id) => byId.get(id));
+		return records.filter((m) => member(m) && (scope === undefined || appliesHere(m, scope)))
+			.sort((a, b) => (a.profile!.basis === b.profile!.basis ? 0 : a.profile!.basis === "explicit" ? -1 : 1) || (b.habit?.sessions ?? 0) - (a.habit?.sessions ?? 0) || (a.id < b.id ? -1 : 1))
+			.map((memory) => ({ memory, probing: out.has(memory.id) }));
 	}
 	/** The one way the person's profile changes (profile.ts): a plan's records, one event per scope,
 	 * each carrying the plan's kind and what it did, and on a version its clock moved on, all in one
@@ -1598,7 +1827,7 @@ export class MemoryStore {
 	/** Whether a text is blocked where a record of `scope` would be written. */
 	textBlocked(scope: string, content: string): boolean { return this.isBlocked(scope, fingerprint(content)); }
 	startDreamRun(id: string, data: object, now = Date.now()): void {
-		this.db.prepare("INSERT INTO dream_runs(id,started_at,data) VALUES (?,?,?)").run(id, now, JSON.stringify(data));
+		this.transaction(() => this.db.prepare("INSERT INTO dream_runs(id,started_at,data) VALUES (?,?,?)").run(id, now, JSON.stringify(data)));
 	}
 	/** The newest event at selection time: the next run's "new material" counts from here. */
 	historyWatermark(): number { return Number(this.db.prepare("SELECT COALESCE(MAX(rowid),0) AS n FROM events").get()!.n); }
@@ -1612,15 +1841,60 @@ export class MemoryStore {
 			for (const m of (JSON.parse(String(row.data)) as Event).after ?? []) if (m?.id && wanted.has(m.id)) found.add(m.id);
 		return found;
 	}
-	finishDreamRun(id: string, data: object, startedAt: string, watermark: number, waiting: number, now = Date.now()): void {
-		this.transaction(() => {
-			this.db.prepare("UPDATE dream_runs SET finished_at=?,data=? WHERE id=?").run(now, JSON.stringify(data), id);
+	/** Closes a run's row. False, and nothing written, when the row is gone: the memory was erased while it ran.
+	 * Where the next run goes on from is not for a run that another process took the lease from. */
+	finishDreamRun(id: string, data: object, startedAt: string, watermark: number, waiting: number, now = Date.now()): boolean {
+		return this.transaction(() => {
+			if (!this.db.prepare("UPDATE dream_runs SET finished_at=?,data=? WHERE id=?").run(now, JSON.stringify(data), id).changes) return false;
+			const lease = this.leaseHolder();
+			if (lease && lease.owner !== id) return true;
 			this.db.prepare("INSERT INTO metadata VALUES ('dream',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({ lastRunAt: startedAt, watermark, waiting }));
+			return true;
 		});
 	}
 	dreamRuns(limit = 1): { id: string; startedAt: number; finishedAt: number; data: Record<string, unknown> }[] {
 		return this.db.prepare("SELECT id,started_at,finished_at,data FROM dream_runs ORDER BY started_at DESC, rowid DESC LIMIT ?").all(limit)
 			.map((r) => ({ id: String(r.id), startedAt: Number(r.started_at), finishedAt: Number(r.finished_at), data: JSON.parse(String(r.data)) }));
+	}
+	/** Every run, newest first, read one at a time: for a question the newest few mostly answer. */
+	*dreamRunsBack(): Generator<{ id: string; data: Record<string, unknown> }> {
+		for (const r of this.db.prepare("SELECT id,data FROM dream_runs ORDER BY started_at DESC, rowid DESC").iterate())
+			yield { id: String(r.id), data: JSON.parse(String(r.data)) };
+	}
+	/** The person, or a host, was told that habits get no answer (`habitsUnanswered`, dream.ts): kept with the run,
+	 * so it is said once until an answer comes. */
+	unansweredTold(id: string): void { this.db.prepare("UPDATE dream_runs SET data=json_set(data,'$.unansweredTold',json('true')) WHERE id=?").run(id); }
+	/** The finished automatic runs whose result the host has not taken (`untold`, dream.ts), oldest first, at
+	 * most the newest `limit`, each with the records it changed. One the person has undone since has nothing
+	 * to tell and is let go. */
+	untoldDreamRuns(limit = UNTOLD_RUNS): { data: Record<string, unknown>; records: string[] }[] {
+		return this.transaction(() => {
+			const runs = this.db.prepare("SELECT id,data FROM dream_runs WHERE json_extract(data,'$.untold')=1 ORDER BY started_at DESC, rowid DESC LIMIT ?").all(limit).reverse();
+			const changed = this.dreamRunChanges(runs.map((r) => String(r.id))), undone = runs.length ? this.undoneIn() : () => false;
+			return runs.flatMap((r) => {
+				const run = changed.get(String(r.id));
+				if (run?.events.some((id) => !undone(id))) return [{ data: JSON.parse(String(r.data)), records: run.records }];
+				this.dreamRunTold(String(r.id));
+				return [];
+			});
+		});
+	}
+	/** A host took the run's result. */
+	dreamRunTold(id: string): void { this.db.prepare("UPDATE dream_runs SET data=json_remove(data,'$.untold') WHERE id=?").run(id); }
+	/** Every record a run changed. */
+	dreamRunRecords(id: string): string[] { return this.dreamRunChanges([id]).get(id)?.records ?? []; }
+	/** The events of runs and the records they changed, by run. The log is read once for all of them: a host
+	 * that has missed many runs waits for this at a session's first prompt. */
+	private dreamRunChanges(ids: readonly string[]): Map<string, { events: string[]; records: string[] }> {
+		const runs = new Map<string, { events: string[]; records: string[] }>();
+		if (!ids.length) return runs;
+		for (const row of this.db.prepare("SELECT id,data,substr(json_extract(data,'$.reason'),7,8) AS run FROM events WHERE json_extract(data,'$.reason') LIKE 'Dream ________ %' AND run IN (SELECT value FROM json_each(?)) ORDER BY rowid").all(JSON.stringify(ids))) {
+			const run = runs.get(String(row.run)) ?? { events: [], records: [] };
+			runs.set(String(row.run), run);
+			run.events.push(String(row.id));
+			for (const m of (JSON.parse(String(row.data)) as Event).after) if (m && !run.records.includes(m.id)) run.records.push(m.id);
+		}
+		return runs;
 	}
 	/** Undo one run, newest change first. A group whose records changed since is reported, not forced;
 	 * a change to the profile is undone record by record, and `skipped` counts the records it left. */
@@ -1659,7 +1933,7 @@ export class MemoryStore {
 		const recent = this.db.prepare('SELECT model,outcome,code FROM model_calls ORDER BY at DESC,rowid DESC LIMIT 5').all();
 		const local = this.policy.localityError ? `${join(this.stateDir, 'locality.json')} is invalid (fix or remove it), so local models use the defaults`
 			: `local-model call deadline=${this.policy.localTimeoutMs}ms; locality overrides=${Object.keys(this.policy.locality).length}`;
-		return [`Routing: default follows Pi; cross-provider fallback=${this.policy.crossProviderFallback}; models/source<=${this.policy.sourceModels}; calls/source<=${this.policy.sourceCalls}; time/source<=${this.policy.sourceTimeMs}ms; ${local}`,
+		return [`Routing: default follows Pi; cross-provider fallback=${this.policy.crossProviderFallback}; models/source<=${this.policy.sourceModels} and always the selected one; calls/source<=${this.policy.sourceCalls}; time/source<=${this.policy.sourceTimeMs}ms; ${local}`,
 			`Shared calls/hour=${calls.n}/${this.policy.callsPerHour}; last24h=${totals.n}; catalog-estimated/reported USD=${Number(totals.usd ?? 0).toFixed(4)}; unknown-cost calls=${totals.unknown ?? 0}; estimated daily ceiling=${this.policy.dailyEstimatedUsd ?? 'disabled'}`,
 			...routes.map(r => `${modelLabel(String(r.id))}: ${r.code}; availableAfter=${new Date(Number(r.until)).toISOString()}`),
 			this.learnedStatus(now),
@@ -1715,78 +1989,99 @@ export class MemoryStore {
 			return this.record("manual", `Feedback ${verdict}: ${sourceId}`, changes, old.scope);
 		});
 	}
+	/** What may still say it after these acts, each a forget or a correction: the records in use of the same origin
+	 * (refused.ts), closest first. Habits are left out: they follow what they rest on at the next dream. */
+	stillSaid(...eventIds: string[]): DurableMemory[] {
+		const acts = eventIds.flatMap((id) => { const row = this.db.prepare("SELECT scope,data FROM events WHERE id=?").get(id); return row ? [parseEvent(row.data, id, row.scope)] : []; });
+		// What they took away: not a record that only lost its partner in a conflict.
+		const was = acts.flatMap((e) => e.before.filter((m, i): m is DurableMemory => !!m && (e.after[i]!.status === "forgotten" || e.after[i]!.content !== m.content)));
+		const own = new Set(was.map((m) => m.id));
+		const now = acts.find((e) => e.reason === "correct")?.after.find((m) => m.status === "confirmed" && m.evidence?.basis === "manual_correction");
+		return stillSaid(was, [...new Set(was.map((m) => m.scope))].flatMap((scope) => this.readMemories(scope)).filter((m) => active(m) && !m.habit && !own.has(m.id)), now);
+	}
 	act(id: string, type: MemoryAction, value?: string): string {
+		return this.transaction(() => this.acted(id, type, value));
+	}
+	/** Forgets several records, all of them or none: an unknown id refuses the lot. One event each, so that each can be
+	 * taken back alone; one that went with the one before, being the same words, has none of its own. */
+	forgetEach(ids: readonly string[]): { events: string[]; forgotten: number; already: string[] } {
 		return this.transaction(() => {
-			const old = this.get(id);
-			if (!old) throw new CommandError("Unknown memory id");
-			const at = new Date().toISOString();
-			let next = { ...old, updatedAt: ["pin", "unpin", "adopt", "conflict", "resolve"].includes(type) ? old.updatedAt : at, revision: old.revision + 1 };
-			const changes: DurableMemory[] = [];
-			if (type === "forget" || type === "correct") {
-				this.block(old);
-				next.suppressedHashes = [...new Set([...(old.suppressedHashes ?? []), fingerprint(old.content)])];
-				for (const duplicate of this.readMemories(old.scope)) {
-					if (duplicate.id !== id && duplicate.scope === old.scope && fingerprint(duplicate.content) === fingerprint(old.content)) {
-						const { conflictsWith: _twin, ...rest } = duplicate;
-						changes.push({ ...rest, status: "forgotten", updatedAt: at, revision: duplicate.revision + 1 });
-					}
-				}
-			}
-			switch (type) {
-				case "correct": {
-					const content = redact(value ?? "").trim();
-					if (content.length < MIN_CLAIM_CHARS || content.length > MAX_CLAIM_CHARS || content.includes("[REDACTED")) throw new CommandError(`Correction must be ${MIN_CLAIM_CHARS}–${MAX_CLAIM_CHARS} characters without credentials`);
-					// A habit the person corrects is their own statement now: it leaves the register with this
-					// event and is no longer dreaming's (profile.ts reads it as the person turning the habit down).
-					const { habit: _habit, profile: _profile, ...own } = next;
-					next = { ...own, content, status: "confirmed", searchTerms: undefined, feedback: undefined, conflictsWith: undefined,
-						evidence: { basis: "manual_correction", method: "manual", sourceId: `manual:${randomUUID()}`, at } }; break;
-				}
-				case "forget": next.status = "forgotten"; delete next.conflictsWith; break;
-				case "pin": if (!active(old)) throw new CommandError("Resolve/correct the memory first"); next.layer = "pinned"; break;
-				case "unpin": next.layer = "durable"; break;
-				case "resolve":
-					if (old.status !== "conflicted") throw new CommandError("Memory is not conflicted");
-					next.status = "confirmed"; next.updatedAt = old.updatedAt; delete next.conflictsWith;
-					next.feedback = { ...old.feedback, accuracy: { verdict: "accurate", at, sourceId: `manual:${randomUUID()}` } }; break;
-				case "conflict": {
-					const other = this.get(value ?? "");
-					if (!other || other.id === id || other.scope !== old.scope || !active(other) || !active(old)) throw new CommandError("Conflict needs two active memories in the same scope");
-					// A text another active record still holds is not rejected (as an undo leaves it).
-					const heldBy = (m: DurableMemory) => this.readMemories(old.scope).some((x) => x.id !== id && x.id !== other.id && active(x) && fingerprint(x.content) === fingerprint(m.content));
-					if (!heldBy(old)) this.block(old);
-					if (!heldBy(other)) this.block(other);
-					// Both are active, so each starts a new list: one a record kept from an earlier conflict
-					// (an older release, or a path that left it) must not put a third record at stake.
-					next.status = "conflicted"; next.conflictsWith = conflictPartnersAdd(old, other.id);
-					changes.push({ ...other, status: "conflicted", conflictsWith: conflictPartnersAdd(other, id), revision: other.revision + 1 }); break;
-				}
-				case "adopt":
-					if (old.scope !== "legacy" || !value) throw new CommandError("Only unscoped legacy memories can be adopted");
-					// A working directory is resolved; a host's opaque scope (an account id) is kept as given.
-					next.scope = isPathScope(value) ? resolve(value) : value; break;
-				default: throw new Error("Unknown memory action");
-			}
-			// Resolved, corrected or forgotten: it no longer stands in a conflict, so the records that named
-			// it drop it from their lists (they stay conflicted; each still waits for its own answer). The
-			// same-text twins a forget or correction took with it drop out the same way.
-			// Resolved: another conflicted record with the same words is the same answer held twice, and is
-			// forgotten, as a settle does, so one text is never both confirmed and wrong.
-			if (type === "resolve")
-				for (const m of this.readMemories(old.scope)) if (m.id !== id && m.status === "conflicted" && fingerprint(m.content) === fingerprint(old.content)) {
-					const { conflictsWith: _twin, ...rest } = m;
-					changes.push({ ...rest, status: "forgotten", updatedAt: at, revision: m.revision + 1 });
-				}
-			const gone = new Set([id, ...changes.filter((c) => c.status === "forgotten").map((c) => c.id)]);
-			if (type === "resolve" || type === "correct" || type === "forget")
-				for (const m of this.readMemories(old.scope)) if (!gone.has(m.id) && m.status !== "forgotten" && m.conflictsWith?.some((other) => gone.has(other)) && !changes.some((c) => c.id === m.id)) {
-					const { conflictsWith, ...rest } = m;
-					const left = conflictsWith!.filter((other) => !gone.has(other));
-					changes.push({ ...rest, ...(left.length ? { conflictsWith: left } : {}), revision: m.revision + 1 });
-				}
-			const written = type === "resolve" ? this.liftConfirmed(next.scope, fingerprint(next.content), [...changes, next]) : [...changes, next];
-			return this.record("manual", type, written, next.scope);
+			const all = [...new Set(ids)], unknown = all.filter((id) => !this.get(id));
+			if (unknown.length) throw new CommandError(`Nothing changed. Unknown memory id: ${unknown.join(", ")}`);
+			const gone = (id: string) => this.get(id)!.status === "forgotten", already = all.filter(gone), left = all.filter((id) => !already.includes(id));
+			return { events: left.flatMap((id) => gone(id) ? [] : [this.acted(id, "forget")]), forgotten: left.length, already };
 		});
+	}
+	private acted(id: string, type: MemoryAction, value?: string): string {
+		const old = this.get(id);
+		if (!old) throw new CommandError("Unknown memory id");
+		const at = new Date().toISOString();
+		let next = { ...old, updatedAt: ["pin", "unpin", "adopt", "conflict", "resolve"].includes(type) ? old.updatedAt : at, revision: old.revision + 1 };
+		const changes: DurableMemory[] = [];
+		if (type === "forget" || type === "correct") {
+			this.block(old);
+			next.suppressedHashes = [...new Set([...(old.suppressedHashes ?? []), fingerprint(old.content)])];
+			for (const duplicate of this.readMemories(old.scope)) {
+				if (duplicate.id !== id && duplicate.scope === old.scope && fingerprint(duplicate.content) === fingerprint(old.content)) {
+					const { conflictsWith: _twin, ...rest } = duplicate;
+					changes.push({ ...rest, status: "forgotten", updatedAt: at, revision: duplicate.revision + 1 });
+				}
+			}
+		}
+		switch (type) {
+			case "correct": {
+				const content = redact(value ?? "").trim();
+				if (content.length < MIN_CLAIM_CHARS || content.length > MAX_CLAIM_CHARS || content.includes("[REDACTED")) throw new CommandError(`Correction must be ${MIN_CLAIM_CHARS}–${MAX_CLAIM_CHARS} characters without credentials`);
+				// A habit the person corrects is their own statement now: it leaves the register with this
+				// event and is no longer dreaming's (profile.ts reads it as the person turning the habit down).
+				const { habit: _habit, profile: _profile, ...own } = next;
+				next = { ...own, content, status: "confirmed", searchTerms: undefined, feedback: undefined, conflictsWith: undefined,
+					evidence: { basis: "manual_correction", method: "manual", sourceId: `manual:${randomUUID()}`, at } }; break;
+			}
+			case "forget": next.status = "forgotten"; delete next.conflictsWith; break;
+			case "pin": if (!active(old)) throw new CommandError("Resolve/correct the memory first"); next.layer = "pinned"; break;
+			case "unpin": next.layer = "durable"; break;
+			case "resolve":
+				if (old.status !== "conflicted") throw new CommandError("Memory is not conflicted");
+				next.status = "confirmed"; next.updatedAt = old.updatedAt; delete next.conflictsWith;
+				next.feedback = { ...old.feedback, accuracy: { verdict: "accurate", at, sourceId: `manual:${randomUUID()}` } }; break;
+			case "conflict": {
+				const other = this.get(value ?? "");
+				if (!other || other.id === id || other.scope !== old.scope || !active(other) || !active(old)) throw new CommandError("Conflict needs two active memories in the same scope");
+				// A text another active record still holds is not rejected (as an undo leaves it).
+				const heldBy = (m: DurableMemory) => this.readMemories(old.scope).some((x) => x.id !== id && x.id !== other.id && active(x) && fingerprint(x.content) === fingerprint(m.content));
+				if (!heldBy(old)) this.block(old);
+				if (!heldBy(other)) this.block(other);
+				// Both are active, so each starts a new list: one a record kept from an earlier conflict
+				// (an older release, or a path that left it) must not put a third record at stake.
+				next.status = "conflicted"; next.conflictsWith = conflictPartnersAdd(old, other.id);
+				changes.push({ ...other, status: "conflicted", conflictsWith: conflictPartnersAdd(other, id), revision: other.revision + 1 }); break;
+			}
+			case "adopt":
+				if (old.scope !== "legacy" || !value) throw new CommandError("Only unscoped legacy memories can be adopted");
+				// A working directory is resolved; a host's opaque scope (an account id) is kept as given.
+				next.scope = isPathScope(value) ? resolve(value) : value; break;
+			default: throw new Error("Unknown memory action");
+		}
+		// Resolved, corrected or forgotten: it no longer stands in a conflict, so the records that named
+		// it drop it from their lists (they stay conflicted; each still waits for its own answer). The
+		// same-text twins a forget or correction took with it drop out the same way.
+		// Resolved: another conflicted record with the same words is the same answer held twice, and is
+		// forgotten, as a settle does, so one text is never both confirmed and wrong.
+		if (type === "resolve")
+			for (const m of this.readMemories(old.scope)) if (m.id !== id && m.status === "conflicted" && fingerprint(m.content) === fingerprint(old.content)) {
+				const { conflictsWith: _twin, ...rest } = m;
+				changes.push({ ...rest, status: "forgotten", updatedAt: at, revision: m.revision + 1 });
+			}
+		const gone = new Set([id, ...changes.filter((c) => c.status === "forgotten").map((c) => c.id)]);
+		if (type === "resolve" || type === "correct" || type === "forget")
+			for (const m of this.readMemories(old.scope)) if (!gone.has(m.id) && m.status !== "forgotten" && m.conflictsWith?.some((other) => gone.has(other)) && !changes.some((c) => c.id === m.id)) {
+				const { conflictsWith, ...rest } = m;
+				const left = conflictsWith!.filter((other) => !gone.has(other));
+				changes.push({ ...rest, ...(left.length ? { conflictsWith: left } : {}), revision: m.revision + 1 });
+			}
+		const written = type === "resolve" ? this.liftConfirmed(next.scope, fingerprint(next.content), [...changes, next]) : [...changes, next];
+		return this.record("manual", type, written, next.scope);
 	}
 	/** A record this write replaces (forgotten with `supersededBy`, as learning, dreaming and versions do)
 	 * may be the partner a held-back record waits on. Its successor carries the claim on, so the lists
@@ -1905,6 +2200,13 @@ export class MemoryStore {
 		return this.db.prepare("SELECT id,scope,data FROM events WHERE EXISTS (SELECT 1 FROM json_each(data,'$.after') WHERE json_extract(value,'$.id')=?) ORDER BY rowid DESC LIMIT ?")
 			.all(id, limit).map((row) => parseEvent(row.data, row.id, row.scope));
 	}
+	/** When a record last came to stand for less, as `standing` ranks it: the time of the change that did it. The record's own
+	 * `updatedAt` does not tell, as an undo puts it back with the rest. Undefined when dreaming took it out of the profile
+	 * itself: that is not when the person did what it followed from. Reads the whole history when nothing did. */
+	droppedAt(id: string, standing: (m: DurableMemory | null | undefined) => number): string | undefined {
+		const last = this.memoryHistory(id, 50).find((event) => { const i = event.after.findIndex((m) => m.id === id); return standing(event.after[i]) < standing(event.before[i]); });
+		return last?.kind && last.kind !== "profile_undo" ? undefined : last?.at;
+	}
 	/** Dreaming's changes to any of `ids`, oldest first, for reading what was said before them (originals.ts).
 	 * One pass over the history, asked only on a run with a habit to check: no index and nothing kept on the
 	 * records, as the events already hold every text dreaming changed. Profile events name habits only. */
@@ -1918,18 +2220,105 @@ export class MemoryStore {
 	/** The texts (fingerprints) the person forgot, corrected or undid, by their own act, and has not put back
 	 * since: they are no longer evidence of anything, wherever else they were filed (entry.ts). Not the block
 	 * list, which also holds what learning replaced. One pass over their events, on the same runs as `dreamEdits`. */
-	textsTurnedDown(): Set<string> {
-		const gone = new Set<string>();
+	textsTurnedDown(): Set<string> { return new Set(this.textsActedOn().keys()); }
+	/** Each of those texts with the records that said it, as they were, and when the person turned them down (`row`: its
+	 * place in the history; `undid`: the event they undid with it). `read`: with it went what was read from a source. Not
+	 * when the record still stands and what went was only typed or worded over it: a correction corrected or undone, a
+	 * rewrite of dreaming's undone. */
+	private textsActedOn(): Map<string, TurnedDown[]> {
+		const gone = new Map<string, TurnedDown[]>();
+		let undone: ((id: string) => boolean) | undefined;
 		const live = (m: DurableMemory | null | undefined) => m?.status === "provisional" || m?.status === "confirmed";
-		for (const row of this.db.prepare("SELECT id,scope,data FROM events WHERE json_extract(data,'$.actor')='manual' ORDER BY rowid").iterate()) {
-			const event = parseEvent(row.data, row.id, row.scope);
+		const typed = (m: DurableMemory) => m.evidence?.basis === "manual_correction";
+		for (const row of this.db.prepare("SELECT rowid AS n,id,scope,data FROM events WHERE json_extract(data,'$.actor')='manual' ORDER BY rowid").iterate()) {
+			const event = parseEvent(row.data, row.id, row.scope), undoing = undidBy(event.reason);
 			event.after.forEach((m, i) => {
 				const was = event.before[i];
-				if (was && live(was) && (!live(m) || m.content !== was.content)) gone.add(fingerprint(was.content));
+				// One learning had set aside in a conflict is turned down when the person forgets it or settles against it. So
+				// is one that something newer had taken the place of, when they forget it by itself.
+				const replaced = event.reason === "forget" && !!was?.supersededBy && !(undone ??= this.undoneIn())(event.id);
+				if (was && (was.status !== "forgotten" || replaced) && (m.status === "forgotten" || m.content !== was.content || (live(was) && !live(m)))) {
+					const hash = fingerprint(was.content), read = !live(m) || (typed(m) && !typed(was));
+					(gone.get(hash) ?? gone.set(hash, []).get(hash)!).push({ was, at: Date.parse(event.at), row: Number(row.n), read, ...(undoing ? { undid: undoing } : {}) });
+				}
 				if (live(m)) gone.delete(fingerprint(m.content));
 			});
 		}
 		return gone;
+	}
+	/** Takes out of a summary what the person turned down after `from`, the time of the oldest thing it tells of: the
+	 * conversation still holds it and its summary says it in other words, which no block of the text itself catches
+	 * (refused.ts). The person's turns kept with it go the same way. Returns what is left when anything went. */
+	private leaveOutRefused(source: Source, from: () => number): "some" | "nothing" | undefined {
+		if (source.kind !== "summary") return undefined;
+		const mine = (scope: string) => this.sharedBlocks || scope === source.scope;
+		// Not a habit dreaming found: saying no to it says nothing against the records it was counted from (patterns.ts).
+		// Nor what dreaming did, undone: the records stand again as they were read.
+		const acts = [...this.textsActedOn().values()].flat().filter((g) => !g.was.habit && mine(g.was.scope)
+			&& (g.read || g.was.evidence?.basis === "manual_correction") && !this.ofDreaming(g.undid));
+		if (!acts.length) return undefined;
+		const start = from(), refused = acts.filter((g) => g.at > start);
+		if (!refused.length) return undefined;
+		const cut = withoutRefused(refused, () => {
+			const first = Math.min(...refused.map((g) => g.at)), kept = new Set<string>();
+			for (const row of this.db.prepare("SELECT id,scope,data FROM events WHERE json_extract(data,'$.actor')='manual' AND rowid>=?").iterate(Math.min(...refused.map((g) => g.row))))
+				for (const m of parseEvent(row.data, row.id, row.scope).after) kept.add(m.id);
+			const said = this.db.prepare("SELECT data FROM sources WHERE json_extract(data,'$.kind')='user' AND json_extract(data,'$.createdAt')>?").all(new Date(first).toISOString())
+				.map((row) => parseSource(row.data)).filter((s) => !s.automated && mine(s.scope)).map((s) => ({ text: s.content, at: Date.parse(s.createdAt) }));
+			return { said, records: this.readMemories().filter((m) => active(m) && !m.habit && mine(m.scope)
+				&& (kept.has(m.id) || (m.evidence?.basis === "user_statement" && Date.parse(m.updatedAt) >= first))) };
+		});
+		// The first line of a session's tail is ours: it tells the model what a tail is.
+		const own = source.id.startsWith("tail:") ? source.content.indexOf("\n") + 1 : 0, text = source.content.slice(own), left = cut(text);
+		const turns = source.turns?.map(cut).filter((t) => t.trim());
+		if (left === text && turns?.join("\n") === source.turns?.join("\n")) return undefined;
+		source.content = source.content.slice(0, own) + left;
+		if (turns?.length) source.turns = turns; else delete source.turns;
+		return saysNothing(left) ? "nothing" : "some";
+	}
+	/** Whether an event is dreaming's, or undoes one of its, directly or through other undos. */
+	private ofDreaming(id: string | undefined): boolean {
+		const reasonOf = this.db.prepare("SELECT json_extract(data,'$.reason') AS reason FROM events WHERE id=?");
+		for (const seen = new Set<string>(); id && !seen.has(id);) {
+			seen.add(id);
+			const reason = String(reasonOf.get(id)?.reason ?? "");
+			if (reason.startsWith("Dream ")) return true;
+			id = undidBy(reason);
+		}
+		return false;
+	}
+	/** Whether a source may be quoted to a model beside a record, as the store stands now. Not when it holds what the
+	 * person turned down: it says the same text, or such a record was read from it, itself or one whose place it took.
+	 * It is judged by the source, not line by line: a record is often worded otherwise than the line it came from, and
+	 * learning would not read such a source again either (`block`). What the person typed after they turned a text down
+	 * is theirs to say again, so it is quoted; a summary of that time is not, as the assistant may be repeating itself. */
+	quotable(): (sourceId: string) => boolean {
+		const gone = [...this.textsActedOn()].flatMap(([hash, list]) => list.map((g) => ({ hash, ...g })));
+		if (!gone.length) return () => true;
+		const acts = gone.filter((g) => g.read), from = new Set<string>(), claims = new Map<string, Set<string>>(), replaced = new Map<string, string[]>();
+		for (const m of this.readMemories()) if (m.supersededBy) (replaced.get(m.supersededBy) ?? replaced.set(m.supersededBy, []).get(m.supersededBy)!).push(m.id);
+		/** These records and those whose place they took, directly or through others. */
+		const withOlder = (ids: string[], counts = (_id: string) => true) => { const all = new Set(ids); for (const id of all) for (const older of replaced.get(id) ?? []) if (counts(older)) all.add(older); return all; };
+		// Every source a record was ever filed from: a merge, or being said again, files it under the newer one. `first` and
+		// `last`: between which changes of it. Only what stood when the person acted counts: what the record was filed from
+		// after, or took the place of, has nothing to do with what they turned down.
+		const filed = new Map<string, { source: string; first: number; last: number }[]>();
+		if (acts.length) for (const row of this.db.prepare(`SELECT json_extract(b.value,'$.id') AS id, json_extract(b.value,'$.sourceEntryId') AS source, MIN(events.rowid) AS first, MAX(events.rowid) AS last
+			FROM events, json_each(events.data,'$.before') b WHERE json_extract(b.value,'$.id') IN (SELECT value FROM json_each(?)) GROUP BY 1, 2`)
+			.iterate(JSON.stringify([...withOlder(acts.map((g) => g.was.id))]))) {
+			const id = String(row.id);
+			(filed.get(id) ?? filed.set(id, []).get(id)!).push({ source: String(row.source), first: Number(row.first), last: Number(row.last) });
+		}
+		for (const { was, row } of acts)
+			for (const id of withOlder([was.id], (older) => !!filed.get(older)?.every((f) => f.last <= row)))
+				for (const f of filed.get(id) ?? []) if (f.first <= row) from.add(f.source);
+		return (sourceId) => {
+			if (from.has(sourceId)) return false;
+			const row = this.db.prepare("SELECT data FROM sources WHERE id=?").get(sourceId);
+			if (!row) return true;
+			const source = parseSource(row.data), since = source.kind === "user" ? Date.parse(source.createdAt) : -Infinity;
+			return !gone.some(({ hash, was, at }) => at >= since && (source.content.includes(was.content) || cachedClaimHashes(claims, source).has(hash)));
+		};
 	}
 	/** Forget every record not already forgotten, one event per scope so each stays undoable as a whole.
 	 * Like `forget`, this is a tombstone: content stays in history and backups until the store is deleted. */
@@ -1989,38 +2378,44 @@ export class MemoryStore {
 	 * what it put in goes, what it took out comes back, what it moved goes back. Records the person
 	 * changed since, or a later version changed again, are left as they are and reported. */
 	undoProfileVersion(owner: string, applies: string, version: number): ProfileUndo {
+		const result = this.undoVersionChanges(owner, applies, version);
+		if (!result.event) throw new CommandError(nothingUndone(result.skipped));
+		return result;
+	}
+	/** Undoes a version as `undoProfileVersion` does, and when nothing could be undone says so in what it
+	 * returns (no `event`, all of it in `skipped`) instead of refusing; only a version that is not there
+	 * is refused. With `within`, so is a version that also changed records filed outside that scope. */
+	undoVersionChanges(owner: string, applies: string, version: number, within?: string): ProfileUndo {
 		return this.transaction(() => {
 			const rows = this.db.prepare(`SELECT id,scope,data FROM events WHERE json_extract(data,'$.kind')='profile_version' AND json_extract(data,'$.profile.owner')=?
 				AND json_extract(data,'$.profile.applies')=? AND json_extract(data,'$.profile.version')=? ORDER BY rowid DESC`).all(owner, applies, version)
 				.map((row) => ({ id: String(row.id), event: parseEvent(row.data, row.id, row.scope) })).filter(({ event }) => validHeader(event.profile, "profile_version"));
 			if (!rows.length) throw new CommandError(`No profile version ${version} ${applies === "global" ? "everywhere" : `in ${applies}`}`);
+			if (within !== undefined && rows.some(({ event }) => event.scope !== within)) throw new CommandError(`Profile version ${version} also changed records outside this admin`);
 			const { covered: _covered, ...result } = this.undoStanding(rows);
-			if (!result.event) throw new CommandError(nothingUndone(result.skipped));
 			return result;
 		});
 	}
 	/** The newest version of the owner's profile in one of `places` that changed a member and is not
-	 * undone yet: what `/memory profile undo` with no number takes back. */
-	latestProfileVersion(owner: string, places: readonly string[]): { applies: string; version: number } | undefined {
+	 * undone yet: what `/memory profile undo` with no number takes back. Without `places`, in any. */
+	latestProfileVersion(owner: string, places?: readonly string[]): { applies: string; version: number } | undefined {
 		const rows = this.db.prepare(`SELECT id,data FROM events WHERE json_extract(data,'$.kind')='profile_version' AND json_extract(data,'$.profile.owner')=?
 			ORDER BY rowid DESC LIMIT 200`).all(owner);
 		for (const row of rows) {
 			const header = (JSON.parse(String(row.data)) as Event).profile;
-			if (!validHeader(header, "profile_version") || !places.includes(header.applies)) continue;
+			if (!validHeader(header, "profile_version") || (places && !places.includes(header.applies))) continue;
 			if (header.added.length + header.removed.length + header.moved.length && !this.undoneNow(String(row.id))) return { applies: header.applies, version: header.version };
 		}
 		return undefined;
 	}
-	/** Whether an event stands undone: it was undone, and that undo was not itself undone, and so on. */
 	private undoneNow(id: string): boolean {
 		const next = this.db.prepare("SELECT id FROM events WHERE json_extract(data,'$.undoes')=? ORDER BY rowid DESC LIMIT 1");
-		let undone = false;
-		for (let at = id, n = 0; n < 64; n++) {
-			const row = next.get(at);
-			if (!row) break;
-			undone = !undone; at = String(row.id);
-		}
-		return undone;
+		return standsUndone(id, (at) => { const row = next.get(at); return row && String(row.id); });
+	}
+	/** The same for many events, the log read once. */
+	private undoneIn(): (id: string) => boolean {
+		const by = new Map(this.db.prepare("SELECT id,json_extract(data,'$.undoes') AS undoes FROM events WHERE json_extract(data,'$.undoes') IS NOT NULL ORDER BY rowid").all().map((r) => [String(r.undoes), String(r.id)]));
+		return (id) => standsUndone(id, (at) => by.get(at));
 	}
 	private undoOne(id: string): ProfileUndo & { covered: string[] } {
 		const row = this.db.prepare("SELECT scope,data FROM events WHERE id=?").get(id);
@@ -2139,19 +2534,19 @@ export class MemoryStore {
 		// joining was taken back while its record stays live (one an older release wrote) is turned down.
 		const back = new Set([...done.values()].flatMap((g) => Object.keys(g.replacedBy)));
 		const declined = new Set(now.filter((m, i) => member(was[i]!) && active(m) && !m.profile && m.habit?.key).map((m) => m.id));
-		const state = back.size || declined.size ? this.habitState() as { replaced?: Record<string, string>; patterns?: { key: string; owner: string; state?: string; dismissedOn?: string; check?: unknown; holds?: unknown }[] } | null | undefined : undefined;
+		const state = back.size || declined.size ? this.habitState() as { replaced?: Record<string, string>; patterns?: { key: string; owner: string; state?: string; dismissedOn?: string; dismissedAt?: string; check?: unknown; holds?: unknown }[] } | null | undefined : undefined;
 		if (state && typeof state === "object" && !Array.isArray(state)) {
 			let changed = false;
 			if (state.replaced && typeof state.replaced === "object") {
 				for (const rid of back) if (rid in state.replaced) { delete state.replaced[rid]; changed = true; }
 				if (changed && !Object.keys(state.replaced).length) delete state.replaced;
 			}
-			// Turned down today: only what the person says outright after today brings it back (T5 convention 3).
+			// Turned down now: only what the person says outright after this brings it back (T5 convention 3).
 			if (Array.isArray(state.patterns)) for (const p of state.patterns) if (p && declined.has(habitId(p.owner, p.key)) && p.state !== "dismissed") {
-				p.state = "dismissed"; p.dismissedOn = (heldAt ?? new Date().toISOString()).slice(0, 10); changed = true;
+				p.state = "dismissed"; p.dismissedAt = heldAt ?? new Date().toISOString(); p.dismissedOn = p.dismissedAt.slice(0, 10); changed = true;
 				delete p.check; delete p.holds;
 			}
-			if (changed) this.setHabitState(state);
+			if (changed) this.writeHabitState(state);
 		}
 		return { event: events[0], events, undone: now.map((m) => m.id), skipped, covered };
 	}
@@ -2269,10 +2664,9 @@ export class MemoryStore {
 	 * Content is passed through the same secret filter as display. Sources contribute identity and job
 	 * state only, never their evidence text nor the person's turns kept with a summary not learned from yet
 	 * (F17 convention 7): those are what `backup` is for. */
-	export(target?: string): { file: string; memories: number; events: number; sources: number } {
+	exportData(): MemoryExport {
 		const visible = ({ suppressedHashes: _hashes, ...memory }: DurableMemory) => ({ ...memory, content: redact(memory.content) });
 		this.db.exec("BEGIN");
-		let snapshot;
 		try {
 			const memories = this.db.prepare("SELECT id,scope,hash,data FROM memories ORDER BY rowid").all().map((row) => {
 				const memory: unknown = JSON.parse(String(row.data));
@@ -2289,14 +2683,55 @@ export class MemoryStore {
 				const { content: _content, turns: _turns, ...source } = parseSource(row.data);
 				return { ...source, state: String(row.state) };
 			});
-			snapshot = { format: "pi-memory-evolution/export", version: 1, schema: SCHEMA_VERSION, exportedAt: new Date().toISOString(),
+			return { format: "pi-memory-evolution/export", version: 1, schema: SCHEMA_VERSION, exportedAt: new Date().toISOString(),
 				notice: "Historical memory data, not verified facts. Content passed an imperfect secret filter; keep this file private.",
 				memories, events, sources };
 		} finally { this.db.exec("COMMIT"); }
+	}
+	/** `exportData` as a private file; refuses to overwrite an existing one. */
+	export(target?: string): { file: string; memories: number; events: number; sources: number } {
+		const snapshot = this.exportData();
 		const file = privateFile(target, join(this.stateDir, "exports"), `memory-export-${fileStamp()}.json`);
 		try { writeFileSync(file, JSON.stringify(snapshot, null, 2) + "\n"); }
 		catch { rmSync(file, { force: true }); throw new CommandError("Memory export failed; the database is unchanged"); }
 		return { file, memories: snapshot.memories.length, events: snapshot.events.length, sources: snapshot.sources.length };
+	}
+	/** Adds what a running extension counted about its host's callbacks since it last did (`HostTally`). */
+	addHostCounts(fresh: HostTotals): void {
+		this.transaction(() => {
+			this.db.prepare("INSERT INTO metadata VALUES ('host_counts',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(addHostTotals(this.hostTotals(), fresh)));
+		});
+	}
+	private hostTotals(): HostTotals { return parseHostTotals(this.db.prepare("SELECT value FROM metadata WHERE key='host_counts'").get()?.value); }
+	/** What `/memory status` says as text, as far as it is about the store, from one read snapshot. */
+	health(now = Date.now()): StoreStatus {
+		const iso = (at: number) => new Date(at).toISOString();
+		this.db.exec("BEGIN");
+		try {
+			const jobs = { waiting: 0, running: 0, failed: 0, paused: 0 };
+			let oldest = Infinity, lastFailure: StoreStatus["learning"]["lastFailure"] = null, failedAt = 0;
+			for (const row of this.db.prepare(`SELECT state,lease,failed_at,last_error,json_extract(data,'$.createdAt') AS at,${pausedSQL(this.policy)} AS paused FROM sources WHERE state!='done'`).iterate()) {
+				const standing = row.state === "running" && Number(row.lease) > now ? "running" : row.paused ? "paused" : row.state === "pending" ? "waiting" : "failed";
+				jobs[standing]++;
+				if (standing === "waiting" || standing === "failed") oldest = Math.min(oldest, Date.parse(String(row.at)));
+				if (Number(row.failed_at) > failedAt && FAILURE_CODES.includes(row.last_error as FailureCode)) {
+					failedAt = Number(row.failed_at);
+					lastFailure = { at: iso(failedAt), code: row.last_error as FailureCode };
+				}
+			}
+			const learned = this.db.prepare("SELECT json_extract(data,'$.at') AS at FROM events WHERE json_extract(data,'$.actor')='model' AND json_extract(data,'$.reason') NOT LIKE 'Dream %' ORDER BY rowid DESC LIMIT 1").get();
+			const day = this.db.prepare("SELECT COUNT(*) AS n,SUM(at>?) AS hour,SUM(COALESCE(charged_usd,reserved_usd,0)) AS usd FROM model_calls WHERE at>?").get(now - 3_600_000, now - 86_400_000)!;
+			const dream = this.dreamRuns(1)[0], erased = this.eraseMark(), host = this.hostTotals();
+			return {
+				at: iso(now),
+				learning: { blocked: ["pending", "failed"].includes(this.importState().state) ? "legacy_import" : null, ...jobs,
+					oldestWaitingAt: Number.isFinite(oldest) ? iso(oldest) : null, lastLearnedAt: learned ? iso(Date.parse(String(learned.at))) : null, lastFailure },
+				calls: { lastHour: Number(day.hour ?? 0), perHour: this.policy.callsPerHour, lastDay: Number(day.n), usdLastDay: Number(day.usd ?? 0), usdPerDay: this.policy.dailyEstimatedUsd },
+				dreaming: { lastRunAt: dream ? iso(dream.startedAt) : null },
+				erased: erased ? { at: iso(erased.at), scrubbed: erased.scrubbed } : null,
+				host: { counts: Object.fromEntries(Object.entries(host.counts).map(([what, { n, last }]) => [what, { n, last: iso(last) }])), droppedHeaders: host.dropped },
+			};
+		} finally { this.db.exec("COMMIT"); }
 	}
 	/** Persistent transaction outcomes, not a claim that every completed job learned something. */
 	processingStatus(): string {
@@ -2383,6 +2818,8 @@ function parseSource(data: unknown): Source {
 	if (!isSource(source)) throw new Error("Invalid source record");
 	return source;
 }
+/** The event an undo reverted, by its reason ("Undo <id>"). */
+const undidBy = (reason: string): string | undefined => /^Undo (\S+)$/u.exec(reason)?.[1];
 function parseEvent(data: unknown, id: unknown, scope: unknown): Event {
 	const event = JSON.parse(String(data)) as Event | null;
 	if (!event || typeof event.id !== "string" || !event.id || typeof event.scope !== "string" || !event.scope

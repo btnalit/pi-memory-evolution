@@ -4,7 +4,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
-import memoryEvolution, { type MemoryEvolutionDependencies } from './index.ts';
+import memoryEvolution, { createMemoryEvolution, openMemoryAdmin, type HostDigest, type HostResident, type MemoryEvolutionDependencies } from './index.ts';
 import { MemoryStore, type Source } from './memory/memory-store.ts';
 import { DEFAULT_DREAM_POLICY } from './memory/dream-policy.ts';
 import { runDream } from './memory/dream.ts';
@@ -114,14 +114,17 @@ test('the first session that shows the block says so once: what is kept meanwhil
 
 test('it is not said where no line is shown, nor by a host, and neither marks it said', async () => {
 	const told = (f: { store: <T>(fn: (s: MemoryStore) => T) => Promise<T> }) => f.store((s) => !s.takeResidentNotice());
-	for (const [policy, options] of [[{ resident: false }], [{ habits: false }], [undefined, { policy: { dream: { habits: true, resident: true } } }], [undefined, { host: true }]] as [Partial<typeof DEFAULT_DREAM_POLICY> | undefined, Partial<MemoryEvolutionDependencies>?][]) {
+	const given: string[] = [];
+	for (const [policy, options] of [[{ resident: false }], [{ habits: false }], [undefined, { policy: { dream: { habits: true, resident: true } } }], [undefined, { host: true }],
+		[undefined, { policy: { dream: { habits: true, resident: true } }, onNotice: (n) => { given.push(n.text); } }]] as [Partial<typeof DEFAULT_DREAM_POLICY> | undefined, Partial<MemoryEvolutionDependencies>?][]) {
 		const f = await load(policy, options);
 		try {
 			await f.prompt('hello');
-			assert.ok(!f.notes.some((n) => n.includes('in front of every session')), JSON.stringify([policy, options]));
+			assert.ok(![...f.notes, ...given].some((n) => n.includes('in front of every session')), JSON.stringify([policy, options]));
 			assert.equal(await told(f), false, JSON.stringify([policy, options]));
 		} finally { await f.close(); }
 	}
+	assert.ok(given.some((text) => text.startsWith('Profile ')), 'a host that takes the notices is given the profile\'s news alone');
 	// On, and nothing in the profile for this place: the block is empty.
 	const f = await load(undefined);
 	try {
@@ -296,27 +299,246 @@ test('a probe setting out of range in dream.json is read as 4 and said in the ru
 	} finally { await f.close(); }
 });
 
-test('a host that takes the digest itself gets no block, so the dream marks no habit as in it and the probe counts nothing (F13)', async () => {
-	for (const takesDigest of [true, false]) {
+test('a host that takes the digest itself and not the block has none, so the dream marks no habit as in it and the probe counts nothing (F13)', async () => {
+	for (const [placed, callbacks] of [[false, { onDigest: () => {} }], [true, {}], [true, { onDigest: () => {}, onResident: () => {} }]] as [boolean, Partial<MemoryEvolutionDependencies>][]) {
 		const inputs: { habits?: { id: string; resident?: boolean }[] }[] = [];
 		const model = grouping([CHECK]);
 		const complete: CompleteMemory = async (c, system, input, ...rest) => {
 			if (system === HABIT_PROMPT) inputs.push(JSON.parse(input));
 			return model(c, system, input, ...rest);
 		};
-		const f = await load(undefined, { policy: { dream: { habits: true, resident: true } }, complete, ...(takesDigest ? { onDigest: () => {} } : {}) });
+		const f = await load(undefined, { policy: { dream: { habits: true, resident: true } }, complete, ...callbacks });
 		try {
 			// Something new to read, and seven more data days: the dream asks the model and settles a version.
 			await f.store((s) => { s.capture(said(f.project, 's4', 10, 'Run the check before a PR (s4).')); work(s, f.project, 30, 7); });
 			(f.ctx as { model?: unknown }).model = { provider: 'fake', id: 'model' };
 			await f.run('dream');
-			assert.deepEqual(inputs.at(-1)?.habits?.map((h) => !!h.resident), [!takesDigest], takesDigest ? 'no block: not marked as in it' : 'control: in the block, marked');
+			assert.deepEqual(inputs.at(-1)?.habits?.map((h) => !!h.resident), [placed], placed ? 'in the block, marked' : 'no block: not marked as in it');
 			const clock = await f.store((s) => s.profileState().state.clocks.local?.[f.project]);
 			assert.equal(clock?.version, 2, 'fixture: a version settled');
-			// The control starts counting here: the version before was settled with the block off (T8 convention 2).
-			assert.deepEqual(clock?.streak, takesDigest ? undefined : { [f.habit]: 0 }, takesDigest ? 'no block: the probe counts nothing' : 'control: counted');
+			// With a block it starts counting here: the version before was settled with the block off (T8 convention 2).
+			assert.deepEqual(clock?.streak, placed ? { [f.habit]: 0 } : undefined, placed ? 'counted' : 'no block: the probe counts nothing');
 		} finally { await f.close(); }
 	}
+});
+
+// U1 (design doc "NextTime-AI 的第二批嵌入需求"): a host that takes the digest itself gets the block through `onResident`.
+const ON = { policy: { dream: { habits: true, resident: true } } };
+/** What the host was given, in order: `digest` and `resident` hold every call's argument. */
+function taking() {
+	const digest: HostDigest[] = [], resident: HostResident[] = [], order: string[] = [];
+	return { digest, resident, order, callbacks: { onDigest: (d: HostDigest) => { digest.push(d); order.push('digest'); }, onResident: (b: HostResident) => { resident.push(b); order.push('resident'); } } };
+}
+
+test('onResident: the host is given the block on every prompt, before the digest, and the system prompt is never changed', async () => {
+	const host = taking();
+	const f = await load(undefined, { ...ON, ...host.callbacks }, true);
+	try {
+		for (const text of ['Should I run the check before I open the pull request?', '', 'Which package manager for the installs?']) assert.equal(await f.prompt(text), undefined);
+		assert.deepEqual(host.order, ['resident', 'digest', 'resident', 'digest', 'resident', 'digest'], 'an empty prompt too');
+		const [first] = host.resident;
+		const pnpm = await f.store((s) => s.readMemories().find((m) => m.profile?.basis === 'explicit')!.id);
+		assert.equal(first!.text, `${RESIDENT_HEADER}- Use pnpm for installs (stated)\n${BLOCK_LINE}`, 'exactly what a standalone install puts in the system prompt');
+		assert.deepEqual(first!.lines, [{ id: pnpm, line: '- Use pnpm for installs (stated)', basis: 'explicit' }, { id: f.habit, line: BLOCK_LINE, basis: 'inferred' }]);
+		assert.match(first!.hash!, /^[0-9a-f]{24}$/u);
+		for (const [i, block] of host.resident.entries()) {
+			assert.deepEqual([block.text, block.hash], [first!.text, first!.hash], 'the same on every prompt of the session');
+			assert.equal(block.signal, host.digest[i]!.signal, 'one signal for both');
+			assert.ok(!host.digest[i]!.ids.includes(f.habit) && !host.digest[i]!.ids.includes(pnpm) && !/Run the full check|always use pnpm/iu.test(host.digest[i]!.text ?? ''), 'the digest does not say a line again, nor the words it rests on');
+		}
+		assert.ok(await f.store((s) => s.traced('s-main')), 'written down for its session, as in a standalone install');
+		await f.run('status');
+		assert.match(f.notes.at(-1)!, /\nProfile: habits on; resident block on, handed to the host, probe every 4 versions\n/u);
+		assert.match(f.notes.at(-1)!, /\nResident block this session: 2 line\(s\), \d+ bytes/u);
+		f.newSession('s-next');
+		await f.prompt('hello');
+		assert.equal(host.resident.at(-1)!.hash, first!.hash, 'the same text has the same hash in another session');
+		await f.run(`forget ${f.habit}`);
+		await f.prompt('hello again');
+		assert.equal(host.resident.at(-1)!.text, `${RESIDENT_HEADER}- Use pnpm for installs (stated)`, 'a line the person turned down is gone at the next prompt');
+		assert.notEqual(host.resident.at(-1)!.hash, first!.hash);
+	} finally { await f.close(); }
+});
+
+test('onResident alone: the digest stays in the system prompt, the block does not go there', async () => {
+	const host = taking();
+	const f = await load(undefined, { ...ON, onResident: host.callbacks.onResident });
+	try {
+		await f.store((s) => { s.capture({ id: 'user:p1:1', scope: f.project, kind: 'user', content: 'Database port is 5432.', createdAt: ago(2) }); s.finishEvolution(s.beginEvolution('user:p1:1')!, [{ kind: 'fact', content: 'Database port is 5432.' }], 'model'); });
+		const out = await f.prompt('What is the database port?');
+		assert.match(out!, /^Base\n\n# Pi Memory\n[\s\S]*5432/u);
+		assert.ok(!out!.includes(BLOCK_LINE));
+		assert.equal(host.resident[0]!.text, `${RESIDENT_HEADER}${BLOCK_LINE}`);
+		assert.equal(await f.prompt(''), undefined);
+		assert.equal(host.resident.length, 2);
+	} finally { await f.close(); }
+});
+
+test('onResident with the block off: called all the same, with nothing to place', async () => {
+	for (const dream of [{ habits: true }, { habits: false, resident: true }]) {
+		const host = taking();
+		const f = await load(undefined, { policy: { dream }, ...host.callbacks });
+		try {
+			await f.prompt('hello');
+			assert.deepEqual([host.resident[0]!.text, host.resident[0]!.hash, host.resident[0]!.lines], [undefined, undefined, []], JSON.stringify(dream));
+		} finally { await f.close(); }
+	}
+});
+
+test('onResident: the filter is asked about each line on every prompt; a line out on probe is not handed over until the person says it again', async () => {
+	let hide = false;
+	const host = taking();
+	const f = await load(undefined, { ...ON, ...host.callbacks, filter: (m) => !(hide && m.id === f.habit) }, true);
+	const lines = () => host.resident.at(-1)!.lines.map((l) => l.line);
+	try {
+		await f.prompt('hello');
+		assert.equal(lines().length, 2);
+		hide = true;
+		await f.prompt('hello again');
+		assert.deepEqual(lines(), ['- Use pnpm for installs (stated)']);
+		hide = false;
+		await f.prompt('and again');
+		assert.equal(lines().length, 2);
+		outOnProbe(f, ago(1).slice(0, 10));
+		await f.prompt('same session');
+		assert.equal(lines().length, 2, 'fixed for the session');
+		f.newSession('s-probe');
+		await f.prompt('hello');
+		assert.deepEqual(lines(), ['- Use pnpm for installs (stated)'], 'out from the next session on');
+		await f.compact('## Constraints & Preferences\n- Run the check before a PR (s1).');
+		f.newSession('s-after');
+		await f.prompt('hello');
+		assert.equal(lines().length, 2, 'said again: back');
+	} finally { await f.close(); }
+});
+
+test('onResident and onDigest are awaited together: one that never settles costs one wait, aborts the signal and is counted; an error costs nothing', async () => {
+	const seen: HostResident[] = [], digests: HostDigest[] = [];
+	const f = await load(undefined, { ...ON, onDigestTimeoutMs: 300, onResident: (b) => { seen.push(b); return new Promise(() => {}); }, onDigest: (d) => { digests.push(d); return digests.length > 1 ? new Promise(() => {}) : undefined; } });
+	try {
+		await f.prompt('hello');
+		assert.ok(seen[0]!.signal.aborted, 'too late to place');
+		assert.equal(digests.length, 1, 'the digest does not wait for the block');
+		const started = Date.now();
+		await f.prompt('hello again');
+		assert.ok(Date.now() - started < 580, 'both hang: one wait, not two');
+		await f.run('status');
+		assert.match(f.notes.at(-1)!, /\nHost resident callback: did not finish within 0\.3s on 2 prompt\(s\)/u);
+		assert.match(f.notes.at(-1)!, /\nHost digest callback: did not finish within 0\.3s on 1 prompt\(s\)/u);
+	} finally { await f.close(); }
+	const host = taking();
+	const g = await load(undefined, { ...ON, ...host.callbacks, onResident: async () => { throw new Error('host bug'); } });
+	try {
+		assert.equal(await g.prompt('hello'), undefined);
+		assert.equal(host.digest.length, 1);
+		assert.equal(host.digest[0]!.signal.aborted, false);
+		await g.run('status');
+		assert.match(g.notes.at(-1)!, /\nHost resident callback: failed on 1 prompt\(s\)/u);
+		assert.doesNotMatch(g.notes.at(-1)!, /Host digest callback/u);
+	} finally { await g.close(); }
+});
+
+test('onResident: a block that cannot be read is handed over as none, never as the last one; so is a prompt whose recall failed', async () => {
+	const host = taking();
+	const f = await load(undefined, { ...ON, onResident: host.callbacks.onResident });
+	const { changedByPersonSince, snapshot, readMemories } = MemoryStore.prototype;
+	try {
+		await f.prompt('hello');
+		assert.ok(host.resident[0]!.text);
+		MemoryStore.prototype.changedByPersonSince = () => { throw new Error('database is locked'); };
+		await f.prompt('hello again');
+		assert.equal(host.resident[1]!.text, undefined);
+		MemoryStore.prototype.changedByPersonSince = changedByPersonSince;
+		await f.run('status');
+		assert.match(f.notes.at(-1)!, /\nResident block: could not be read on 1 prompt\(s\); the host was given none for those/u);
+		MemoryStore.prototype.readMemories = () => { throw new Error('database is locked'); };
+		assert.equal(await f.prompt('What is the database port?'), undefined, 'recall failed: no digest');
+		assert.equal(host.resident.length, 3, 'the host still hears about the prompt');
+		assert.ok(host.resident[2]!.text);
+	} finally { Object.assign(MemoryStore.prototype, { changedByPersonSince, snapshot, readMemories }); await f.close(); }
+});
+
+test('a block that cannot be read later in the session is counted for a host that takes it, and for nobody else', async () => {
+	const { changedByPersonSince } = MemoryStore.prototype;
+	for (const [options, counts] of [[{ ...ON, onResident: () => {} }, { blockUnread: 1 }], [ON, {}]] as const) {
+		const f = await load(undefined, options);
+		try {
+			await f.prompt('hello');
+			MemoryStore.prototype.changedByPersonSince = () => { throw new Error('database is locked'); };
+			await f.prompt('hello again');
+			MemoryStore.prototype.changedByPersonSince = changedByPersonSince;
+			await f.hook('agent_settled', {});
+			const { host } = await f.store((s) => s.health());
+			assert.deepEqual(Object.fromEntries(Object.entries(host.counts).map(([what, { n }]) => [what, n])), counts);
+		} finally { MemoryStore.prototype.changedByPersonSince = changedByPersonSince; await f.close(); }
+	}
+});
+
+test('a host that joins the block to the person\'s message does not make its lines the person\'s words: no session is added to the habit', async () => {
+	const sentence = 'run the full check before opening a pull request';
+	for (const [name, message, counted] of [
+		['the block in front', (block: string) => `${block}\n\nFix the login page.`, false],
+		['the block behind, no line between', (block: string) => `Fix the login page.${block}`, false],
+		['control: the person says it', () => `Fix the login page, and ${sentence}.`, true],
+	] as [string, (block: string) => string, boolean][]) {
+		const host = taking(), dreams = grouping([CHECK]);
+		const complete: CompleteMemory = async (c, system, input, ...rest) => {
+			const source = [HABIT_PROMPT, ENTRY_PROMPT].includes(system) ? undefined : (JSON.parse(input) as { source?: { kind: string; content: string } }).source;
+			if (!source) return dreams(c, system, input, ...rest);
+			return { model: 'fake/model', text: JSON.stringify({ memories: source.kind === 'summary' ? [{ kind: 'preference', content: 'Run the full check before opening a pull request, always.', quote: sentence }] : [] }) };
+		};
+		const f = await load(undefined, { ...ON, ...host.callbacks, complete });
+		try {
+			(f.ctx as { model?: unknown }).model = { provider: 'fake', id: 'model' };
+			const before = await f.store((s) => s.memory(f.habit)!.habit!.sessions);
+			f.newSession('s-joined');
+			await f.prompt('hello');
+			const content = message(host.resident[0]!.text!);
+			const user = { role: 'user', content, timestamp: Date.now() };
+			branchOf(f.ctx, [{ type: 'message', id: 'm1', message: user }]);
+			await f.prompt(content);
+			assert.equal(host.digest.at(-1)!.prompt.includes('Pi Memory'), false, `${name}: recall does not read the block either`);
+			await f.hook('agent_end', { messages: [user] });
+			await f.hook('agent_settled', {});
+			await f.compact(`## Constraints & Preferences\n- ${sentence}`);
+			await f.run('evolve');
+			await f.store((s) => {
+				assert.ok(s.readMemories().some((m) => m.evidence?.sourceId.includes('s-joined') && m.content.endsWith(', always.')), 'fixture: the summary was learned from');
+				work(s, f.project, 30, 7);
+			});
+			await f.run('dream');
+			assert.equal(await f.store((s) => s.memory(f.habit)!.habit!.sessions), before + (counted ? 1 : 0), name);
+			assert.equal(await f.store((s) => (s as unknown as { db: { prepare(q: string): { all(): unknown[] } } }).db.prepare("SELECT id FROM sources WHERE id LIKE 'user:s-joined:%'").all().length), 0, 'the block\'s lines are no statement of theirs');
+		} finally { await f.close(); }
+	}
+});
+
+test('onResident: a line handed over counts as shown to the agent, with the person\'s words it rests on, whoever places it', async () => {
+	for (const callbacks of [{ onResident: () => {} }, { onResident: () => {}, onDigest: () => {} }]) {
+		const f = await load(undefined, { ...ON, ...callbacks }, true);
+		try {
+			f.newSession('s-echo');
+			await f.prompt('');
+			await f.compact(`## Constraints & Preferences\n- ${RULE}`);
+			const seen = await f.store((s) => (s.readMemories().find((m) => m.content === RULE)!.seen ?? []).map(([session]) => session));
+			assert.ok(!seen.includes('s-echo'), 'the repeat is the agent\'s echo');
+		} finally { await f.close(); }
+	}
+});
+
+test('onResident: the block is taken out of a message before the host\'s normalizePrompt reads it, so a marker at the front of the person\'s part is still at the front', async () => {
+	const host = taking(), read: string[] = [];
+	const f = await load(undefined, { ...ON, ...host.callbacks, normalizePrompt: (t) => { read.push(t); return t.replace(/^\[route:\w+\] /u, ''); } });
+	try {
+		await f.prompt('hello');
+		await f.prompt(`${host.resident[0]!.text!}\n\n[route:fast] Fix the login page.`);
+		assert.equal(host.digest.at(-1)!.prompt, 'Fix the login page.');
+		assert.deepEqual(read.filter((t) => t.includes('habits')), [], 'the host\'s function never sees the block');
+	} finally { await f.close(); }
+});
+
+test('createMemoryEvolution refuses an onResident that is not a function', () => {
+	assert.throws(() => createMemoryEvolution({ onResident: true as never }), /onResident must be a function/u);
 });
 
 test('when the probe check fails at a session\'s first prompt, the block is fixed all the same, from the probe as stored (F14)', async () => {
@@ -393,4 +615,33 @@ test('F17: a compaction in a session that showed the block keeps what the person
 			assert.deepEqual(JSON.parse(String(row.data)).turns, ['Please always run the check before a PR.']);
 		});
 	} finally { await f.close(); }
+});
+
+// U4 (design doc, same section): the memory is erased beside a session that has the block (`MemoryAdmin.erase`).
+test('erased: the block is empty from the next prompt on and is not put together again, in the system prompt or at the host', async () => {
+	for (const placed of [true, false]) {
+		const host = taking(), f = await load({ habits: true, resident: true }, placed ? { ...ON, ...host.callbacks } : {});
+		try {
+			const line = async (text: string) => { const out = await f.prompt(text); return placed ? host.resident.at(-1)!.text : out; };
+			assert.match((await line('How do I open a pull request?'))!, /Run the full check/u, 'fixture');
+			const admin = openMemoryAdmin({ stateDir: join(f.project, 'state') });
+			try { admin.erase(); } finally { admin.close(); }
+			// The same habit, made anew before the session's next prompt. Its fixture is dated weeks back, so the erase is dated further back.
+			const db = openDatabase(join(f.project, 'state', 'memory.sqlite'));
+			try { db.exec("UPDATE metadata SET value=json_set(value,'$.at',1) WHERE key='erased'"); } finally { db.close(); }
+			await f.store(async (s) => {
+				work(s, f.project, 96, 7);
+				for (const [session, d] of [['s1', 50], ['s2', 42], ['s3', 35]] as const) s.capture(said(f.project, session, d, `Run the check before a PR (${session}).`));
+				await dreamWith(s, [CHECK]);
+				assert.ok(s.readMemories().some((m) => m.habit && m.profile), 'fixture: in the profile again');
+			});
+			assert.equal(await line('hello'), undefined);
+			if (placed) assert.deepEqual([host.resident.at(-1)!.lines, host.digest.at(-1)!.text], [[], undefined]);
+			await f.run('status');
+			assert.match(f.notes.at(-1)!, /\nResident block this session: 0 line\(s\)/u);
+			assert.equal(await line('hello again'), undefined, 'fixed for the session, empty');
+			f.newSession('s-next');
+			assert.match((await line('hello'))!, /Run the full check/u, 'a session begun since has the new one');
+		} finally { await f.close(); }
+	}
 });

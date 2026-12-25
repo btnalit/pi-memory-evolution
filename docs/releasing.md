@@ -17,8 +17,10 @@ Use Conventional Commit PR titles, such as `fix: retain work evidence` or
   development host follows Dependabot, so this lane is what keeps the documented
   "Pi 0.85+" minimum tested; `check:docs` fails if the documents and the lane disagree.
 - Workflow syntax checks with a checksum-pinned actionlint binary.
-- Build an npm tarball, `SHA256SUMS` and a source-commit/integrity manifest. Pi loads
-  TypeScript directly, so building means packaging, not compiling a second runtime.
+- Build an npm tarball, `SHA256SUMS` and a source-commit/integrity manifest. `npm run build` first compiles
+  `src/` to `lib/` (`npm run compile`), the files a host gets when it imports the package by name; Pi itself loads the TypeScript source.
+  It is a step of its own because every install and pack here runs with `--ignore-scripts`: a plain `npm pack` in a
+  fresh checkout leaves `lib/` out.
 
 The final **Quality gate** fails if any prerequisite fails, is cancelled or is skipped.
 `main` requires a PR, an up-to-date successful gate and resolved conversations, with
@@ -105,8 +107,8 @@ bytes and require investigation, not bypassing the integrity check.
 
 A cancelled or failed npm call is not proof nothing was published: the registry
 check on retry handles that case. After a successful `npm publish` the script waits up
-to five minutes for the version to become visible anonymously — npm's propagation lag has
-exceeded a minute — and only then attaches release assets; a job that fails after
+to eight minutes for the version to become visible anonymously — npm's propagation lag has
+exceeded five minutes — and only then attaches release assets; a job that fails after
 `+ pi-memory-evolution@x.y.z` was printed has published, and the retry above takes the
 already-published branch. Do not delete/recreate tags or edit registry
 metadata to disguise a failed release.

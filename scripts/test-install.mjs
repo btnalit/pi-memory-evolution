@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { MemoryStore } from '../src/memory/memory-store.ts';
 import { openDatabase } from '../src/memory/sqlite.ts';
 import { SCHEMA_VERSION } from '../src/memory/limits.ts';
+import './compile.mjs';
 import { parseNpmPack } from './lib/npm-pack.mjs';
 
 process.umask(0o077);
@@ -145,6 +146,7 @@ try {
 	// Exercise the real Git installer/update path using only file transport. Keep the real
 	// manifest + lockfile; npm runs normally, offline and without lifecycle scripts or caches.
 	cpSync(local, origin, { recursive: true });
+	rmSync(join(origin, 'lib'), { recursive: true }); // the repository holds no compiled files, and Pi needs none
 	cpSync(join(root, 'package-lock.json'), join(origin, 'package-lock.json'));
 	git('init', '-b', 'main'); git('add', '.'); git('commit', '-m', 'installation fixture');
 	const first = git('rev-parse', 'HEAD').trim();

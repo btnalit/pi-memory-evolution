@@ -57,7 +57,7 @@ node scripts/eval-profile/run.ts --rules C --detail 1 --probe 4 --groups train,h
 node scripts/eval-profile/final.ts --line2 "<名字>=<文件>;<名字>=<文件>"
 ```
 
-## 常驻块打开（0.14.0 起的默认）
+## 常驻块打开（0.16.0 起的默认）
 
 规则没有变，还是 F17 加 F18。这里补上原来没跑的 stress 组，再加一个量：停用的习惯在 `/memory profile` 的清单里还挂多久。参考 C，每档 1000 人，回声 .34（线 3 实测），探测每 4 版。没有调用模型。数据在 `docs/phase3-profile/data/resident-on/`。块开着的线 1 见 `RESULTS.md` 同名一节，那边有一格不过。
 

@@ -2,6 +2,61 @@
 
 All notable changes to pi-memory-evolution are documented here.
 
+## [0.15.0](https://github.com/btnalit/pi-memory-evolution/compare/v0.14.0...v0.15.0) (2026-12-25)
+
+
+### Features
+
+* **host:** give each digest line with its record ([#169](https://github.com/btnalit/pi-memory-evolution/issues/169)) ([71037cc](https://github.com/btnalit/pi-memory-evolution/commit/71037cc00d7443a5f7e3b3e0fa96ba11c6fc21ef))
+
+
+### Bug Fixes
+
+* **dream:** date a turned-down habit by the person's own act ([#170](https://github.com/btnalit/pi-memory-evolution/issues/170)) ([5235b11](https://github.com/btnalit/pi-memory-evolution/commit/5235b11c2f0e5c736adba58395343ad92a42db4c))
+* **learning:** keep what the person forgot or corrected out of later summaries ([#167](https://github.com/btnalit/pi-memory-evolution/issues/167)) ([61e63d7](https://github.com/btnalit/pi-memory-evolution/commit/61e63d7793a65b2711381b44a4bea6a87d135584))
+
+
+### Automation
+
+* **release:** wait longer for npm to show a published version ([#171](https://github.com/btnalit/pi-memory-evolution/issues/171)) ([391cc9b](https://github.com/btnalit/pi-memory-evolution/commit/391cc9b6eb9278f5fc2c1f1b3343d5406fe4b72c))
+
+## [0.14.0](https://github.com/btnalit/pi-memory-evolution/compare/v0.13.1...v0.14.0) (2026-12-24)
+
+
+### Features
+
+* **admin:** erase a user's memory for good, beside running Pi processes (`erase()`) ([#159](https://github.com/btnalit/pi-memory-evolution/issues/159)) ([5d7ed48](https://github.com/btnalit/pi-memory-evolution/commit/5d7ed487a116c0f1e33853f502d509fb61638eac))
+* **admin:** how the memory is doing, as plain JSON (`status()`) ([#162](https://github.com/btnalit/pi-memory-evolution/issues/162)) ([3db3855](https://github.com/btnalit/pi-memory-evolution/commit/3db38557516fc9239c375ba1bea507f55b854ba8))
+* **admin:** the person's profile and the export as an object for a host's own page ([#157](https://github.com/btnalit/pi-memory-evolution/issues/157)) ([f791fc2](https://github.com/btnalit/pi-memory-evolution/commit/f791fc2fe66e8147429255196c81fdcb000e2896))
+* **host:** choose what learning may send, and ask before each background model call (`learningFilter`, `beforeRequest`) ([#166](https://github.com/btnalit/pi-memory-evolution/issues/166)) ([54f7b78](https://github.com/btnalit/pi-memory-evolution/commit/54f7b782ae16f57ee934c8a3bed0b0bdfea6326a))
+* **host:** give a host what memory tells the person, and let it do without /memory ([#156](https://github.com/btnalit/pi-memory-evolution/issues/156)) ([3b39eed](https://github.com/btnalit/pi-memory-evolution/commit/3b39eed66665fa18917f378c4cbba4ade0852c53))
+* **host:** hand the resident block to a host that keeps its system prompt ([#154](https://github.com/btnalit/pi-memory-evolution/issues/154)) ([479ab56](https://github.com/btnalit/pi-memory-evolution/commit/479ab56939f8e7708fc812dc9fe2602f312f8cb7))
+* **host:** learn only from what is said after a time the host gives (`learnFrom`) ([#158](https://github.com/btnalit/pi-memory-evolution/issues/158)) ([786c27d](https://github.com/btnalit/pi-memory-evolution/commit/786c27df4a643a1f067e037b42afce3dfbe66de3))
+
+
+### Bug Fixes
+
+* **dream:** a record forgotten or corrected during a run is not sent in its later merge calls ([#161](https://github.com/btnalit/pi-memory-evolution/issues/161)) ([8d67951](https://github.com/btnalit/pi-memory-evolution/commit/8d679516f2892010da97eeed7768e12426348e47))
+* **dream:** a source that holds what the person forgot or corrected is not quoted any more ([#163](https://github.com/btnalit/pi-memory-evolution/issues/163)) ([850583e](https://github.com/btnalit/pi-memory-evolution/commit/850583ef597f09ddf1c341617e35c2d63e4e3731))
+* **memory:** a forgotten profile line comes back when the rule is said again, and a merge under way writes nothing forgotten back ([#165](https://github.com/btnalit/pi-memory-evolution/issues/165)) ([0a74133](https://github.com/btnalit/pi-memory-evolution/commit/0a7413369d1d2deeb1e44e10c956bbd667f42b37))
+* **routing:** ask a stand-in when no model answers about habits, and say so when none does ([#160](https://github.com/btnalit/pi-memory-evolution/issues/160)) ([3049a56](https://github.com/btnalit/pi-memory-evolution/commit/3049a563127c4180f84c8ea18d2f689f11c43285))
+
+
+### Build
+
+* ship the package compiled too, with type declarations ([#164](https://github.com/btnalit/pi-memory-evolution/issues/164)) ([38a5d85](https://github.com/btnalit/pi-memory-evolution/commit/38a5d8507a2472bba4aceef260336268f8b478dd))
+
+## [0.13.1](https://github.com/btnalit/pi-memory-evolution/compare/v0.13.0...v0.13.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **commands:** a change by hand prints the command that takes it back ([#148](https://github.com/btnalit/pi-memory-evolution/issues/148)) ([87f0add](https://github.com/btnalit/pi-memory-evolution/commit/87f0adde968dbce573897328d9bab8b7296bf568))
+* **dream:** free tidying keeps records about something else ([#150](https://github.com/btnalit/pi-memory-evolution/issues/150)) ([b44e0c4](https://github.com/btnalit/pi-memory-evolution/commit/b44e0c4b6368fd38b4e8978bc6cf501a70344b0f))
+* **recall:** a name written as one word or two is the same name ([#152](https://github.com/btnalit/pi-memory-evolution/issues/152)) ([ed8c70e](https://github.com/btnalit/pi-memory-evolution/commit/ed8c70e1d38166d6532919194d2802ce60bfe12a))
+* **recall:** find a name in any case, and do not take MySQL for PostgreSQL ([#146](https://github.com/btnalit/pi-memory-evolution/issues/146)) ([fdc8c84](https://github.com/btnalit/pi-memory-evolution/commit/fdc8c844b2ed687192b308c8e491abcf87323a21))
+* **store:** an export leaves out the person's turns that wait to be learned from ([#151](https://github.com/btnalit/pi-memory-evolution/issues/151)) ([f2e815d](https://github.com/btnalit/pi-memory-evolution/commit/f2e815dc0d600e0594213e49c7474470cc240980))
+
 ## [0.13.0](https://github.com/btnalit/pi-memory-evolution/compare/v0.12.2...v0.13.0) (2026-12-23)
 
 

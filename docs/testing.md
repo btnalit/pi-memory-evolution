@@ -12,7 +12,9 @@ npm run check
 This runs strict TypeScript checking, the `src/**/*.test.ts` regression suite,
 `scripts/*.test.mjs` release-policy tests, `check:package` and `check:automation`. Package checking asserts that the Pi manifest points to the current
 entry, host APIs remain peer dependencies, all production TypeScript sources are
-packed, and local documentation links resolve to packaged files. Test sources,
+packed, each with its compiled `lib/` file and declarations, and local documentation links resolve to packaged files. It compiles
+`lib/` first, then imports the package by name in plain Node, without type stripping, and type-checks a
+small host written in TypeScript (`scripts/fixtures/consumer/`) against the declarations. Test sources,
 helper scripts and memory state must not ship in the package.
 
 `check:package` inspects `npm pack --dry-run --json`; it does not publish to npm.
@@ -81,7 +83,7 @@ host explicitly. The script prints the tested host version. The test:
    and `/memory explain`, including schema 7, with no checkout `node_modules`.
 3. Verifies repeated installation does not duplicate the package setting, then
    removes it and confirms the command disappears while records/history remain.
-4. Creates a local Git origin from the packed files and the real lockfile. A
+4. Creates a local Git origin from the packed files, without the compiled ones, which a repository does not hold, and the real lockfile. A
    fixture-only Git URL rewrite redirects an `.invalid` URL to this origin; only
    `file` transport is permitted. No GitHub access is needed.
 5. Exercises the native Git installer and its real npm dependency step, updates to
@@ -129,6 +131,13 @@ nominates old pending states. Persisted failures, malformed model output, startu
 recovery and the real 15-second timer are also exercised; only synthetic retry due
 times are accelerated.
 
+A second script, `scripts/test-pi-host.mjs`, runs with the same command and plays the part of an
+[embedding host](embedding.md). Its extension imports the package by name, from a copy that holds the compiled files only, and calls `createMemoryEvolution()` with its own
+store, scope, policy, prompt normalizer, `onDigest`, `onResident`, `filter`, `learningFilter`, `requestHeaders`, `beforeRequest`, `onNotice`, `learnFrom` and
+`commands: false`, and places the digest and the resident block in messages of the model call. The script checks what the model receives, that the system prompt stays the
+same, that a forget and an undo made through `openMemoryAdmin()` in another process hold in
+the running Pi, that the host's page lists the profile, takes a version back, exports and reads the status, that a notice the host did not take comes again in the next session, that Pi lists no `memory` command when the host wants none, and that an old conversation gone on with after `learnFrom`, and compacted twice, brings nothing back from before it, nor does one gone on with in the running Pi whose memory another process erased, that a record forgotten there is left out of the next compaction summary that is learned from, and that a background call the host does not let out reaches no model, is not asked about again for a while, and is learned from once it may go. A new host option adds its own steps there.
+
 These are real-host integration tests, **not live-provider semantic accuracy tests**.
 
 `npm run` puts the development host from `node_modules/.bin` on PATH first. To reproduce
@@ -139,6 +148,9 @@ npm install --prefix /tmp/pi-min --ignore-scripts @earendil-works/pi-coding-agen
 PI_TEST_BINARY=/tmp/pi-min/node_modules/.bin/pi npm run test:install
 PI_TEST_BINARY=/tmp/pi-min/node_modules/.bin/pi npm run test:pi
 ```
+
+Do the same for any other version. Do not swap the development dependency for an older Pi instead: the sources are
+type-checked and compiled against it, and before 1.8 its extension types have no `appendUsage`, so both fail.
 
 ## Live-provider validation
 

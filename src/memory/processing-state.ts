@@ -10,7 +10,7 @@ export interface CallPricing { input: number; output: number; cacheRead: number;
 export interface CallOptions { provider: string; pricing?: CallPricing; outputTokens?: number; promptBytes?: number; /** On the user's own machine or network (locality.ts): the longer per-call ceiling applies. */ local?: boolean
  /** Output tokens reserved for each record the reply is asked to give aliases. Set only when the model
   * declares no ceiling (evolution.ts): a declared one already bounds the whole reply, aliases included. */
- aliasTokens?: number }
+ aliasTokens?: number; /** The model the person has selected now: a source's model slots bound stand-ins, never it. */ selected?: boolean }
 /** `aliasesAsked`: how many records the reply is asked to give aliases (aliasRequests); 0 for a dream. */
 export function estimatedCost(inputBytes: number, options?: CallOptions, aliasesAsked = 0): number | null {
  const rates = options?.pricing ? [options.pricing, ...(options.pricing.tiers ?? [])] : [];
@@ -94,8 +94,13 @@ export function routeUntil(db: Database, model: string, provider: string, now: n
  const row = db.prepare('SELECT MAX(until) AS until FROM route_health WHERE id IN (?,?)').get(`model:${model}`, `provider:${provider}`);
  return Math.max(now, Number(row?.until ?? 0));
 }
-export function takeNotice(db: Database, identity: string, now: number): boolean {
+/** Marks a notice said, unless it was within the cooldown (false). `keepMs` holds the mark longer. */
+export function takeNotice(db: Database, identity: string, now: number, keepMs = NOTICE_COOLDOWN_MS): boolean {
  const key = fingerprint(identity);
  db.prepare('DELETE FROM recovery_notices WHERE at<=?').run(now - NOTICE_COOLDOWN_MS);
- return !!db.prepare('INSERT OR IGNORE INTO recovery_notices VALUES (?,?)').run(key, now).changes;
+ return !!db.prepare('INSERT OR IGNORE INTO recovery_notices VALUES (?,?)').run(key, now + keepMs - NOTICE_COOLDOWN_MS).changes;
+}
+/** Whether a notice stands marked said, marking nothing. */
+export function noticeTaken(db: Database, identity: string, now: number): boolean {
+ return !!db.prepare('SELECT 1 FROM recovery_notices WHERE id=? AND at>?').get(fingerprint(identity), now - NOTICE_COOLDOWN_MS);
 }

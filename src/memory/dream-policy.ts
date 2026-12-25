@@ -13,13 +13,13 @@ export interface DreamPolicy {
 	minChanges: number;
 	groupsPerRun: number;
 	callsPerRun: number;
-	/** Whether a run also looks for habits: two more calls at most, one that groups the person's
+	/** Whether a run also looks for habits: two more calls, one that groups the person's
 	 * preferences and decisions by what they say and one that checks a wording before it comes in
-	 * (entry.ts); a habit is kept once it was said in enough sessions (patterns.ts). On by default
-	 * for a standalone install, so that real use shows what is wrong: acceptance line 4, no wrong line in
-	 * the profile (docs/phase3-profile), is not passed. A host's own default stays off
-	 * (`HOST_DREAM_DEFAULTS`). Releases before 0.13.0 reject this key, and an invalid dream.json turns
-	 * dreaming off. */
+	 * (entry.ts), each asked once of another model when no answer came; a habit is kept once it was
+	 * said in enough sessions (patterns.ts). On by default for a standalone install, so that real use
+	 * shows what is wrong: acceptance line 4, no wrong line in the profile (docs/phase3-profile), is
+	 * not passed. A host's own default stays off (`HOST_DREAM_DEFAULTS`). Releases before 0.13.0 reject
+	 * this key, and an invalid dream.json turns dreaming off. */
 	habits: boolean;
 	/** Whether the profile's members that apply here go into the system prompt at the front, as a few
 	 * fixed lines a session (resident.ts), ahead of the digest. Only with `habits` on too: with it off,
