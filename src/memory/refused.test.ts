@@ -40,6 +40,9 @@ test('a line that says again what was turned down goes: reworded, in another lan
 		['[pending] Move the Atlas database to Oslo.', '[x] Move the Atlas database to Oslo', false],
 		['[pending] Move the Atlas database to Oslo.', '[ ] Move the Atlas database to Oslo', true],
 		['The staging host is lyra.', 'Log output goes to journald', false],
+		// Two of its five words, or one of five.
+		['Nightly backups land in the Oslo vault.', 'The vault for backups needs a second key', true],
+		['Nightly backups land in the Oslo vault.', 'The vault needs a second key', false],
 		// A short line with hardly a word of its own says a part of it.
 		['The staging server in Oslo runs Debian and keeps nightly backups in the archive bucket Ana set up.', 'Oslo runs Debian', true],
 	] as [string, string, boolean, string[]?][]) {
@@ -72,6 +75,18 @@ test('a line of several sentences loses only the one; headings and code stay, wh
 	['## Port 7444', '- Moved the config to disk. The staging host is lyra.', '1. 日志写到 journald。', 'U: Restart it.', '```', 'port 7444', '```'].join('\n'));
 });
 
+test('what is indented under a line that goes, goes with it; under one that only loses a sentence it stays', () => {
+	const OSLO = 'The staging servers are in Oslo.';
+	const production = '- Production servers:\n  - run Debian 12';
+	assert.equal(left([OSLO], `${production}\n- Staging servers (Oslo):\n  - are wiped every Sunday night\n\n    at two\n- Ana reviews on Fridays`), `${production}\n\n- Ana reviews on Fridays`);
+	assert.equal(left([OSLO], `- Servers:\n  - Staging servers are in Oslo\n    wiped on Sundays\n  - Production runs Debian 12`), '- Servers:\n  - Production runs Debian 12');
+	assert.equal(left([OSLO], `- Staging servers are in Oslo. Ana set them up.\n  - She has the keys`), '- Ana set them up.\n  - She has the keys');
+	// A block of code under it too, however it is indented; what follows is read as ever.
+	for (const [open, close] of [['  ```', '  ```'], ['  ```', '```']])
+		assert.equal(left([OSLO], `- Staging servers are in Oslo\n${open}\nssh stage\n${close}\n- Staging servers in Oslo run Debian\n- Ana reviews on Fridays`), '- Ana reviews on Fridays');
+	assert.equal(left([OSLO], `Staging servers are in Oslo\n\`\`\`\nssh stage\n\`\`\``), '```\nssh stage\n```', 'not one beside it');
+});
+
 test('a heading says whether the work under it is open', () => {
 	const MOVE = 'Move the Atlas database to Oslo';
 	assert.equal(left([`[pending] ${MOVE}.`], `### Done\n- ${MOVE}\n### Next Steps\n- ${MOVE}\n- [x] ${MOVE}\n### Notes\n- ${MOVE}`),
@@ -85,6 +100,15 @@ test('what the person said again themselves stays, from then on and as far as th
 	assert.equal(left([NPM], text, { said: [{ text: again, at: 9 }] }), '- The staging host is lyra', 'said before they turned it down');
 	assert.equal(left([NPM], text, { said: [{ text: 'Order toner for the printer.', at: 11 }] }), '- The staging host is lyra', 'something else');
 	assert.equal(left(['The database port is 7444.'], '- Database port is 7444', { said: [{ text: 'The database port moved.', at: 11 }] }), '', 'without the number');
+});
+
+test('saying no to it keeps no line that asks for it, and the other way round', () => {
+	for (const [refused, since, old, now] of [
+		['Always install packages with yarn.', 'From now on never use yarn to install packages.', 'Packages are installed with yarn', 'Never use yarn to install packages'],
+		['用 yarn 装依赖', '以后不要再用 yarn 装依赖了', '用户习惯用 yarn 装依赖', '不要用 yarn 装依赖'],
+		['晚上不能直接推送到主分支', '晚上可以直接推送到主分支', '晚上不能直接推送到主分支', '晚上可以直接推送到主分支'],
+	] as const) for (const stands of [{ records: [since] }, { said: [{ text: since, at: 11 }] }])
+		assert.equal(left([refused], `- ${old}\n- ${now}`, stands), `- ${now}`, `${refused} / ${since}`);
 });
 
 test('what was said since is asked for only when a line would go', () => {
@@ -265,4 +289,14 @@ test('an open item a cut line still lists is not dropped from memory; one that i
 	h.act(/import job/u, 'forget');
 	assert.doesNotMatch(h.sum('compact:s1:2', list(EXPORT, IMPORT), { ancestors: ['compact:s1:1'] }).content, /export|import/u, 'fixture: the neighbour goes with it');
 	assert.deepEqual([h.live(/export job/u), h.live(/import job/u), h.live(/changelog/u)], [1, 0, 0]);
+}));
+
+test('a cut line that says an open item is done does not keep the item open', using((h) => {
+	const list = (box: string) => `## Progress\n- [${box}] Move the billing export job to the Lisbon runner\n## Critical Context\n${KEPT}`;
+	h.sum('compact:s1:1', list(' '));
+	h.say('user:s1:m', 'The billing import job runs on the Lisbon runner.', ['The billing import job runs on the Lisbon runner.']);
+	h.act(/import job/u, 'forget');
+	assert.equal(h.live(/export job/u), 1, 'fixture');
+	assert.doesNotMatch(h.sum('compact:s1:2', list('x'), { ancestors: ['compact:s1:1'] }).content, /export/u, 'fixture');
+	assert.equal(h.live(/export job/u), 0);
 }));

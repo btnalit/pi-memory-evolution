@@ -542,9 +542,12 @@ it was learned in goes on, and the model that summarizes it says the same in oth
    concept as the only word in common. Where both name numbers and share none, the line gives another value and stays;
    so does the news that work once open is done.
 4. **What stays all the same.** A line that something the person put in use since says at least as well: the text of
-   their correction, what they brought back, or what they stated, learned already or not. It must have the numbers of the record that the
-   line has. Other records in use do not protect a line. That was measured: the line closest to the record came through 8 times of 41 instead of 3.
-5. **How much goes.** Of a line of several sentences, only those. Headings and fenced code stay.
+   their correction, what they brought back, or what they stated, learned already or not (in a message that is kept as a
+   source; one that only mentions it is not). It must have the numbers of the record that the
+   line has, and not say no to what the line asks for, or the other way round (`memory/halves.ts`, as in the entry check):
+   "never use yarn" does not keep "uses yarn". Other records in use do not protect a line. That was measured: the line closest to the record came through 8 times of 41 instead of 3.
+5. **How much goes.** Of a line of several sentences, only those. With a whole line goes what is indented under it, which
+   would read as said of the line before. Headings stay, and so does fenced code that is not under such a line.
 6. **Open work** that a cut line still lists is not dropped from memory as missing from the newer summary.
 
 It goes by likeness, so it is not a guarantee. On summaries a real model wrote, it found the line for 40 of 41 records; in

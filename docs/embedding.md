@@ -766,9 +766,10 @@ the learning model. The rest of the summary is learned from as always. A line is
 shares with the record ([design](design.md#what-a-summary-may-not-teach-again)). No model is asked, so it is **not a guarantee**:
 
 - A line in entirely other words can slip through and be learned.
-- A line next to it on the same subject can be left out with it.
-- What the user types themselves is not cut. They may be laying the rule down again, and once they have, summaries may
-  say it too.
+- A line next to it on the same subject can be left out with it, and so is what is indented under a line that goes.
+- What the user types themselves is not cut. They may be laying the rule down again. Once they have, in a message that
+  is [learned from](usage.md#what-happens-automatically) ("remember", "from now on", "always"), summaries may say it too. Mentioned in passing, it is
+  not: that may be about what they forgot. A conversation that begins after the forget teaches it again.
 
 When nothing said before may come back, move [`learnFrom`](#learning-only-from-a-point-in-time) up to the time of the
 forget, which holds for every summary filed from then on, or use [`erase()`](#erasing-a-users-memory).

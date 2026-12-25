@@ -1,4 +1,5 @@
 import { isPlaceholder } from "./extractor.ts";
+import { opposes } from "./halves.ts";
 import type { DurableMemory } from "./memory-store.ts";
 import { containment, features, namedBy } from "./search.ts";
 import { criticalTokens, numerals, openWork, statesToken, statusTag, untagged } from "./versions.ts";
@@ -90,20 +91,25 @@ export function withoutRefused(refused: readonly Refused[], since: () => Since):
 		if (!how) return false;
 		const own = saysOf(line, record), numbers = record.numbers.filter((n) => states(line, n)), holds = (o: Read) => numbers.every((n) => states(o, n));
 		// It stays when what stands since is at least as close to it, a corrected record without aliases by the words alone;
-		// or when the person has said as much of what they had turned down again themselves.
-		return !stands().records.some((o) => holds(o) && says(line, o) >= Math.max(SAYS_AGAIN, o.aliases ? how : own))
-			&& !stands().said.some((s) => s.at > at && holds(s.sentence) && says(s.sentence, record) >= how);
+		// or when the person has said as much of what they had turned down again themselves. Never by saying no to it.
+		return !stands().records.some((o) => holds(o) && says(line, o) >= Math.max(SAYS_AGAIN, o.aliases ? how : own) && !opposes(o.text, line.text))
+			&& !stands().said.some((s) => s.at > at && holds(s.sentence) && says(s.sentence, record) >= how && !opposes(s.sentence.text, line.text));
 	});
 	return (text) => {
-		let under: boolean | undefined, code = false;
+		let under: boolean | undefined, code = false, gone: number | undefined;
 		return text.split("\n").flatMap((line) => {
-			if (FENCE.test(line)) { code = !code; return [line]; }
-			if (code || !line.trim()) return [line];
+			const indent = line.search(/\S/u), fence = FENCE.test(line);
+			if (fence) code = !code;
+			if (indent < 0) return [line];
+			// What is indented under a line that went goes with it: left there, it would read as said of the line before.
+			if (gone !== undefined && (indent > gone || code !== fence)) return [];
+			gone = undefined;
+			if (fence || code) return [line];
 			if (HEADING.test(line)) { under = stillOpen(line.replace(HEADING, "").trim()); return [line]; }
 			const [lead, box] = LEAD.exec(line)!, body = line.slice(lead.length);
 			const open = box === undefined ? stillOpen(statusTag(body)) ?? under : box === " ";
 			const parts = body.split(SENTENCE), kept = parts.filter((part) => !again(read(part, open)));
-			return kept.length === parts.length ? [line] : kept.some(speaks) ? [`${lead}${kept.join("")}`.trimEnd()] : [];
+			return kept.length === parts.length ? [line] : kept.some(speaks) ? [`${lead}${kept.join("")}`.trimEnd()] : (gone = indent, []);
 		}).join("\n");
 	};
 }
