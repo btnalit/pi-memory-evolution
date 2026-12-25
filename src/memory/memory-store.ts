@@ -19,7 +19,7 @@ import { SCHEMA_VERSION, SUPPORTED_SCHEMAS } from './limits.ts';
 import { budgetUntil, reserveCall, finishCall, takeNotice, noticeTaken, routeUntil, routeCode, estimatedCost, type CallOptions } from './processing-state.ts';
 import { emptyUntil, reliability, routeRecords, routeYields, seedFromHistory, unreliable, EMPTY_MIN_CHARS, ROUTE_STATS_HALF_LIFE_MS, type RouteRecord, type RouteYield } from './route-stats.ts';
 import { loadRoutingPolicy, type RoutingPolicy } from './routing-policy.ts';
-import { MAX_ANCESTORS, versionDrafts } from './versions.ts';
+import { MAX_ANCESTORS, openWork, versionDrafts } from './versions.ts';
 import { CONFLICT_EXPIRY_MS, DREAM_REVERTED, disowned, type DreamContext } from './dream-select.ts';
 import type { DreamEdit } from './originals.ts';
 import { MAX_KEPT, mergeSeen, seenOf, sessionOfSource, validHabit, validProfile, validSeen, withSeen, type Habit, type Profile, type SeenPair } from './seen.ts';
@@ -28,6 +28,7 @@ import { habitId, ownerOf, parseHabitState, sessionDays } from './patterns.ts';
 import { mergeNotice, NOTICE_LINES, parseNoticeMarks, saysSomething, TURNED_DOWN_VERSIONS, type NoticeClock, type NoticeEvent, type NoticeMarks } from './profile-notice.ts';
 import { dayBook, type SourceDay } from './data-days.ts';
 import { appliesHere } from './resident.ts';
+import { saysNothing, withoutRefused } from './refused.ts';
 import { addHostTotals, parseHostTotals, type HostTotals } from './host-counts.ts';
 import { copiesIn, KEPT_METADATA, KEPT_TABLES, Overtaken, parseEraseMark, type Erased, type EraseMark } from './erase.ts';
 
@@ -149,6 +150,8 @@ export interface EvolutionRun {
 	 * MAX_ALIAS_RECORDS: the reply is asked about this many and aliases for no others are taken. */
 	aliasLimit?: number;
 }
+/** A record the person turned down (`MemoryStore.textsActedOn`). */
+interface TurnedDown { was: DurableMemory; at: number; row: number; read: boolean; undid?: string }
 interface Event {
 	id: string;
 	at: string;
@@ -818,8 +821,8 @@ export class MemoryStore {
 		const source: Source = { ...rest, createdAt: new Date(input.createdAt).toISOString(), content: clipBytes(redact(input.content), 32_000) };
 		return this.transaction(() => {
 			// Whoever still has it in hand, nothing from before an erase comes in again.
-			const erased = this.eraseMark();
-			if (erased && !(Math.min(Date.parse(source.createdAt), options.earliest?.() ?? Infinity) >= erased.at)) return false;
+			const erased = this.eraseMark(), from = () => Math.min(Date.parse(source.createdAt), options.earliest?.() ?? Infinity);
+			if (erased && !(from() >= erased.at)) return false;
 			// F17 convention 7: the person's turns are kept only with a summary of a session that showed the
 			// block (one with a trace), so learning's quotes can be checked; nowhere else, and not for long.
 			const session = sessionOfSource(source.id);
@@ -828,7 +831,11 @@ export class MemoryStore {
 				if (turns.length) source.turns = turns;
 			}
 			if (this.db.prepare("SELECT 1 FROM sources WHERE id=?").get(source.id)) return false;
-			this.db.prepare("INSERT INTO sources(id,data) VALUES (?,?)").run(source.id, JSON.stringify(source));
+			// What the person turned down since the conversation began is not taken from its summary again (F34).
+			const whole = source.content, nothing = this.leaveOutRefused(source, from) === "nothing";
+			// With nothing left to learn it is filed as done: it still marks the stretch as filed and the day as worked.
+			if (nothing) delete source.turns;
+			this.db.prepare("INSERT INTO sources(id,data,state) VALUES (?,?,?)").run(source.id, JSON.stringify(source), nothing ? "done" : "pending");
 			const claims = source.kind === "summary" ? extractStructuredMemories(source.content) : [];
 			const memories = new Map<string, DurableMemory>();
 			// What each record this summary repeats is repeated as: the id is content-addressed from the text
@@ -846,6 +853,8 @@ export class MemoryStore {
 				const all = extractStructuredMemories(source.content, Infinity);
 				const restated = new Set(all.map((claim) => claimId(source.scope, claim.kind, redact(claim.content).trim())));
 				const blocked = (m: DurableMemory) => this.isBlocked(m.scope, fingerprint(m.content));
+				// Work the summary still lists as open is not dropped either because its line was left out above.
+				if (whole !== source.content) all.push(...extractStructuredMemories(whole, Infinity).filter((claim) => openWork(claim.content)));
 				const versioned = versionDrafts(source, this.readMemories(source.scope), [...memories.values()], restated, ancestors, blocked,
 					all.filter((claim) => claim.kind === "project_state").map((claim) => claim.content));
 				for (const change of versioned.changes) memories.set(`version:${change.id}`, change);
@@ -970,11 +979,19 @@ export class MemoryStore {
 				this.db.prepare("UPDATE sources SET state='done',lease=0 WHERE id=?").run(id);
 				return undefined;
 			}
+			if (model !== undefined) model = modelLabel(model);
+			const provider = model === undefined ? "" : modelLabel(call?.provider ?? model.split('/')[0]);
 			if (model !== undefined) {
-				model = modelLabel(model);
 				if (retry !== true && !call?.selected && !priorModels.includes(model) && priorModels.length >= this.policy.sourceModels) return undefined;
-				const provider = modelLabel(call?.provider ?? model.split('/')[0]);
 				if (retry !== true && routeUntil(this.db, model, provider, now) > now) return undefined;
+			}
+			// What the person turned down while it waited is not sent (F34). The stored source keeps it, as they may take
+			// that back before it is learned from. With nothing left to learn it ends here.
+			if (this.leaveOutRefused(source, () => Date.parse(source.createdAt)) === "nothing") {
+				this.db.prepare("UPDATE sources SET state='done',lease=0 WHERE id=?").run(id);
+				return undefined;
+			}
+			if (model !== undefined) {
 				const bytes = Buffer.byteLength(JSON.stringify(source)) + select().candidates
 					.reduce((sum,m) => sum + Buffer.byteLength(JSON.stringify(m)), 0);
 				// The output estimate includes the room evolution reserves for each record this reply is
@@ -2146,25 +2163,70 @@ export class MemoryStore {
 	 * list, which also holds what learning replaced. One pass over their events, on the same runs as `dreamEdits`. */
 	textsTurnedDown(): Set<string> { return new Set(this.textsActedOn().keys()); }
 	/** Each of those texts with the records that said it, as they were, and when the person turned them down (`row`: its
-	 * place in the history). `read`: with it went what was read from a source. Not when the record still stands and what
-	 * went was only typed or worded over it: a correction corrected or undone, a rewrite of dreaming's undone. */
-	private textsActedOn(): Map<string, { was: DurableMemory; at: number; row: number; read: boolean }[]> {
-		const gone = new Map<string, { was: DurableMemory; at: number; row: number; read: boolean }[]>();
+	 * place in the history; `undid`: the event they undid with it). `read`: with it went what was read from a source. Not
+	 * when the record still stands and what went was only typed or worded over it: a correction corrected or undone, a
+	 * rewrite of dreaming's undone. */
+	private textsActedOn(): Map<string, TurnedDown[]> {
+		const gone = new Map<string, TurnedDown[]>();
+		let undone: ((id: string) => boolean) | undefined;
 		const live = (m: DurableMemory | null | undefined) => m?.status === "provisional" || m?.status === "confirmed";
 		const typed = (m: DurableMemory) => m.evidence?.basis === "manual_correction";
 		for (const row of this.db.prepare("SELECT rowid AS n,id,scope,data FROM events WHERE json_extract(data,'$.actor')='manual' ORDER BY rowid").iterate()) {
-			const event = parseEvent(row.data, row.id, row.scope);
+			const event = parseEvent(row.data, row.id, row.scope), undoing = undidBy(event.reason);
 			event.after.forEach((m, i) => {
 				const was = event.before[i];
-				// One learning had set aside in a conflict is turned down when the person forgets it or settles against it.
-				if (was && was.status !== "forgotten" && (m.status === "forgotten" || m.content !== was.content || (live(was) && !live(m)))) {
+				// One learning had set aside in a conflict is turned down when the person forgets it or settles against it. So
+				// is one that something newer had taken the place of, when they forget it by itself.
+				const replaced = event.reason === "forget" && !!was?.supersededBy && !(undone ??= this.undoneIn())(event.id);
+				if (was && (was.status !== "forgotten" || replaced) && (m.status === "forgotten" || m.content !== was.content || (live(was) && !live(m)))) {
 					const hash = fingerprint(was.content), read = !live(m) || (typed(m) && !typed(was));
-					(gone.get(hash) ?? gone.set(hash, []).get(hash)!).push({ was, at: Date.parse(event.at), row: Number(row.n), read });
+					(gone.get(hash) ?? gone.set(hash, []).get(hash)!).push({ was, at: Date.parse(event.at), row: Number(row.n), read, ...(undoing ? { undid: undoing } : {}) });
 				}
 				if (live(m)) gone.delete(fingerprint(m.content));
 			});
 		}
 		return gone;
+	}
+	/** Takes out of a summary what the person turned down after `from`, the time of the oldest thing it tells of: the
+	 * conversation still holds it and its summary says it in other words, which no block of the text itself catches
+	 * (refused.ts). The person's turns kept with it go the same way. Returns what is left when anything went. */
+	private leaveOutRefused(source: Source, from: () => number): "some" | "nothing" | undefined {
+		if (source.kind !== "summary") return undefined;
+		const mine = (scope: string) => this.sharedBlocks || scope === source.scope;
+		// Not a habit dreaming found: saying no to it says nothing against the records it was counted from (patterns.ts).
+		// Nor what dreaming did, undone: the records stand again as they were read.
+		const acts = [...this.textsActedOn().values()].flat().filter((g) => !g.was.habit && mine(g.was.scope)
+			&& (g.read || g.was.evidence?.basis === "manual_correction") && !this.ofDreaming(g.undid));
+		if (!acts.length) return undefined;
+		const start = from(), refused = acts.filter((g) => g.at > start);
+		if (!refused.length) return undefined;
+		const cut = withoutRefused(refused, () => {
+			const first = Math.min(...refused.map((g) => g.at)), kept = new Set<string>();
+			for (const row of this.db.prepare("SELECT id,scope,data FROM events WHERE json_extract(data,'$.actor')='manual' AND rowid>=?").iterate(Math.min(...refused.map((g) => g.row))))
+				for (const m of parseEvent(row.data, row.id, row.scope).after) kept.add(m.id);
+			const said = this.db.prepare("SELECT data FROM sources WHERE json_extract(data,'$.kind')='user' AND json_extract(data,'$.createdAt')>?").all(new Date(first).toISOString())
+				.map((row) => parseSource(row.data)).filter((s) => !s.automated && mine(s.scope)).map((s) => ({ text: s.content, at: Date.parse(s.createdAt) }));
+			return { said, records: this.readMemories().filter((m) => active(m) && !m.habit && mine(m.scope)
+				&& (kept.has(m.id) || (m.evidence?.basis === "user_statement" && Date.parse(m.updatedAt) >= first))) };
+		});
+		// The first line of a session's tail is ours: it tells the model what a tail is.
+		const own = source.id.startsWith("tail:") ? source.content.indexOf("\n") + 1 : 0, text = source.content.slice(own), left = cut(text);
+		const turns = source.turns?.map(cut).filter((t) => t.trim());
+		if (left === text && turns?.join("\n") === source.turns?.join("\n")) return undefined;
+		source.content = source.content.slice(0, own) + left;
+		if (turns?.length) source.turns = turns; else delete source.turns;
+		return saysNothing(left) ? "nothing" : "some";
+	}
+	/** Whether an event is dreaming's, or undoes one of its, directly or through other undos. */
+	private ofDreaming(id: string | undefined): boolean {
+		const reasonOf = this.db.prepare("SELECT json_extract(data,'$.reason') AS reason FROM events WHERE id=?");
+		for (const seen = new Set<string>(); id && !seen.has(id);) {
+			seen.add(id);
+			const reason = String(reasonOf.get(id)?.reason ?? "");
+			if (reason.startsWith("Dream ")) return true;
+			id = undidBy(reason);
+		}
+		return false;
 	}
 	/** Whether a source may be quoted to a model beside a record, as the store stands now. Not when it holds what the
 	 * person turned down: it says the same text, or such a record was read from it, itself or one whose place it took.
@@ -2697,6 +2759,8 @@ function parseSource(data: unknown): Source {
 	if (!isSource(source)) throw new Error("Invalid source record");
 	return source;
 }
+/** The event an undo reverted, by its reason ("Undo <id>"). */
+const undidBy = (reason: string): string | undefined => /^Undo (\S+)$/u.exec(reason)?.[1];
 function parseEvent(data: unknown, id: unknown, scope: unknown): Event {
 	const event = JSON.parse(String(data)) as Event | null;
 	if (!event || typeof event.id !== "string" || !event.id || typeof event.scope !== "string" || !event.scope

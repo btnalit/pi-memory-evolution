@@ -497,6 +497,9 @@ may leave ambiguous variants for inspection rather than guessing which one to re
 Subdirectories and worktrees of one repository are separate origins today; the
 [origin identity note](origin-identity.md) explains why and what a change would require.
 Forget is logical suppression, not secure erasure of history or the original Pi transcript.
+A conversation that began before you forgot or corrected something still holds it. Its later summaries are
+learned from without the lines that recognisably say it again; one in entirely other words can slip through, and
+a line next to it on the same subject can be left out with it.
 
 Sensitive lines/blocks are suppressed before capture, edits, model submission and
 recall. This covers common token/password/JSON/Chinese/Bearer/private-key formats,

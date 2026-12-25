@@ -64,7 +64,8 @@ export default async function (pi: any) {
 const text = (content) => typeof content === 'string' ? content : (content ?? []).map((part) => part.text ?? '').join('\n');
 const facts = [
 	[/port is now (\d+)/u, (value) => ({ content: `Database port is ${value}.`, searchTerms: ['database', 'port'] })],
-	[/codename is (\w+)/u, (value) => ({ content: `The project codename is ${value}.`, searchTerms: ['project', 'codename'] })],
+	// Read again in a summary, it is worded otherwise, so nothing that goes by the text alone keeps it out.
+	[/codename is (\w+)/u, (value, kind) => ({ content: kind === 'summary' ? `Everyone calls this project ${value}.` : `The project codename is ${value}.`, searchTerms: ['project', 'codename'] })],
 ];
 const requests = [];
 const server = createServer(async (req, res) => {
@@ -86,7 +87,7 @@ const server = createServer(async (req, res) => {
 			({ source: request.source, existing: request.existing } = JSON.parse(conversation.at(-1).text));
 			const memories = facts.flatMap(([pattern, fact]) => {
 				const value = pattern.exec(request.source.content)?.[1];
-				return value ? [{ kind: 'fact', ...fact(value) }] : [];
+				return value ? [{ kind: 'fact', ...fact(value, request.source.kind) }] : [];
 			});
 			answer = JSON.stringify({ memories });
 		} else if (conversation.at(-1).role !== 'tool' && conversation.findLast((m) => m.role === 'user' && !m.text.includes('# Pi Memory'))?.text.includes('Use the recall tool.')) {
@@ -449,11 +450,35 @@ try {
 	assert.equal(errors, '');
 	await stopPi();
 
+	// One record forgotten on the host's page, nothing erased: the conversation still holds it, and Pi's summary of it says
+	// it again. The rest of the summary is learned from, and the next conversation knows nothing of it.
+	const forgetting = join(dir, 'host-forgetting.ts');
+	writeFileSync(forgetting, hostExtension('member-7', 'policy: { dream: { enabled: false } },'));
+	const by7 = (use) => admin(use, 'member-7'), list7 = () => existsSync(join(stateOf('member-7'), 'memory.sqlite')) ? by7((store) => store.list()) : [];
+	await startPi(forgetting);
+	await ask('Remember, the project codename is Osprey.');
+	const [codename] = await waitFor(() => list7().length === 1 && list7(), "member-7's record");
+	assert.equal(codename.content, 'The project codename is Osprey.');
+	by7((store) => store.forget(codename.id));
+	const sentTo7 = requests.filter((r) => r.learning).length;
+	await rpc({ type: 'compact' });
+	await waitFor(() => by7((store) => store.exportData().sources).filter((source) => source.id.startsWith('compact:') && source.state === 'done').length === 1, 'the summary to be learned from');
+	const [summary, ...more] = requests.filter((r) => r.learning).slice(sentTo7);
+	assert.equal(more.length, 0);
+	assert.match(summary.source.content, /Synthetic compaction summary\./u);
+	assert.doesNotMatch(JSON.stringify([summary.source, summary.existing]), /Osprey/u, 'the summary goes out without the line');
+	await rpc({ type: 'new_session' });
+	const next = await ask('What is the project codename?');
+	assert.doesNotMatch(next.digest.text ?? '', /Osprey/u);
+	assert.match((await ask('Use the recall tool.')).calls[1].conversation.findLast((m) => m.role === 'tool').text, /No matching/u);
+	assert.equal(errors, '');
+	await stopPi();
+
 	const kept = readdirSync(sessions, { recursive: true }).filter((name) => name.endsWith('.jsonl'));
 	assert.ok(kept.length > 0, 'Pi keeps its sessions in this fixture');
 	for (const name of kept) assert.doesNotMatch(readFileSync(join(sessions, name), 'utf8'), /host-memory|Database port is 7777\.|Pi Memory: habits/u, 'what is placed this way is not written to the session');
 	assert.equal(requests.some((r) => r.system.includes('tidying a small memory store')), false, 'dreaming stays as the host set it');
-	console.log(`PASS (Pi ${hostVersion}): embedded extension, imported by package name, with the host's own placement of the digest and the resident block, notices, no command, a time to learn from, an erase, its status, filters, call tags, its word on each background call, prompt normalizer and policy, managed from another process while Pi runs. Isolated temp state; no external provider called.`);
+	console.log(`PASS (Pi ${hostVersion}): embedded extension, imported by package name, with the host's own placement of the digest and the resident block, notices, no command, a time to learn from, an erase, a forget that outlives a compaction, its status, filters, call tags, its word on each background call, prompt normalizer and policy, managed from another process while Pi runs. Isolated temp state; no external provider called.`);
 } finally {
 	await stopPi();
 	server.closeAllConnections();

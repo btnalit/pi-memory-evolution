@@ -39,7 +39,7 @@ type Group = { statement: string; match: RegExp; same?: string; replaces?: strin
 interface Tidied { group: string; records: { id: string; kind: string; content: string }[] }
 interface Fake { groups: Group[]; check?: (c: Shown['candidates'][number], all: Shown) => Answer | undefined; raw?: () => string; tidy?: (g: Tidied) => object[]; asked: Shown[]; habitCalls: number }
 const fake = (groups: Group[], check?: Fake['check']): Fake => ({ groups, ...(check ? { check } : {}), asked: [], habitCalls: 0 });
-async function dream(s: MemoryStore, f: Fake) {
+async function dream(s: MemoryStore, f: Fake, allow?: () => Promise<boolean>) {
 	const complete = async (_ctx: unknown, system: string, input: string) => {
 		const text = (value: unknown) => ({ model: 'fake/model', text: typeof value === 'string' ? value : JSON.stringify(value) });
 		if (system === ENTRY_PROMPT) {
@@ -56,7 +56,7 @@ async function dream(s: MemoryStore, f: Fake) {
 		return text({ single: [], patterns: f.groups.map((g) => ({ statement: g.statement, same: idOf(g.same ?? g.statement) ?? null, cites: sent.records.filter((r) => g.match.test(r.content)).map((r) => r.id),
 			assistantSaid: [], replaces: idOf(g.replaces) ?? g.replaces ?? null, category: g.category ?? 'process', ...(g.lasting ? { lasting: true } : {}) })).filter((p) => p.cites.length) });
 	};
-	return runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete: complete as never });
+	return runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete: complete as never, ...(allow ? { allow } : {}) });
 }
 const using = (fn: (s: MemoryStore, dir: string) => Promise<void>) => async () => {
 	const dir = mkdtempSync(join(tmpdir(), 'pme-entry-')), s = new MemoryStore(dir);
@@ -1052,6 +1052,38 @@ test('what a shown message says, forgotten while the check is answered: the answ
 	await dream(s, f);
 	assert.deepEqual(entries(s).map((m) => m.content), [COMMITS.statement]);
 }));
+
+// F34: saying no to a habit says nothing against the records it was counted from, nor against a summary that says them again.
+test('a line of the profile turned down takes nothing out of a later summary; a record forgotten does', using(async (s) => {
+	work(s, 96, 7);
+	for (const [session, days] of [['s1', 40], ['s2', 32], ['s3', 25]] as const) s.capture(said(session, days, `Write commit messages in the imperative mood (${session}).`));
+	await dream(s, fake([{ ...COMMITS, lasting: false }]));
+	const [line] = entries(s), next = (n: number) => ({ ...said('s4', 0, 'Write commit messages in the imperative mood, as ever.'), id: `compact:s4:${n}` });
+	s.act(line!.id, 'forget');
+	const filed = (n: number) => { assert.ok(s.capture(next(n), { earliest: () => 0 })); return s.sourceContent(`compact:s4:${n}`)!.content; };
+	assert.equal(filed(1), next(1).content);
+	s.act(s.readMemories().find((m) => /\(s1\)/u.test(m.content))!.id, 'forget');
+	assert.equal(filed(2), '## Constraints & Preferences');
+}));
+
+// F35: the record of what the message says may have been replaced by a newer one before the person forgot it.
+test('a replaced record the person forgets takes its message out of the check too: before the run, or while the host is asked about the call', async () => {
+	for (const when of ['never', 'before', 'asked'] as const) await using(async (s) => {
+		work(s, 96, 7);
+		s.capture(said('s1', 40, 'Write commit messages in the imperative mood (parser).'));
+		s.capture(said('s2', 32, 'Write commit messages in the imperative mood (lexer).'));
+		const { drawer } = twoRules(s, 'u1', 25), f = fake([{ ...COMMITS, lasting: false }]);
+		stated(s, 'u9', 20, 'From now on the vault envelope is kept in the red Harbor cabinet.', 'The vault envelope is kept in the red Harbor cabinet', drawer.id);
+		assert.ok(s.memory(drawer.id)!.supersededBy, 'fixture');
+		if (when === 'before') s.act(drawer.id, 'forget');
+		const report = await dream(s, f, async () => { if (when === 'asked' && f.habitCalls === 1 && s.quotable()('user:u1:25')) s.act(drawer.id, 'forget'); return true; });
+		assert.deepEqual([f.asked.length, /blue Harbor/u.test(inputOf(f))], [when === 'asked' ? 0 : 1, when === 'never'], when);
+		assert.deepEqual(report.failures, []);
+		if (when !== 'asked') return;
+		await dream(s, f);
+		assert.deepEqual([f.asked.length, /blue Harbor/u.test(inputOf(f))], [1, false], 'asked again without it');
+	})();
+});
 
 test('a record learning worded from an older one has no say when its own source may not be quoted', () => {
 	const older = record('Customer mail is short, signed Sam, with no attachment ever', 'a', 1);

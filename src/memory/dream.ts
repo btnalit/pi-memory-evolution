@@ -449,7 +449,7 @@ async function checkEntries(store: MemoryStore, ctx: ExtensionContext, primary: 
 	if (!call) return;
 	store.renewDream(report.runId);
 	const reply = await routedCall(store, ctx, primary, ENTRY_PROMPT, call.input, signal, options, report,
-		{ what: "entry check", still: () => !movedSince(store, c.byId).size, tried: [] });
+		{ what: "entry check", still: () => !movedSince(store, c.byId).size && allQuotable(store, call.quoted), tried: [] });
 	if (reply === "stop") return;
 	// As with a merge: what it quoted was turned down meanwhile, so what waits is asked about again without it.
 	if (reply && !allQuotable(store, call.quoted)) return;

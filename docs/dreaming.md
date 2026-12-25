@@ -347,6 +347,7 @@ or absorbed.
 - *During the run.* The sources quoted are looked at again before a call is taken to a second model, and
   once the answer is there. If the person turned down something they hold meanwhile, the call is not
   taken there, or its answer is not used, and its groups wait for the next run without counting as failed.
+- *Already replaced.* Forgetting a record that a newer one had replaced counts as well.
 
 ### Output contract
 
@@ -686,8 +687,8 @@ says no part of it is no evidence, and the whole of it must have been said more 
   record's own text is shown without it, and the session testifies all the same. So of two rules laid
   down in one message, one of them forgotten before the check, the other does not come in at once as
   said outright: it is recalled as before, and comes in when the person says it again, or by the count.
-  An answer whose sources came to hold such a thing while it was made is not used; that is no failed
-  call, and the next run asks again.
+  When its sources come to hold such a thing while the host is asked about the call, it is not sent; while the
+  answer is made, the answer is not used. That is no failed call, and the next run asks again.
 - *What it answers.* The wording the records support (only narrower, or with a condition put back; it
   goes through the same check for invented numbers, paths and names as every record); which sessions
   say all of it, and which say the same thing but only part of it; the person's own words that lay it down as a rule; and whether it says what a line

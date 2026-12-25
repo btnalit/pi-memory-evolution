@@ -69,8 +69,8 @@ same origin. A host that opens each conversation in its own working directory wo
 see a forgotten record come back from the next conversation.
 
 `scope` replaces the working directory with one fixed origin for everything this extension
-learns, such as the user's account id: a forget then holds wherever the user's sessions run.
-With a `scope`, a blocked text is blocked in the whole store, whatever origin it was forgotten
+learns, such as the user's account id: a forget then holds wherever the user's sessions run, as far
+as [a single forget reaches](#what-a-single-forget-keeps-out). With a `scope`, a blocked text is blocked in the whole store, whatever origin it was forgotten
 under, and a queued learning input of any origin that repeats it is cancelled, so a forget made
 before the host set its scope (under a working directory, or `legacy` after `/memory import`,
 including a forget the imported ledger itself recorded) holds too.
@@ -600,7 +600,9 @@ against the hourly ceiling, and the person is told nothing.
   command says when it was held back; a yes also ends the pause.
 - **There is no limit to how often a call may be held back.** What waits to be learned from stays until it is
   learned from, or until [`erase()`](#erasing-a-users-memory). The one exception holds without this option too: when the person or the host
-  forgets or corrects a record, a waiting source that says the same is dropped, so that it is not learned again.
+  forgets or corrects a record, a waiting source that repeats its text is dropped, so that it is not learned again. A
+  waiting summary that says it in other words stays, and goes out without the lines that
+  [recognisably do](#what-a-single-forget-keeps-out).
 - An automatic dream is asked about before it begins. Held back, it has not run and stays due. When a later
   call of a run is held back, the run ends as it does when the hour's calls are used up: what it did stays, and the rest waits for the next.
 
@@ -753,6 +755,23 @@ record that changed since) throws `MemoryAdminError` with a message that can be 
 user. `forget` and `clear` retire records; the text stays in history and backups.
 
 The host `filter` does not apply here: this is the host's own view.
+
+### What a single forget keeps out
+
+`forget`, `correct` and the undo of something learned block the text itself. The conversation it was said in still
+holds it, though, and the next summary of that conversation says it again in other words. So in the summaries, and the
+[ends of sessions](usage.md#local-storage-and-provenance), of conversations that began before the forget, the lines that
+recognisably say it again are left out: when the summary is filed, and once more before one that waited is sent to
+the learning model. The rest of the summary is learned from as always. A line is recognised by the words, numbers and aliases it
+shares with the record ([design](design.md#what-a-summary-may-not-teach-again)). No model is asked, so it is **not a guarantee**:
+
+- A line in entirely other words can slip through and be learned.
+- A line next to it on the same subject can be left out with it.
+- What the user types themselves is not cut. They may be laying the rule down again, and once they have, summaries may
+  say it too.
+
+When nothing said before may come back, move [`learnFrom`](#learning-only-from-a-point-in-time) up to the time of the
+forget, which holds for every summary filed from then on, or use [`erase()`](#erasing-a-users-memory).
 
 ### Erasing a user's memory
 
