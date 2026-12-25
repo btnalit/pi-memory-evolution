@@ -824,6 +824,18 @@ test('what a record said before the person corrected it, merged by dreaming or n
 	assert.deepEqual(texts(fixed), [['a', fixed.content], ['b', fixed.content]]);
 });
 
+test('the check reads what each session said also where a model retired one record as a duplicate of another', using(async (s, dir) => {
+	work(s, 60, 8);
+	const lines = [['a', 40, 'Run the full check before opening a pull request'], ['b', 30, 'The full check runs before a pull request is opened'], ['c', 20, 'Before a pull request is opened, the full check is run']] as const;
+	for (const [session, daysAgo, line] of lines) s.capture(said(session, daysAgo, line));
+	const f = fake([{ statement: 'Run the full check before every pull request', match: /full check/iu }]);
+	f.tidy = ({ group, records }) => [[lines[0][2], lines[1][2]], [lines[1][2], lines[2][2]]].map(([gone, by]) => ({ op: 'retire', group, id: records.find((r) => r.content === gone)!.id, by: records.find((r) => r.content === by)!.id, reason: 'duplicate' }));
+	hoursLater(dir);
+	await dream(s, f);
+	assert.equal(s.readMemories().filter((m) => m.status !== 'forgotten' && !m.habit).length, 1, 'fixture: one is left');
+	assert.deepEqual(f.asked[0]!.candidates[0]!.records.map((r) => r.text), lines.map(([, , line]) => line));
+}));
+
 test('a record none of whose sessions says the line stays with the pattern, and says nothing of where it holds', () => {
 	const mine = ['a', 'b', 'c'].map((session, i) => record('Tag the owner', session, 1 + 5 * i)), other = record('Tag the owner', 'd', 20, { scope: '/q' });
 	const all = [...mine, other], byId = new Map(all.map((m) => [m.id, m]));

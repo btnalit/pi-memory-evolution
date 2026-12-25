@@ -737,7 +737,8 @@ multi-day TUI trial. See [README.md](../README.md) for commands/recovery, and th
 Background consolidation ("dreaming"): summary versioning shipped in 0.7.0; deterministic hygiene
 and model dreaming ship in 0.8.0 (tables `dream_runs` and `dream_seen`); habits ship in 0.13.0, on
 by default (record fields `seen` and `habit`, metadata `dream_habits`; `"habits": false` in dream.json turns them off). A record keeps the sessions and days
-it was said in, and a summary of another session that restates it word for word adds its session
+it was said in, with those of the records dreaming merged into it or retired as its duplicates (an undo
+takes them back), and a summary of another session that restates it word for word adds its session
 instead of being dropped (not a project state, whose seven-day cap nothing but a replacement
 resets). The resident block, a few fixed lines from the person's profile placed at the start of
 every session, is off by default: dream.json `"resident": true` turns it on, with `habits` on,

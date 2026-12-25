@@ -316,7 +316,7 @@ export function habitInput(records: readonly DurableMemory[], patterns: readonly
 
 /** `lasting`: true only when the reply said so (the fast lane needs it said, T5 convention 5). */
 export interface Found { statement: string; same?: string; cites: string[]; replaces?: { key?: string; statement?: string }[]; lasting?: true; category?: Category; scope?: PatternScope }
-/** `notCompared`: statements whose records share no script with them, so they were not checked (convention 10). */
+/** `notCompared`: statements that share no word with their records, one of them in another language (`wordedFrom`, convention 10). */
 export interface Judged { found: Found[]; setAside: Record<string, number>; notCompared: number }
 /** What the reply says, checked: every cite is a record it was shown, minus those it marked as said
  * by the assistant; a statement that would be redacted, or is no claim, is set aside, and so is one
@@ -388,6 +388,7 @@ const STOPWORDS: ReadonlySet<string> = new Set([
 ]);
 const LATIN_WORD = /[\p{Script=Latin}\p{Nd}]{3,}/gu;
 const CJK_RUN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/gu;
+const HAS_CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 /** The words a statement is compared by: Latin or digit runs of 3 or more, and pairs of CJK characters. */
 function words(text: string): { latin: Set<string>; cjk: Set<string> } {
 	const folded = fold(text);
@@ -396,19 +397,18 @@ function words(text: string): { latin: Set<string>; cjk: Set<string> } {
 	for (const run of folded.match(CJK_RUN) ?? []) for (let i = 0; i + 1 < run.length; i++) if (!STOPWORDS.has(run.slice(i, i + 2))) cjk.add(run.slice(i, i + 2));
 	return { latin, cjk };
 }
-/** Whether a statement is worded from its records: "same" when it shares a word with any record it can
- * be compared with (the same script), "other" when it can be and shares none, "not compared" when no
- * record shares a script with it (a Chinese statement over English records): it then stands, as the
- * prompt asks for statements in the person's language. */
+/** Whether a statement is worded from its records: "same" when it shares a word with any of them, "other" when it shares
+ * none and every one could have shown it, "not compared" otherwise. A record can show it when both are written in Chinese,
+ * Japanese or Korean, with English words in between or not, or neither is: "装包用 pnpm" may well say what "Install
+ * dependencies with it" does. What is not compared stands, as the prompt asks for statements in the person's language, and
+ * is judged by the entry check. */
 export function wordedFrom(statement: string, records: readonly string[]): "same" | "other" | "not compared" {
 	const s = words(statement);
-	let compared = false;
+	let compared = records.length > 0;
 	for (const text of records) {
 		const r = words(text);
-		const latin = s.latin.size > 0 && r.latin.size > 0, cjk = s.cjk.size > 0 && r.cjk.size > 0;
-		if (!latin && !cjk) continue;
-		compared = true;
-		if ((latin && [...s.latin].some((w) => r.latin.has(w))) || (cjk && [...s.cjk].some((w) => r.cjk.has(w)))) return "same";
+		if ([...s.latin].some((w) => r.latin.has(w)) || [...s.cjk].some((w) => r.cjk.has(w))) return "same";
+		if (HAS_CJK.test(statement) !== HAS_CJK.test(text) || !((s.latin.size && r.latin.size) || (s.cjk.size && r.cjk.size))) compared = false;
 	}
 	return compared ? "other" : "not compared";
 }

@@ -661,9 +661,10 @@ export class MemoryStore {
 	 * seven-day cap is what retires stale progress, and nothing but a replacement resets it, the same
 	 * as for a confirmation; habits are counted over preferences and decisions only. Not for text the
 	 * person forgot or corrected away (it is blocked): repeating the old text is no evidence for the
-	 * correction. The corrected text said again is found by that text (`repeatOf`) and counts. A record
-	 * dreaming reworded in place blocks nothing, so its original wording said
-	 * again still counts: the same statement, said again. Not for a record the person said is not their
+	 * correction. Nor for any other wording than the corrected one, once the person corrected the record: it may
+	 * have been merged before, and what it was first filed as says what they took back. The corrected text said
+	 * again is found by that text (`repeatOf`) and counts. A record dreaming reworded in place blocks nothing, so
+	 * its original wording said again still counts: the same statement, said again. Not for a record the person said is not their
 	 * words (`/memory notmine`): whoever repeats it, it is not theirs. */
 	private restate(repeats: Iterable<[id: string, content: string]>, source: Source): void {
 		const session = sessionOfSource(source.id), stamp = Date.parse(source.createdAt);
@@ -673,6 +674,7 @@ export class MemoryStore {
 			const memory = this.get(id);
 			if (!memory || !active(memory) || memory.habit || memory.kind === "project_state" || disowned(memory)) continue;
 			if (this.isBlocked(memory.scope, fingerprint(content))) continue;
+			if (memory.evidence?.basis === "manual_correction" && fingerprint(memory.content) !== fingerprint(content)) continue;
 			const pairs = seenOf(memory);
 			if (pairs.some(([s]) => s === session)) continue;
 			let next = withSeen(memory, mergeSeen(pairs, [[session, source.createdAt.slice(0, 10)]]));
@@ -685,9 +687,8 @@ export class MemoryStore {
 		}
 		if (touched) this.cache.clear();
 	}
-	/** Dreaming's hygiene retired a duplicate into `id`: the sessions it was said in now count for the
-	 * record that stands. No event, like `restate`; an undo of the retirement brings the duplicate back
-	 * with its own sessions, and counting distinct sessions over both is unchanged by the overlap. */
+	/** Dreaming retired a record into `id`, which says the same: the sessions it was said in now count for the
+	 * record that stands. No event, like `restate`; an undo of the retirement takes them back (`seenBefore`). */
 	addSeen(id: string, pairs: readonly SeenPair[]): void {
 		this.transaction(() => {
 			const memory = this.get(id);
@@ -698,7 +699,9 @@ export class MemoryStore {
 			this.db.prepare("UPDATE memories SET data=? WHERE id=?").run(JSON.stringify(next), id);
 		});
 	}
-	private record(actor: string, reason: string, after: DurableMemory[], scope: string, profile?: { kind: ProfileEventKind; profile: ProfileHeader; undoes?: string }): string {
+	/** `restored`: where a record that an undo writes back was said (`seenBefore`); any other is said where it was until now. */
+	private record(actor: string, reason: string, after: DurableMemory[], scope: string, profile?: { kind: ProfileEventKind; profile: ProfileHeader; undoes?: string },
+		restored?: ReadonlyMap<string, readonly SeenPair[]>): string {
 		after = this.followReplacements(after);
 		const before = after.map((m) => this.get(m.id) ?? null);
 		// A confirmation stamp moves only forward and writes no event (see `reinforce`), so a result
@@ -727,10 +730,12 @@ export class MemoryStore {
 		// sessions it already had stay, and a source that takes it over (a reaffirmation, a newer
 		// version of a summary's draft) adds its own. A replacement is a new record and starts afresh.
 		// A correction that changes what the record says starts afresh: the sessions that said the old
-		// text did not say this one (an undo of the correction gives them back).
+		// text did not say this one (an undo of the correction gives them back: `seenBefore`).
 		after = after.map((memory, i) => {
 			const prior = before[i];
 			if (!prior || memory.habit) return memory;
+			const had = restored?.get(memory.id);
+			if (had) return withSeen(memory, had);
 			if (memory.evidence?.basis === "manual_correction" && fingerprint(memory.content) !== fingerprint(prior.content)) return { ...memory, seen: [] };
 			let pairs = mergeSeen(seenOf(prior), seenOf(memory));
 			const session = memory.sourceEntryId !== prior.sourceEntryId ? sessionOfSource(memory.sourceEntryId) : undefined;
@@ -2541,7 +2546,7 @@ export class MemoryStore {
 			return { ...(event.before[i] ?? { ...after, status: "forgotten" as const }), revision: after.revision + 1,
 				...(current?.reinforcedAt ? { reinforcedAt: current.reinforcedAt } : {}) };
 		});
-		const undoEvent = this.record("manual", `Undo ${event.id}`, restored, event.scope);
+		const undoEvent = this.record("manual", `Undo ${event.id}`, restored, event.scope, undefined, this.seenBefore(event));
 		const rejected = this.db.prepare("SELECT 1 FROM memories WHERE scope=? AND EXISTS (SELECT 1 FROM json_each(data,'$.suppressedHashes') WHERE value=?) LIMIT 1");
 		const heldActive = this.db.prepare("SELECT 1 FROM memories WHERE scope=? AND hash=? AND json_extract(data,'$.status') NOT IN ('forgotten','conflicted') LIMIT 1");
 		const heldConflicted = this.db.prepare("SELECT 1 FROM memories WHERE scope=? AND hash=? AND json_extract(data,'$.status')='conflicted' LIMIT 1");
@@ -2565,9 +2570,43 @@ export class MemoryStore {
 		}
 		return undoEvent;
 	}
+	/** Where each record of `event` was said once it is undone. Rather too few than too many.
+	 *
+	 * Undoing dreaming's change says its records are not one. So where one that went was said does not count any more for the
+	 * one it went for, nor for one that went for since; each keeps what it has from its own source, also when the other was
+	 * said there too. A record gets back what it had before, less what this or an earlier undo took from it.
+	 *
+	 * Undoing a change of the text (a correction) gives back where the old one was said: what was said since was the other
+	 * one. Undoing anything else (a pin, a forget) leaves it where it was said until now. What the event holds may count
+	 * what an undo since took away: once one brought back any record that had gone for another, only its own source is sure. */
+	private seenBefore(event: Event): Map<string, SeenPair[]> {
+		const own = (m: DurableMemory, or: (session: string) => boolean) => seenOf(m).filter(([session]) => session === sessionOfSource(m.sourceEntryId) || or(session));
+		const said = new Map<string, SeenPair[]>(), tidied = event.reason.startsWith("Dream ");
+		if (tidied) for (const { id, supersededBy } of event.after) {
+			const gone = new Set(seenOf(this.get(id)!).map(([session]) => session)), passed = new Set([id]);
+			for (let by = supersededBy; by !== undefined && !passed.has(by);) {
+				passed.add(by);
+				const m = this.get(by);
+				// No event, as none said that it was given anything (`addSeen`).
+				if (m) this.db.prepare("UPDATE memories SET data=? WHERE id=?").run(JSON.stringify(withSeen(m, own(m, (session) => !gone.has(session)))), by);
+				by = m?.supersededBy;
+			}
+		}
+		this.cache.clear();
+		const broughtBack = !tidied && !!this.db.prepare(`SELECT 1 FROM events e, json_each(e.data,'$.before') b WHERE e.rowid>(SELECT rowid FROM events WHERE id=?)
+			AND json_extract(e.data,'$.reason') LIKE 'Undo %' AND json_extract(b.value,'$.supersededBy') IS NOT NULL LIMIT 1`).get(event.id);
+		event.after.forEach((after, i) => {
+			const before = event.before[i], now = seenOf(this.get(after.id)!);
+			if (!before) return;
+			const had = own(before, (session) => tidied ? now.some(([s]) => s === session) : !broughtBack);
+			said.set(after.id, tidied || fingerprint(before.content) !== fingerprint(after.content) ? had : mergeSeen(now, had));
+		});
+		return said;
+	}
 	/** Undoes an event that is not itself a recorded undo. */
 	private undoChange(id: string, event: Event): string {
 		{
+			const said = this.seenBefore(event);
 			// The scope as the undo leaves it: a revived text another record still holds is not rejected.
 			const left = new Map(this.readMemories(event.scope).map((m) => [m.id, m]));
 			event.after.forEach((after, i) => left.set(after.id, event.before[i] ?? { ...after, status: "forgotten" }));
@@ -2611,7 +2650,7 @@ export class MemoryStore {
 				const broughtBack = redo && !!was && (fingerprint(was.content) !== own || was.status === "forgotten");
 				if (outOfConflict || broughtBack) written = this.liftConfirmed(m.scope, own, written, ruledOut);
 			});
-			const undoEvent = this.record("manual", `Undo ${id}`, written, event.scope);
+			const undoEvent = this.record("manual", `Undo ${id}`, written, event.scope, undefined, said);
 			// Undoing dreaming is the user saying no: the restored records are left alone by dreaming -
 			// hygiene and model alike - until their content changes, or the next run would simply redo it.
 			if (event.reason.startsWith("Dream ")) for (const m of restored)

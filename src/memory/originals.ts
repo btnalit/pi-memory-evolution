@@ -1,5 +1,5 @@
 import type { DurableMemory } from "./memory-store.ts";
-import { seenOf, sessionOfSource } from "./seen.ts";
+import { mergeSeen, seenOf, sessionOfSource } from "./seen.ts";
 
 /**
  * What each session said, before dreaming put it together (F20).
@@ -37,8 +37,8 @@ export function lineage(ids: Iterable<string>, memories: Iterable<DurableMemory>
 const PASSES_SESSIONS = /^Dream [a-f0-9]+ hygiene: (?:duplicates|contained)=/u;
 
 /** For each record of `standing`, what each session it was said in said, oldest first. `edits`:
- * dreaming's events, oldest first; those that touch none of its lineage may be left out. */
-export function originalsOf(standing: readonly DurableMemory[], edits: Iterable<DreamEdit>): Map<string, Original[]> {
+ * dreaming's events, oldest first; those that touch none of its lineage may be left out. `byId`: every record as it is now. */
+export function originalsOf(standing: readonly DurableMemory[], edits: Iterable<DreamEdit>, byId: ReadonlyMap<string, DurableMemory> = new Map()): Map<string, Original[]> {
 	/** What a record was before dreaming, and the text dreaming last left in it. */
 	const known = new Map<string, { record: DurableMemory; written: string }>();
 	/** By record: `session\0original record` → original. */
@@ -63,13 +63,24 @@ export function originalsOf(standing: readonly DurableMemory[], edits: Iterable<
 		const list = said.get(to) ?? said.set(to, new Map()).get(to)!;
 		for (const [key, o] of from) if (!list.has(key)) list.set(key, o);
 	};
+	/** Whether a model retired `m` as a duplicate. No event says so, nor that it went for another value; but only a duplicate's
+	 * sessions were given to the one that stayed (`MemoryStore.addSeen`), which may since have gone in turn. */
+	const duplicate = (m: DurableMemory): boolean => {
+		const passed = new Set([m.id]);
+		for (let by = byId.get(m.supersededBy!); by && !passed.has(by.id); by = by.supersededBy === undefined ? undefined : byId.get(by.supersededBy)) {
+			passed.add(by.id);
+			const own = sessionOfSource(by.sourceEntryId), given = seenOf(m).filter(([session]) => session !== own);
+			if (given.length && String(mergeSeen(seenOf(by), given)) === String(mergeSeen(seenOf(by), []))) return true;
+		}
+		return false;
+	};
 	for (const e of edits) {
 		const lists = e.before.map((b) => (b ? observe(b) : undefined));
 		const stays = new Set(e.after.filter((m) => m.status !== "forgotten").map((m) => m.id));
 		e.after.forEach((m, i) => {
 			if (stays.has(m.id)) { const k = known.get(m.id); if (k) k.written = m.content; return; }
-			// Merged into a record this event kept, or retired by hygiene as said by another.
-			if (m.supersededBy && lists[i] && (stays.has(m.supersededBy) || PASSES_SESSIONS.test(e.reason))) pass(lists[i], m.supersededBy);
+			// Merged into a record this event kept, or retired as said by another: before that one goes in turn, if it does.
+			if (m.supersededBy && lists[i] && (stays.has(m.supersededBy) || PASSES_SESSIONS.test(e.reason) || duplicate(m))) pass(lists[i], m.supersededBy);
 		});
 	}
 	return new Map(standing.map((m) => {

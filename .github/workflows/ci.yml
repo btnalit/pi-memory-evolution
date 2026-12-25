@@ -114,6 +114,8 @@ jobs:
       - run: npm run test:pi
       # The last published release reads and edits a store this one wrote (downloads it from npm).
       - run: npm run test:downgrade
+      # And this one goes on from a store that release wrote and dreamed over.
+      - run: npm run test:upgrade
 
   integration_min_host:
     # The development host moves with Dependabot; this lane keeps the documented minimum tested.

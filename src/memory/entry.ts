@@ -319,7 +319,7 @@ const daysOf = (p: Pattern, c: Counting, counted: boolean): Map<string, string> 
 export function entryCall(store: Pick<MemoryStore, "dreamEdits" | "textsTurnedDown" | "quotable" | "sourceContent">, asked: readonly Asked[], c: Counting, aside: (why: string) => void): EntryCall | undefined {
 	const standing = (p: Pattern): DurableMemory[] => [...new Map(p.cites.map((id) => follow(id, c.byId, p.holds).now).filter((m): m is DurableMemory => !!m && active(m)).map((m) => [m.id, m])).values()];
 	const cited = new Map(asked.flatMap((a) => standing(a.pattern)).map((m) => [m.id, m]));
-	const edits = [...store.dreamEdits(lineage(cited.keys(), c.byId.values()))], originals = originalsOf([...cited.values()], edits);
+	const edits = [...store.dreamEdits(lineage(cited.keys(), c.byId.values()))], originals = originalsOf([...cited.values()], edits, c.byId);
 	// What dreaming retired was not replaced by learning.
 	const tidied = new Set(edits.flatMap((e) => e.after.filter((m) => !active(m)).map((m) => m.id)));
 	const older = new Map<string, DurableMemory[]>();
