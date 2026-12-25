@@ -134,6 +134,34 @@ test('an inferred habit that has just joined is in the profile and not in the bl
 	}
 });
 
+test('with the block off nobody is told that a line waits to be let into it, in /memory profile or /memory status', async () => {
+	for (const [policy, options] of [[{ resident: false }], [undefined, { policy: { dream: { habits: true } } }], [undefined, { ...ON, onDigest: () => {} }]] as const) {
+		const f = await load(policy, options ?? {}, false, 0);
+		try {
+			await f.run('profile');
+			assert.match(f.notes.at(-1)!, /\n- \S+ \(inferred\) Run the full check .*; last said \d{4}-\d{2}-\d{2}$/u);
+			await f.run('status');
+			assert.match(f.notes.at(-1)!, /resident block off.*\n(?:Profile everywhere: .*\n)?Profile in this project: version 1, 1 member\(s\) \(0 stated, 1 inferred\), 0 out on probe;/u);
+			outOnProbe(f, ago(1).slice(0, 10));
+			await f.run('profile');
+			assert.match(f.notes.at(-1)!, /; out on probe$/u, 'nor what being out on probe means for it');
+		} finally { await f.close(); }
+	}
+});
+
+test('a dream.json that cannot be read shows no block: the person may have turned it off in it', async () => {
+	const f = await load({ resident: false });
+	try {
+		writeFileSync(join(f.stateDir, 'dream.json'), '{ "resident": false, }');
+		assert.equal(await f.prompt('hello'), undefined);
+		writeFileSync(join(f.stateDir, 'dream.json'), '{}');
+		f.newSession('s-later');
+		assert.ok((await f.prompt('hello'))?.includes(RESIDENT_HEADER), 'the file repaired, by default');
+		writeFileSync(join(f.stateDir, 'dream.json'), '{"nope":1}');
+		assert.equal(await f.prompt('hello again'), undefined, 'and within a session');
+	} finally { await f.close(); }
+});
+
 test('it is not said where no line is shown, nor by a host, and neither marks it said', async () => {
 	const told = (f: { store: <T>(fn: (s: MemoryStore) => T) => Promise<T> }) => f.store((s) => !s.takeResidentNotice());
 	const given: string[] = [];

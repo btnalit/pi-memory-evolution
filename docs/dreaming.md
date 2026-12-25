@@ -562,7 +562,7 @@ The default is automatic with occasional observation, so everything a person nee
 
 The configuration lives in an optional `dream.json` beside `recovery.json`. It is a separate file
 because older releases reject unknown keys in `recovery.json`, and a downgrade must not disable
-memory. An invalid `dream.json` disables only dreaming, and status names the file.
+memory. An invalid `dream.json` disables only dreaming and the resident block, and status names the file.
 
 ```json
 { "enabled": true, "minHours": 24, "minSessions": 5, "minChanges": 40, "groupsPerRun": 24, "callsPerRun": 6, "habits": true, "resident": true, "probeEvery": 4 }
@@ -856,7 +856,7 @@ clock, each habit once; a move, a habit said outright and one that left at a set
 count, nor an act of the person's that stands undone (it counts again if that undo is undone). It is
 a reminder that the profile may be learning the wrong things, said after a place's newest notice
 line when above 0 and always in `/memory status`, which shows per place the version, the members
-(stated and inferred), how many wait to be said again before the block shows them, how many are out on probe, and D, whether habits and the resident block are
+(stated and inferred), with the block on how many wait to be said again before it shows them, how many are out on probe, and D, whether habits and the resident block are
 on and why not, and this session's block (lines and bytes). Once a session has shown the block it also
 says in how many sessions it was shown, how often a line it showed came up again in what the same session
 left, and how many of those times count, the person's own words being there: numbers only, over the person's
@@ -866,7 +866,7 @@ so the share that counts is roughly a lower bound on how often the words are fou
 it, not that chance itself.
 `/memory profile` lists the members that apply here, with how each got in, where it applies, the
 version it joined in, when it was last said (the first day of its newest evidence session) and
-whether it waits to be said again or is out on probe.
+whether it is out on probe or, with the block on, waits to be said again.
 
 **Undoing a version.** `/memory profile undo [N] [global]` takes back version N of the profile here
 (the project, or everywhere with `global`); without N, the newest version here that changed
@@ -948,7 +948,9 @@ confirms anything. It is there because an inferred line rests on a model having 
 several sessions, and a wrong one costs most where every session reads it. One test decides it (`awaiting`,
 from the record's `habit.lastAt` and `profile.since`), for the block, the marks the dream's model is given, the
 probe, `/memory profile` (`waiting to be said again`) and `/memory status`. Until then the digest finds it like
-any record. One the person kept with an undo does not wait, and one that left and joined again waits again. In
+any record. What counts as said again is what counts as a session of theirs for any habit: a summary that puts a
+line the digest showed in other words counts too, as the person's own words are asked for only where the block
+showed it. One the person kept with an undo does not wait, and one that left and joined again waits again. In
 the simulation nearly every lasting habit gets there: .987 or more of those whose person goes on for four more
 versions, mostly at the version after the one it joined at. The median is 8 days of work, and nine in ten
 are in within 15: by the calendar, a median of about a week with daily use, two with four days a week, five with one or two

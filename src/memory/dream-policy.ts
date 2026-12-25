@@ -61,7 +61,8 @@ function checkDreamPolicy(value: unknown): DreamPolicy | undefined {
 	return p;
 }
 
-/** Missing file: defaults. Invalid file: dreaming off and the reason shown; memory itself unaffected. */
+/** Missing file: defaults. Invalid file: dreaming and the resident block off (a person may have turned it off in the
+ * very file) and the reason shown; memory itself unaffected. */
 export function loadDreamPolicy(dir: string): { policy: DreamPolicy; error?: string; warning?: string } {
 	let value: unknown;
 	try {
@@ -70,10 +71,10 @@ export function loadDreamPolicy(dir: string): { policy: DreamPolicy; error?: str
 		value = JSON.parse(text);
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return { policy: { ...DEFAULT_DREAM_POLICY } };
-		return { policy: { ...DEFAULT_DREAM_POLICY, enabled: false }, error: INVALID_DREAM_POLICY };
+		return { policy: { ...DEFAULT_DREAM_POLICY, enabled: false, resident: false }, error: INVALID_DREAM_POLICY };
 	}
 	const policy = checkDreamPolicy(value);
-	if (!policy) return { policy: { ...DEFAULT_DREAM_POLICY, enabled: false }, error: INVALID_DREAM_POLICY };
+	if (!policy) return { policy: { ...DEFAULT_DREAM_POLICY, enabled: false, resident: false }, error: INVALID_DREAM_POLICY };
 	return Object.hasOwn(value as object, "probeEvery") && !probeEveryValid((value as { probeEvery?: unknown }).probeEvery) ? { policy, warning: PROBE_EVERY_WARNING } : { policy };
 }
 
