@@ -232,6 +232,10 @@ export const STATE_DIR_ENV = "PI_MEMORY_EVOLUTION_DIR";
 /** Set by a standalone Pi running this extension to its own process id, so a Pi it starts (a script or
  * orchestrator calling `pi`, which inherits the environment) knows a program is talking to it. */
 export const PARENT_PI_ENV = "PI_MEMORY_EVOLUTION_PID";
+/** Set once a session with a UI has started in this process: the person's. On the process, as Pi loads the extension anew
+ * for a session another extension opens in it. */
+const UI_SEEN: unique symbol = Symbol.for("pi-memory-evolution.person");
+const processMarks = globalThis as { [UI_SEEN]?: boolean };
 /** How many texts other extensions sent as prompts are remembered per session, to tell them apart from the user's. */
 const EXTENSION_TEXTS = 32;
 /** How many records shown to the agent are remembered per session, and for how many sessions. */
@@ -360,8 +364,10 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	// person's sessions count toward a habit. Three things are a program, never the user: a prompt
 	// another extension sent (input source `extension`); a Pi started by another Pi (the parent's
 	// marker in the inherited environment); and a print or JSON run with neither stdin nor stdout a
-	// terminal (a script). An embedded host is exempt from the last two: Pi's SDK reports its sessions
-	// as print mode and a server has no terminal, yet every prompt there is its user's.
+	// terminal (a script), or in a process where a session with a UI has started: an extension opened it there
+	// through Pi's SDK, a subagent for one, and the terminal is the other session's. An embedded host is
+	// exempt from the last two: Pi's SDK reports its sessions as print mode and a server has no terminal, yet
+	// every prompt there is its user's.
 	const tty = dependencies.tty ?? { stdin: process.stdin.isTTY === true, stdout: process.stdout.isTTY === true };
 	const startedByPi = !hosted && ((): boolean => {
 		const mine = String(process.pid), seen = env[PARENT_PI_ENV];
@@ -375,7 +381,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		// A host that does not report `mode`: of Pi's modes only print has no UI.
 		const mode = (ctx as { mode?: string }).mode;
 		const scripted = mode !== undefined ? mode === "print" || mode === "json" : ctx.hasUI === false;
-		return scripted && !tty.stdin && !tty.stdout;
+		return scripted && (processMarks[UI_SEEN] === true || (!tty.stdin && !tty.stdout));
 	};
 	/** Sessions this process saw a prompt for, whether any of those came from the user, the (normalized)
 	 * texts other extensions sent there not yet seen as a message, and the messages already matched to
@@ -1183,6 +1189,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	};
 	let recoveryStarted = false;
 	pi.on("session_start", guard((_event, ctx) => {
+		if (!hosted && ctx.hasUI) processMarks[UI_SEEN] = true;
 		if (recoveryStarted) return;
 		recoveryStarted = true;
 		void recover(ctx);

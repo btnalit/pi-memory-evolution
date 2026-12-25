@@ -127,7 +127,7 @@ test('an inferred habit that has just joined is in the profile and not in the bl
 		const g = await load(undefined, host ? { ...ON, ...host.callbacks } : {}, true, 0);
 		try {
 			const out = await g.prompt('hello');
-			assert.equal(host ? host.resident.at(-1)!.text : out!.split('\n\n')[1], `${RESIDENT_HEADER}- Use pnpm for installs (stated)`, 'the same for a host that turned the block on');
+			assert.equal(host ? host.resident.at(-1)!.text : out!.split('\n\n')[1], `${RESIDENT_HEADER}- Always use pnpm for installs. (stated)`, 'the same for a host that turned the block on');
 			await g.run('status');
 			assert.match(g.notes.at(-1)!, /\nProfile in this project: version 1, 2 member\(s\) \(1 stated, 1 inferred\), 1 waiting to be said again, 0 out on probe;.*\nResident block this session: 1 line\(s\)/u);
 		} finally { await g.close(); }
@@ -296,8 +296,8 @@ test('a line said outright counts as shown with the person\'s words it rests on:
 		try {
 			f.newSession('s-echo');
 			const out = await f.prompt('install the dependencies');
-			assert.equal(/Use pnpm for installs \(stated\)/u.test(out ?? ''), on, 'fixture: the stated line is in the block only when on');
-			assert.ok(!(out ?? '').includes(RULE) || !on, 'its words are not in the digest beside it');
+			assert.equal(/Always use pnpm for installs\. \(stated\)/u.test(out ?? ''), on, 'fixture: the stated line is in the block only when on');
+			assert.ok((out ?? '').split(RULE).length === 2 || !on, 'its words are not in the digest beside it');
 			await f.compact(`## Constraints & Preferences\n- ${RULE}`);
 			assert.equal((await sessionsOfRule(f)).includes('s-echo'), !on, on ? 'shown in the block: the repeat is the agent\'s echo' : 'control: not shown, the repeat counts');
 		} finally { await f.close(); }
@@ -388,8 +388,8 @@ test('onResident: the host is given the block on every prompt, before the digest
 		assert.deepEqual(host.order, ['resident', 'digest', 'resident', 'digest', 'resident', 'digest'], 'an empty prompt too');
 		const [first] = host.resident;
 		const pnpm = await f.store((s) => s.readMemories().find((m) => m.profile?.basis === 'explicit')!.id);
-		assert.equal(first!.text, `${RESIDENT_HEADER}- Use pnpm for installs (stated)\n${BLOCK_LINE}`, 'exactly what a standalone install puts in the system prompt');
-		assert.deepEqual(first!.lines, [{ id: pnpm, line: '- Use pnpm for installs (stated)', basis: 'explicit' }, { id: f.habit, line: BLOCK_LINE, basis: 'inferred' }]);
+		assert.equal(first!.text, `${RESIDENT_HEADER}- Always use pnpm for installs. (stated)\n${BLOCK_LINE}`, 'exactly what a standalone install puts in the system prompt');
+		assert.deepEqual(first!.lines, [{ id: pnpm, line: '- Always use pnpm for installs. (stated)', basis: 'explicit' }, { id: f.habit, line: BLOCK_LINE, basis: 'inferred' }]);
 		assert.match(first!.hash!, /^[0-9a-f]{24}$/u);
 		for (const [i, block] of host.resident.entries()) {
 			assert.deepEqual([block.text, block.hash], [first!.text, first!.hash], 'the same on every prompt of the session');
@@ -405,7 +405,7 @@ test('onResident: the host is given the block on every prompt, before the digest
 		assert.equal(host.resident.at(-1)!.hash, first!.hash, 'the same text has the same hash in another session');
 		await f.run(`forget ${f.habit}`);
 		await f.prompt('hello again');
-		assert.equal(host.resident.at(-1)!.text, `${RESIDENT_HEADER}- Use pnpm for installs (stated)`, 'a line the person turned down is gone at the next prompt');
+		assert.equal(host.resident.at(-1)!.text, `${RESIDENT_HEADER}- Always use pnpm for installs. (stated)`, 'a line the person turned down is gone at the next prompt');
 		assert.notEqual(host.resident.at(-1)!.hash, first!.hash);
 	} finally { await f.close(); }
 });
@@ -445,7 +445,7 @@ test('onResident: the filter is asked about each line on every prompt; a line ou
 		assert.equal(lines().length, 2);
 		hide = true;
 		await f.prompt('hello again');
-		assert.deepEqual(lines(), ['- Use pnpm for installs (stated)']);
+		assert.deepEqual(lines(), ['- Always use pnpm for installs. (stated)']);
 		hide = false;
 		await f.prompt('and again');
 		assert.equal(lines().length, 2);
@@ -454,7 +454,7 @@ test('onResident: the filter is asked about each line on every prompt; a line ou
 		assert.equal(lines().length, 2, 'fixed for the session');
 		f.newSession('s-probe');
 		await f.prompt('hello');
-		assert.deepEqual(lines(), ['- Use pnpm for installs (stated)'], 'out from the next session on');
+		assert.deepEqual(lines(), ['- Always use pnpm for installs. (stated)'], 'out from the next session on');
 		await f.compact('## Constraints & Preferences\n- Run the check before a PR (s1).');
 		f.newSession('s-after');
 		await f.prompt('hello');
@@ -603,7 +603,7 @@ test('when the probe check fails at a session\'s first prompt, the block is fixe
 		const first = (await f.prompt('hello'))!;
 		assert.equal(MemoryStore.prototype.endProbe, endProbe, 'fixture: the check was tried and failed');
 		assert.ok(f.notes.some((n) => /Memory operation failed/u.test(n)), 'the failure is reported');
-		assert.ok(first.includes('Use pnpm for installs (stated)') && !first.includes('Run the full check'), 'the block as the probe is stored: the stated line, not the one out on probe');
+		assert.ok(first.includes('Always use pnpm for installs. (stated)') && !first.includes('Run the full check'), 'the block as the probe is stored: the stated line, not the one out on probe');
 		assert.equal(await f.prompt('hello again'), first, 'not put together again on the next prompt: no line is added within the session');
 		f.newSession('s-next');
 		assert.match((await f.prompt('hello'))!, /Run the full check/u, 'the next session checks again and has it back');

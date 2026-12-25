@@ -7,7 +7,7 @@ import { OUTPUT_PROTOCOL_VERSION, type Diagnostic, type DiagnosticReason } from 
 import { jsonValue, salvageable } from "./output.ts";
 import { criticalTokens, identifiers, heuristicDraft, statesId, statesToken, statusTag } from "./versions.ts";
 import { active, earlierVersion, isProtected, negates, priority, survivorOrder, type DreamContext, type DreamGroup } from "./dream-select.ts";
-import { mergeSeen, seenOf, withSeen, type SeenPair } from "./seen.ts";
+import { mergeSeen, seenOf, withSeen, type Gone, type SeenPair } from "./seen.ts";
 import { mergeQuotes, quotesOf } from "./quality.ts";
 
 export const MAX_DREAM_OPERATIONS = 24;
@@ -62,7 +62,8 @@ const FIELDS: Record<DreamOperation["op"], string[]> = {
 	retire: ["op", "group", "id", "reason", "by"],
 };
 export interface GroupPlan { label: string; group: DreamGroup; changes: DurableMemory[]; expected: Map<string, number>;
-	merged: number; mergedAway: number; retired: number; rewritten: number }
+	/** The records that went because another says the same: merged into it, or its duplicate. Not one superseded by another value. */
+	gone: Gone[]; merged: number; mergedAway: number; retired: number; rewritten: number }
 export interface DreamOutcome { plans: GroupPlan[]; total: number; dropped: number; rejectedGroups: number; capped: number;
 	/** Groups set aside because an operation named a record outside the group or one twice: the
 	 * reply did not answer them, so they are retried, as the groups of a failed call are. */
@@ -143,7 +144,7 @@ function judgeGroup(label: string, group: DreamGroup, ops: DreamOperation[], byI
 	const members = group.ids.map((id) => byId.get(id)!);
 	const reasons: Record<string, number> = {};
 	const reject = (reason: string) => { reasons[reason] = (reasons[reason] ?? 0) + 1; dropped++; };
-	const plan: GroupPlan = { label, group, changes: [], expected: new Map(), merged: 0, mergedAway: 0, retired: 0, rewritten: 0 };
+	const plan: GroupPlan = { label, group, changes: [], expected: new Map(), gone: [], merged: 0, mergedAway: 0, retired: 0, rewritten: 0 };
 	const changed = new Map<string, DurableMemory>();
 	let dropped = 0;
 	const usable = (id: string) => { const m = byId.get(id); return m && active(m) && !isProtected(m) ? m : undefined; };
@@ -183,7 +184,7 @@ function judgeGroup(label: string, group: DreamGroup, ops: DreamOperation[], byI
 				// And with the person's own words found in each of those sessions (F17): one record's quote would
 				// otherwise stop counting the session it was found in.
 				...mergedQuotes(records, basis) }, records.reduce((pairs, m) => mergeSeen(pairs, seenOf(m)), [] as SeenPair[])));
-			for (const m of rest) { stage(m, { ...m, status: "forgotten", revision: m.revision + 1, supersededBy: survivor!.id }); removed.add(m.id); }
+			for (const m of rest) { stage(m, { ...m, status: "forgotten", revision: m.revision + 1, supersededBy: survivor!.id }); removed.add(m.id); plan.gone.push({ id: m.id, by: survivor!.id }); }
 			plan.merged++; plan.mergedAway += rest.length;
 		} else if (op.op === "rewrite") {
 			const m = typeof op.id === "string" ? usable(op.id) : undefined;
@@ -219,6 +220,7 @@ function judgeGroup(label: string, group: DreamGroup, ops: DreamOperation[], byI
 			if (!ok) { reject(`retire ${op.reason ?? "?"}: conditions not met`); continue; }
 			if (plan.retired >= retireLimit) { capped++; continue; }
 			stage(m, { ...m, status: "forgotten", revision: m.revision + 1, ...(by ? { supersededBy: by.id } : {}) });
+			if (by && op.reason === "duplicate") plan.gone.push({ id: m.id, by: by.id });
 			removed.add(m.id); plan.retired++;
 		}
 	}

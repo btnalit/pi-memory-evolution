@@ -28,8 +28,9 @@ or automatic changes to project files, system configuration, skills or extension
    results, capture a bounded `progress` source, including operations completed before an
    interrupted final response. Mixed statements/work use separate serialized sources;
    assistant/tool text never becomes a user preference. Text another extension sent, and every
-   message of a Pi run as a program (non-terminal `-p`/`json`, or started by another Pi through the
-   inherited `PI_MEMORY_EVOLUTION_PID`), is not the user's; such sessions' summaries are marked
+   message of a Pi run as a program (non-terminal `-p`/`json`, started by another Pi through the
+   inherited `PI_MEMORY_EVOLUTION_PID`, or a session without a UI opened in a process where one with a UI has
+   started), is not the user's; such sessions' summaries are marked
    `automated`. Pure memory lookup/inspection
    without a recognized work operation cannot trigger progress learning. The background
    model call for a captured source waits until Pi reports itself idle (`ctx.isIdle()`;
@@ -737,7 +738,8 @@ multi-day TUI trial. See [README.md](../README.md) for commands/recovery, and th
 Background consolidation ("dreaming"): summary versioning shipped in 0.7.0; deterministic hygiene
 and model dreaming ship in 0.8.0 (tables `dream_runs` and `dream_seen`); habits ship in 0.13.0, on
 by default (record fields `seen` and `habit`, metadata `dream_habits`; `"habits": false` in dream.json turns them off). A record keeps the sessions and days
-it was said in, and a summary of another session that restates it word for word adds its session
+it was said in, with those of the records dreaming merged into it or retired as its duplicates (an undo
+takes them back), and a summary of another session that restates it word for word adds its session
 instead of being dropped (not a project state, whose seven-day cap nothing but a replacement
 resets). The resident block, a few fixed lines from the person's profile placed at the start of
 every session, is on by default from 0.16.0 when `habits` is on (an inferred habit is in it once the

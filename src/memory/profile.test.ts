@@ -551,15 +551,14 @@ function outright(w: World, key: string, records: DurableMemory[], statement = '
 	return id;
 }
 
-test('said outright in one session, it joins at the next dream between versions, at its clock\'s version; not unless called lasting, about what a profile holds, in the person\'s own words', () => {
+test('said outright in one session, it joins at the next dream between versions, at its clock\'s version; whatever it is about; not unless it is one of those, in the person\'s own words', () => {
 	const w = between();
 	const id = outright(w, 'k1', w.add(own('Always use pnpm for installs', 'u1', 40)));
 	w.lasting.clear();
-	assert.deepEqual(w.run(), [], 'not called lasting by this run\'s reply');
+	assert.deepEqual(w.run(), [], 'not one of the statements asked about for itself');
 	w.lasting.add('k1');
-	w.habits.patterns[0]!.category = 'other';
-	assert.deepEqual(w.run(), [], 'not one of the four things a profile holds');
-	w.habits.patterns[0]!.category = 'tools';
+	// The four things a profile holds are what an inferred habit is about; what they said outright has no category (F43).
+	delete w.habits.patterns[0]!.category;
 	const [plan, ...more] = w.run();
 	assert.equal(more.length, 0);
 	assert.equal(plan!.kind, 'profile_change', 'an instant change, no version');
@@ -761,7 +760,7 @@ test('the history is read again for a line turned down only once its record has 
 	assert.deepEqual(see(gone, ago(9)), ['dismissed', ago(9), day(9), 1]);
 	assert.deepEqual(see(gone, ago(9)), ['dismissed', ago(9), day(9), 0]);
 	// Taken back and turned down again since.
-	p.check = { asks: { lasting: true } };
+	p.check = { asks: { fails: 1 } };
 	assert.deepEqual(see({ ...gone, revision: 4 }, ago(6)), ['dismissed', ago(6), day(6), 1]);
 	assert.equal(p.check, undefined);
 	assert.deepEqual(see({ ...gone, revision: 4 }, ago(6)), ['dismissed', ago(6), day(6), 0]);

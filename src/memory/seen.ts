@@ -35,6 +35,22 @@ export function mergeSeen(a: readonly SeenPair[], b: readonly SeenPair[], limit 
 	return sorted.length <= limit ? sorted : [sorted[0]!, ...sorted.slice(sorted.length - limit + 1)];
 }
 
+/** A record that went because another says the same, and that one. */
+export interface Gone { id: string; by: string }
+/** What each record gets of those that went for it: where they were said. The one a record went for may have gone in turn,
+ * so its sessions go to every record down that chain. */
+export function handedOn(gone: readonly Gone[], seen: (id: string) => readonly SeenPair[]): Map<string, SeenPair[]> {
+	const next = new Map(gone.map(({ id, by }) => [id, by])), to = new Map<string, SeenPair[]>();
+	for (const id of next.keys()) {
+		const pairs = seen(id), passed = new Set([id]);
+		for (let by = next.get(id); by !== undefined && !passed.has(by); by = next.get(by)) {
+			passed.add(by);
+			to.set(by, mergeSeen(to.get(by) ?? [], pairs));
+		}
+	}
+	return to;
+}
+
 const same = (a: readonly SeenPair[], b: readonly SeenPair[]) => a.length === b.length && a.every((p, i) => p[0] === b[i]![0] && p[1] === b[i]![1]);
 /** The record with `pairs` as its list, or without a list when its own source already says exactly that. */
 export function withSeen<T extends DurableMemory>(m: T, pairs: readonly SeenPair[]): T {

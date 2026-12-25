@@ -152,6 +152,17 @@ PI_TEST_BINARY=/tmp/pi-min/node_modules/.bin/pi npm run test:pi
 Do the same for any other version. Do not swap the development dependency for an older Pi instead: the sources are
 type-checked and compiled against it, and before 1.8 its extension types have no `appendUsage`, so both fail.
 
+## Stores of other releases
+
+```bash
+npm run test:downgrade   # DOWNGRADE_VERSION=0.15.0 for another release than 0.12.2
+npm run test:upgrade     # UPGRADE_VERSION=0.8.0 likewise; only a release before 0.13.0, which kept no sessions
+```
+
+Both download the old release from the npm registry and run its code on a temporary store. The first lets it read and
+edit a store this one wrote; the second lets it write a store and dream over it, goes on from there for weeks with the
+current code, and holds the sessions each record counts against what was really said.
+
 ## Live-provider validation
 
 A live-provider run must use Pi's actual selected model/auth, synthetic fixtures and

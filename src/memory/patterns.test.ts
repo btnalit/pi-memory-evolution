@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DurableMemory } from './memory-store.ts';
 import { fingerprint } from './privacy.ts';
-import { emptyHabitState, habitInput, habitMaterial, judgeHabits, joinFound, countPattern, parseHabitState, ownerOf, listOrder, wordedFrom,
+import { carryStated, emptyHabitState, habitId, habitInput, habitMaterial, judgeHabits, joinFound, countPattern, parseHabitState, ownerOf, listOrder, wordedFrom,
 	HABIT_DATA_DAYS, HABIT_SESSIONS, HABIT_SPAN_DAYS, HABIT_PROMPT, type HabitState } from './patterns.ts';
 import { mergeSeen, seenOf, withSeen, MAX_SEEN } from './seen.ts';
 import { dayBook, EXIT_FLOOR_DAYS, type SourceDay } from './data-days.ts';
@@ -197,7 +197,7 @@ test('state: anything malformed is read as none, so the next run reads everythin
 });
 
 // T5: what the reply says about each pattern, and what the host checks of it (design doc "T5 实现约定" 5, 6, 7, 10, 11).
-test('a reply\'s one-off is set aside; lasting, category and scope are read as given, anything else ignored, its numbers included', () => {
+test('a reply\'s one-off is set aside; category and scope are read as given, anything else ignored, its numbers included', () => {
 	const records = [pref('Use pnpm for installs', 's1', 9), pref('Installs go through pnpm', 's2', 5)];
 	const input = habitInput(records, []);
 	const judged = judgeHabits(JSON.stringify({ patterns: [
@@ -206,14 +206,13 @@ test('a reply\'s one-off is set aside; lasting, category and scope are read as g
 		{ statement: 'pnpm installs, maybe', cites: ['r2'], lasting: 'yes', category: 'packages', scope: 'everywhere' },
 	] }), input);
 	assert.deepEqual(judged.found, [
-		{ statement: 'Use pnpm for installs', cites: [records[0]!.id, records[1]!.id], lasting: true, category: 'tools', scope: 'anywhere' },
+		{ statement: 'Use pnpm for installs', cites: [records[0]!.id, records[1]!.id], category: 'tools', scope: 'anywhere' },
 		{ statement: 'pnpm installs, maybe', cites: [records[1]!.id] },
-	], 'only lasting true counts as said; an unknown category or scope is no answer; numbers are never read (I1)');
+	], 'that it calls one lasting lets nothing in (F43); an unknown category or scope is no answer; numbers are never read (I1)');
 	assert.deepEqual(judged.setAside, { 'one-off': 1 });
 	// The host counts, whatever the reply claimed: two sessions.
-	const state = emptyHabitState(), lasting = new Set<string>();
-	joinFound(state, 'local', judged.found, lasting);
-	assert.deepEqual([...lasting], [state.patterns[0]!.key]);
+	const state = emptyHabitState();
+	joinFound(state, 'local', judged.found);
 	assert.equal(state.patterns[0]!.category, 'tools');
 	assert.equal(state.patterns[0]!.scope, 'anywhere');
 	assert.equal(countPattern(state.patterns[0]!, new Map(records.map((m) => [m.id, m])), new Set(), bookOf(records)).habit.sessions, 2);
@@ -225,13 +224,21 @@ test('a reply\'s one-off is set aside; lasting, category and scope are read as g
 	assert.match(HABIT_PROMPT, /"lasting":true,"category":"process","scope":"anywhere"/u);
 });
 
-test('a statement shares a word with a record it cites, or is set aside; one in a script no record shares is kept unchecked', () => {
+test('a statement shares a word with a record it cites, or is set aside; one that a record in another language may say is kept unchecked', () => {
 	assert.equal(wordedFrom('Run the full check before a PR', ['Always run npm run check first']), 'same');
 	assert.equal(wordedFrom('Deploy to production on Fridays', ['Always run npm run check first']), 'other', 'adds what its records do not say');
 	assert.equal(wordedFrom('The user prefers that, always', ['The user would always use it']), 'not compared', 'only common words: nothing to compare');
 	assert.equal(wordedFrom('提交前先跑完整检查', ['Always run npm run check first']), 'not compared', 'Chinese over English records');
 	assert.equal(wordedFrom('提交前先跑完整检查', ['用户希望提交前跑检查', 'Run the check']), 'same', 'CJK pairs');
 	assert.equal(wordedFrom('周五才部署', ['提交前跑检查']), 'other', 'CJK with nothing in common');
+	// F42: an English name in a Chinese sentence does not make it comparable with English, nor its missing word another statement.
+	assert.equal(wordedFrom('装包一律用 pnpm，不用 npm', ['Install dependencies with corepack']), 'not compared', 'mixed over English');
+	assert.equal(wordedFrom('Reply in English', ['用户希望用 PostgreSQL 存数据']), 'not compared', 'English over mixed');
+	assert.equal(wordedFrom('装包一律用 pnpm', ['Always install with pnpm']), 'same', 'a word in common is one in any language');
+	assert.equal(wordedFrom('装包一律用 pnpm', ['周五才部署到 staging']), 'other', 'mixed over mixed');
+	assert.equal(wordedFrom('提交前先跑完整检查', ['周五才部署', 'Run the check']), 'not compared', 'one record may say it');
+	assert.equal(wordedFrom('提交前先跑完整检查', ['周五才部署', '端口改成八千']), 'other', 'none does');
+	assert.equal(wordedFrom('提交前先跑完整检查', []), 'not compared');
 	const records = [pref('Run the check before a PR', 's1', 9), pref('Run the check before pushing', 's2', 5)];
 	const judged = judgeHabits(JSON.stringify({ patterns: [
 		{ statement: 'Run the check before a PR', cites: ['r1', 'r2'] },
@@ -260,4 +267,29 @@ test('the list\'s new working fields are read wide: one that does not read is dr
 	assert.deepEqual(Object.keys(parsed.patterns[0]!).sort(), ['cites', 'key', 'owner', 'statement']);
 	Object.assign(state.patterns[0]!, { category: 'format', scope: 'project', dismissedOn: '2026-11-30', dismissedAt: '2026-11-30T12:00:00.000Z', dismissedRev: 2 });
 	assert.deepEqual(parseHabitState(JSON.parse(JSON.stringify(state)))!.patterns[0], state.patterns[0]);
+});
+
+test('every statement of theirs that stands gets a pattern of its own, but for one a line in the profile speaks for and one too long to be a line', () => {
+	const own = (content: string, session: string) => { const m = pref(content, session, 5); return { ...m, evidence: { ...m.evidence!, basis: 'user_statement' as const, sourceId: `user:${session}` } }; };
+	const [stated, read, unread, open, long] = ['stated before', 'read by the check', 'cited, and not read', 'on its own', 'long '.repeat(300)].map((text, i) => own(text, `s${i}`)) as [DurableMemory, DurableMemory, DurableMemory, DurableMemory, DurableMemory];
+	const line = (key: string, basis: 'explicit' | 'inferred', cites: DurableMemory[]): DurableMemory => pref(`line ${key}`, 'x', 4, { id: habitId('local', key), habit: { key, cites: cites.map((m) => m.id), sessions: 1, days: 1, lastAt: ago(5) },
+		profile: { basis, applies: 'global', version: 1, since: ago(4) } });
+	const state = emptyHabitState(), all = [stated, read, unread, open, long, pref('from a summary', 's9', 5)], lines = [line('k1', 'explicit', [stated]), line('k2', 'inferred', [read, unread])];
+	pattern(state, [stated], 'line k1', 'k1');
+	pattern(state, [read, unread], 'line k2', 'k2').patterns[1]!.check = { heard: [read.id] };
+	const run = () => carryStated(state, all, new Map([...all, ...lines].map((m) => [m.id, m])), new Set(), bookOf(all));
+	run();
+	const made = state.patterns.slice(2);
+	assert.deepEqual(made.map((p) => [p.statement, p.cites, p.own]), [[unread.content, [unread.id], true], [open.content, [open.id], true]]);
+	run();
+	assert.deepEqual(state.patterns.slice(2), made, 'once');
+});
+
+test('a statement of theirs the habit call puts under a line of the profile does not join it, nor does what it says of the two count: it is asked about for itself', () => {
+	const old = pref('an old one', 's1', 20), m = pref('said since', 's2', 5), own = { ...m, evidence: { ...m.evidence!, basis: 'user_statement' as const } };
+	const line = (key: string): DurableMemory => pref(`line ${key}`, 'x', 4, { id: habitId('local', key), habit: { key, cites: [old.id], sessions: 1, days: 1, lastAt: ago(5) }, profile: { basis: 'inferred', applies: 'global', version: 1, since: ago(4) } });
+	const state = pattern(pattern(emptyHabitState(), [old], 'line k1', 'k1'), [old], 'line k2', 'k2'), byId = new Map([old, own, line('k1'), line('k2')].map((x) => [x.id, x]));
+	const claims = joinFound(state, 'local', [{ statement: 'line k1', same: 'k1', cites: [own.id], replaces: [{ key: 'k2' }] }], byId);
+	assert.deepEqual([state.patterns.map((p) => p.cites), [...claims]], [[[old.id], [old.id]], []]);
+	assert.deepEqual([...joinFound(state, 'local', [{ statement: 'line k1', same: 'k1', cites: [old.id], replaces: [{ key: 'k2' }] }], byId)], [['k2', 'k1']], 'control');
 });

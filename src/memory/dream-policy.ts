@@ -13,10 +13,10 @@ export interface DreamPolicy {
 	minChanges: number;
 	groupsPerRun: number;
 	callsPerRun: number;
-	/** Whether a run also looks for habits: two more calls, one that groups the person's
-	 * preferences and decisions by what they say and one that checks a wording before it comes in
-	 * (entry.ts), each asked once of another model when no answer came; a habit is kept once it was
-	 * said in enough sessions (patterns.ts). On by default for a standalone install, so that real use
+	/** Whether a run also looks for habits: at most four more answers, one that groups the person's
+	 * preferences and decisions by what they say and up to three that check a wording before it comes in
+	 * (entry.ts; the second and third only for what the person said outright), each asked once of another
+	 * model when no answer came; a habit is kept once it was said in enough sessions, or outright (patterns.ts). On by default for a standalone install, so that real use
 	 * shows what is wrong: acceptance line 4, no wrong line in the profile (docs/phase3-profile), is
 	 * not passed. A host's own default stays off (`HOST_DREAM_DEFAULTS`). Releases before 0.13.0 reject
 	 * this key, and an invalid dream.json turns dreaming off. */
@@ -28,7 +28,7 @@ export interface DreamPolicy {
 	 * 5, how much it helps, was not run, and one figure of line 1 is over its line with the block on
 	 * (docs/phase3-profile). A host's own default stays off
 	 * (`HOST_DREAM_DEFAULTS`). Releases before 0.13.0 reject the key, and an invalid dream.json turns
-	 * dreaming off. */
+	 * dreaming and the block off. */
 	resident: boolean;
 	/** The probe (T8): an inferred member in the resident block this many versions in a row is taken out of
 	 * it for a while, and back as soon as the person says it again in a session of their own; 0 turns

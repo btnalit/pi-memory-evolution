@@ -64,6 +64,7 @@
 		"test:pi": "node scripts/test-pi.mjs && node scripts/test-pi-host.mjs",
 		"test:install": "node scripts/test-install.mjs",
 		"test:downgrade": "node scripts/test-downgrade.mjs",
+		"test:upgrade": "node scripts/test-upgrade.mjs",
 		"check": "npm run typecheck && npm test && npm run check:package && npm run check:docs && npm run check:automation",
 		"check:automation": "node scripts/check-automation.mjs",
 		"compile": "node scripts/compile.mjs",
