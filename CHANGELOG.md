@@ -2,6 +2,28 @@
 
 All notable changes to pi-memory-evolution are documented here.
 
+## [0.16.0](https://github.com/btnalit/pi-memory-evolution/compare/v0.15.0...v0.16.0) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* **profile:** the resident block is on by default. The habits that apply where you work now stand in front of every session, as at most 20 lines and 3 KB in the system prompt: one you said outright at once, one inferred from your sessions once you say it again after it joined your profile. It is on before it is proven: its echo test failed with a real model on the first design, the fix is checked in code and simulation only, and how much it helps was not measured. For sessions that showed the lines, what you typed is kept, with the secrets it recognizes taken out, until their summary is learned from, and a sentence of yours that backs a habit stays with it as a quote. `"resident": false` in `dream.json` turns it off and leaves habits on. If a line made the agent do the wrong thing, `/memory forget <id>` takes it out, and please [report it](https://github.com/btnalit/pi-memory-evolution/issues/new?template=habit.yml). [Read more](https://github.com/btnalit/pi-memory-evolution/blob/main/docs/usage.md#the-lines-in-front-of-every-session).
+
+### Features
+
+* **command:** list what else says a record that was forgotten or corrected ([84fd96b](https://github.com/btnalit/pi-memory-evolution/commit/84fd96bd52161f31a79da0a4ca7896dd7b2df1d5))
+* **profile:** the resident block is on by default (behaviour change) ([#149](https://github.com/btnalit/pi-memory-evolution/issues/149)) ([13784d4](https://github.com/btnalit/pi-memory-evolution/commit/13784d42b22c49a3a75eb9450bb867375f6ab8a4))
+
+
+### Bug Fixes
+
+* **dream:** count where a line was said through merges, duplicates and undos ([7881155](https://github.com/btnalit/pi-memory-evolution/commit/78811558f6ea82661286b08eca087be1c095b3fa))
+* **dream:** do not make a new habit wait a version when a model brings no answer ([#174](https://github.com/btnalit/pi-memory-evolution/issues/174)) ([f06f3a0](https://github.com/btnalit/pi-memory-evolution/commit/f06f3a0f7180ea6d2706f5e37393207d47f77c51))
+* **dream:** keep a habit whose records may say it in another language ([7881155](https://github.com/btnalit/pi-memory-evolution/commit/78811558f6ea82661286b08eca087be1c095b3fa))
+* **profile:** a rule you state outright is asked about by itself, and joins your profile at the next dream once two answers agree that it is one ([e4b4cbf](https://github.com/btnalit/pi-memory-evolution/commit/e4b4cbf1477a8d9e0f054b52f59c546550bcc676))
+* **profile:** new habits are inferred only from sessions known to be yours: those from before this upgrade no longer count towards a new one, and habits already in your profile stay ([e4b4cbf](https://github.com/btnalit/pi-memory-evolution/commit/e4b4cbf1477a8d9e0f054b52f59c546550bcc676))
+* **recall:** read a path the same in bold type, with a slash at its end or a Chinese mark behind it ([84fd96b](https://github.com/btnalit/pi-memory-evolution/commit/84fd96bd52161f31a79da0a4ca7896dd7b2df1d5))
+
 ## [0.15.0](https://github.com/btnalit/pi-memory-evolution/compare/v0.14.0...v0.15.0) (2026-12-25)
 
 
