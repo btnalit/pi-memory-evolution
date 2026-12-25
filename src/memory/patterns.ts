@@ -532,15 +532,17 @@ export function splitReplaced(state: HabitState, byId: ReadonlyMap<string, Durab
  *
  * One that has not come in is always what its record is: when that one is gone or reads otherwise, it goes too, and is
  * made anew of what stands. None is made of a record an entry already speaks for, said outright or read by the check;
- * nor of one said before the person turned down the line it was cited for, or a line it says too (`sayingIt`). */
+ * nor of one said, or made by their correction, before the person turned down the line it was cited for, or a line it
+ * says too (`sayingIt`); nor of one that a line rested on when another took its place. */
 export function carryStated(state: HabitState, records: readonly DurableMemory[], byId: ReadonlyMap<string, DurableMemory>, notOwn: ReadonlySet<string>, book: DayBook): void {
 	const open = new Map(records.filter((m) => stated(m) && m.content.length <= MAX_CLAIM_CHARS).map((m) => [m.id, m]));
 	const off = state.patterns.filter((q) => q.state === "dismissed"), saying = off.length ? sayingIt([...open.values()]) : () => [];
 	for (const q of off) {
 		const from = turnedDownFrom(q);
 		for (const m of [...q.cites.map((id) => open.get(id)), ...saying(q.statement)])
-			if (m && ownerOf(m.scope) === q.owner && !(from && saidSince(m, saidIn(m, notOwn), from, book))) open.delete(m.id);
+			if (m && ownerOf(m.scope) === q.owner && !(from && Date.parse(m.evidence!.at) >= Date.parse(from) && saidSince(m, saidIn(m, notOwn), from, book))) open.delete(m.id);
 	}
+	for (const m of byId.values()) if (m.habit && m.supersededBy && byId.get(m.supersededBy)?.habit) for (const id of m.habit.cites) open.delete(id);
 	state.patterns = state.patterns.filter((p) => !isCandidate(p, byId) || (p.cites.every((id) => open.has(id)) && p.cites.some((id) => open.get(id)!.content === p.statement)));
 	const spoken = new Set(state.patterns.flatMap((p) => isCandidate(p, byId) || (inProfile(p, byId) && byId.get(habitId(p.owner, p.key))!.profile!.basis === "explicit") ? p.cites
 		: inProfile(p, byId) ? p.cites.filter((id) => p.check?.heard?.includes(id)) : []));

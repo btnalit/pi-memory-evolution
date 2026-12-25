@@ -791,7 +791,8 @@ taken back with `/memory notmine`, said in one of their own sessions; a correcti
 day it was made, so only once a session says it again), worded as that record is. None is made of a
 record a line in the profile already speaks for, nor of one from before the person turned a line down
 that rested on it, or that it says too, by the measure `/memory forget` lists
-[what may still say it](usage.md#local-storage-and-provenance) with. The habit call neither sees these candidates nor
+[what may still say it](usage.md#local-storage-and-provenance) with; nor of one that a line rested on when a newer
+line took its place. The habit call neither sees these candidates nor
 touches them, no category is asked of them, and they take no place from the habits it finds.
 
 The entry check settles whether such a statement lays a rule down, and not by one answer. One that quotes
@@ -801,6 +802,11 @@ second and the third only about the statements not settled yet and what was said
 them, the second in the reverse order. It stops when a call brings no answer or the person changes
 something meanwhile, and the next run goes on from the answers there are. A statement none of whose
 messages can be shown waits until there is one.
+
+When the person changed their mind and both records stand, because learning did not see that the one replaces the
+other, the check is asked whether one candidate takes the place of another, too. Only the later comes in then:
+later by the time of the message, and only where the one holds wherever the other does. The host does not
+judge by itself that two rules contradict each other, so when the check does not say so, both come in.
 
 With two yeses it joins at that run, in one `profile_change` event at the version its clock is on, with `basis:
 explicit`: no three sessions, no version to wait for, in the project it was said in. One rule said in two projects
@@ -815,7 +821,7 @@ disows its sessions, or a newer statement of theirs replaces it), the next run t
 turns the pattern down. So it is with a habit they turned down themselves. Either way only what they
 say outright after they did so, the last time if they did it more than once, brings it back, whether
 or not a run came in between: a message sent later, in whatever session. (A correction counts from a
-session that started on a later day and says it.) `dismissedAt` on the pattern keeps that time; a
+session that started on a later day and says it, unless they turned the line down after they made it.) `dismissedAt` on the pattern keeps that time; a
 store an older release turned it down in has only the day of the run that saw it, `dismissedOn`, and
 what is said after that day counts. A summary that repeats what they had said before does not, and no
 count of sessions does. The entry check is shown the messages from after that time only, so an old

@@ -46,7 +46,7 @@ For each candidate give:
 - says: the user's own words that make it a standing rule, copied letter for letter from one message of this candidate: that it holds from now on, always or never, or is how they always do it. A request for the work at hand is not a rule, however firmly put. null when no message has such words.
 - same: the id of an entry, or of an earlier candidate, that already says this; else null.
 - instance: the id of an entry this is only one case of: what the user wanted that time under a rule the entry already states, or against it for once; else null. Settle this before replaces.
-- replaces: the ids of the entries this takes the place of, else an empty list. An entry is replaced when the user says the old way no longer holds, or when the two cannot both be followed and these records, later than the entry was last said, show that this is how the user does it now. Having done it another way once does not replace an entry, and neither does a line that can be followed beside it.
+- replaces: the ids of the entries, or of other candidates, this takes the place of, else an empty list. An entry or a candidate is replaced when the user says the old way no longer holds, or when the two cannot both be followed and these records, later than it was last said, show that this is how the user does it now. Having done it another way once does not replace an entry, and neither does a line that can be followed beside it.
 
 Answer with JSON only:
 {"candidates":[{"id":"c1","statement":"...","states":["r1","r4"],"part":["r3"],"says":null,"same":null,"instance":null,"replaces":[]}]}`;
@@ -170,7 +170,6 @@ const unread = (c: Check | undefined, session: string, own?: string): boolean =>
  * where one of them would. The room is shared a record at a time, so a candidate with many sessions leaves some
  * for the others; one that would be left with too few to judge waits for the next run (`left`). */
 export function entryInput(asked: readonly { asked: Asked; evidence: Evidence }[], lines: readonly EntryLine[], budget = ENTRY_INPUT_BYTES): EntryInput {
-	const overlap = (a: Applies, b: Applies) => a === GLOBAL || b === GLOBAL || a === b;
 	const claimed = new Set(asked.flatMap(({ asked: a }) => a.claims));
 	const near = lines.filter((l) => claimed.has(l.key) || asked.some(({ asked: a }) => a.pattern.key !== l.key && overlap(l.applies, a.count.applies)))
 		.sort((a, b) => Number(claimed.has(b.key)) - Number(claimed.has(a.key)) || (b.last ?? "").localeCompare(a.last ?? ""));
@@ -257,10 +256,11 @@ export function aboutLine(quote: string, message: string, statement: string): bo
 /** What the reply says of one candidate, checked. `states`: the sessions that say the whole line; `part`: those that say
  * the same thing, but not all of it. `says`: words of the person's found in their own message, in a
  * session that says the whole line, where they speak of it (`aboutLine`; `beside`: they do not). `earlier`: it named a
- * line to replace that was said after all of its records.
+ * line to replace that was said after all of its records. `over`: the person's own statements asked about beside it, by
+ * label, that it says it takes the place of.
  * `turned`: its wording, another line (`departs`), so nothing else it says is about this one, and no session said it.
  */
-export interface Verdict { statement: string; states: Set<string>; part: Set<string>; says?: { session: string; text: string }; same?: string; instance?: string; replaces: string[]; earlier?: true; unfound?: true; beside?: true; turned?: string }
+export interface Verdict { statement: string; states: Set<string>; part: Set<string>; says?: { session: string; text: string }; same?: string; instance?: string; replaces: string[]; over?: string[]; earlier?: true; unfound?: true; beside?: true; turned?: string }
 /** The reply, candidate by candidate: a verdict, or why there is none, by the candidate's label. Throws when it is
  * no answer at all. */
 export function judgeEntries(text: string, call: EntryInput): Map<string, Verdict | string> {
@@ -305,7 +305,7 @@ function judge(v: Record<string, unknown> | undefined, asked: Asked, rows: Map<s
 		: typeof x === "string" && (call.entries.has(x) || earlier.includes(x)) ? x : null;
 	const same = ref(v.same), instance = ref(v.instance);
 	if (same === null || instance === null) return "names a line it was not shown";
-	const named = (Array.isArray(v.replaces) ? v.replaces : [v.replaces]).filter((x): x is string => typeof x === "string" && call.entries.has(x));
+	const listed = (Array.isArray(v.replaces) ? v.replaces : [v.replaces]).filter((x): x is string => typeof x === "string"), named = listed.filter((x) => call.entries.has(x));
 	// A line said again after everything that says the new one was not given up for it, whatever the reply reads.
 	const latest = [...rows.values()].filter((r) => states.has(r.session)).map((r) => r.day).sort().at(-1);
 	const replaces = named.filter((x) => latest !== undefined && latest >= (call.entries.get(x)!.last ?? ""));
@@ -314,8 +314,9 @@ function judge(v: Record<string, unknown> | undefined, asked: Asked, rows: Map<s
 	const from = found.find((r) => aboutLine(quote!, r.message!, statement));
 	// Neither yes nor no: it takes the statement for a rule, on words that do not show it.
 	if (quote && !from && byVote(asked)) return found.length ? BESIDE : UNFOUND;
+	const over = !from || !byVote(asked) ? [] : listed.filter((x) => { const other = call.candidates.get(x)?.asked; return other && byVote(other) && overlap(other.count.applies, asked.count.applies); });
 	return { statement, states, part, ...(from ? { says: { session: from.session, text: quote! } } : {}), ...(same ? { same } : {}), ...(instance ? { instance } : {}),
-		replaces: [...new Set(replaces)], ...(replaces.length < named.length ? { earlier: true as const } : {}), ...(quote && !from ? { [found.length ? "beside" : "unfound"]: true as const } : {}) };
+		replaces: [...new Set(replaces)], ...(over.length ? { over } : {}), ...(replaces.length < named.length ? { earlier: true as const } : {}), ...(quote && !from ? { [found.length ? "beside" : "unfound"]: true as const } : {}) };
 }
 
 /** The list of patterns and what it is counted by, as the run read them. */
@@ -417,12 +418,19 @@ export function settleEntries(call: EntryInput, verdicts: ReadonlyMap<string, Ve
 		const v = verdicts.get(label);
 		if (!v || typeof v === "string" || !vote(asked.pattern, !!v.says)) unsettled.add(label);
 	}
+	// The person changed their mind between two statements read together: the later one, to the message, is the rule once it
+	// is settled, and the other is none, whatever was said of it. Only that it was read is kept.
+	const gone = new Set<string>(), at = (label: string) => Math.max(...call.candidates.get(label)!.asked.count.basis.map((id) => Date.parse(s.byId.get(id)!.evidence!.at)));
+	for (const [label, v] of verdicts) if (typeof v === "object" && !unsettled.has(label)) for (const older of v.over ?? []) {
+		if (at(label) > at(older)) gone.add(older); else s.aside(HELD.earlier);
+	}
+	for (const label of gone) { const { pattern, count } = call.candidates.get(label)!.asked; pattern.check = { heard: [...count.basis] }; }
 	/** What an earlier candidate turned out to be, for one that says the same. */
 	const became = new Map<string, { into: Pattern } | { under: string }>();
 	const applies = new Map([...call.candidates].map(([label, { asked }]) => [label, asked.count.applies]));
 	for (const [label, sent] of call.candidates) {
 		const v = verdicts.get(label), p = sent.asked.pattern;
-		if (!v || typeof v === "string" || unsettled.has(label)) continue;
+		if (!v || typeof v === "string" || unsettled.has(label) || gone.has(label)) continue;
 		if (!p.own && [v.same, v.instance].some((ref) => ref !== undefined && unsettled.has(ref))) { waits.add(p.key); continue; }
 		const { asked } = sent, c = p.check ??= {}, judged = judgedSessions(p, asked, sent, v), given = p.statement;
 		// A statement of the person's own that is no rule keeps its words, and only that it was read. What the habit call
@@ -437,7 +445,7 @@ export function settleEntries(call: EntryInput, verdicts: ReadonlyMap<string, Ve
 		if (v.turned) { s.aside(HELD.turned); if (asked.said) s.refused({ id: asked.id, given: p.statement, worded: v.turned }); }
 		delete c.asks; delete c.under;
 
-		const replaces = new Set(v.replaces.map((e) => call.entries.get(e)!).filter((e) => asked.claims.includes(e.key) || covers(e.applies, asked.count.applies) || covers(asked.count.applies, e.applies)).map((e) => e.key));
+		const replaces = new Set(v.replaces.map((e) => call.entries.get(e)!).filter((e) => asked.claims.includes(e.key) || overlap(e.applies, asked.count.applies)).map((e) => e.key));
 		// Where it already stands, if it does: a line that holds only in part of where this one would does not stand for it.
 		const stands = (ref: string | undefined): { into: Pattern } | { under: string } | undefined => {
 			if (!ref || asked.fixed) return undefined;
@@ -496,6 +504,7 @@ export function settleEntries(call: EntryInput, verdicts: ReadonlyMap<string, Ve
 	return waits;
 }
 const covers = (line: Applies, where: Applies): boolean => line === GLOBAL || line === where;
+const overlap = (a: Applies, b: Applies): boolean => a === GLOBAL || b === GLOBAL || a === b;
 
 /** The sessions that say it whole, in part and not at all, once the verdict is in. The same words: what was judged
  * before stands, and only what is new is taken from the reply. Other words: all of it is judged by the reply. A

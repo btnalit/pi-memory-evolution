@@ -505,7 +505,9 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 		// A candidate no live record stands on is replaced at once, as there is nothing to carry out;
 		// unless the newer one was turned down or is not listed.
 		const newer = listed.get(newId), p = listed.get(oldId);
-		if (newer && newer.state !== "dismissed" && p && p.state !== "dismissed") state.patterns = state.patterns.filter((q) => q !== p);
+		if (!newer || newer.state === "dismissed" || !p || p.state === "dismissed") continue;
+		// A statement of the person's own would be made a candidate again of its record, so it is settled as no rule instead.
+		if (p.own) p.check = { heard: [...p.cites] }; else state.patterns = state.patterns.filter((q) => q !== p);
 	}
 	for (const [oldId, newId] of pending) {
 		const old = ctx.byId.get(oldId);
@@ -547,7 +549,8 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 		const old = ctx.byId.get(oldId)!;
 		if (touched.has(oldId) || touched.has(newId) || ctx.reverted(old)) continue;
 		const owner = ownerOf(old.scope), p = patternOf.get(newId)!, count = counts.get(newId)!, current = ctx.byId.get(newId), said = outright(newId);
-		const gone = { ...old, status: "forgotten" as const, revision: old.revision + 1, supersededBy: newId };
+		// With all it rested on by now: none of that is asked about for itself again (`carryStated`).
+		const gone = { ...old, habit: counts.get(oldId)?.habit ?? old.habit!, status: "forgotten" as const, revision: old.revision + 1, supersededBy: newId };
 		if (current && member(current)) {
 			const rebase = said && current.profile!.basis !== "explicit" && !ctx.reverted(current) && cleared(p, count, true) === "yes";
 			// Carrying a replacement out takes the older pattern out of the list with it, once it is written.
@@ -771,15 +774,16 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 
 /** The habit record a pattern joins with: new, or an earlier one of the same pattern brought back.
  * Undefined when its wording is blocked where it would be filed, unless the person turned the pattern down and has
- * said it outright since (I7): then that is their word, in the wording they had forgotten too. */
+ * said it outright since (I7): then that is their word, in the wording they had forgotten too. A statement of the
+ * person's own is then worded as the record they said it in, which stands (F43). */
 function joining(p: Pattern, count: Count, existing: DurableMemory | undefined, profile: Profile, ctx: ProfileContext, at: string): DurableMemory | undefined {
 	// A live record without a habit is the person's own: never written over (T5 convention 1).
 	if (existing && active(existing) && !existing.habit) return undefined;
 	const scope = existing?.scope ?? (p.owner === "local" ? count.scope : p.owner);
 	if (!scope) return undefined;
 	const open = (text: string) => (profile.basis === "explicit" && p.state === "dismissed") || !ctx.blocked(scope, text);
-	const content = open(p.statement) ? p.statement : existing?.content;
-	if (!content || !open(content)) return undefined;
+	const content = [p.statement, existing?.content, ...(p.own ? count.basis.map((id) => ctx.byId.get(id)?.content) : [])].find((text) => !!text && open(text));
+	if (!content) return undefined;
 	const id = habitId(p.owner, p.key);
 	if (!existing) return { id, kind: "preference", content, scope, sourceEntryId: `dream:${ctx.runId}`, createdAt: at, updatedAt: at,
 		revision: 1, layer: "durable", status: "provisional", evidence: { basis: "summary", method: "model", sourceId: `dream:${ctx.runId}`, at },
