@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
@@ -17,7 +17,7 @@ import { ENTRY_PROMPT } from './memory/entry.ts';
 import { passEntries } from '../scripts/eval-profile/passed.ts';
 
 async function fixture(fn:(f:any)=>Promise<void>,complete?:CompleteMemory,env:NodeJS.ProcessEnv={},timing:Pick<MemoryEvolutionDependencies,'pollMs'|'timeoutMs'|'dreamIdleMs'|'dreamScanMs'|'idlePollMs'>={}) {
-	const dir=mkdtempSync(join(tmpdir(),'pme-index-v2-'));const stateDir=join(dir,'state');const cwd=join(dir,'project');mkdirSync(cwd);
+	const dir=realpathSync(mkdtempSync(join(tmpdir(),'pme-index-v2-')));const stateDir=join(dir,'state');const cwd=join(dir,'project');mkdirSync(cwd); // real: macOS has its temporary directory behind a link, and an origin is a real path
 	const hooks=new Map<string,any>();const tools=new Map<string,any>();let command:any;const notifications:string[]=[];
 	const pi={on:(event:string,handler:any)=>hooks.set(event,handler),registerTool:(tool:any)=>tools.set(tool.name,tool),registerCommand:(name:string,options:any)=>{assert.equal(name,'memory');command=options.handler;}} as unknown as ExtensionAPI;
 	// A selected model, as a real session has: without one, evolve() leaves every source pending (review F4).
@@ -473,11 +473,12 @@ const completedWork=(cwd:string,isError=false)=>({messages:[
 	{role:'toolResult',timestamp:Date.now(),toolCallId:'operation',toolName:'bash',isError,content:[{type:'text',text:isError?'Local commit created; push failed.':'Local commit created and push completed.'}]},
 	{role:'assistant',timestamp:Date.now(),stopReason:'stop',content:[{type:'text',text:isError?'Push is still pending.':'Committed and pushed.'}]},
 ]});
-test('completed work updates old progress once using tool evidence rather than waiting for compaction',()=>{
-	let calls=0;return fixture(async({cwd,stateDir,call})=>{
+for(const linked of [false,true])test(`completed work updates old progress once using tool evidence rather than waiting for compaction${linked?', in a project opened through a link':''}`,()=>{
+	let calls=0;return fixture(async({cwd,stateDir,call,ctx,dir})=>{
+		const opened=linked?join(dir,'link'):cwd;if(linked){symlinkSync(cwd,opened);ctx.cwd=opened;}
 		const s=new MemoryStore(stateDir);try {
 			s.capture({id:'old',scope:cwd,kind:'summary',content:'## Progress\n- Fixture changes are not committed or pushed.',createdAt:'2020-01-01T00:00:00Z'});
-			const old=s.readMemories()[0];const event=completedWork(cwd,true);await call('agent_end',event);
+			const old=s.readMemories()[0];const event=completedWork(opened,true);await call('agent_end',event);
 			assert.equal(calls,1);assert.equal(s.readMemories().find(m=>m.id===old.id)!.status,'forgotten');
 			const current=s.readMemories().find(m=>m.status!=='forgotten')!;assert.match(current.content,/push pending/);assert.match(current.sourceEntryId,/^progress:/);
 			await call('agent_end',event);assert.equal(calls,1);

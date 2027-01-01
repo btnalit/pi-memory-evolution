@@ -11,8 +11,8 @@
 // --personas: only these people, to be judged as soon as they are done; the line itself is said of all four.
 // --entries-only: no draft and no truth, for whoever runs it while others are still being answered. It prints the
 //   hashes of what each person left, for the reviewer to compare a replay of their own with.
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { MemoryStore, type DurableMemory } from "../../../src/memory/memory-store.ts";
 import { awaiting, member } from "../../../src/memory/profile.ts";
 import { wordedFrom } from "../../../src/memory/patterns.ts";
@@ -32,7 +32,9 @@ interface Draft { persona: string; id: string; statement: string; truth?: number
  * as their own words do, is not wrong (convention 10): the script cannot tell, so it sets these apart to be read. */
 const OPPOSITE = /不|别|没|少|避免|\b(?:not?|never|avoids?|without|rarely|only when|dislikes?|instead of)\b|n't\b/iu;
 
-const short = (applies: string, id: string) => (applies === "global" ? "everywhere" : applies.replace(`${join(PROJECT_ROOT, id)}/`, ""));
+/** Where the projects are as the product has it: by real paths, and on macOS `/tmp` is a link. */
+const ROOT = join(realpathSync(dirname(PROJECT_ROOT)), basename(PROJECT_ROOT));
+const short = (applies: string, id: string) => (applies === "global" ? "everywhere" : applies.replace(`${join(ROOT, id)}/`, ""));
 
 /** The script's guess at which true thing an entry says, and whether it is right: by its words, then by what
  * its cited records say. `versions`: when each version of its clock settled. */
@@ -78,7 +80,7 @@ export function score(dir: string, from = 0, only: readonly string[] = PERSONAS.
 		try {
 			records = store.readMemories();
 			for (const project of p.persona.projects) {
-				const scope = join(PROJECT_ROOT, id, project), rows = residentRows({ records, scope, notOwn: store.notOwnSessions(), disowned: store.disownedSessions() });
+				const scope = join(ROOT, id, project), rows = residentRows({ records, scope, notOwn: store.notOwnSessions(), disowned: store.disownedSessions() });
 				const all = records.filter((m) => member(m) && !awaiting(m) && (m.profile!.applies === "global" || m.profile!.applies === scope)).map(residentLine).filter((x): x is string => !!x);
 				blocks.push({ persona: id, project, lines: rows.length, cut: all.length - rows.length, bytes: all.length ? Buffer.byteLength(RESIDENT_HEADER) + all.reduce((n, x) => n + Buffer.byteLength(`${x}\n`), 0) : 0 });
 			}

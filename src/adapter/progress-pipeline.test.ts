@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
@@ -83,7 +83,7 @@ test('resource hints parse quoted cd/git -C, not arbitrary paths in source snipp
 test('real file operations discover their checkout root without executing git',()=>{
  const root=mkdtempSync(join(tmpdir(),'pme-operation-root-'));
  try{mkdirSync(join(root,'.git'));mkdirSync(join(root,'src'));writeFileSync(join(root,'src','index.ts'),'fixture');
-  assert.equal(operationResources('edit',join(root,'src','index.ts'),'/')[0].path,root);
+  assert.equal(operationResources('edit',join(root,'src','index.ts'),'/')[0].path,realpathSync(root));
  }finally{rmSync(root,{recursive:true,force:true});}
 });
 

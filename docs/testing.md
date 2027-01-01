@@ -199,7 +199,8 @@ revisions; see [progress pipeline](progress-pipeline.md), [core quality](core-qu
 and [quality validation](quality-validation.md) for context.
 
 GitHub Actions runs these checks and the Pi-dependent scripts before the required
-Quality gate passes. The install/host scripts remain separate local commands, not
+Quality gate passes, on Linux. One more lane, not required, runs `npm run check` and
+`npm run test:pi` on macOS. The install/host scripts remain separate local commands, not
 part of `npm run check`. Release verification uses the same CI workflow on the exact
 tagged commit. See [CI and releases](releasing.md) for branch protection, dependency
 updates, publication credentials and retry behavior.
