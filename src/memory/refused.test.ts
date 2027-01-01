@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MemoryStore, type DurableMemory } from './memory-store.ts';
-import { saidAgain, saysNothing, settledOn, withoutRefused, type Typed } from './refused.ts';
+import { draftsOf, saidAgain, saysNothing, settledOn, withoutRefused, type Typed } from './refused.ts';
 
 // F34, invariant I18: what the person forgot, corrected or undid is not learned again from a summary of the conversation
 // that still holds it, nor of a new one in which they did not say it again (F46). First the text alone, then what the store does with it; src/forgotten-summary.test.ts has the
@@ -127,6 +127,8 @@ test('a line is theirs when they settled on it, in however few words; not by a r
 	for (const [refused, line, text, stays] of [
 		[NPM, npm, '还是用 npm 吧', true], [NPM, npm, "let's go back to npm", true], [NPM, npm, 'We install packages with npm in this repository', true],
 		[NPM, npm, 'npm install 报错了', false], [NPM, npm, '看看 Atlas repository 的日志', false], [NPM, npm, 'Atlas repository 的测试改到 CI 里跑', false], [NPM, npm, '现在 Atlas repository 用什么装 packages？', false], [NPM, npm, '这次先用 npm 装一下', false], [NPM, npm, '改用 pnpm', false],
+		// With an errand in the same sentence, which says nothing of what was settled on.
+		[NPM, npm, '改回 npm，然后跑一下测试，看看日志', true], [NPM, pnpm, '改用 pnpm，把锁文件改成新的', true], [NPM, pnpm, '改回 npm，然后跑一下测试', false],
 		[NPM, pnpm, '改用 pnpm', true], [NPM, pnpm, "we're on pnpm now, in CI too", true], [NPM, pnpm, '看看 Atlas repository 的日志', false],
 		[PORT, port, '端口还是 7443', true], [PORT, port, '7443 端口被占了', false], [PORT, port, 'staging database 连不上', false],
 		[HOST, '- The staging database runs on host alpha behind the VPN', '以后都走 VPN', false], [HOST, '- The staging database runs on host alpha behind the VPN', 'we moved back to alpha', true],
@@ -167,9 +169,31 @@ test('a message learned from by itself keeps no line with another value than it 
 	] as const) assert.equal(left([refused], line, { itself, said: [{ text, at: 11, kept: true }] }), keeps ? line : '', `${itself} ${text}`);
 });
 
+test('the draft of a line is known from the claim made of it: in other words the closest one, in another language by its aliases or the names both have', () => {
+	const of = (claim: Parameters<typeof record>[0], ...drafts: string[]) => draftsOf(record(claim), drafts.map(record)).map((m) => m.content);
+	const NPM = 'The Atlas repository gets its packages with npm', TESTS = 'Run the tests of the Atlas repository before each commit', ZH = 'Atlas 仓库用 npm 装包', ZH_TESTS = '提交前先跑测试';
+	assert.deepEqual(of(NPM, TESTS, 'Install packages with npm in the Atlas repository'), ['Install packages with npm in the Atlas repository']);
+	assert.deepEqual(of(NPM, TESTS, 'Install packages with pnpm in the Atlas repository', NPM), [NPM]);
+	assert.deepEqual(of(NPM, TESTS), []);
+	// The heading made one line two drafts once, a fact and a preference: both say all of it.
+	assert.deepEqual(of('Packages come with npm', 'Packages come with npm', 'Packages come with npm, always'), ['Packages come with npm', 'Packages come with npm, always']);
+	// The draft has a part of it: the claim took in what stands around the line.
+	for (const short of ['Atlas packages: npm', 'Use npm', '用 npm']) assert.deepEqual(of('Since the move to the new rack the Atlas repository gets its packages with npm and keeps a lockfile', TESTS, short), [short]);
+	assert.deepEqual(of('The staging database listens on port 7443', 'The staging database listens on port 7444'), []);
+	assert.deepEqual(of('[done] Move the Atlas repository to npm', '[In Progress] Move the Atlas repository to npm'), []);
+	assert.deepEqual(of('Use npm in the Atlas repository', 'Do not use npm in the Atlas repository'), []);
+	assert.deepEqual(of({ content: NPM, searchTerms: ['npm', '包管理器', 'Atlas 仓库', '装包工具'] }, ZH_TESTS, ZH), [ZH]);
+	assert.deepEqual(of(NPM, ZH_TESTS, ZH), [ZH]);
+	const LONG = '包管理器不换，锁文件跟着依赖一起提交，发布流程还没定，周五再看日志';
+	assert.deepEqual(of({ content: NPM, searchTerms: ['包管理器', '发布流程'] }, LONG), [LONG]);
+	assert.deepEqual(of({ content: NPM, searchTerms: ['lockfile policy', 'release notes'] }, 'The lockfile policy and the release notes'), [], 'in the same language its words tell');
+	for (const other of ['Atlas 的 npm 缓存放在 /data 下面', 'Atlas 的日志放在 /var/log 下面']) assert.deepEqual(of(NPM, other), [], other);
+});
+
 test('a line about another file is not about the one that was turned down', () => {
 	const EDIT = 'The user asked to change the retry limit in src/net/client.ts';
 	assert.equal(left([EDIT], '- The user asked to change the retry limit in src/net/server.ts\n- The user asked to change the retry limit in client.ts'), '- The user asked to change the retry limit in src/net/server.ts');
+	assert.equal(left([EDIT], '- The user asked to change the retry limit in net/client.ts'), '', 'the same file, named from nearer by');
 });
 
 test('whether the person said it again: later than they turned it down, by its number if it has one, and rather than what stands in its place', () => {

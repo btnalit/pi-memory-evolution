@@ -551,7 +551,8 @@ it was learned in goes on, and the model that summarizes it says the same in oth
    when it has a word by which the person settled on something else in that conversation ("switch to pnpm").
 2. **Which refusals.** What the person forgot, corrected or undid, unless they put it back or said it again since. Not a habit
    they turned down, which says nothing against the records it was counted from, and not a merge or a rewrite of
-   dreaming's they undid, which gave them back the records themselves. Within the origin, or in the whole store under a host's scope, as for blocks.
+   dreaming's they undid, which gave them back the records themselves. With everything they forgot goes what had been replaced or
+   retired by then: a conversation from before that still has it. Within the origin, or in the whole store under a host's scope, as for blocks.
 3. **Which lines.** One that holds at least 0.35 of the record's vocabulary, or of its aliases; one that names two of
    its aliases; one that has a number of the record's with four characters or more (a port, a time, a version); or a short one with hardly
    a word that the record has not. Not counted: words for the user and the assistant, years and dates, and one everyday
@@ -562,8 +563,10 @@ it was learned in goes on, and the model that summarizes it says the same in oth
 4. **What stays all the same.** What the person says themselves in the conversation, in passing too: what they typed there is
    read when its summary comes in, and not kept. They said it when a sentence of theirs has 0.6 of the record's words (all of them
    when it has three or fewer) or every word of the line. In passing a person names little more than the choice, so a sentence that
-   settles on something (`learningCue`, `changeOfMind` in `memory/learning.ts`) need only name a word of the line that the record has
-   not ("switch to pnpm"), or hardly anything but what the line says ("back to npm"). Where a line says all of the record and more,
+   settles on something (`learningCue`, `changeOfMind` in `memory/learning.ts`) need only name a word of the line that the
+   record has not ("switch to pnpm"), or hardly anything but what the line says ("back to npm"). It is read by its clauses too,
+   for an errand often goes with the change ("back to npm, and rerun the tests"); what limits the change to this once, or to the
+   place at hand, counts only in the same clause or ahead of it. Where a line says all of the record and more,
    the rest of it ("in the Atlas repository") is no such word, and a sentence with a number or a file the line has not settles on
    something else. A question does not count, nor does a remark that only has the subject in it, nor what stands in a code block or a quote
    they pasted; of a long message the first and the last 1,000 characters are read. Nor does a message kept as a source that names
@@ -571,10 +574,18 @@ it was learned in goes on, and the model that summarizes it says the same in oth
    their correction, what they brought back, or what they stated, learned already or not (in a message that is kept as a
    source; one that only mentions it is not). It must have the numbers of the record that the
    line has, and not say no to what the line asks for, or the other way round (`memory/halves.ts`, as in the entry check):
-   "never use yarn" does not keep "uses yarn". Other records in use do not protect a line. That was measured: the line closest to the record came through 8 times of 41 instead of 3.
+   "never use yarn" does not keep "uses yarn". And the line must not say the gone record rather than that one: what counts is
+   the words only one of the two has, names before everyday concepts. Other records in use do not protect a line. That was measured: the line closest to the record came through 8 times of 41 instead of 3.
 5. **How much goes.** Of a line of several sentences, only those. With a whole line goes what is indented under it, which
    would read as said of the line before. Headings stay, and so does fenced code that is not under such a line.
 6. **Open work** that a cut line still lists is not dropped from memory as missing from the newer summary.
+7. **The draft goes with the claim.** A line under one of Pi's headings is filed as a draft before a model reads it. When a
+   claim of the reply is not taken, because a newer record holds, the evidence is weaker or the person turned it down, the
+   drafts of this conversation that say the same are put away with it and not filed again by its next summary: the one the
+   claim names, one that has all of the claim, and of the rest the closest one that has 0.6 of it or is a part of it. In
+   another language it goes by two of the claim's aliases, or by the names both languages write alike. A draft the person
+   confirmed or pinned stays. What holds against a claim holds against the same words in every claim of that reply, for one
+   thing may be on record twice.
 
 It goes by likeness, so it is not a guarantee. On summaries a real model wrote, it found the line for 40 of 41 records; in
 summaries of other conversations it left out about 2% of the lines. Without a number two values of one thing share all their
@@ -587,7 +598,9 @@ What the person said last holds, whatever was done in which order and whenever a
 record that no longer stands brings that record back, with its id and the day it was first said, and everything else from
 what was said now (`MemoryStore.again`):
 
-- **The person types it.** It stands, unless what has taken its place was said later than this message.
+- **The person types it.** It stands, unless what has taken its place was said later than this message. Their message may
+  have waited, as its learning failed at the time: what is learned meanwhile from other sources does not cancel it. A forget or a
+  correction does, when the message repeats the text.
 - **A summary** brings back only what its reply puts in the place of the record that stands there now, by the usual rank of
   evidence, and only when its conversation is sure to tell of a later time: it began after that record was said
   (`from`), or is the one that record is from, or the person says it there themselves (`again`). In other words, such a claim is
@@ -598,7 +611,7 @@ what was said now (`MemoryStore.again`):
 - **A tool** brings back a project state by replacing the one that stands. It sees what is so now.
 
 `scripts/eval-orders` holds this against every order of what a person and their conversations can do about one thing, in the same words
-and in others, for records and for the lines of the profile (`npm run test:orders`).
+and in others, in summaries with Pi's headings and without, for records and for the lines of the profile (`npm run test:orders`).
 
 ## Persistence and lifecycle
 

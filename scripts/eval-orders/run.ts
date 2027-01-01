@@ -7,7 +7,7 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { describe, play, right, startClock, sweep, type Kind } from "./orders.ts";
+import { describe, play, right, startClock, sweep, WAYS, type Kind } from "./orders.ts";
 import { sweepProfile } from "./profile.ts";
 
 const { values: given } = parseArgs({ options: { kind: { type: "string" }, depth: { type: "string", default: "3" }, acts: { type: "string" }, order: { type: "string" }, unnamed: { type: "boolean", default: false } } });
@@ -15,9 +15,9 @@ const list = (text: string) => text.split(",").map((act) => act.trim());
 
 if (given.order) {
 	startClock();
-	const kind = (given.kind ?? "preference") as Kind, [same, other] = [true, false].map((same) => play(list(given.order!), { kind, same, named: !given.unnamed }));
-	console.log(describe({ order: list(given.order), same: same!, other: other! }));
-	process.exitCode = right(same!) && right(other!) ? 0 : 1;
+	const kind = (given.kind ?? "preference") as Kind, ends = WAYS.map((way) => play(list(given.order!), { kind, way, named: !given.unnamed }));
+	console.log(describe({ order: list(given.order), ends }));
+	process.exitCode = ends.every(right) ? 0 : 1;
 } else if (given.kind) {
 	startClock();
 	const depth = Number(given.depth), acts = given.acts ? list(given.acts) : undefined;

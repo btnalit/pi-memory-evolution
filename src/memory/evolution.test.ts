@@ -758,7 +758,7 @@ test('a source is shown a record newer than itself marked so, and never a pinned
 		[{kind:'fact',content:'Database uses MySQL.',replaces:rewritten.id},{kind:'preference',content:'The user prefers PostgreSQL.'}]));
 	assert.deepEqual(shown[0]!.existing.map(({id,newer})=>[id,newer]),[[rewritten.id,true]]);
 	assert.match(shown[0]!.system,/NEWER: This source is older/);
-	assert.match(store.status(),/done=3/);
+	assert.match(store.status(),/done=2, pending=1;/);
 	assert.deepEqual(store.readMemories().filter(m=>m.status!=='forgotten').map(m=>m.content).sort(),['Database uses PostgreSQL.','The user prefers PostgreSQL.']);
 	assert.equal(store.readMemories().find(m=>m.id===rewritten.id)!.updatedAt,at(2));
 	assert.match(store.history()[0]!.reason,/out of date=1/);

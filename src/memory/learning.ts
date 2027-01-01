@@ -133,6 +133,8 @@ const CHANGED = new RegExp([
 ].join('|'), 'iu');
 /** What limits it to the step at hand, or only tries it out. */
 const THIS_ONCE = /这次|这一次|这回|这一?步|这里|这段|这行|这个(?:文件|函数|脚本|分支|提交|测试|命令|例子)|刚才|临时|暂时|(?<![优首原预事])先(?!前|后)|试(?:试|一下|一试|下|着|用|跑)|一下|(?:第\s*\d+\s*行)|(?<!从)今天(?!起|开始)|\b(?:for now|for this|this (?:time|once|one|file|function|script|branch|commit|test|step|line|command)|temporar(?:y|ily)|just(?!\s(?:switched|moved|migrated|changed|decided|dropped|agreed))|yet|here(?!\son\b)|right now|try(?:ing)?|first|(?<!from\s)today|quick(?:ly)?|until|while)\b/iu;
+/** What limits the whole sentence, wherever it stands. */
+const A_WHILE = /这次|这一次|这回|刚才|临时|暂时|先这[样么]|试(?:试|一下|一试|下|着|用|跑)|\b(?:for now|for this|this (?:time|once)|temporar(?:y|ily)|try(?:ing)?|until|while)\b/iu;
 /** An order to change something ("把端口改成 7444", "change the port to 7444"). Most are an edit in the work at hand; one that names
  * something the person laid down may change that (`asksToChange`). */
 const ORDER = /把[^，。,.]{1,40}[改换设调挪移][成为到回]|^\s*(?:please\s+)?(?:change|move|rename|set|turn|convert)\b/iu;
@@ -140,6 +142,19 @@ const ORDER = /把[^，。,.]{1,40}[改换设调挪移][成为到回]|^\s*(?:ple
 const EDIT = /^\s*(?:please\s+)?(?:go\sto|run)\b|第.{1,6}[行段节页]|[里中内]的|变量|函数|方法|参数|按钮|颜色|标题|图[片标]?|表格|这|那|文件|注释|字[体号]|类型|\b(?:lines?|functions?|variables?|methods?|arguments?|params?|buttons?|colou?rs?|headings?|comments?|loops?|files?|in\sthe|in\sthis|in\sthat|this|that|it)\b/iu;
 /** What leaves it open, or says that somebody else said or did it. */
 const NOT_THEIRS = /如果|假如|要是|万一|要不要|是不是|能不能|可不可以|是否|或许|也许|可能|考虑|建议|听说|据说|哪[个些种里]|多少|为什么|(?:成|是|用)什么|怎么[写改做用办]|(?:他|她|他们|同事|老板|客户|文档|官方|网上|有人|对方|报错|日志)[^，。,.]{0,8}(?:说|写|讲|提|要求|让|推荐)|(?:他|她|他们|同事|客户|有人|对方|上游)[^，。,.]{0,8}[改换迁]|\b(?:if|whether|maybe|perhaps|might|could|should (?:we|i)|can (?:we|i|you)|what about|how about|consider|suggest(?:s|ed|ion)?|recommend(?:s|ed)?|according to|(?:he|she|they|docs?|documentation|readme|colleagues?|client|boss|someone|article|log|error)\s(?:\w+\s)?(?:says?|said|wants?|uses?|writes?|wrote|told|tells|switched|moved|went))\b/iu;
+/** A command to run, not a choice ("go to the next test"). */
+const RUN = /^\s*(?:please\s+)?(?:go\sto|run)\b/iu;
+/** Where a change holds, when that is said ahead of it ("这个脚本里，改用 npm"). */
+const AHEAD = /这一?步|这里|这段|这行|这个(?:文件|函数|脚本|分支|提交|测试|命令|例子)|(?<!从)今天(?!起|开始)|\b(?:(?:in|on|at) this|here(?!\son\b)|right now|(?<!from\s)today)\b/iu;
+/** A sentence, or a clause of one, that asks. */
+export const QUESTION = /[?？]\s*$|[吗呢么]\s*[。.]?\s*$/u;
+/** What a sentence changes for good: the sentence as a whole, and each clause of it, for an errand often goes with a change
+ * ("改回 npm，然后跑一下测试"). What stands ahead of a clause may limit it: a place, or a change for this once ("先改成 7444，再改回来"). */
+const changesIn = (s: string): { clause: string; soFar: string }[] => {
+	const parts = s.split(/(?=[，,])/u), once = (c: string) => THIS_ONCE.test(c) && (CHANGED.test(c) || ORDER.test(c));
+	return [{ clause: s, soFar: s }, ...parts.length < 2 ? [] : parts.map((clause, i) => ({ clause, soFar: parts.slice(0, i + 1).join('') }))
+		.filter((_, i) => !parts.slice(0, i).some((c) => AHEAD.test(c) || once(c)))].filter(({ clause }) => !THIS_ONCE.test(clause) && !QUESTION.test(clause));
+};
 /** Whether the person says in a sentence of their own that something is otherwise from now on, though no cue marks it as lasting
  * (`learningIntent`). Whether it lasts is for the model to judge: this only keeps out what plainly does not, so that a passing
  * remark costs no call. A pasted block, a quote and a long message are not read: there the words belong to something else.
@@ -147,8 +162,8 @@ const NOT_THEIRS = /如果|假如|要是|万一|要不要|是不是|能不能|�
 export function changeOfMind(text: string): "said" | "order" | undefined {
 	const own = withoutPasted(text.trim());
 	if (own.length > MAX_CHANGE_CHARS || learningIntent(own).reason === 'quoted-or-example') return undefined;
-	const open = own.split(/(?<=[。！？!?;；\n])|(?<=\.)\s/u).filter((s) => !/[?？]\s*$|[吗呢么]\s*[。.]?\s*$/u.test(s) && !THIS_ONCE.test(s) && !NOT_THEIRS.test(s));
-	if (open.some((s) => CHANGED.test(s) && !ORDER.test(s) && !/^\s*(?:please\s+)?(?:go\sto|run)\b/iu.test(s))) return "said";
-	return open.some((s) => ORDER.test(s) && !EDIT.test(s)) ? "order" : undefined;
+	const open = own.split(/(?<=[。！？!?;；\n])|(?<=\.)\s/u).filter((s) => !QUESTION.test(s) && !A_WHILE.test(s) && !NOT_THEIRS.test(s)).flatMap(changesIn);
+	if (open.some(({ clause }) => CHANGED.test(clause) && !ORDER.test(clause) && !RUN.test(clause))) return "said";
+	return open.some(({ clause, soFar }) => ORDER.test(clause) && !EDIT.test(soFar)) ? "order" : undefined;
 }
 const MAX_CHANGE_CHARS = 400;

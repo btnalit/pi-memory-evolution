@@ -148,8 +148,8 @@ test('a merge files its record under the newer source: undoing it holds neither,
 test('what learning added and the person undid is held; what learning set aside in a conflict is, once they forget it', using((h) => {
 	h.say('user:a:1', 'user', 'Staging uses the vault password.', [{ content: 'Staging uses the vault password' }]);
 	h.say('compact:b:1', 'summary', summary(OTHER, 'Staging has no password'), [{ content: 'Staging uses no vault password', replaces: h.of(/^Staging uses the/u).id }]);
-	const aside = h.s.readMemories().find((m) => m.status === 'conflicted')!;
-	assert.match(aside.content, /no vault/u, 'fixture');
+	const conflicted = h.s.readMemories().filter((m) => m.status === 'conflicted'), aside = conflicted.find((m) => /no vault/u.test(m.content))!;
+	assert.deepEqual(conflicted.map((m) => m.content).sort(), ['Staging has no password', 'Staging uses no vault password'], 'fixture: the line as it was filed, and as learning worded it');
 	assert.deepEqual(h.held(), []);
 	h.act(aside.id, 'forget');
 	assert.deepEqual(h.held(), ['compact:b:1']);

@@ -1,7 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { MemoryStore } from './memory-store.ts';
-import { actsOf, describe, play, right, startClock, stopClock, sweep, type Kind } from '../../scripts/eval-orders/orders.ts';
+import { actsOf, describe, play, right, startClock, stopClock, sweep, WAYS, type Kind } from '../../scripts/eval-orders/orders.ts';
 
 // F46: what the person said last holds, whatever was done in which order and in whatever words. Every order of two acts here;
 // of three in a job of its own (`npm run test:orders`), with what the acts are and what must come out in scripts/eval-orders.
@@ -16,15 +16,23 @@ for (const kind of ['preference', 'fact', 'project_state'] satisfies Kind[]) tes
 
 test('longer orders that used to end wrong', (t) => {
 	clock(t);
+	const endsRight = (order: string, kinds: readonly Kind[]) => { for (const kind of kinds) {
+		const acts = order.split(', '), ends = WAYS.map((way) => play(acts, { kind, way }));
+		assert.ok(ends.every((end) => !end.idle && right(end) && end.trail.length === acts.length), describe({ order: acts, ends }));
+	} };
 	for (const order of ['say:A, say:B, say:A', 'say:A, say:B, undo, say:B', 'say:A, forget, talk:A, sum:B, sum:A', 'sum:A, sum:B, past:A', 'sum:A, sum:B, old:A', 'sum:A, sum:B, again:A', 'sum:A, sum:B, sum:A',
-		'say:A, fix:B, late:A, say:A', 'say:A, clear, old:A, sum:A', 'say:A, sum:B, say:B, say:A', 'talk:A, sum:B, side:A, say:A', 'say:A, forget, again:A, forget, old:A'])
-		for (const kind of ['preference', 'fact'] satisfies Kind[]) for (const same of [true, false]) {
-			const acts = order.split(', '), end = play(acts, { kind, same });
-			assert.ok(!end.idle && right(end) && end.trail.length === acts.length, describe({ order: acts, same: end, other: end }));
-		}
+		'say:A, fix:B, late:A, say:A', 'say:A, clear, old:A, sum:A', 'say:A, sum:B, say:B, say:A', 'talk:A, sum:B, side:A, say:A', 'say:A, forget, again:A, forget, old:A']) endsRight(order, ['preference', 'fact']);
+	// A line under a heading, filed as a draft before it is read; and a message that waits while a summary with the same is learned from.
+	for (const order of ['talk:A, sum:B, old:A', 'talk:A, past:B, old:B', 'talk:A, talk:A, old:B', 'sum:B, sum:A, sum:B', 'say:A, old:A, past:B', 'say:A, sum:B, late:B']) endsRight(order, ['preference', 'fact', 'project_state']);
+	// Taken back, and an earlier message with other words for it is learned from only then. Back and forth, and the person says the last of it in
+	// passing in an old conversation, or does not say it there.
+	for (const order of ['sum:B, say:A, undo, late:A', 'talk:A, again:B, talk:A, again:B', 'sum:B, sum:B, again:A, old:B', 'side:A, past:A, again:B, talk:A, again:B', 'say:A, forget, talk:B']) endsRight(order, ['preference', 'fact', 'project_state']);
+	// What had been replaced goes with everything, and an undo brings back what was only on record as it was. A corrected record is not what its message said.
+	for (const order of ['old:A, say:B, clear, old:A', 'say:A, close, say:B, clear, old:A', 'sum:C, side:A, clear, undo, old:A', 'say:A, fix:B, old:B, forget, late:A']) endsRight(order, ['preference', 'fact', 'project_state']);
+	endsRight('sum:A, wrong, sum:B, clear, undo, sum:A', ['fact']);
 	const states = actsOf('project_state').filter((act) => !actsOf('fact').includes(act));
 	assert.deepEqual(states, ['tool:A', 'tool:B']);
-	assert.deepEqual(play(['say:A', 'tool:B', 'tool:A'], { kind: 'project_state', same: true }).trail.at(-1), 'tool:A -> A');
+	assert.deepEqual(play(['say:A', 'tool:B', 'tool:A'], { kind: 'project_state', way: WAYS[0] }).trail.at(-1), 'tool:A -> A');
 });
 
 test('the check sees it when what is said again does not count', (t) => {
@@ -33,5 +41,5 @@ test('the check sees it when what is said again does not count', (t) => {
 	assert.equal(typeof again, 'function');
 	store.again = () => undefined;
 	t.after(() => { store.again = again; });
-	assert.deepEqual(sweep('preference', 3, ['say:A', 'say:B']).wrong.map(({ order, same, other }) => [order.join(' '), same.held, other.held]), [['say:A say:B say:A', 'B', 'A'], ['say:B say:A say:B', 'A', 'B']]);
+	assert.deepEqual(sweep('preference', 3, ['say:A', 'say:B']).wrong.map(({ order, ends }) => [order.join(' '), ...ends.map((end) => end.held)]), [['say:A say:B say:A', 'B', 'A', 'A'], ['say:B say:A say:B', 'A', 'B', 'B']]);
 });

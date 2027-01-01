@@ -759,8 +759,8 @@ refuses a version that also changed records elsewhere, and the store-wide `expor
 codes, not record text. Without `scope` nothing changes.
 
 `clear` is `forget` for every record, and a new start: nothing said before it that is still waiting is learned from, and a
-conversation from before does not bring the records back. One that begins later may teach any of it again. `undo` brings the
-records back, not the learning that was stopped. For a fresh start, `erase()` instead.
+conversation from before does not bring the records back, nor what they had replaced. One that begins later may teach
+any of it again. `undo` brings the records back, not the learning that was stopped. For a fresh start, `erase()` instead.
 
 A refused operation (an unknown id, a correction that is too short or too long, an undo of a
 record that changed since) throws `MemoryAdminError` with a message that can be shown to the

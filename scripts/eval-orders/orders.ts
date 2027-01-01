@@ -3,22 +3,27 @@
  *
  * What holds is what the person said last, in the same words or in others; what they forgot, corrected or undid comes back
  * only when they say it again. That has to come out the same whatever was done in between and whenever a message was learned
- * from, and hand-picked cases kept missing some order of it. So every order is played on a store of its own, twice: once with
- * a value always in the SAME words, once in OTHER words every time. No model is asked: one that reads every message rightly
- * answers, so what is checked here is what the host makes of right answers.
+ * from, and hand-picked cases kept missing some order of it. So every order is played on stores of its own, in three WAYS: with
+ * a value always in the same words; in other words every time; and in other words, in summaries without the headings Pi writes.
+ * Under those each line is filed as a draft before a model reads it, which answers in the draft's words the first time round and
+ * in words of its own the second. No model is asked: one that reads every message rightly answers, so what is checked here is what
+ * the host makes of right answers.
  *
  * The acts, with X one of the values A, B, C:
  *   say:X    the person types X.
- *   late:X   they typed X before the act before this one; it is learned from only now.
+ *   late:X   they typed X before the act before this one; it has waited since, and is learned from only now.
  *   talk:X   a new conversation in which the person says X in passing; only its summary is learned from.
  *   sum:X    a new conversation whose summary has X, which the person did not say there.
  *   old:X    a summary made now of a conversation that began before all this and is still going on.
  *   again:X  the same, and the person says X in it in passing, now.
  *   past:X   a summary made now of a conversation that was over before all this.
  *   side:X   a summary made now of a conversation that was over before the act before this one, and began after the one before that.
+ *            Without headings it was made then and has waited since; with them its draft would be in use by now.
  *   tool:X   a tool is seen to make a project state X.
  *   fix:X    the person corrects what stands to X.
- *   forget, wrong, clear (forget everything), undo (the last change), close (dreaming retires it with nothing in its place)
+ *   forget, wrong, clear (forget everything), undo (the last act that changed anything, all of it), close (dreaming retires it with nothing in its place)
+ * What an act takes away it takes away in every wording in use: a summary's draft may stand beside a record that says the same,
+ * and the person is told so after a forget.
  */
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -46,6 +51,11 @@ const MATTERS = {
 		"The shop's staging server has branch %s", "Staging server of the shop: branch %s", "The branch on the staging server of the shop is %s"] },
 } satisfies Record<string, Matter>;
 export type Kind = keyof typeof MATTERS;
+/** Where Pi's summary has it: under the heading of its kind, or under another one, as a model files it now and then. */
+const HEADINGS: Record<Kind, [string, string]> = { preference: ["## Constraints & Preferences", "## Critical Context"], decision: ["## Key Decisions", "## Constraints & Preferences"],
+	fact: ["## Critical Context", "## Constraints & Preferences"], project_state: ["## Progress\n### In Progress", "## Critical Context"] };
+export const WAYS = ["the same words", "other words", "other words, under no heading"] as const;
+export type Way = (typeof WAYS)[number];
 export const ACTS = ["say:A", "say:B", "late:A", "late:B", "talk:A", "sum:A", "sum:B", "old:A", "old:B", "again:A", "past:A", "past:B", "side:A", "side:B", "forget", "fix:A", "fix:B", "wrong", "clear", "undo", "close"];
 /** What is checked of each kind: a tool only ever updates a project state. */
 export const actsOf = (kind: Kind): string[] => (kind === "project_state" ? [...ACTS, "tool:A", "tool:B"] : ACTS);
@@ -77,44 +87,60 @@ export interface Outcome {
 }
 export const right = (o: Outcome): boolean => !o.error && o.wanted.includes(o.held);
 
-export interface Options { kind: Kind; same: boolean; /** Whether the answers name the record a claim takes the place of. */ named?: boolean }
+export interface Options { kind: Kind; way: Way; /** Whether the answers name the record a claim takes the place of. */ named?: boolean }
 
 /** Plays one order on a new store. The clock only ever goes forward, from one play to the next. */
-export function play(order: readonly string[], { kind, same, named = true }: Options): Outcome {
+export function play(order: readonly string[], { kind, way, named = true }: Options): Outcome {
 	const { values, ways }: Matter = MATTERS[kind], dir = mkdtempSync(join(ROOM, "orders-")), start = Date.now(), trail: string[] = [];
 	const store = new MemoryStore(dir);
 	let clock = start, step = 0;
 	const tick = () => mock.timers.setTime(clock += HOUR), iso = (at: number) => new Date(at).toISOString();
-	const text = (v: string) => ways[same ? 0 : step % ways.length]!.replace("%s", values[v]!);
+	const text = (v: string, other = 0, at = step) => ways[way === WAYS[0] ? 0 : (at + other) % ways.length]!.replace("%s", values[v]!);
 	const valueOf = (content: string) => Object.keys(values).find((v) => new RegExp(`\\b${values[v]}\\b`, "u").test(content))!;
 	const inUse = () => store.readMemories().filter((m) => m.status === "provisional" || m.status === "confirmed");
 	const held = () => [...new Set(inUse().map((m) => valueOf(m.content)))].sort().join("+") || "-";
 
-	/** Files a source and learns from it as a model that reads it rightly would: from what it was sent, so not a line left out. */
-	const learn = (v: string, source: Pick<Source, "id" | "kind" | "createdAt"> & { targets?: string[] }, options?: Parameters<MemoryStore["capture"]>[1]): string | undefined => {
-		const content = text(v);
-		store.capture({ ...source, scope: SCOPE, content: source.kind === "summary" ? `## Notes\nThe person and the agent talked. ${content}.` : `${content}.` }, options);
+	/** The sources that wait to be learned from since the act before, and whether something was turned down by then. */
+	const waits = new Set<string>();
+	let downThen = false;
+	const file = (v: string, source: Pick<Source, "id" | "kind" | "createdAt"> & { targets?: string[] }, options?: Parameters<MemoryStore["capture"]>[1], at = step) => {
+		const line = text(v, 0, at), heading = HEADINGS[kind][(at + Number(way === WAYS[0])) % 2];
+		store.capture({ ...source, scope: SCOPE, content: source.kind !== "summary" ? `${line}.` : way === WAYS[2] ? `## Notes\nThe person and the agent talked. ${line}.` : `## Goal\nThe shop.\n${heading}\n- ${line}` }, options);
+	};
+	/** Files a source, unless it waits already, and learns from it as a model that reads it rightly would: from what it was sent, so not a line left out. */
+	const learn = (v: string, source: Parameters<typeof file>[1], options?: Parameters<MemoryStore["capture"]>[1]): string | undefined => {
+		const line = text(v), drafted = source.kind === "summary" && way !== WAYS[2];
+		if (!waits.delete(source.id)) file(v, source, options);
 		const run = store.beginEvolution(source.id, true);
 		if (!run) return undefined;
-		const same = run.candidates.find((m) => valueOf(m.content) === v), other = run.candidates.find((m) => valueOf(m.content) !== v);
-		const claims: Claim[] = !run.source.content.includes(content) ? []
-			: other && (named || run.newer?.length || source.kind === "progress") ? [{ kind, content, replaces: other.id }]
+		const alike = run.candidates.filter((m) => valueOf(m.content) === v), same = alike.find((m) => m.kind !== kind) ?? alike[0], others = run.candidates.filter((m) => valueOf(m.content) !== v), content = text(v, drafted ? 4 : 0);
+		const claims: Claim[] = !run.source.content.includes(line) ? []
+			: others.length && (named || run.newer?.length || source.kind === "progress") ? others.map((o) => ({ kind: o.evidence?.method === "local" && source.kind === "summary" ? kind : o.kind, content, replaces: o.id }))
 			// Said again by the person, it is given back as it is (F45); a summary's unchanged fact is not.
-			: same ? (source.kind === "user" ? [{ kind, content: same.content, replaces: same.id }] : []) : [{ kind, content }];
+			: same ? (source.kind === "user" ? [{ kind: same.kind, content: same.content, replaces: same.id }] : drafted && same.kind !== kind && same.evidence?.method === "local" ? [{ kind, content, replaces: same.id }] : []) : [{ kind, content }];
 		return store.finishEvolution(run, claims, "model");
 	};
 
 	let truth: Truth = { value: "-", replaced: [], firm: false, at: 0, touched: 0, down: new Map(), cleared: 0, known: [], closed: new Map(), passing: new Set() }, wanted = ["-"];
 	/** What held before each change that can be undone, and the value it taught. */
-	const before = new Map<string, { truth: Truth; taught?: string }>();
-	let last: string | undefined;
+	let last: { events: string[]; filed: Set<string>; truth: Truth; taught?: string; undid?: boolean } | undefined;
+	const seen = new Set<string>();
 	const end = (o: Partial<Outcome>): Outcome => { const out = { held: held(), wanted, trail, ...o }; store.close(); rmSync(dir, { recursive: true, force: true }); return out; };
 	try {
 		for (const act of order) {
+			const [then, x] = (order[step + 1] ?? "").split(":") as [string, string], waiting = then === "late" ? `user:s${step + 2}:m${step + 2}` : then === "side" && way === WAYS[2] ? `compact:s${step + 2}:m${step + 2}` : undefined;
+			if (waiting) {
+				const at = clock + 0.5 * HOUR;
+				mock.timers.setTime(at); waits.add(waiting); downThen = kind !== "fact" && truth.down.size > 0;
+				file(x, { id: waiting, kind: then === "late" ? "user" : "summary", createdAt: iso(at) }, then === "late" ? {} : { earliest: () => at - HOUR, latest: () => at }, step + 2);
+			}
 			step++; tick();
-			const [what, v] = act.split(":") as [string, string], was = truth, standing = inUse().sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
+			const [what, v] = act.split(":") as [string, string], was = truth, all = inUse().sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)), [standing, ...others] = all;
+			const alike = others.filter((m) => valueOf(m.content) === valueOf(standing!.content));
 			/** Both what the rules give and what held before are right: nothing in the words tells which was meant. */
-			let either = false, event: string | undefined;
+			let either = false;
+			/** A message that waits was typed after they turned this value down, and says it again; or another one, and then only a number tells the two apart. */
+			const heard = then === "late" && (x === v || kind !== "fact") && !was.firm && (was.down.has(v) || was.known.includes(v));
 			truth = copy(was);
 			const becomes = (firm: boolean, at: number) => {
 				if (was.value !== v) truth.replaced = was.value === "-" ? [] : [...was.replaced.filter((x) => x !== v), was.value];
@@ -124,56 +150,64 @@ export function play(order: readonly string[], { kind, same, named = true }: Opt
 			/** Nothing holds any more. */
 			const goes = () => { Object.assign(truth, { value: "-", replaced: [], firm: false, at: 0, touched: 0 }); };
 			/** Without a number two values of one matter share all other words: one may go with the other that was turned down. */
-			const besideOne = (since: number) => was.value === "-" && kind !== "fact" && [...was.down.values()].some((at) => at > since);
+			const besideOne = (since: number) => kind !== "fact" && [...was.down].some(([gone, at]) => gone !== was.value && at > since);
 
 			if (what === "say" || what === "late") {
 				const at = what === "say" ? clock : clock - 2.5 * HOUR;
-				event = learn(v, { id: `user:s${step}:m${step}`, kind: "user", createdAt: iso(at) });
+				learn(v, { id: `user:s${step}:m${step}`, kind: "user", createdAt: iso(at) });
 				// What only a summary says gives way to what the person typed, however early.
-				if (at > (was.down.get(v) ?? 0) && at > was.cleared && (at > was.at || !was.firm)) { either = what === "late" && besideOne(at); becomes(true, at); }
+				if (at > (was.down.get(v) ?? 0) && at > was.cleared && (at > was.at || !was.firm)) { either = what === "late" && (besideOne(at) || was.passing.size > 0); becomes(true, at); }
+				else if (heard) { either = true; becomes(true, at); }
 			} else if (["talk", "sum", "old", "again", "past", "side"].includes(what)) {
 				const [began, until] = what === "talk" || what === "sum" ? [clock - 60_000, clock] : what === "side" ? [clock - 3.5 * HOUR, clock - 2.5 * HOUR]
 					// Of two conversations that were over before all this, the one summarized later here was the later one.
 					: [start - 900 * HOUR, what === "past" ? start - 800 * HOUR + step * 60_000 : clock];
 				const said = what === "talk" || what === "again" ? [{ text: `${text(v)}.`, at: clock - 30_000 }] : [];
-				event = learn(v, { id: `compact:s${step}:m${step}`, kind: "summary", createdAt: iso(clock) },
+				learn(v, { id: `compact:s${step}:m${step}`, kind: "summary", createdAt: iso(clock) },
 					{ earliest: () => began, latest: () => until, said: () => said });
 				if (was.value === v) truth.touched = Math.max(was.touched, until);
-				else if (!said.length && (was.down.has(v) || (began <= was.cleared && was.known.includes(v)))) { /* only the person brings it back */ }
+				else if (!said.length && (was.down.has(v) || (began <= was.cleared && was.known.includes(v)))) { if (heard) { either = true; becomes(false, until); } /* or only the person brings it back */ }
 				// A summary never outranks them, and of two conversations the one that tells of the later time holds.
 				else if (was.value !== "-" && (was.firm || until <= was.at || (!said.length && began <= was.at && was.replaced.includes(v)))) { /* stays */ }
 				else {
-					either = (was.value !== "-" && until <= was.touched)
+					either = (was.value !== "-" && until <= was.touched) || (what === "side" && way === WAYS[2] && downThen)
 						// It may have it from before that went, or before everything was forgotten.
-						|| (!said.length && (besideOne(0) || began <= Math.max(was.closed.get(v) ?? 0, was.cleared) || was.passing.has(v)));
+						|| (!said.length && (besideOne(0) || (kind !== "fact" && began <= was.at && was.replaced.length > 0) || began <= Math.max(was.closed.get(v) ?? 0, was.cleared) || was.passing.size > 0));
 					becomes(false, until);
 					if (said.length && was.down.has(v) && kind !== "fact") truth.passing.add(v);
 				}
 			} else if (what === "undo") {
-				const change = last === undefined ? undefined : before.get(last);
-				if (!change) return end({ idle: true });
-				event = store.undo(last!);
-				truth = copy(change.truth);
-				for (const gone of [was.value, change.taught]) if (gone && gone !== "-" && gone !== truth.value) truth.down.set(gone, clock);
+				// With one wording of what still holds taken back, nothing tells what was meant of the other: not gone on from.
+				if (!last || (order.length > step && last.taught === last.truth.value && was.value === last.truth.value)) return end({ idle: true });
+				truth = copy(last.truth);
+				// Newest first. Part of it may be refused, as a record changed since, and the person is told: what is left of it is theirs to
+				// forget then, the draft of a line that was put away since, or when it was an undo that they undo, what does not hold.
+				for (const event of last.events) try { store.undo(event); } catch {
+					for (const m of inUse()) if (last.filed.has(m.id) || (last.undid && valueOf(m.content) !== truth.value)) store.act(m.id, "forget");
+					// What holds again does so in one wording, and stays turned down in the other.
+					if (last.undid && kind !== "fact" && truth.value !== "-") truth.passing.add(truth.value);
+				}
+				for (const gone of [was.value, last.taught]) if (gone && gone !== "-" && gone !== truth.value) truth.down.set(gone, clock);
 				truth.down.delete(truth.value);
 			} else if (!standing) return end({ idle: true });
 			else if (what === "tool") {
-				if (valueOf(standing.content) === v) return end({ idle: true });
-				event = learn(v, { id: `progress:s${step}:m${step}`, kind: "progress", createdAt: iso(clock), targets: [standing.id] });
+				// It reaches no record of another kind: a draft filed under the wrong heading would stay beside what it saw.
+				if (valueOf(standing.content) === v || all.some((m) => m.kind !== "project_state")) return end({ idle: true });
+				learn(v, { id: `progress:s${step}:m${step}`, kind: "progress", createdAt: iso(clock), targets: all.filter((m) => m.kind === "project_state").slice(0, 8).map((m) => m.id) });
 				becomes(true, clock);
 			} else if (what === "close") {
-				event = store.applyDream([{ ...standing, status: "forgotten", revision: standing.revision + 1 }], new Map([[standing.id, standing.revision]]), "local", "Dream 12345678 hygiene: fragments=1");
-				if (!event) return end({ idle: true });
+				if (!store.applyDream(all.map((m) => ({ ...m, status: "forgotten" as const, revision: m.revision + 1 })), new Map(all.map((m) => [m.id, m.revision])), "local", "Dream 12345678 hygiene: fragments=1")) return end({ idle: true });
 				goes(); for (const x of [was.value, ...was.replaced]) if (!was.down.has(x)) truth.closed.set(x, clock);
 			} else if (what === "clear") {
-				event = store.forgetAll().at(-1);
+				store.forgetAll();
 				goes(); Object.assign(truth, { cleared: clock, known: [...new Set(store.readMemories().map((m) => valueOf(m.content)))], closed: new Map() });
 			} else if (what === "forget" || what === "wrong") {
-				event = what === "forget" ? store.act(standing.id, "forget") : store.feedback(standing.id, "incorrect");
+				for (const m of [standing, ...alike]) if (what === "forget") store.act(m.id, "forget"); else store.feedback(m.id, "incorrect");
 				goes(); truth.down.set(was.value, clock);
 			} else if (what === "fix") {
 				if (valueOf(standing.content) === v) return end({ idle: true });
-				event = store.act(standing.id, "correct", text(v));
+				store.act(standing.id, "correct", text(v));
+				if (alike.length) store.forgetEach(alike.map((m) => m.id));
 				truth.down.set(was.value, clock); truth.down.delete(v); truth.closed.delete(v);
 				Object.assign(truth, { value: v, firm: true, at: clock, touched: 0 });
 			} else throw new Error(`Unknown act ${act}`);
@@ -184,34 +218,34 @@ export function play(order: readonly string[], { kind, same, named = true }: Opt
 			wanted = either ? [truth.value, was.value] : [truth.value];
 			if (!wanted.includes(got)) return end({});
 			if (either && got !== truth.value) truth = was;
-			if (event && changes(store, event)) { last = event; before.set(event, { truth: was, ...(v && what !== "fix" ? { taught: v } : {}) }); }
+			const events = store.history(SCOPE).filter((e) => !seen.has(e.id) && e.after.length > 0);
+			for (const { id } of events) seen.add(id);
+			if (events.length) last = { events: events.map((e) => e.id), filed: new Set(events.flatMap((e) => e.after.filter((m) => m.sourceEntryId.includes(`:m${step}`)).map((m) => m.id))), truth: was, undid: what === "undo", ...(v && what !== "fix" ? { taught: v } : {}) };
 		}
 		return end({});
 	} catch (error) { return end({ error: error instanceof Error ? error.message : String(error) }); }
 }
 const copy = (t: Truth): Truth => ({ ...t, replaced: [...t.replaced], down: new Map(t.down), closed: new Map(t.closed), passing: new Set(t.passing) });
-const changes = (store: MemoryStore, event: string): boolean => store.history().some((e) => e.id === event && e.after.length > 0);
 
-export interface Sweep { kind: Kind; orders: number; wrong: { order: string[]; same: Outcome; other: Outcome }[] }
-/** Plays every order of `acts` up to `depth` steps in both wordings. One that ends wrong is not gone on from. */
+export interface Sweep { kind: Kind; orders: number; wrong: { order: string[]; ends: Outcome[] }[] }
+/** Plays every order of `acts` up to `depth` steps in each way. One that ends wrong is not gone on from. */
 export function sweep(kind: Kind, depth: number, acts: readonly string[] = actsOf(kind), named = true): Sweep {
 	const result: Sweep = { kind, orders: 0, wrong: [] };
 	const from = (order: string[]) => {
 		for (const act of acts) {
-			const next = [...order, act], same = play(next, { kind, same: true, named });
-			if (same.idle) continue;
-			const other = play(next, { kind, same: false, named });
-			if (other.idle) continue;
+			const next = [...order, act], ends: Outcome[] = [];
+			for (const way of WAYS) { ends.push(play(next, { kind, way, named })); if (ends.at(-1)!.idle) break; }
+			if (ends.at(-1)!.idle) continue;
 			result.orders++;
-			if (!right(same) || !right(other)) result.wrong.push({ order: next, same, other });
+			if (!ends.every(right)) result.wrong.push({ order: next, ends });
 			else if (next.length < depth) from(next);
 		}
 	};
 	from([]);
 	return result;
 }
-export const describe = ({ order, same, other }: Sweep["wrong"][number]): string => `${order.join(", ")}\n${[["the same words", same], ["other words", other]]
-	.map(([words, o]) => { const { held, wanted, trail, error } = o as Outcome; return `    in ${words}: wants ${wanted.join(" or ")}, ${error ? `failed: ${error}` : `has ${held}`} (${trail.join("; ")})`; }).join("\n")}`;
+export const describe = ({ order, ends }: Sweep["wrong"][number]): string => `${order.join(", ")}\n${ends
+	.map(({ held, wanted, trail, error }, i) => { return `    in ${WAYS[i]}: wants ${wanted.join(" or ")}, ${error ? `failed: ${error}` : `has ${held}`} (${trail.join("; ")})`; }).join("\n")}`;
 /** The store reads the time of the process; from here on it is this one's. */
 export const startClock = (): void => mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-05-01T08:00:00.000Z") });
 export const stopClock = (): void => mock.timers.reset();

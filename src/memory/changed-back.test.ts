@@ -272,6 +272,33 @@ test('what was said before they forgot everything is not learned afterwards, whe
 	assert.equal(begin('user:z:1'), undefined);
 }));
 
+test('said plainly in a new conversation, another value is learned in the words of the model too, though they are close to what was forgotten', using(({ s, say, sum, of, inUse, later }) => {
+	const PLAIN = 'Atlas packages come with pnpm.';
+	say('user:a:1', NPM, [NPM]);
+	later(() => s.act(of(NPM)!.id, 'forget'));
+	sum('compact:b:1', PLAIN, [PNPM]);
+	assert.deepEqual(inUse(), [], 'the agent alone said it');
+	sum('compact:c:1', PLAIN, [PNPM], undefined, { said: () => [{ text: PLAIN, at: Date.now() - 1000 }] });
+	assert.deepEqual(inUse(), [PNPM]);
+}));
+
+test('forget everything: an old conversation does not bring back what had been replaced by then, in that directory and no other', using(({ s, say, sum, of, inUse, later }) => {
+	const [A, B, AGAIN] = ['The staging database listens on port 7443.', 'The staging database listens on port 7444.', 'Port 7443 is where the staging database listens.'];
+	const old = (id: string) => sum(id, AGAIN, [AGAIN], undefined, { earliest: () => -Infinity });
+	say('user:a:1', A, [A]);
+	say('user:a:2', B, [B], of(A));
+	later(() => s.act(of(B)!.id, 'forget'));
+	say('user:q:1', NPM, [NPM], undefined, { scope: '/q' });
+	assert.equal(later(() => s.forgetAll('/q')).length, 1);
+	old('compact:o:1');
+	assert.deepEqual(inUse(), [AGAIN], 'nothing holds here, and it was not turned down');
+	const [cleared] = later(() => s.forgetAll('/p'));
+	for (const id of ['compact:o:2', 'compact:o:3']) old(id);
+	assert.deepEqual(inUse(), []);
+	later(() => s.undo(cleared!));
+	assert.deepEqual(inUse(), [AGAIN]);
+}));
+
 test('set aside because a summary may not change what they typed, it stands once they say it', using(({ s, say, sum, of, inUse }) => {
 	say('user:a:1', NPM, [NPM]);
 	sum('compact:b:1', PNPM, [PNPM], of(NPM));
@@ -292,6 +319,206 @@ test('set aside by what is gone now, a conversation from before may have it agai
 	sum('compact:c:1', PNPM, [PNPM], undefined, { earliest: () => before });
 	assert.deepEqual(inUse(), [PNPM]);
 }));
+
+/** A summary with the headings Pi writes: each line under one is filed as a draft before a model reads it. */
+const under = (...lines: string[]): { extra: Partial<Source> } => ({ extra: { content: `## Goal\nThe shop.\n${lines.map((line) => line.startsWith('#') ? line : `- ${line}`).join('\n')}` } });
+const PREFERENCES = '## Constraints & Preferences', FACTS = '## Critical Context', TESTS = 'Run the tests before each commit';
+const bare = (content: string) => content.replace(/\.$/u, '');
+
+test('a line the conversation may not change what stands with: its draft is put aside with the claim, its neighbour stays, and the next summary does not file it again', using(({ s, say, sum, of, inUse, later }) => {
+	const until = Date.now() - 2 * HOUR, old = { earliest: () => until - HOUR, latest: () => until }, DRAFT = 'Packages of the Atlas repository come through pnpm';
+	say('user:a:1', `From now on: ${NPM}`, [NPM]);
+	const run = sum('compact:b:1', '', undefined, undefined, { ...old, ...under(PREFERENCES, DRAFT, TESTS) });
+	assert.equal(run, undefined);
+	assert.deepEqual(inUse(), [NPM, DRAFT, TESTS].sort(), 'fixture: filed before a model reads it');
+	const before = later(() => s.beginEvolution('compact:b:1', true))!;
+	// The model words it anew, and names the record that holds.
+	assert.deepEqual(before.newer, [of(NPM)!.id], 'fixture');
+	s.finishEvolution(before, [{ kind: 'preference', content: PNPM, replaces: of(NPM)!.id }], 'model');
+	assert.deepEqual(inUse(), [NPM, TESTS].sort());
+	assert.deepEqual([of(DRAFT)!.status, of(DRAFT)!.conflictsWith, of(PNPM)], ['conflicted', [of(NPM)!.id], undefined]);
+	sum('compact:b:2', '', undefined, undefined, { ...old, ...under(PREFERENCES, DRAFT, TESTS) });
+	assert.deepEqual(inUse(), [NPM, TESTS].sort(), 'not filed again');
+	// Once they say it, it is theirs.
+	say('user:c:1', `From now on: ${DRAFT}`, [DRAFT], of(NPM));
+	assert.deepEqual(inUse(), [DRAFT, TESTS].sort());
+}));
+
+test('the draft of a claim too weak to change what they typed is put aside too, named or in other words; undone, both stand as before', using(({ s, say, sum, of, inUse, later }) => {
+	say('user:a:1', `From now on: ${NPM}`, [NPM]);
+	const DRAFT = 'Packages of the Atlas repository come through pnpm';
+	sum('compact:b:1', '', [PNPM], of(NPM), under(PREFERENCES, DRAFT, TESTS));
+	assert.deepEqual([inUse(), of(DRAFT)!.conflictsWith], [[NPM, TESTS].sort(), [of(NPM)!.id]]);
+	const event = s.history().find((e) => e.after.some((m) => m.content === DRAFT && m.status === 'conflicted'))!;
+	later(() => s.undo(event.id));
+	assert.deepEqual(inUse(), [NPM, DRAFT, TESTS].sort());
+}));
+
+test('what they forgot, in a summary in another language: the draft goes with the claim, named by it or not', using(({ s, say, sum, of, inUse, later }) => {
+	const OTHER = '提交前先跑测试';
+	say('user:a:1', `From now on: ${NPM}`, [NPM]);
+	later(() => s.act(of(NPM)!.id, 'forget'));
+	// The second has too little in common with the record to be known by itself.
+	for (const [id, line, named] of [['compact:b:1', 'Atlas 仓库用 npm 装包', false], ['compact:c:1', '依赖一律从内网镜像走 npm', true]] as const) {
+		sum(id, '', undefined, undefined, under(PREFERENCES, line, OTHER));
+		assert.ok(inUse().includes(line), 'fixture: nothing in its words tells');
+		const run = later(() => s.beginEvolution(id, true))!;
+		s.finishEvolution(run, [{ kind: 'preference', content: NPM, ...(named ? { replaces: of(line)!.id } : {}) }], 'model');
+		assert.deepEqual([inUse(), of(line)!.status, of(line)!.conflictsWith], [[OTHER], 'forgotten', undefined]);
+	}
+}));
+
+test('a draft its heading made another kind of thing goes into the record that takes the place of the old one', using(({ s, say, sum, of, inUse }) => {
+	sum('compact:a:1', '', [NPM], undefined, { extra: { content: `## Notes\n${NPM}` } });
+	// Word for word the line, under a heading for facts, in the place of a preference.
+	sum('compact:b:1', '', [bare(PNPM)], of(NPM), under(FACTS, bare(PNPM)));
+	assert.deepEqual(inUse(), [bare(PNPM)]);
+	const [fact, next] = ['fact', 'preference'].map((kind) => s.readMemories().find((m) => m.content === bare(PNPM) && m.kind === kind)!);
+	assert.deepEqual([of(NPM)!.supersededBy, fact!.supersededBy, next!.supersededBy], [next!.id, next!.id, undefined]);
+	say('user:c:1', `From now on: ${NPM}`, [NPM], next);
+	assert.deepEqual(inUse(), [NPM]);
+}));
+
+test('so does one the reply files anew as well', using(({ s, sum, of, inUse, later }) => {
+	sum('compact:a:1', NPM, [NPM]);
+	sum('compact:b:1', '', undefined, undefined, under(FACTS, bare(PNPM)));
+	s.finishEvolution(later(() => s.beginEvolution('compact:b:1', true))!, [NPM, bare(PNPM)].map((old) => ({ kind: 'preference', content: bare(PNPM), replaces: of(old)!.id })), 'model');
+	assert.deepEqual(inUse(), [bare(PNPM)]);
+	assert.equal(s.readMemories().find((m) => m.content === bare(PNPM) && m.status !== 'forgotten')!.kind, 'preference');
+}));
+
+test('only a draft of that line goes: not one the person holds right or keeps on top, not one the reply took, not what learning made of another', using(({ s, say, sum, of, inUse, later }) => {
+	const DRAFT = 'Packages of the Atlas repository come through pnpm', SECOND = 'The Atlas repository gets its packages with pnpm', NIMBUS = 'Install packages with pnpm in the Nimbus repository';
+	say('user:a:1', `From now on: ${NPM}`, [NPM]);
+	sum('compact:b:1', '', undefined, undefined, under(PREFERENCES, DRAFT));
+	later(() => s.act(of(DRAFT)!.id, 'pin'));
+	sum('compact:b:2', '', undefined, undefined, under(PREFERENCES, SECOND));
+	later(() => s.feedback(of(SECOND)!.id, 'accurate'));
+	const weaker = (id: string, ...claims: string[]) => s.finishEvolution(later(() => s.beginEvolution(id, true))!, [{ kind: 'preference', content: PNPM, replaces: of(NPM)!.id }, ...claims.map((content) => ({ kind: 'preference' as const, content }))], 'model');
+	for (const id of ['compact:b:1', 'compact:b:2']) weaker(id);
+	assert.deepEqual(inUse(), [NPM, DRAFT, SECOND].sort());
+	// The line itself stands under no heading here, so the closest draft is another one, which the reply has as it is.
+	sum('compact:c:1', '', undefined, undefined, { extra: { content: `## Notes\n${PNPM}\n${PREFERENCES}\n- ${NIMBUS}` } });
+	weaker('compact:c:1', NIMBUS);
+	assert.deepEqual(inUse(), [NPM, DRAFT, SECOND, NIMBUS].sort());
+	// One the reply words anew has gone into the new record.
+	sum('compact:e:1', '', undefined, undefined, { extra: { content: `## Notes\n${PNPM}\n${PREFERENCES}\n- ${NIMBUS}, also in CI` } });
+	s.finishEvolution(later(() => s.beginEvolution('compact:e:1', true))!, [{ kind: 'preference', content: 'The Nimbus repository installs with pnpm, in CI too', replaces: of(`${NIMBUS}, also in CI`)!.id }, { kind: 'preference', content: PNPM, replaces: of(NPM)!.id }], 'model');
+	const worded = of('The Nimbus repository installs with pnpm, in CI too')!;
+	assert.deepEqual([worded.status, of(`${NIMBUS}, also in CI`)!.status, of(`${NIMBUS}, also in CI`)!.supersededBy], ['provisional', 'forgotten', worded.id]);
+	later(() => s.act(worded.id, 'forget'));
+	// Nor one that learning made, be it from the same conversation.
+	const HARBOR = 'Install packages with pnpm in the Harbor repository';
+	sum('compact:d:1', HARBOR, [HARBOR]);
+	sum('compact:d:2', PNPM);
+	weaker('compact:d:2');
+	assert.deepEqual(inUse(), [NPM, DRAFT, SECOND, NIMBUS, HARBOR].sort());
+}));
+
+test('a claim the store does not bring back takes its draft along', using(({ s, sum, of, inUse }) => {
+	const TWICE = 'Packages of the Atlas repository come through npm', DRAFT = 'The Atlas repository gets its packages with pnpm';
+	sum('compact:a:1', PNPM, [PNPM]);
+	sum('compact:b:1', NPM, [NPM], of(PNPM));
+	sum('compact:c:1', '', undefined, undefined, under(PREFERENCES, TWICE));
+	// It names one of the two that say npm, and not the one that took the place of these very words.
+	sum('compact:d:1', '', [PNPM], of(TWICE), under(PREFERENCES, DRAFT));
+	assert.deepEqual([inUse(), of(DRAFT)!.status, s.readMemories().length], [[NPM, TWICE].sort(), 'conflicted', 4]);
+}));
+
+test('a thing on record twice: a claim for each, one of them out of date, leaves neither the claim nor its draft; both changed, one record takes their place', using(({ s, say, sum, of, inUse, later }) => {
+	const TWICE = 'Packages of the Atlas repository come through npm', DRAFT = 'The Atlas repository gets its packages with pnpm';
+	const reply = (id: string, content: string, options: Options = {}) => {
+		sum(id, '', undefined, undefined, { ...options, ...under(PREFERENCES, content) });
+		const run = later(() => s.beginEvolution(id, true))!, twice = [of(NPM)!, of(TWICE)!].filter((m) => run.candidates.some(({ id }) => id === m.id));
+		assert.equal(twice.length, 2, 'fixture');
+		return [run.newer, s.finishEvolution(run, twice.map((m) => ({ kind: 'preference', content: PNPM, replaces: m.id })), 'model')] as const;
+	};
+	const before = Date.now() + 90 * 60_000;
+	sum('compact:a:1', NPM, [NPM]);
+	sum('compact:b:1', '', undefined, undefined, under(PREFERENCES, TWICE));
+	assert.deepEqual(inUse(), [NPM, TWICE].sort(), 'fixture');
+	// Of a time between the two: older than the second only.
+	const [newer] = reply('compact:c:1', DRAFT, { earliest: () => before - 1, latest: () => before });
+	assert.deepEqual(newer, [of(TWICE)!.id], 'fixture');
+	assert.deepEqual([inUse(), of(DRAFT)!.conflictsWith], [[NPM, TWICE].sort(), [of(TWICE)!.id]], 'put aside by the one that holds');
+	reply('compact:d:1', bare(PNPM));
+	assert.deepEqual(inUse().filter((m) => m !== bare(PNPM)), [PNPM], 'the draft says the same');
+	assert.deepEqual([of(NPM)!.supersededBy, of(TWICE)!.supersededBy], [of(PNPM)!.id, of(PNPM)!.id]);
+}));
+
+test('one reply that says the same of two records: what holds against one of them holds against both, in whatever order; where one says it already, only the other goes', using(({ s, say, sum, of, inUse, later }) => {
+	const TWICE = 'Packages of the Atlas repository come through npm', DRAFT = 'The Atlas repository gets its packages with pnpm';
+	say('user:a:1', `From now on: ${NPM}`, [NPM]);
+	sum('compact:b:1', '', undefined, undefined, under(PREFERENCES, TWICE));
+	const reply = (id: string, ...claims: [string, DurableMemory | undefined][]) => {
+		sum(id, '', undefined, undefined, under(PREFERENCES, DRAFT));
+		s.finishEvolution(later(() => s.beginEvolution(id, true))!, claims.map(([content, old]) => ({ kind: 'preference', content, ...(old ? { replaces: old.id } : {}) })), 'model');
+	};
+	// What they typed holds against a summary, and so for the draft that says the same.
+	reply('compact:c:1', [PNPM, of(TWICE)], [PNPM, of(NPM)], [PNPM, undefined]);
+	assert.deepEqual([inUse(), of(DRAFT)!.conflictsWith], [[NPM, TWICE].sort(), [of(NPM)!.id]]);
+	reply('compact:d:1', [PNPM, of(NPM)], [PNPM, of(TWICE)]);
+	assert.deepEqual(inUse(), [NPM, TWICE].sort());
+	// They say it: the record says it now. Later a summary from before finds the draft, which is older than it is.
+	say('user:e:1', `From now on: ${PNPM}`, [PNPM], of(NPM));
+	assert.deepEqual(inUse(), [PNPM, TWICE].sort(), 'fixture: on record twice, one still the old one');
+	const until = Date.now() - 90 * 60_000;
+	sum('compact:f:1', PNPM, undefined, undefined, { earliest: () => until - HOUR, latest: () => until });
+	const run = later(() => s.beginEvolution('compact:f:1', true))!;
+	assert.deepEqual(run.newer, [of(PNPM)!.id], 'fixture');
+	s.finishEvolution(run, [PNPM, PNPM].map((content, i) => ({ kind: 'preference', content, replaces: of([PNPM, TWICE][i]!)!.id })), 'model');
+	assert.deepEqual(inUse(), [PNPM]);
+}));
+
+test('two compactions of one conversation, the first not learned from yet: the drafts of both go with the claim of the second', using(({ say, sum, of, inUse }) => {
+	const one = 'Packages of the Atlas repository come through pnpm', two = 'The Atlas repository gets its packages with pnpm';
+	say('user:a:1', `From now on: ${NPM}`, [NPM]);
+	sum('compact:b:1', '', undefined, undefined, under(PREFERENCES, one));
+	sum('compact:c:1', '', undefined, undefined, under(PREFERENCES, 'Use pnpm to install the packages of the Atlas repository'));
+	sum('compact:b:2', '', [PNPM], of(NPM), under(PREFERENCES, two));
+	assert.deepEqual(inUse(), [NPM, 'Use pnpm to install the packages of the Atlas repository'].sort(), 'that of another conversation is its own matter');
+}));
+
+test('a message that waits is learned from, though a summary that came first says the same and may not change what they typed before', using(({ s, say, sum, of, inUse, later }) => {
+	say('user:a:1', `From now on: ${NPM}`, [NPM]);
+	say('user:b:1', `From now on: ${PNPM}`);
+	sum('compact:b:1', PNPM, [PNPM], of(NPM), { said: () => [{ text: `From now on: ${PNPM}`, at: Date.now() - HOUR }] });
+	assert.deepEqual(inUse(), [NPM]);
+	const run = later(() => s.beginEvolution('user:b:1', true))!;
+	s.finishEvolution(run, [{ kind: 'preference', content: PNPM, replaces: of(NPM)!.id }], 'model');
+	assert.deepEqual(inUse(), [PNPM]);
+}));
+
+test('three messages wait, there and back again: each is learned from in its turn', using(({ s, say, of, inUse, later }) => {
+	say('user:a:1', `From now on: ${NPM}`); say('user:a:2', `From now on: ${PNPM}`); say('user:a:3', `From now on: ${NPM}`);
+	for (const [id, content, old] of [['user:a:1', NPM], ['user:a:2', PNPM, NPM], ['user:a:3', NPM, PNPM]] as const)
+		s.finishEvolution(later(() => s.beginEvolution(id, true))!, [{ kind: 'preference', content, ...(old ? { replaces: of(old)!.id } : {}) }], 'model');
+	assert.deepEqual(inUse(), [NPM]);
+}));
+
+test('said again after it was corrected once and then forgotten, it still keeps out what it was corrected from', using(({ s, say, sum, of, inUse, later }) => {
+	say('user:a:1', `From now on: ${NPM}`, [NPM]);
+	later(() => s.act(of(NPM)!.id, 'correct', PNPM));
+	later(() => s.act(of(PNPM)!.id, 'forget'));
+	say('user:b:1', `From now on: ${PNPM}`, [PNPM]);
+	assert.deepEqual([inUse(), of(PNPM)!.suppressedHashes], [[PNPM], [fingerprint(NPM)]]);
+	sum('compact:c:1', NPM, [NPM]);
+	assert.deepEqual(inUse(), [PNPM]);
+}));
+
+test('a host with one origin clears an old one: what waits in its own is learned all the same', (t) => {
+	const dir = mkdtempSync(join(tmpdir(), 'pme-cleared-old-')), s = new MemoryStore(dir, { sharedBlocks: true });
+	t.after(() => { s.close(); rmSync(dir, { recursive: true, force: true }); });
+	const at = (hours: number) => new Date(Date.now() + hours * HOUR).toISOString();
+	const learn = (id: string, content: string) => { const run = s.beginEvolution(id, true); if (run) s.finishEvolution(run, [{ kind: 'preference', content }], 'model'); return !!run; };
+	s.capture({ id: 'user:a:1', scope: '/old', kind: 'user', content: NPM, createdAt: at(-9) });
+	assert.ok(learn('user:a:1', NPM));
+	for (const scope of ['/old', '/u']) s.capture({ id: `user:b:${scope}`, scope, kind: 'user', content: 'Releases go out on Tuesdays.', createdAt: at(-8) });
+	assert.equal(s.forgetAll('/old').length, 1);
+	assert.equal(learn('user:b:/old', 'Releases go out on Tuesdays.'), false);
+	assert.equal(learn('user:b:/u', 'Releases go out on Tuesdays.'), true);
+	assert.deepEqual(s.readMemories('/u').map((m) => m.content), ['Releases go out on Tuesdays.']);
+});
 
 test('a tool that sees a state has come back updates it, also against a correction, but brings back none that was forgotten', using(({ s, say, of, inUse, later }) => {
 	const MAIN = 'The staging server runs on branch main.', RELEASE = 'The staging server runs on branch release.';
