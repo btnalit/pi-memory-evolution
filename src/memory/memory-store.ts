@@ -268,10 +268,10 @@ const NEWER_PROMPT_BYTES = 300, TWICE_PROMPT_BYTES = 500, DRAFTS_PROMPT_BYTES = 
 /** How many records are shown with a message that names none of them. */
 const MAX_UNNAMED = 24;
 /** With each line of a summary that was filed as a draft: how many of the records closest to it are shown though the summary does
- * not name them, and how many such in all (K53). */
+ * not name them, and how many such in all (K53). So with each record shown: the drafts closest to it (K58). */
 const MAX_CLOSEST = 3, MAX_BESIDE = 12;
-/** Whether two records, one of them a draft filed by a heading, may say the same thing in other words (K48). */
-const twins = (a: DurableMemory, b: DurableMemory): boolean => [a, b].some((m) => m.evidence?.method === "local") && (draftsOf(a, [b]).length > 0 || draftsOf(b, [a]).length > 0);
+/** Filed by a summary's heading as it stood there: no model has held it against what else is on record. */
+const filedByHeading = (m: DurableMemory): boolean => m.evidence?.method === "local";
 /** What of the store a source is learned from with. */
 type Shown = { memories: DurableMemory[] } & Required<Pick<EvolutionRun, "candidates" | "newer" | "unnamed">> & { twice: boolean; drafts: boolean };
 const active = (m: DurableMemory) => m.status !== "forgotten" && m.status !== "conflicted";
@@ -1093,19 +1093,20 @@ export class MemoryStore {
 			.sort((a,b) => b.near-a.near || Number(firm(b.m))-Number(firm(a.m)) || rule(b.m)-rule(a.m))
 			.slice(0, Math.min(MAX_UNNAMED, MAX_CANDIDATES - candidates.length)).map(({ m }) => m);
 		candidates.push(...unnamed);
-		const beside = (found: DurableMemory[], most = MAX_CANDIDATES) => { for (const m of found) if (unnamed.length < most && candidates.length < MAX_CANDIDATES) { candidates.push(m); unnamed.push(m); } };
+		const beside = (found: DurableMemory[], most: number) => { for (const m of found) if (unnamed.length < most && candidates.length < MAX_CANDIDATES) { candidates.push(m); unnamed.push(m); } };
+		const earlier = () => candidates.filter((m) => m.sourceEntryId !== source.id);
+		const closest = (words: Set<string>, among: DurableMemory[]) => among.map((m) => ({ m, near: nearness(words, m) })).filter(({ near }) => near > 0)
+			.sort((a,b) => b.near-a.near).slice(0, MAX_CLOSEST).map(({ m }) => m);
 		// Nor does a summary always name what it changes ("Releases were moved to Thursdays"): with each line it filed as a draft
 		// goes what is closest to that line (K53).
-		if (source.kind === "summary") for (const line of scoped.filter((m) => m.sourceEntryId === source.id)) {
-			const words = wordsOf(line.content);
-			beside(others().map((m) => ({ m, near: nearness(words, m) })).filter(({ near }) => near > 0)
-				.sort((a,b) => b.near-a.near).slice(0, MAX_CLOSEST).map(({ m }) => m), MAX_BESIDE);
-		}
-		// One thing may be on record twice, as it was said and as a summary's draft in other words, and only one of the two be named:
-		// left out, the other would stand beside the change (K48).
-		for (const m of others()) if (candidates.some((c) => twins(c, m))) beside([m]);
-		const before = candidates.filter((m) => m.sourceEntryId !== source.id);
-		const twice = source.kind !== "progress" && before.some((a, i) => before.slice(i + 1).some((b) => twins(a, b)));
+		if (source.kind === "summary") for (const line of scoped.filter((m) => m.sourceEntryId === source.id)) beside(closest(wordsOf(line.content), others()), MAX_BESIDE);
+		// One thing may be on record twice, as it was said and as a summary's draft, and only one of the two be named: left out, the
+		// other would stand beside the change (K48). In words of its own, or in another language, it shares no more than a name or an
+		// alias with the one named: so the drafts closest to each record shown go along, and the model tells (K58).
+		const rest = others(), allWords = ({ content, searchTerms = [] }: DurableMemory) => new Set([content, ...searchTerms].flatMap((text) => [...wordsOf(text)]));
+		beside([...new Set(earlier().flatMap((c) => closest(allWords(c), rest.filter((m) => filedByHeading(m) || filedByHeading(c)))))], unnamed.length + MAX_BESIDE);
+		const before = earlier();
+		const twice = source.kind !== "progress" && before.length > 1 && before.some(filedByHeading);
 		// The recency window, and the older records shown after it: recency-ordered like `scoped`.
 		return { memories: scoped.filter((m, i) => i < MAX_CANDIDATES || candidates.includes(m)), candidates, newer: source.kind === "progress" ? [] : candidates.filter((m) => this.saidSince(source, m)).map((m) => m.id), unnamed: unnamed.map((m) => m.id), twice, drafts: before.length > 0 && before.length < candidates.length };
 	}

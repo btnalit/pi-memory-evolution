@@ -642,9 +642,10 @@ A line of a summary is filed as a draft before a model reads it, in the words of
 stand beside "npm is what installs packages in the Atlas repository" until dreaming merges the two. Some models change only one of
 the two when they are shown both, and the other then stands beside the new value. So:
 
-- **Both are shown.** With each record shown goes a draft that may say the same thing, or the record such a draft may be of (`twins`, by the
-  measure of `draftsOf` in `memory/refused.ts`, either way round). Where two such are shown that the source at hand did not file, the request has the paragraph `TWICE`: return
-  the claim once for each of them. Whether they really say the same, the model tells. Words do not tell two repositories or two servers
+- **Both are shown.** With each record shown go the 3 drafts closest to it, its aliases counted in, and with a draft the 3 records closest to that;
+  12 in all, those of the record the source is most about first. In other words, or in another language, the two may share no more than a name.
+  Where a draft is among two or more records that the source at hand did not file, the request has the paragraph `TWICE`: return
+  the claim once for each that states the old thing. Whether they really say the same, the model tells. Words do not tell two repositories or two servers
   apart, so the host never puts one away by itself because it is like the other.
 - **Both give way**, whatever their kinds. The record itself is replaced first and keeps its kind; the draft, which has its kind from a
   heading, then gives way to the same new record.

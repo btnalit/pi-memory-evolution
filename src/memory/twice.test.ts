@@ -152,6 +152,45 @@ test('another repository is another thing: left alone unless the reply names it'
 	assert.deepEqual(holds(s), [`preference: ${NOW}`, `preference: ${other}`].sort());
 }));
 
+test('in words of its own or in the other language it shares a name or an alias with the record at most, and goes along all the same (K58)', () => {
+	for (const [kind, said, searchTerms, draft, message, change] of [
+		['fact', 'Backups of the Juniper server run at 02:30', ['备份', 'backup time'], 'Juniper is backed up every night at 02:30', 'From now on the Juniper backups run at 03:15.', undefined],
+		['decision', 'Releases go out on Mondays', ['发版日', '周一发版'], '每周一发版', '以后周四发版。', undefined],
+		['preference', 'Write commit messages in English', ['提交信息', '英文提交'], 'Commits are written in English', '提交信息改用中文', true],
+	] as const) for (const both of [true, false]) using((s) => {
+		learn(s, typed('a', 1, `Remember: ${said}.`), [{ kind, content: said, searchTerms: [...searchTerms] }]);
+		if (both) learn(s, summary('a', 2, 'Key Decisions', draft));
+		learn(s, typed('a', 3, 'Remember: The office has two floors.'), [{ kind: 'fact', content: 'The office has two floors' }]);
+		s.capture({ ...typed('b', 10, message), ...(change ? { change } : {}) });
+		const run = s.beginEvolution('user:b:10')!;
+		assert.deepEqual([said, draft].filter((text) => !names(run).includes(text)), both ? [] : [draft], message);
+		assert.equal(run.twice, both || undefined, 'the paragraph is there when one of them was filed by a heading');
+	})();
+});
+
+test('either one brings the other where no more than an alias tells', using((s) => {
+	const said = 'The Juniper machine is copied at 02:30', draft = '机房每晚两点半做异地备份';
+	learn(s, typed('a', 1, `Remember: ${said}.`), [{ kind: 'fact', content: said, searchTerms: ['异地备份', 'nightly copy'] }]);
+	learn(s, summary('a', 2, 'Critical Context', draft));
+	for (const [minute, message, named, other] of [[10, 'From now on the Juniper machine is copied at 04:00.', said, draft], [11, '以后机房每晚三点做备份。', draft, said]] as const) {
+		const { run } = learn(s, typed('b', minute, message));
+		assert.deepEqual([names(run).includes(named), run.unnamed, run.twice], [true, [find(s, other)!.id], true], message);
+	}
+}));
+
+test('three drafts for a record shown, twelve in all, and first those of what the message is about', using((s) => {
+	for (let i = 0; i < 30; i++) learn(s, typed('a', 1 + i, `Remember: Room${i} is painted colour${i}.`), [preference(`Room${i} is painted colour${i}`)]);
+	for (const [n, rooms] of [[0, [3, 4, 5, 6, 7]], [1, [8, 9]]] as const) learn(s, summary('a', 40 + n, 'Key Decisions', ...rooms.flatMap((room) => ['oak', 'pine', 'elm', 'ash'].map((wood) => `Room${room}: ${wood} floor`))));
+	const along = (run: { unnamed?: string[] }) => run.unnamed!.map((id) => records(s).find((m) => m.id === id)!).filter((m) => m.evidence!.method === 'local').map((m) => m.content.slice(0, 5));
+	// It names one: three go along. It names five: twelve, of the first four.
+	assert.deepEqual(along(learn(s, typed('b', 50, 'From now on Room3 is painted blue.')).run), ['Room3', 'Room3', 'Room3']);
+	assert.equal(along(learn(s, typed('b', 51, 'From now on Room3, Room4, Room5, Room6 and Room8 are painted blue.')).run).length, 12);
+	// It names none: what fits beside the twenty-four, of those closest to the message.
+	const none = learn(s, { ...typed('b', 52, 'switch Room9 to blue'), change: true }).run;
+	assert.deepEqual([none.candidates.length, names(none)[0]], [32, 'Room9 is painted colour9']);
+	assert.ok(along(none).includes('Room9'));
+}));
+
 test('with each line a summary filed goes what is closest to it, three to a line and twelve in all, and nothing is confirmed by that', using((s) => {
 	const old = 'Releases go out on Mondays after the tests have passed';
 	learn(s, typed('a', 1, `Remember: ${old}.`), [{ kind: 'decision', content: old }]);
@@ -161,7 +200,7 @@ test('with each line a summary filed goes what is closest to it, three to a line
 	assert.deepEqual([names(run).length, names(run)[0], names(run)[1], run.unnamed!.length], [4, 'Releases were moved to Thursdays', old, 3]);
 	assert.equal(find(s, old)!.reinforcedAt ?? find(s, old)!.updatedAt, before.reinforcedAt ?? before.updatedAt);
 	// Prose files no draft, and a typed message shows what it names, or what there is (in-passing.test.ts).
-	s.capture({ ...summary('c', 21, 'x'), content: 'The releases were moved to Thursdays by the group, as they had talked about for a long while.' });
+	s.capture({ ...summary('c', 21, 'x'), content: 'The lamps of the house were all paid for by the group, as they had talked about for a long while.' });
 	assert.equal(s.beginEvolution('compact:c:21')!.unnamed, undefined);
 	const lines = Array.from({ length: 6 }, (_, i) => [`Area${i} of the house gets new lamps`, ...['oak', 'pine', 'elm'].map((wood) => `Area${i} ${wood} boards came from a mill nearby`)]);
 	for (const [i, [, ...near]] of lines.entries()) for (const [j, content] of near.entries()) learn(s, typed('d', 30 + i * 4 + j, `Remember: ${content}.`), [{ kind: 'fact', content }]);
@@ -203,6 +242,8 @@ test('the request has the paragraph only then, and the call is taken to cost tha
 	assert.match(more, /^\nTWICE: [^\n]+$/u);
 	assert.ok(Buffer.byteLength(more) <= 500);
 	assert.equal(Math.round((costs - cost) * 1e6), draft + 500);
+	// Said in passing it asks for both just as well.
+	assert.match(await ask({ ...typed('b', 14, 'Switch the Atlas repository to pnpm'), change: true }), /\nTWICE: [^\n]+\nIN PASSING: /u);
 }));
 
 test('a line of a summary that may not be learned: the reply names its draft as well, in its words or in others, and the draft goes (K56)', async () => {
@@ -246,6 +287,9 @@ test('the paragraph on drafts is in the request of a summary that has some besid
 	assert.ok(beside.startsWith(alone));
 	assert.match(beside.slice(alone.length), /^\nDRAFTS: [^\n]+$/u);
 	assert.ok(Buffer.byteLength(beside.slice(alone.length)) <= 600);
+	// A conversation from before what stands now: most lines that may not be learned come from there.
+	learn(s, typed('a', 9, `Remember: ${SAID}.`), [preference(SAID)]);
+	assert.match(await ask(summary('b', 4, 'Key Decisions', NOW.replace('pnpm', 'yarn'))), /\nNEWER: [^\n]+\nTWICE: [^\n]+\nDRAFTS: [^\n]+$/u);
 	// Prose files no draft, and a message none at all.
 	for (const from of [{ ...summary('c', 3, 'x'), content: `The person and the agent talked. ${NOW}.` }, typed('c', 4, `Remember: ${NOW}.`)]) assert.ok(!(await ask(from)).includes('DRAFTS'));
 }));
