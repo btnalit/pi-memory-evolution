@@ -657,9 +657,9 @@ A line of a summary is filed as a draft before a model reads it, in the words of
 stand beside "npm is what installs packages in the Atlas repository" until dreaming merges the two. Some models change only one of
 the two when they are shown both, and the other then stands beside the new value. So:
 
-- **Both are shown.** With each record shown go the 3 drafts closest to it, its aliases counted in, and with a draft the 3 records closest to that;
-  12 in all, those of the record the source is most about first. In other words, or in another language, the two may share no more than a name.
-  Where a draft is among two or more records that the source at hand did not file, the request has the paragraph `TWICE`: return
+- **Both are shown.** With each record shown go the 3 closest to it, its aliases counted in: drafts, what a model wrote when it read a summary, and
+  what the person said themselves; 12 in all, those of the record the source is most about first. In other words, or in another language, the two
+  may share no more than a name. Where two or more are shown that the source at hand did not file, the request has the paragraph `TWICE`: return
   the claim once for each that states the old thing. Whether they really say the same, the model tells. Words do not tell two repositories or two servers
   apart, so the host never puts one away by itself because it is like the other.
 - **Both give way**, whatever their kinds. The record itself is replaced first and keeps its kind; the draft, which has its kind from a
@@ -672,8 +672,8 @@ the two when they are shown both, and the other then stands beside the new value
   decides. A draft named in its own words is no sign that it still holds where something holds against those words.
 - None of these is confirmed by being shown. A tool's observation is shown the records it was nominated for, and nothing else.
 
-- **Two of the person's own count too.** They may have said one thing twice, far apart. With each record of theirs that is shown go the
-  closest ones, and `TWICE` is there whenever two or more stand that the source did not file. Of a record that states more than what changes the rest is
+- **Two of the person's own count too**, for what they type: they may have said one thing twice, far apart. A summary can change neither, so it is
+  not shown the second for the first, nor asked for both where all it is shown is theirs. Of a record that states more than what changes the rest is
   a claim of its own, and so it is for `DRAFTS`.
 - **The draft goes into the record that says it.** Where a summary is shown a draft beside another record, the request has the paragraph `SAME THING`: the
   model names drafts that state what another record states, in the optional key `same`. The host holds each pair against the numbers, files, states

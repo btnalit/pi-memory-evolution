@@ -308,6 +308,36 @@ test('a draft that waited stays where it names something of its own, says the op
 	assert.ok(holds(s).includes(right));
 }));
 
+test('a twin that the model wrote from a summary is shown and asked for like a draft, to what the person types and to a later summary', async (t) => {
+	// "Atlas" is all the two have in common: in a store of an older release nothing ever told that they are the same.
+	const WROTE = 'Dependencies of Atlas are fetched by npm';
+	const anew = (s: MemoryStore, minute: number, line: string) => learn(s, summary(minute, line), [{ content: `${line}.`, names: line }]);
+	for (const theirs of [true, false]) for (const by of [typed, summary]) await using((s) => {
+		if (theirs) say(s, 1, SAID); else anew(s, 1, SAID);
+		anew(s, 2, WROTE);
+		const first = theirs ? SAID : `${SAID}.`, source = by(10, by === typed ? `From now on: ${PNPM}.` : PNPM);
+		s.capture(source);
+		const run = s.beginEvolution(source.id)!;
+		assert.ok([first, `${WROTE}.`].every((c) => run.candidates.some((m) => m.content === c)), 'both shown');
+		assert.equal(run.twice, true);
+	})(t);
+	// A summary that names only the twin is shown what the person said, which holds against the change.
+	await using((s) => {
+		say(s, 1, SAID); anew(s, 2, WROTE);
+		const source = summary(10, 'Dependencies are fetched by pnpm');
+		s.capture(source);
+		const run = s.beginEvolution(source.id)!;
+		assert.deepEqual([run.candidates.some((m) => m.content === SAID), run.twice], [true, true]);
+	})(t);
+	// Of two that the person said a summary can change neither: no word on it, and the one it does not name is left out.
+	await using((s) => {
+		say(s, 1, SAID); say(s, 2, MONDAYS); say(s, 3, 'Planning is for Mondays');
+		const run = learn(s, summary(10, 'Releases go out from the Atlas repository, which installs packages with npm')).run!;
+		assert.deepEqual(run.candidates.filter((m) => m.sourceEntryId !== 'compact:c10:1').map((m) => m.content).sort(), [SAID, MONDAYS].sort());
+		assert.equal(run.twice, undefined);
+	})(t);
+});
+
 test('what a program typed is no statement of the person\'s: a summary may change it (K33)', using((s) => {
 	learn(s, typed(1, `From now on: ${SAID}.`, { automated: true }), [{ content: SAID }]);
 	assert.equal(find(s, SAID).evidence!.basis, 'summary');

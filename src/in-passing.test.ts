@@ -126,13 +126,13 @@ test('what only the person can change: what they said or settled and what a tool
 	assert.equal(s.hasFirm('/p'), true);
 }));
 
-test('what is shown beside it: at most 24, what the person laid down first, nothing pinned or kept from learning; a summary and a program are shown what they name', using((s) => {
+test('what is shown beside it: at most 24, what the person laid down first, and what is closest to those, nothing pinned or kept from learning; a summary and a program are shown what they name', using((s) => {
 	for (let i = 0; i < 26; i++) learn(s, summary('s', i + 1, `Topic${i} uses widget${i}`), [preference(`Topic${i} uses widget${i}`)]);
 	learn(s, typed('a', 1, `Remember: ${NPM}.`), [preference(NPM)]);
 	learn(s, typed('a', 2, `Remember: ${DEPLOYS}.`), [preference(DEPLOYS)]);
 	const shown = (from: Source, learnable?: Learnable) => { s.capture(from); return s.beginEvolution(from.id, false, undefined, undefined, undefined, undefined, learnable)?.candidates.map((m) => m.content); };
 	const all = shown(typed('b', 30, 'Switch to pnpm', { change: true }))!;
-	assert.equal(all.length, 24);
+	assert.ok(all.length <= 24 + 12, 'and what is closest to these, which may be the same thing once more');
 	assert.deepEqual(all.slice(0, 2).sort(), [NPM, DEPLOYS].sort());
 	s.act(find(s, DEPLOYS)!.id, 'pin');
 	assert.ok(!shown(typed('b', 31, 'Switch to yarn', { change: true }))!.includes(DEPLOYS));

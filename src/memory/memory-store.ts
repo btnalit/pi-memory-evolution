@@ -1136,16 +1136,16 @@ export class MemoryStore {
 		// Nor does a summary always name what it changes ("Releases were moved to Thursdays"): with each line it filed as a draft
 		// goes what is closest to that line (K53).
 		if (source.kind === "summary") for (const line of scoped.filter((m) => m.sourceEntryId === source.id)) beside(closest(plainOf(line.content), others()), MAX_BESIDE);
-		// One thing may be on record twice, as it was said and as a summary's draft, and only one of the two be named: left out, the
-		// other would stand beside the change (K48). In words of its own, or in another language, it shares no more than a name or an
-		// alias with the one named: so the drafts closest to each record shown go along, and the model tells (K58).
+		// One thing may be on record twice, as it was said and as a summary or the model that read it put it, or said twice, and only one
+		// of the two be named: left out, the other would stand beside the change (K48, K69). In words of its own, or in another language, it
+		// shares no more than a name or an alias with the one named: so what is closest to each record shown goes along, and the model tells (K58).
 		const rest = others(), allWords = ({ content, searchTerms = [] }: DurableMemory) => new Set([content, ...searchTerms].flatMap((text) => [...plainOf(text)]));
 		const near = earlier(), named = new Map(near.map((c) => [c, allWords(c)])), theirs = this.typedByThem(source);
-		beside([...new Set([...near.flatMap((c) => closest(named.get(c)!, rest.filter((m) => filedByHeading(m) || filedByHeading(c)))),
-			// The person may have said it twice themselves, in words the host did not know for the same (K69): what they type may change both.
-			...(theirs ? near.filter(firm).flatMap((c) => closest(named.get(c)!, rest.filter(firm))) : [])])], unnamed.length + MAX_BESIDE);
+		// Of what the person said only they can change anything.
+		const loose = theirs ? rest : rest.filter((m) => !firm(m));
+		beside([...new Set(near.flatMap((c) => closest(named.get(c)!, firm(c) ? loose : rest)))], unnamed.length + MAX_BESIDE);
 		const before = earlier();
-		const twice = source.kind !== "progress" && before.length > 1 && (before.some(filedByHeading) || (theirs && before.filter(firm).length > 1));
+		const twice = source.kind !== "progress" && before.length > 1 && (theirs || !before.every(firm));
 		// The recency window, and the older records shown after it: recency-ordered like `scoped`.
 		const same = source.kind === "summary" && before.length > 0 && candidates.length > 1 && candidates.some(filedByHeading);
 		return { memories: scoped.filter((m, i) => i < MAX_CANDIDATES || candidates.includes(m)), candidates, same, newer: source.kind === "progress" ? [] : candidates.filter((m) => this.saidSince(source, m)).map((m) => m.id), unnamed: unnamed.map((m) => m.id), twice, drafts: before.length > 0 && before.length < candidates.length };
