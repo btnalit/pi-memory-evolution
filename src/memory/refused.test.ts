@@ -175,6 +175,10 @@ test('whether the person said it again: later than they turned it down, by its n
 	assert.equal(again(NPM, "Let's go back to npm.", { now: PNPM }), true);
 	assert.equal(again(NPM, "Let's go back to pnpm.", { now: PNPM }), false);
 	assert.equal(again(NPM, 'npm install fails.'), false);
+	// What they paste is not what they say; of a long message its start and its end are read.
+	const SAID = 'Install the packages of Atlas with npm again.', log = 'GET /items 200\n'.repeat(200);
+	assert.deepEqual([`The README has:\n\`\`\`\n${SAID}\n\`\`\`\nWhy?`, `They wrote:\n> ${SAID}`, `\`\`\`\n${log}\`\`\`\n${SAID}`, `${log}${SAID}`, `${SAID}\n${log}`, `${log}${SAID}\n${log}`].map((text) => again(NPM, text)),
+		[false, false, true, true, true, false]);
 	// A line written down of it may name more than the record does, and they too.
 	const SHORT = 'Install packages with npm', line = 'Packages of the Atlas repository are installed with npm', told = (text: string, lines = line) => saidAgain([{ was: record(SHORT), at: 10 }], [{ text, at: 11 }], lines).length === 1;
 	assert.deepEqual([told('Atlas 还是用 npm'), told('Atlas 还是用 npm', ''), told('以后 Atlas 的日志放到 /var/log'), told('Atlas 改用 pnpm', 'In the Atlas repository packages are installed with pnpm')], [true, false, false, false]);

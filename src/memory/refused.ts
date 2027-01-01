@@ -1,6 +1,6 @@
 import { isPlaceholder } from "./extractor.ts";
 import { opposes } from "./halves.ts";
-import { changeOfMind, learningCue } from "./learning.ts";
+import { changeOfMind, learningCue, withoutPasted } from "./learning.ts";
 import type { DurableMemory } from "./memory-store.ts";
 import { containment, features, namedBy } from "./search.ts";
 import { criticalTokens, numerals, openWork, statesToken, statusTag, untagged } from "./versions.ts";
@@ -116,13 +116,18 @@ export function sayingIt(records: readonly DurableMemory[]): (line: string) => D
 
 /** Whether one record is sure to say what another does: by its number, or with every word of it. Where only a name tells two
  * values of a thing apart, all their other words are the same. */
-const isThat = (line: Read, o: Read): boolean => !opposes(line.text, o.text) && (o.numbers.length ? o.numbers.every((n) => states(line, n)) && saysOf(line, o) >= STILL_SAYS : containment(line.words, o.words) === 1);
+const isThat = (line: Read, o: Read): boolean => (o.numbers.length ? o.numbers.every((n) => states(line, n)) && saysOf(line, o) >= STILL_SAYS : containment(line.words, o.words) === 1) && !opposes(line.text, o.text);
 
 /** A sentence of the person's, and when. `settles`: it settles on something, for good or in passing. */
 interface Spoken { sentence: Read; at: number; settles: boolean }
 const QUESTION = /[?？]\s*$|[吗呢么]\s*[。.]?\s*$/u;
-const sentencesOf = (said: readonly Typed[]): Spoken[] => said.flatMap(({ text, at }) => text.split("\n").flatMap((line) => line.split(SENTENCE))
-	.filter((part) => !QUESTION.test(part)).map((part) => ({ sentence: read(part), at, settles: learningCue(part) || changeOfMind(part) !== undefined })));
+/** Of a long message, its start and its end are read: between them stands a log or a file more often than what the person says. */
+const MAX_SIDE = 1_000;
+const ownWords = (text: string): string => { const own = withoutPasted(text); return own.length > 2 * MAX_SIDE ? `${own.slice(0, MAX_SIDE)}\n${own.slice(-MAX_SIDE)}` : own; };
+/** The messages of a conversation are looked at several times while its summary comes in, and there may be hundreds. */
+const heard = new WeakMap<Typed, Spoken[]>();
+const sentencesOf = (said: readonly Typed[]): Spoken[] => said.flatMap((message) => heard.get(message) ?? heard.set(message, ownWords(message.text).split("\n").flatMap((line) => line.split(SENTENCE))
+	.filter((part) => !QUESTION.test(part)).map((part) => ({ sentence: read(part), at: message.at, settles: learningCue(part) || changeOfMind(part) !== undefined }))).get(message)!);
 /** Words of settling on something, which are not what was settled on. */
 const SETTLING = new Set(["let's", "go", "back", "switch", "switched", "move", "moved", "change", "changed", "use", "after", "all", "again", "now", "from", "on", "instead", "please", "actually", "ok", "stick", "stay", "no", "longer", "more", "mind",
 	"算了", "主意", "以后", "今后", "现在", "决定", "统一", "改用", "改成", "改到", "改回", "改为", "换成", "换到", "换回", "换用", "用回", "回到", "不用", "不要", "别再"]);
@@ -172,29 +177,33 @@ export function settledOn(refused: readonly Refused[], said: readonly Typed[], t
 		return sentences.filter((s) => s.at > at).flatMap((s) => { const near = lines.filter((line) => !elsewhere(s.sentence, line)); return choice(s, record).filter((w) => near.some((line) => line.words.has(w))); });
 	}))];
 }
+/** One turned down, read. `learned`: whether it was learned again since, which is the same for every line. */
+interface Gone extends Omit<Refused, "was"> { record: Read; learned?: boolean }
 /** Takes out of a text what says again what was turned down. A line of several sentences loses only those; headings
  * and code stay. `since` is asked for only when something would go. */
 export function withoutRefused(refused: readonly Refused[], since: () => Since): (text: string) => string {
-	let off: (Omit<Refused, "was"> & { record: Read })[] | undefined, on: { records: Read[]; inUse: Read[]; said: Spoken[]; learned: { record: Read; at: number }[] } | undefined;
+	let off: Gone[] | undefined, on: { records: Read[]; inUse: Read[]; said: Spoken[]; learned: { record: Read; at: number }[] } | undefined;
 	const stands = () => {
 		if (on) return on;
-		const { records, inUse, said, learned } = since();
-		return on = { records: records.map(readRecord), inUse: inUse.map(readRecord), said: sentencesOf(said), learned: learned.map(({ was, at }) => ({ record: readRecord(was), at })) };
+		const { records, inUse, said, learned } = since(), known = new Map<DurableMemory, Read>();
+		const reading = (m: DurableMemory): Read => known.get(m) ?? known.set(m, readRecord(m)).get(m)!;
+		return on = { records: records.map(reading), inUse: inUse.map(reading), said: sentencesOf(said), learned: learned.map(({ was, at }) => ({ record: reading(was), at })) };
 	};
-	const again = (line: Read): boolean => (off ??= refused.map(({ was, ...act }) => ({ record: readRecord(was), ...act }))).some(({ record, at, itself, settled }) => {
+	const again = (line: Read): boolean => (off ??= refused.map(({ was, ...act }): Gone => ({ record: readRecord(was), ...act }))).some((gone) => {
+		const { record, at, itself, settled } = gone;
 		const how = itself ? saysItself(line, record) : says(line, record);
 		if (!how) return false;
 		const own = itself ? how : saysOf(line, record), numbers = record.numbers.filter((n) => states(line, n)), holds = (o: Read) => numbers.every((n) => states(o, n));
 		if (settled && !numbers.length && !saysAll(line, record) && [...line.words].some((w) => !record.words.has(w) && settled(w))) return false;
 		// It stays when what stands since is at least as close to it, a corrected record without aliases by the words alone;
 		// or when the person has said it themselves since. Never by saying no to it.
-		const close = (o: Read) => (holds(o) && !opposes(o.text, line.text) ? says(line, o) : 0);
+		const close = (o: Read) => (holds(o) ? says(line, o) : 0), agrees = (o: Read) => !opposes(o.text, line.text);
 		const near = (o: Read) => Math.max(SAYS_AGAIN, o.aliases ? how : own);
-		return !stands().records.some((o) => close(o) >= near(o))
+		return !stands().records.some((o) => close(o) >= near(o) && agrees(o))
 			// What was in use all along says it was about something else only when it is closer.
-			&& !(itself && stands().inUse.some((o) => close(o) > near(o)))
+			&& !(itself && stands().inUse.some((o) => close(o) > near(o) && agrees(o)))
 			// Learned again since, they had said it again.
-			&& !stands().learned.some((o) => o.at > at && isThat(o.record, record))
+			&& !(gone.learned ??= stands().learned.some((o) => o.at > at && isThat(o.record, record)))
 			&& !stands().said.some((s) => s.at > at && holds(s.sentence) && tells(s, line, record) && !opposes(s.sentence.text, line.text));
 	});
 	return (text) => {

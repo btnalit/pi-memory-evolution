@@ -123,6 +123,8 @@ export function learningIntent(text: string): { learn: boolean; reason: string }
 }
 export function learningCue(text: string): boolean { return learningIntent(text).learn; }
 
+/** A message without the blocks and quotes pasted into it: there the words belong to something else. */
+export const withoutPasted = (text: string): string => text.replace(/```[\s\S]*?(?:```|$)/gu, '\n').replace(/^\s*>.*$/gmu, '');
 /** Words by which a person says that something is now otherwise than before: a choice changed, changed back or dropped. */
 const CHANGED = new RegExp([
 	String.raw`[改换切][用回到成走为]|[，,\s]改\s*(?:周|每|[\da-z])|用回|[回转]到|改主意|主意[改变]|还是(?:用|走|按|回|要|得|跑|放|\s*[\da-z])|还是(?:更|比较)?(?:习惯|喜欢|偏好|想用)|还是[^，。,.]{1,24}(?:吧|好(?![看用像奇不]))|[不别](?:要)?再?(?:用|走|按|跑|放)[^，。,.]{0,24}了|(?:别|不要|不)再|不用再|统一(?:用|走|按|成)|(?:优先|只)用|(?:现在|目前|如今)(?:都|全|统一|已经|[^，。,.]{0,12}?(?:改|是|用|走|跑|在))|从(?:今|现在|明|本周|这周|下周|下个?月)[^，。,.]{0,3}(?:起|开始)|今后|往后|就(?:用|按|走)[^，。,.]{1,24}(?:吧|了)|决定(?:用|走|按|改|换|是|了)?|定(?:了|为|在|成)|以[^，。,.]{1,24}为准|取消|作废|搬到|迁到|挪到|升到|降到`,
@@ -143,7 +145,7 @@ const NOT_THEIRS = /如果|假如|要是|万一|要不要|是不是|能不能|�
  * remark costs no call. A pasted block, a quote and a long message are not read: there the words belong to something else.
  * `order`: they only tell the agent to change it, which says so of a record only if it names what that record is about. */
 export function changeOfMind(text: string): "said" | "order" | undefined {
-	const own = text.trim().replace(/```[\s\S]*?(?:```|$)/gu, '\n').replace(/^\s*>.*$/gmu, '');
+	const own = withoutPasted(text.trim());
 	if (own.length > MAX_CHANGE_CHARS || learningIntent(own).reason === 'quoted-or-example') return undefined;
 	const open = own.split(/(?<=[。！？!?;；\n])|(?<=\.)\s/u).filter((s) => !/[?？]\s*$|[吗呢么]\s*[。.]?\s*$/u.test(s) && !THIS_ONCE.test(s) && !NOT_THEIRS.test(s));
 	if (open.some((s) => CHANGED.test(s) && !ORDER.test(s) && !/^\s*(?:please\s+)?(?:go\sto|run)\b/iu.test(s))) return "said";
