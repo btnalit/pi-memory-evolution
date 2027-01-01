@@ -464,3 +464,22 @@ test('what the person says again right after, not learned yet, or takes back, is
 	assert.deepEqual(undone.since.map((call) => call.source.content), [TOLD + FOOTER]);
 	assert.ok(undone.left.includes(WORDED));
 });
+
+test('what the person forgot is learned from a later conversation once they say it there, in passing too; not when only the assistant repeats it', () => running(ALONE, async ({ stateDir, chat, p }) => {
+	await p.stop();
+	page(stateDir, (admin) => admin.forget(admin.list()[0]!.id));
+	const inUse = () => page(stateDir, (admin) => admin.list()).some((m) => m.content.includes(OLD));
+	let now = Math.max(chat.now, Date.now() + 1000);
+	// Too little is said of it to be filed as a message of its own: only the summary has it.
+	for (const [id, prompt, back] of [['quiet', 'Ship the footer, please.', false], ['spoken', `Ship the footer. Deploy it ${OLD} again, ${PERSON} is still the contact.`, true]] as const) {
+		const conversation = new Conversation(id, now), q = await boot(conversation, stateDir, ALONE);
+		await q.turn(prompt, 1, ECHO);
+		const began = conversation.branch[0].timestamp, until = conversation.branch.at(-1).timestamp;
+		await q.compact(`## Constraints & Preferences\n- Always deploy ${OLD}; the contact is ${PERSON}.\n## Progress\n- The footer is shipped.`); await q.settled();
+		const filed = sources(stateDir).filter((s) => s.id.includes(`:${id}:`)) as { id: string; content: string; from?: string; until?: string }[];
+		assert.deepEqual(filed.map((s) => [s.id.split(':')[0], s.content.includes(OLD), s.from, s.until]), [['compact', back, began, until]], id);
+		assert.deepEqual([inUse(), JSON.stringify(q.calls).includes(OLD)], [back, back], id);
+		await q.stop();
+		now = conversation.now + 1000;
+	}
+}));

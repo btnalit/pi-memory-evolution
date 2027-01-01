@@ -65,6 +65,7 @@
 		"test:install": "node scripts/test-install.mjs",
 		"test:downgrade": "node scripts/test-downgrade.mjs",
 		"test:upgrade": "node scripts/test-upgrade.mjs",
+		"test:orders": "node --disable-warning=ExperimentalWarning scripts/eval-orders/run.ts",
 		"check": "npm run typecheck && npm test && npm run check:package && npm run check:docs && npm run check:automation",
 		"check:automation": "node scripts/check-automation.mjs",
 		"compile": "node scripts/compile.mjs",

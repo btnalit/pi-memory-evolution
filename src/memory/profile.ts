@@ -802,7 +802,9 @@ function joining(p: Pattern, count: Count, existing: DurableMemory | undefined, 
 	const scope = existing?.scope ?? (p.owner === "local" ? count.scope : p.owner);
 	if (!scope) return undefined;
 	const open = (text: string) => (profile.basis === "explicit" && p.state === "dismissed") || !ctx.blocked(scope, text);
-	const content = [p.statement, existing?.content, ...(p.own ? count.basis.map((id) => ctx.byId.get(id)?.content) : [])].find((text) => !!text && open(text));
+	// The text of a record of theirs that stands is in use, though it may still be blocked from a forget they took back.
+	const own = p.own ? count.basis.map((id) => ctx.byId.get(id)?.content) : [];
+	const content = [p.statement, existing?.content, ...own].find((text) => !!text && (open(text) || own.includes(text)));
 	if (!content) return undefined;
 	const id = habitId(p.owner, p.key);
 	if (!existing) return { id, kind: "preference", content, scope, sourceEntryId: `dream:${ctx.runId}`, createdAt: at, updatedAt: at,

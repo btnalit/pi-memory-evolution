@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { SessionManager } from '@earendil-works/pi-coding-agent';
-import { learningTime, reachesBack } from './learn-from.ts';
+import { learningTime, newestSummarized, reachesBack } from './learn-from.ts';
 import { MAX_OWN_WORDS_BYTES, MAX_TAIL_BYTES, MIN_TAIL_TOOL_RESULTS, ownWordsTail, type OwnWords } from './session-tail.ts';
 
 const T = Date.parse('2026-12-23T09:00:00Z');
@@ -42,6 +42,25 @@ test('a conversation reaches back when anything in it is older, or has no time, 
 	assert.equal(back([entry('branch_summary', 5), message('user', 6)], [message('user', 1), entry('branch_summary', 5), message('user', 6)]), false, 'back to the start of a new session, with a summary of what was left');
 	// The branch it is on is all new, but it opens with the summary of an old one left behind.
 	assert.equal(back(since, [message('user', -5), ...since]), true);
+});
+
+test('a compaction tells of what came before the entries it kept; where that does not show, of no time that is known', () => {
+	const old = [message('user', 1), message('assistant', 2)], kept = [message('user', 900), message('assistant', 901)], silent = entry('model_change', 800);
+	const newest = (branch: { id: string }[], firstKeptEntryId?: string | null) => newestSummarized(ctxOf({ getBranch: () => branch }), { id: 'c', ...(firstKeptEntryId === undefined ? {} : { firstKeptEntryId }) });
+	const compaction = { ...entry('compaction', 902), id: 'c' }, branch = [...old, silent, ...kept, compaction, message('user', 903)];
+	assert.equal(newest(branch, kept[0]!.id), at(2));
+	assert.equal(newest(branch.filter((e) => e !== compaction), kept[0]!.id), at(2), 'a compaction not on the branch yet');
+	for (const none of [undefined, null, '', 'gone', branch.at(-1)!.id]) assert.equal(newest(branch, none), at(901), `kept nothing that is before it: ${none}`);
+	assert.equal(newest([entry('compaction', 0), ...kept, compaction], kept[0]!.id), undefined, 'an earlier summary is not what was said then');
+	assert.equal(newest(old, 'gone'), undefined, 'neither is there');
+	assert.equal(newest([{ id: 'x', type: 'message' } as never, ...kept, compaction], kept[0]!.id), undefined, 'no time');
+	assert.equal(newestSummarized(ctxOf({}), { id: 'c' }), undefined);
+	assert.equal(newestSummarized(ctxOf({ getBranch: () => { throw new Error('x'); } }), { id: 'c' }), undefined);
+	const sm = SessionManager.inMemory('/tmp'), say = (role: string, minutes: number) => sm.appendMessage({ role, content: [{ type: 'text', text: 'x' }], timestamp: at(minutes) } as any);
+	say('user', 1); say('assistant', 2);
+	const first = say('user', 900); say('assistant', 901);
+	const id = sm.appendCompaction('summary', first, 1000);
+	assert.equal(newestSummarized({ sessionManager: sm } as unknown as ExtensionContext, sm.getEntry(id) as never), at(2), 'as Pi keeps it');
 });
 
 test("real SessionManager: the summary of an old branch left behind counts, however new its entry", () => {

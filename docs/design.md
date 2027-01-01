@@ -438,8 +438,12 @@ would stay active forever. IDF weighting is worse rather than better, for the sa
 
 The set shown is the set that may be named: **a source cannot replace a record it never mentions**,
 because it is never offered one. Nor is it offered a record it could not replace anyway: pinned
-records and records already newer than the source are withheld too, since the payload carries no
-`updatedAt` and naming one discarded the whole reply. This deliberately
+records are withheld too, and from a tool's observation records already newer than it, since the payload carries no
+`updatedAt` and naming one discarded the whole reply. A message or a summary that is learned from late is shown what was said
+after it, marked `"newer": true`, and the prompt then has one paragraph more: only the model can tell that the two are about
+the same thing. A claim that names such a record is out of date and is not filed; a request without one is what it was
+before. Newer goes by when a thing was said, not by when dreaming last worded it, and what the person typed is not out of date
+beside what only a summary says. This deliberately
 limits automatic replacement authority, **not recall eligibility**. One origin can cover
 multiple projects. The prompt requires an explicitly identifiable same subject/fact and
 preservation of project/resource qualifications; matching cwd alone is not identity.
@@ -538,21 +542,30 @@ A forget, a correction and an undo block the text of a record by its hash. The c
 it was learned in goes on, and the model that summarizes it says the same in other words, which a hash does not catch. So
 `memory/refused.ts` reads such a summary line by line and leaves out what says again something the person turned down:
 
-1. **Which sources.** Summaries only: compaction summaries and session tails, and the person's own turns kept beside them
-   for checking [quotes](dreaming.md). A message the person typed is learned from whole; it may be the very one that lays
-   the rule down anew. It happens twice: when the source is filed, before local drafts are made of it, and again
+1. **Which sources.** Compaction summaries and session tails, and the person's own turns kept beside them
+   for checking [quotes](dreaming.md). It happens twice: when the source is filed, before local drafts are made of it, and again
    before the learning call, for one that waited. The second time only the request is cut, so an undo of the forget
-   in between has the source learned from as it was. A source with nothing left but headings is filed as done, without a call.
-2. **Which refusals.** What the person forgot, corrected or undid, unless they put it back, and only what they turned down
-   after the oldest message the source tells of: said in a conversation that began later, it is said anew. Not a habit
+   in between has the source learned from as it was. A message the person typed is cut only then, and only of what they turned
+   down after they sent it. A source with nothing left but headings is filed as done, without a call. What the model makes of
+   a source is held against the same list: a summary in another language comes back in the record's own words. There it stays
+   when it has a word by which the person settled on something else in that conversation ("switch to pnpm").
+2. **Which refusals.** What the person forgot, corrected or undid, unless they put it back or said it again since. Not a habit
    they turned down, which says nothing against the records it was counted from, and not a merge or a rewrite of
    dreaming's they undid, which gave them back the records themselves. Within the origin, or in the whole store under a host's scope, as for blocks.
 3. **Which lines.** One that holds at least 0.35 of the record's vocabulary, or of its aliases; one that names two of
    its aliases; one that has a number of the record's with four characters or more (a port, a time, a version); or a short one with hardly
    a word that the record has not. Not counted: words for the user and the assistant, years and dates, and one everyday
-   concept as the only word in common. Where both name numbers and share none, the line gives another value and stays;
-   so does the news that work once open is done.
-4. **What stays all the same.** A line that something the person put in use since says at least as well: the text of
+   concept as the only word in common. Where both name numbers and share none, or files and share none, the line is about
+   another value or another file and stays; so does the news that work once open is done.
+   **For what they turned down before the conversation began, and for their own message, the measure is stricter**: at least 0.6
+   of the record's own words (`STILL_SAYS`). Such a text may well speak of the same subject.
+4. **What stays all the same.** What the person says themselves in the conversation, in passing too: what they typed there is
+   read when its summary comes in, and not kept. They said it when a sentence of theirs has 0.6 of the record's words (all of them
+   when it has three or fewer) or every word of the line. In passing a person names little more than the choice, so a sentence that
+   settles on something (`learningCue`, `changeOfMind` in `memory/learning.ts`) need only name a word of the line that the record has
+   not ("switch to pnpm"), or hardly anything but what the line says ("back to npm"). Where a line says all of the record and more,
+   the rest of it ("in the Atlas repository") is no such word, and a sentence with a number or a file the line has not settles on
+   something else. A question does not count, nor does a remark that only has the subject in it. A line that something the person put in use since says at least as well: the text of
    their correction, what they brought back, or what they stated, learned already or not (in a message that is kept as a
    source; one that only mentions it is not). It must have the numbers of the record that the
    line has, and not say no to what the line asks for, or the other way round (`memory/halves.ts`, as in the entry check):
@@ -562,8 +575,27 @@ it was learned in goes on, and the model that summarizes it says the same in oth
 6. **Open work** that a cut line still lists is not dropped from memory as missing from the newer summary.
 
 It goes by likeness, so it is not a guarantee. On summaries a real model wrote, it found the line for 40 of 41 records; in
-summaries of other conversations it left out about 2% of the lines. A store in which the person turned nothing down
-behaves as it did without it.
+summaries of other conversations it left out about 2% of the lines. Without a number two values of one thing share all their
+other words, so a line with another name may go too, until the person says it themselves. A store in which the person turned
+nothing down behaves as it did without it.
+
+### Said again
+
+What the person said last holds, whatever was done in which order and whenever a message is learned from. A claim in the words of a
+record that no longer stands brings that record back, with its id and the day it was first said, and everything else from
+what was said now (`MemoryStore.again`):
+
+- **The person types it.** It stands, unless what has taken its place was said later than this message.
+- **A summary** brings back only what its reply puts in the place of the record that stands there now, by the usual rank of
+  evidence, and only when its conversation is sure to tell of a later time: it began after that record was said
+  (`from`), or is the one that record is from, or the person says it there themselves (`again`). In other words, such a claim is measured
+  against the records the standing one took the place of. What a summary says was said by the newest message it tells of
+  (`until`), not when it was written. These three, and fingerprints of the words by which the person settled on something else there
+  (`settled`), are kept with the source and never sent to a model.
+- **A tool** brings back a project state by replacing the one that stands. It sees what is so now.
+
+`scripts/eval-orders` holds this against every order of what a person and their conversations can do about one thing, in the same words
+and in others, for records and for the lines of the profile (`npm run test:orders`).
 
 ## Persistence and lifecycle
 
@@ -577,7 +609,7 @@ One SQLite database, WAL + FULL synchronous mode and private file permissions.
 - `sources`: sanitized evidence and durable job state/lease/attempt, consecutive failure
   count, next retry timestamp, last failure timestamp and a fixed error category;
   `progress` evidence additionally carries a bounded, unique target-ID list.
-- `blocked`: origin-qualified exact-content hashes for forgotten/superseded claims.
+- `blocked`: origin-qualified exact-content hashes for forgotten/superseded claims, lifted when the person says it again.
 - `events`: actual before/after states, actor, operation timestamp and source/model reason.
 - `feedback_receipts`: exact source-ID/memory-ID idempotency keys, verdict and numeric
   timestamp, including redundant/late feedback receipts; undo never reopens them.
@@ -611,7 +643,7 @@ cooldowns never contaminate a source's retry_at. Generic runtime backoff is 1 mi
 immediately use an allowed other provider. Two recent transport failures pause a model.
 Defaults allow 4 reserved calls / 2 models / 300 seconds per source, one format correction,
 and 20 reservations/hour shared across providers and processes. A write refused on the store's own authority — pinned,
-cross-origin, or a record already newer than the source — pauses immediately, because the same
+cross-origin, or a record already newer than what a tool saw — pauses immediately, because the same
 evidence would be refused again. A model that breaks the output contract is not the same thing:
 it is reported as `invalid_output` carrying the rule it broke, and is corrected and retried.
 Three output failures or five generic failures also pause work.
@@ -631,7 +663,8 @@ normal structural validation is still separate from model/job health.
 
 Capture is idempotent. Raw summaries are evidence only, never a parent recall fallback.
 Exact forgotten content cannot be re-added within its origin under another source/kind (in any
-origin, when a host fixes the capture origin; see embedding.md).
+origin, when a host fixes the capture origin; see embedding.md), unless the person says it again
+([below](#said-again)).
 Suppression also retires known repeating pending/failed sources, including formatted
 claims beyond the normal 16-claim ingestion quota, except the current valid replacement
 transaction's source. This conservatively skips the whole source's pending model pass;

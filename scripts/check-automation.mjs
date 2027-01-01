@@ -33,7 +33,7 @@ const ci = parse(read('.github/workflows/ci.yml'));
 for (const event of ['pull_request', 'push', 'workflow_dispatch', 'workflow_call']) assert.ok(event in ci.on);
 assert.equal(ci.jobs.gate.name, 'Quality gate');
 assert.equal(ci.jobs.gate.if, 'always()');
-assert.deepEqual([...ci.jobs.gate.needs].sort(), ['build', 'checks', 'checks_npm_latest', 'integration', 'integration_min_host', 'policy']);
+assert.deepEqual([...ci.jobs.gate.needs].sort(), ['build', 'checks', 'checks_npm_latest', 'integration', 'integration_min_host', 'orders', 'policy']);
 // The documented minimum host must actually be the one exercised, not whatever npm run puts on PATH.
 const minHost = ci.jobs.integration_min_host;
 assert.match(String(minHost.env?.MIN_PI_HOST), /^\d+\.\d+\.\d+$/u, 'Minimum Pi host must be an exact version');
@@ -42,6 +42,7 @@ for (const fragment of ['@earendil-works/pi-coding-agent@$MIN_PI_HOST', '--versi
 	assert.ok(minHostRuns.includes(fragment), `Minimum-host lane must run ${fragment}`);
 assert.ok(ci.jobs.integration.steps.some(step => step.run === 'npm run test:downgrade'), 'The integration lane must check that the last release can read and edit a store this one wrote');
 assert.ok(ci.jobs.integration.steps.some(step => step.run === 'npm run test:upgrade'), 'The integration lane must check that a store an older release dreamed over goes on counting here');
+assert.ok(ci.jobs.orders.steps.some(step => step.run === 'npm run test:orders'), 'A lane must check that every order of what a person says, changes, forgets and undoes ends in the right memory');
 assert.deepEqual(ci.jobs.checks_npm_latest.strategy.matrix.npm, ['10', '12']);
 for (const command of ['npm run check', 'npm run test:install', 'npm run build']) {
 	assert.ok(ci.jobs.checks_npm_latest.steps.some(step => step.run === command), `Explicit npm lanes must run ${command}`);

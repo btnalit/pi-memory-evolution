@@ -63,8 +63,8 @@ export default createMemoryEvolution({ stateDir: '/srv/memory/<user>', scope: '<
 ```
 
 Each record is filed under a capture origin: by default the working directory of the Pi session
-that learned it. Two things follow from the origin. A forgotten or cleared record is blocked from
-being learned again *within its origin*, and an update to a record only reaches records of the
+that learned it. Two things follow from the origin. A forgotten record is kept from being
+learned again, until the person says it again, *within its origin*, and an update to a record only reaches records of the
 same origin. A host that opens each conversation in its own working directory would therefore
 see a forgotten record come back from the next conversation.
 
@@ -723,7 +723,8 @@ it contradicts and `resolve` settles that claim.
 
 `undo` gives each record of the event its earlier state back and keeps the text the event brought
 in, or brought back from forgotten, from being learned again. Text the event itself kept from being
-learned (a forget, a correction, a clear, the losing side of a settled conflict) stays that way.
+learned (a forget, a correction, a clear, the losing side of a settled conflict) stays that way. Here as everywhere, the
+person saying it again lifts that ([below](#what-a-single-forget-keeps-out)).
 Text a record already had and kept (a record kept when a conflict was settled, pinned, or only
 taken off a list) is not blocked by the undo, except that a record put back in a conflict is
 blocked again, as it was while the conflict was open, unless an active record holds the same
@@ -757,9 +758,9 @@ refuses a version that also changed records elsewhere, and the store-wide `expor
 `undoDream` and `erase` throw. `dreamRuns` stays store-wide; it returns run times, counts, cost, models and failure
 codes, not record text. Without `scope` nothing changes.
 
-`clear` is `forget` for every record: it also stops pending learning of those texts and keeps the
-same texts from being learned again in that scope. `undo` brings the records back, not the learning
-that was stopped. For a fresh start, `erase()` instead.
+`clear` is `forget` for every record, and a new start: nothing said before it that is still waiting is learned from, and a
+conversation from before does not bring the records back. One that begins later may teach any of it again. `undo` brings the
+records back, not the learning that was stopped. For a fresh start, `erase()` instead.
 
 A refused operation (an unknown id, a correction that is too short or too long, an undo of a
 record that changed since) throws `MemoryAdminError` with a message that can be shown to the
@@ -774,18 +775,22 @@ stay as they are, and `stillSaid` names them, the closest first: records in use 
 only those that are closer to the old wording than to the new, or say the opposite of it. It is empty when there are none. Show them to the person and let them
 choose: some are about something next to it, or say the opposite. One in entirely other words is not found.
 
-`forget`, `correct` and the undo of something learned block the text itself. The conversation it was said in still
-holds it, though, and the next summary of that conversation says it again in other words. So in the summaries, and the
-[ends of sessions](usage.md#local-storage-and-provenance), of conversations that began before the forget, the lines that
+`forget`, `correct` and the undo of something learned block the text itself, until the person says it again. Conversations still
+hold it, though, and the next summary says it again in other words. So in the summaries, and the
+[ends of sessions](usage.md#local-storage-and-provenance), the lines that
 recognisably say it again are left out: when the summary is filed, and once more before one that waited is sent to
-the learning model. The rest of the summary is learned from as always. A line is recognised by the words, numbers and aliases it
+the learning model. So they are in a message of the person's from before the forget that is learned from only after it. The rest
+is learned from as always. A line is recognised by the words, numbers and aliases it
 shares with the record ([design](design.md#what-a-summary-may-not-teach-again)). No model is asked, so it is **not a guarantee**:
 
 - A line in entirely other words can slip through and be learned.
-- A line next to it on the same subject can be left out with it, and so is what is indented under a line that goes.
-- What the user types themselves is not cut. They may be laying the rule down again. Once they have, in a message that
-  is [learned from](usage.md#what-happens-automatically) ("remember", "from now on", "always"), summaries may say it too. Mentioned in passing, it is
-  not: that may be about what they forgot. A conversation that begins after the forget teaches it again.
+- A line next to it on the same subject can be left out with it, and so is what is indented under a line that goes. In a
+  conversation that began after the forget only a line with most of the record's words is, which can be one about the same
+  thing with another name.
+- **Only the user brings it back**, by saying it after the forget: in a message that
+  is [learned from](usage.md#what-happens-automatically) ("remember", "from now on", "always"), or in passing ("back to npm"), and then the
+  summary of that conversation may say it too. A question or a remark on the same subject does not count. A new conversation in which they do not say it does not teach it again.
+- After [`clear()`](#managing-a-users-memory-from-the-host) a conversation that begins later may teach all of it again.
 
 A line of the person's profile that they forget, correct or undo leaves the profile at once, and only their saying it
 outright again brings it back. For that to hold, **its text stays in the list of habits found so far, which goes to the

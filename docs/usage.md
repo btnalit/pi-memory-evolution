@@ -230,7 +230,8 @@ rename the tool to hide the conflict; an old installation would still run its ho
 - Update nomination is separate from answering a query: explicit operation resources and
   project names nominate up to 8 active, unpinned states in the same capture origin,
   prioritizing pending states without a per-path top-2 or answer-deduplication gate.
-  Expired states can receive new evidence; forgotten/conflicted states cannot. The model
+  Expired states can receive new evidence; forgotten/conflicted states cannot. A state seen to change back
+  to what it was stands again. The model
   can only replace nominated project states, never create preferences from tool results.
   A mixed requirement/work turn can create **two separate serialized sources/calls**,
   preserving statement versus tool authority instead of silently discarding the work.
@@ -275,7 +276,7 @@ rename the tool to hide the conflict; an old installation would still run its ho
   always allowed), and all models and
   processes share **20 calls per rolling hour**. Three output failures or five generic
   failures also pause work; a write refused on the store's own authority (pinned, cross-origin,
-  or a record already newer than the source) pauses immediately, while a model that breaks the
+  or a record already newer than what a tool saw) pauses immediately, while a model that breaks the
   output contract is corrected and retried like any other invalid output. `/memory status`
   explains routes, budgets and actual outcomes. `/memory evolve` overrides source limits
   for one attempt with the selected model, never shared ceilings or settled jobs. When that fails,
@@ -396,7 +397,7 @@ model may miss.
 
 | Command | What it does |
 | --- | --- |
-| `/memory forget <id>` | Takes one habit out. It is not inferred again; it comes back only if you state it outright afterwards, at the next dream, and **not in exactly the forgotten words**: those are never learned again. A line you stated is mostly in your own words, so to have the same one back, run the command it printed (`/memory undo <event-id>`); saying it again word for word does nothing |
+| `/memory forget <id>` | Takes one habit out. It is not inferred again; it comes back only if you state it outright afterwards, in the same words or in others, at the next dream. The command it printed (`/memory undo <event-id>`) brings it back at once |
 | `/memory correct <id> <replacement>` | Puts your own words in its place, as an ordinary preference: recalled as before, no longer listed as a habit |
 | `/memory profile undo [N] [global]` | Takes back a whole version, what is right in it too; by default the newest. It leaves alone what you changed since |
 | `/memory notmine --session <session>` | Stops counting a session that was not you, such as one a program typed in |
@@ -569,9 +570,19 @@ may leave ambiguous variants for inspection rather than guessing which one to re
 Subdirectories and worktrees of one repository are separate origins today; the
 [origin identity note](origin-identity.md) explains why and what a change would require.
 Forget is logical suppression, not secure erasure of history or the original Pi transcript.
-A conversation that began before you forgot or corrected something still holds it. Its later summaries are
-learned from without the lines that recognisably say it again; one in entirely other words can slip through, and
-a line next to it on the same subject can be left out with it.
+
+**What you said last holds**, in the same words or in others, and however late it is learned from. Change a rule and change
+it back, and the first one stands again. What you forgot, corrected, marked wrong or undid comes back only when **you** say it
+again: in a message of its own ("remember", "from now on", "always"), or in passing ("back to npm") in any conversation whose
+summary has it. A question, or a remark that only touches the subject, does not count. Nothing else brings it back: not a message from before that is learned from only now, nor a summary of a
+conversation in which you did not say it, whether that began before or after, and whatever the assistant wrote there. What a
+summary says never outranks what you typed, and of two conversations the one that tells of the later time holds. A project
+state is different: when a tool sees it really change back, it is so.
+
+Lines are recognised by the words and numbers they share with the record, so this is no guarantee. One in
+entirely other words can slip through. And a line about the same thing with another name ("installs with yarn", after you forgot
+"installs with npm") can be left out with it, as all its other words are the same. To have that one learned, say it, be it in
+passing: "switch to yarn".
 
 Sensitive lines/blocks are suppressed before capture, edits, model submission and
 recall. This covers common token/password/JSON/Chinese/Bearer/private-key formats,
@@ -690,8 +701,8 @@ record again so nothing said there is missed. `/memory status` shows how many se
 
 Undo reverses claim changes only when the affected records have not changed since;
 it is not a database rollback, and jobs are not reopened. Text the undone event brought in,
-or brought back from forgotten, is kept from being learned again, and text the event itself
-suppressed (a forget, a correction, the losing side of a settled conflict) stays suppressed. A record
+or brought back from forgotten, is kept from being learned again until you say it again, and text the event itself
+suppressed (a forget, a correction, the losing side of a settled conflict) stays suppressed as long. A record
 whose text the event left alone, such as a pin or a feedback verdict, gets its earlier state
 back with no new block. One the undo takes out of a conflict (a `conflict` or an `incorrect`
 verdict undone) has its block lifted, as `resolve` lifts it, and one it puts back in a

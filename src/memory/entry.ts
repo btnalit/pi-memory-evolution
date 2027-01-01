@@ -104,6 +104,7 @@ function closest(text: string, to: string, max: number): string {
 	let used = 0;
 	for (const at of near.flatMap((l) => [l.at, l.at - 1, l.at + 1])) {
 		const whole = lines[at];
+		if (used >= max) break;
 		if (!whole || kept.has(at)) continue;
 		const line = whole.slice(0, max - used);
 		if (line.length < Math.min(whole.length, 40)) break;

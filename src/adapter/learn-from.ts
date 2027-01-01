@@ -50,3 +50,16 @@ export function earliest(ctx: ExtensionContext): number {
 		return oldest;
 	} catch { return -Infinity; }
 }
+
+/** The time of the newest thing a compaction's summary tells of, which is the last entry before those it kept (F46): a
+ * conversation left for days and compacted now is summarized from what was said then. Undefined when the host does not show it. */
+export function newestSummarized(ctx: ExtensionContext, compaction: { id: string; firstKeptEntryId?: string | null }): number | undefined {
+	try {
+		const branch = (ctx.sessionManager as { getBranch?: () => (Entry & { id: string })[] }).getBranch?.() ?? [];
+		const end = branch.findIndex((entry) => entry.id === compaction.firstKeptEntryId), at = branch.findLastIndex((entry) => entry.id === compaction.id);
+		const cut = end < 0 || (at >= 0 && end > at) ? at : end;
+		const last = cut < 0 ? undefined : branch.slice(0, cut).findLast((entry) => !SILENT.has(entry.type) && entry.type !== "compaction");
+		const time = last?.message?.timestamp ?? (last?.timestamp === undefined ? NaN : Date.parse(last.timestamp));
+		return Number.isFinite(time) ? time : undefined;
+	} catch { return undefined; }
+}

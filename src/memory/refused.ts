@@ -1,5 +1,6 @@
 import { isPlaceholder } from "./extractor.ts";
 import { opposes } from "./halves.ts";
+import { changeOfMind, learningCue } from "./learning.ts";
 import type { DurableMemory } from "./memory-store.ts";
 import { containment, features, namedBy } from "./search.ts";
 import { criticalTokens, numerals, openWork, statesToken, statusTag, untagged } from "./versions.ts";
@@ -11,13 +12,21 @@ import { criticalTokens, numerals, openWork, statesToken, statusTag, untagged } 
  * next summary of it says the same in other words. So such a summary is read line by line, and a line that says
  * again what was turned down is left out; the rest is learned as ever. It goes by shared words and numbers, no
  * model is asked: a line in entirely other words is not found, and one about the same subject may go too.
+ *
+ * A conversation that began after that may teach it again only where the person says it there themselves (F46). Its
+ * lines are measured more strictly (`itself`), as it may well speak of the same subject; and so is what learning makes of
+ * a summary, which may be in the record's words again where the summary was in another language.
  */
 
-/** Something the person turned down, as it was, and when. */
-export interface Refused { was: DurableMemory; at: number }
+/** Something the person turned down, as it was, and when. `itself`: only what says the thing itself goes (F46). `now`: what
+ * stands in its place, where something does. `settled`: whether by a word they have settled on something else since (`settledOn`). */
+export interface Refused { was: DurableMemory; at: number; itself?: boolean; now?: DurableMemory; settled?: (word: string) => boolean }
+/** What the person typed, and when. */
+export interface Typed { text: string; at: number }
 /** What the person has put in use or said since: records that stand by an act or a statement of theirs, and the
- * messages themselves with their time, learned from or not. */
-export interface Since { records: readonly DurableMemory[]; said: readonly { text: string; at: number }[] }
+ * messages themselves, learned from or not. `inUse`: every record in use, whatever it stands by. `learned`: every record
+ * with its evidence from since, in use or not. */
+export interface Since { records: readonly DurableMemory[]; inUse: readonly DurableMemory[]; said: readonly Typed[]; learned: readonly Refused[] }
 
 /** How much of a record's words a line must have to be taken for the same thing said again. */
 export const SAYS_AGAIN = 0.35;
@@ -40,21 +49,23 @@ const stillOpen = (status: string | undefined): boolean | undefined =>
 const WHO = ["用户", "助手", "assistant"];
 const wordsOf = (text: string): Set<string> => { const words = features(text); for (const who of WHO) words.delete(who); return words; };
 
-/** `own`: the numbers that say it alone (OWN_NUMBER). */
-interface Read { text: string; words: Set<string>; numbers: string[]; own: string[]; open?: boolean; terms?: readonly string[]; aliases?: Set<string> }
+/** `own`: the numbers that say it alone (OWN_NUMBER). `files`: the paths it names. */
+interface Read { text: string; words: Set<string>; numbers: string[]; own: string[]; files: string[]; open?: boolean; terms?: readonly string[]; aliases?: Set<string> }
 const read = (content: string, open?: boolean): Read => {
-	const tokens = [...criticalTokens(content)].filter((t) => /\p{N}/u.test(t)), numbers = tokens.filter((t) => !DATE.test(t)), words = wordsOf(content);
+	const named = [...criticalTokens(content)], tokens = named.filter((t) => /\p{N}/u.test(t)), numbers = tokens.filter((t) => !DATE.test(t)), words = wordsOf(content);
 	// Nor do two things have a date in common because both happened that day: "2026-05-04" would be three words.
 	for (const date of tokens) if (DATE.test(date)) for (const piece of date.split("-")) words.delete(piece);
-	return { text: numerals(content.toLowerCase()), words, numbers, own: numbers.filter((n) => OWN_NUMBER.test(n)), open };
+	return { text: numerals(content.toLowerCase()), words, numbers, own: numbers.filter((n) => OWN_NUMBER.test(n)), files: named.filter((t) => t.includes("/")), open };
 };
 const readRecord = (m: DurableMemory): Read =>
 	({ ...read(untagged(m.content), stillOpen(statusTag(m.content))), ...(m.searchTerms?.length ? { terms: m.searchTerms, aliases: wordsOf(m.searchTerms.join(" ")) } : {}) });
 
 const states = (line: Read, number: string): boolean => line.numbers.length > 0 && line.text.includes(number) && statesToken(line.text, number);
-/** Another value of the same thing (both name numbers and share none), or the news that work once open is done. */
+const sameFile = (a: string, b: string): boolean => a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
+/** Another value of the same thing (both name numbers, or files, and share none), or the news that work once open is done. */
 const differs = (line: Read, o: Read): boolean => (line.open !== undefined && o.open !== undefined && line.open !== o.open)
-	|| (line.numbers.length > 0 && o.numbers.length > 0 && !o.numbers.some((n) => states(line, n)));
+	|| (line.numbers.length > 0 && o.numbers.length > 0 && !o.numbers.some((n) => states(line, n)))
+	|| (line.files.length > 0 && o.files.length > 0 && !o.files.some((a) => line.files.some((b) => sameFile(a, b))));
 /** All they share is one everyday word ("test", "commit"): a subject both touch, not what was said of it. */
 const inPassing = (line: Set<string>, record: Set<string>): boolean => {
 	const shared = record.size > 1 ? [...record].filter((word) => line.has(word)) : [];
@@ -80,6 +91,7 @@ const saysOf = (line: Read, o: Read): number => same(line, o, byWords(line, o));
 /** How much of its words a record must share to be shown to the person beside what they just took away. Above
  * SAYS_AGAIN, and by its own words only, not by its aliases: a list is read, and a neighbour on it costs attention. */
 export const STILL_SAYS = 0.6;
+const saysItself = (line: Read, o: Read): number => { const own = saysOf(line, o); return own >= STILL_SAYS ? own : 0; };
 /** The records in use about what the person forgot or corrected, of the same origin, closest first. Nothing is
  * done to them: which of them go is the person's call, and one may be a neighbour, or say the opposite. `now`: the
  * corrected wording. Then only a record is meant that has more of the words the correction took out than of those it
@@ -102,23 +114,88 @@ export function sayingIt(records: readonly DurableMemory[]): (line: string) => D
 	return (line) => { const gone = read(untagged(line), stillOpen(statusTag(line))); return all.filter(({ says }) => saysOf(says, gone) >= STILL_SAYS).map(({ m }) => m); };
 }
 
+/** Whether one record is sure to say what another does: by its number, or with every word of it. Where only a name tells two
+ * values of a thing apart, all their other words are the same. */
+const isThat = (line: Read, o: Read): boolean => !opposes(line.text, o.text) && (o.numbers.length ? o.numbers.every((n) => states(line, n)) && saysOf(line, o) >= STILL_SAYS : containment(line.words, o.words) === 1);
+
+/** A sentence of the person's, and when. `settles`: it settles on something, for good or in passing. */
+interface Spoken { sentence: Read; at: number; settles: boolean }
+const QUESTION = /[?？]\s*$|[吗呢么]\s*[。.]?\s*$/u;
+const sentencesOf = (said: readonly Typed[]): Spoken[] => said.flatMap(({ text, at }) => text.split("\n").flatMap((line) => line.split(SENTENCE))
+	.filter((part) => !QUESTION.test(part)).map((part) => ({ sentence: read(part), at, settles: learningCue(part) || changeOfMind(part) !== undefined })));
+/** Words of settling on something, which are not what was settled on. */
+const SETTLING = new Set(["let's", "go", "back", "switch", "switched", "move", "moved", "change", "changed", "use", "after", "all", "again", "now", "from", "on", "instead", "please", "actually", "ok", "stick", "stay", "no", "longer", "more", "mind",
+	"算了", "主意", "以后", "今后", "现在", "决定", "统一", "改用", "改成", "改到", "改回", "改为", "换成", "换到", "换回", "换用", "用回", "回到", "不用", "不要", "别再"]);
+/** In a record of this few words, all but one may be no more than its subject ("提交信息"). */
+const FEW = 3;
+/** How much of a record a sentence has, in its words or its aliases. */
+const shareOf = (sentence: Read, o: Read): number =>
+	differs(sentence, o) ? 0 : Math.max(containment(sentence.words, o.words), o.aliases && namedBy(sentence.words, o.terms!) >= 2 ? containment(sentence.words, o.aliases) : 0);
+/** What the person settled on that a record has not: the words that set another choice apart from it. */
+const choice = ({ sentence, settles }: Spoken, record: Read): string[] =>
+	settles ? [...sentence.words].filter((w) => !SETTLING.has(w) && !w.startsWith("concept:") && !record.words.has(w)) : [];
+/** Whether what a sentence settles on is something else than a line says: it names a number or a file the line does not. */
+const elsewhere = (sentence: Read, line: Read): boolean => (sentence.numbers.length > 0 && !sentence.numbers.some((n) => states(line, n)))
+	|| (sentence.files.length > 0 && !sentence.files.some((a) => line.files.some((b) => sameFile(a, b))));
+/** Whether a line says all of a record, be it in other forms of its words. What it says more ("in the Atlas repository") is not
+ * another choice then. */
+const saysAll = (line: Read, record: Read): boolean => [...record.words].every((w) => line.words.has(w)
+	|| (w.length > 3 && [...line.words].some((l) => l.length > 3 && (l.startsWith(w) || w.startsWith(l)))));
+/** Whether a sentence of the person's says what a line says, so that the line is theirs though it is close to a record they
+ * turned down. It has most of that record, or every word of the line; a remark with its subject in it has not. Or it settles on
+ * something: what a person settles on in passing names hardly more than the choice ("use pnpm now"), so it need only name what
+ * sets the line apart from the record, or nothing but what the line says, and part of that is the record's. */
+const tells = (spoken: Spoken, line: Read, record: Read): boolean => {
+	if (shareOf(spoken.sentence, record) >= (record.words.size > FEW ? STILL_SAYS : 1) || shareOf(spoken.sentence, line) === 1) return true;
+	if (!spoken.settles || elsewhere(spoken.sentence, line)) return false;
+	if (!saysAll(line, record) && choice(spoken, record).some((w) => line.words.has(w))) return true;
+	const words = [...spoken.sentence.words].filter((w) => !SETTLING.has(w));
+	return words.some((w) => !w.startsWith("concept:") && (record.words.has(w) || record.aliases?.has(w))) && words.filter((w) => line.words.has(w) || record.aliases?.has(w)).length / words.length >= STILL_SAYS;
+};
+/** Which of the things turned down or replaced the person has said again since, by what they typed. One with numbers they say
+ * by a number, and one that something took the place of by saying it rather than that. `text`: what was written down of it. They
+ * said the record when they said a line there that says all of it, which may name more ("npm for Atlas"). */
+export function saidAgain(refused: readonly Refused[], said: readonly Typed[], text = ""): Refused[] {
+	const sentences = sentencesOf(said), lines = sentences.length ? text.split("\n").map((line) => read(line)) : [];
+	return refused.filter(({ was, at, now }) => {
+		const record = readRecord(was), instead = now && readRecord(now), whole = [record, ...lines.filter((line) => saysAll(line, record) && !opposes(line.text, record.text))];
+		return sentences.some((s) => s.at > at && whole.some((line) => tells(s, line, record)) && !opposes(s.sentence.text, record.text)
+			&& (!instead || shareOf(s.sentence, record) > shareOf(s.sentence, instead))
+			&& (!record.numbers.length || record.numbers.some((n) => states(s.sentence, n))));
+	});
+}
+/** The words of a text by which the person settled on something else than what they turned down. */
+export function settledOn(refused: readonly Refused[], said: readonly Typed[], text: string): string[] {
+	const sentences = sentencesOf(said).filter((s) => s.settles), lines = sentences.length ? text.split("\n").map((line) => read(line)) : [];
+	return [...new Set(refused.flatMap(({ was, at }) => {
+		const record = readRecord(was);
+		return sentences.filter((s) => s.at > at).flatMap((s) => { const near = lines.filter((line) => !elsewhere(s.sentence, line)); return choice(s, record).filter((w) => near.some((line) => line.words.has(w))); });
+	}))];
+}
 /** Takes out of a text what says again what was turned down. A line of several sentences loses only those; headings
  * and code stay. `since` is asked for only when something would go. */
 export function withoutRefused(refused: readonly Refused[], since: () => Since): (text: string) => string {
-	let off: { record: Read; at: number }[] | undefined, on: { records: Read[]; said: { sentence: Read; at: number }[] } | undefined;
+	let off: (Omit<Refused, "was"> & { record: Read })[] | undefined, on: { records: Read[]; inUse: Read[]; said: Spoken[]; learned: { record: Read; at: number }[] } | undefined;
 	const stands = () => {
 		if (on) return on;
-		const { records, said } = since();
-		return on = { records: records.map(readRecord), said: said.flatMap(({ text, at }) => text.split("\n").flatMap((l) => l.split(SENTENCE)).map((s) => ({ sentence: read(s), at }))) };
+		const { records, inUse, said, learned } = since();
+		return on = { records: records.map(readRecord), inUse: inUse.map(readRecord), said: sentencesOf(said), learned: learned.map(({ was, at }) => ({ record: readRecord(was), at })) };
 	};
-	const again = (line: Read): boolean => (off ??= refused.map(({ was, at }) => ({ record: readRecord(was), at }))).some(({ record, at }) => {
-		const how = says(line, record);
+	const again = (line: Read): boolean => (off ??= refused.map(({ was, ...act }) => ({ record: readRecord(was), ...act }))).some(({ record, at, itself, settled }) => {
+		const how = itself ? saysItself(line, record) : says(line, record);
 		if (!how) return false;
-		const own = saysOf(line, record), numbers = record.numbers.filter((n) => states(line, n)), holds = (o: Read) => numbers.every((n) => states(o, n));
+		const own = itself ? how : saysOf(line, record), numbers = record.numbers.filter((n) => states(line, n)), holds = (o: Read) => numbers.every((n) => states(o, n));
+		if (settled && !numbers.length && !saysAll(line, record) && [...line.words].some((w) => !record.words.has(w) && settled(w))) return false;
 		// It stays when what stands since is at least as close to it, a corrected record without aliases by the words alone;
-		// or when the person has said as much of what they had turned down again themselves. Never by saying no to it.
-		return !stands().records.some((o) => holds(o) && says(line, o) >= Math.max(SAYS_AGAIN, o.aliases ? how : own) && !opposes(o.text, line.text))
-			&& !stands().said.some((s) => s.at > at && holds(s.sentence) && says(s.sentence, record) >= how && !opposes(s.sentence.text, line.text));
+		// or when the person has said it themselves since. Never by saying no to it.
+		const close = (o: Read) => (holds(o) && !opposes(o.text, line.text) ? says(line, o) : 0);
+		const near = (o: Read) => Math.max(SAYS_AGAIN, o.aliases ? how : own);
+		return !stands().records.some((o) => close(o) >= near(o))
+			// What was in use all along says it was about something else only when it is closer.
+			&& !(itself && stands().inUse.some((o) => close(o) > near(o)))
+			// Learned again since, they had said it again.
+			&& !stands().learned.some((o) => o.at > at && isThat(o.record, record))
+			&& !stands().said.some((s) => s.at > at && holds(s.sentence) && tells(s, line, record) && !opposes(s.sentence.text, line.text));
 	});
 	return (text) => {
 		let under: boolean | undefined, code = false, gone: number | undefined;

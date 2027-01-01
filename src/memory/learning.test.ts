@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { learningIntent } from "./learning.ts";
+import { changeOfMind, learningIntent } from "./learning.ts";
 
 test("不对 / 改为 / 不要 that steer the current step are not learned", () => {
 	for (const text of ["先不要提交，等我看完", "不对，第 3 行写反了", "把这个函数改为 async", "这次先不要跑测试",
@@ -64,4 +64,13 @@ test("English: a reproach that invokes an earlier arrangement is a rule; a quest
 		"How many times did I run this?", "How many times do I need to call init()?", "As I said before, the build is broken.",
 		"Don't you usually need to restart after this?", "Didn't I ask you to fix line 3?", "Didn't we agree to back up first?"])
 		assert.equal(learningIntent(text).learn, false, text);
+});
+
+test("a change of mind said in passing is told from a step at hand, a question and what somebody else says", () => {
+	for (const text of ["改用 pnpm", "还是用 npm 吧", "端口还是 7443", "以后不用 yarn 了", "let's go back to npm", "we're on pnpm now", "Never mind, use npm after all.", "看一下日志。另外改用 pnpm"])
+		assert.equal(changeOfMind(text), "said", text);
+	for (const text of ["把端口改成 7444", "change the port to 7444"]) assert.equal(changeOfMind(text), "order", text);
+	for (const text of ["这次先用 npm 装一下", "use npm for now", "要不要改用 pnpm？", "如果改用 pnpm 会怎样", "他说改用 pnpm", "把变量名改成 total", "change this function to async", "go to line 12",
+		"npm install 报错了", "看看日志", "```\nswitch to pnpm\n```", "> switch to pnpm", `${"x ".repeat(201)}switch to pnpm`])
+		assert.equal(changeOfMind(text), undefined, text);
 });

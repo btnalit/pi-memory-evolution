@@ -132,7 +132,8 @@ heuristic `project_state` drafts filed from those ancestors are superseded, as f
   headings include `Early progress` and `Progress so far` (104 and 16 of the measured drafts).
   `[done]` drafts are history, and dreaming condenses them per session (Phase 2).
 - **A draft retired without a successor is revived** if a later version restates it word for word,
-  unless the user forgot it.
+  unless the user forgot it. So is one whose successor was another draft of the session, once the later version has the
+  old one again and that one no longer: work that was done and is open again.
 - **The change happens in the capture transaction and in the capture event.** Undoing that event
   restores the drafts. The history reason adds `earlier versions superseded=N`.
 - **Facts, preferences and decisions from earlier versions are not retired here.** A summary may
@@ -870,9 +871,7 @@ what is said after that day counts. A summary that repeats what they had said be
 count of sessions does. The entry check is shown the messages from after that time only, so an old
 rule does not make one of a later mention. It comes back as a line of its own, in the words they used
 this time, and rests on what they said since: if they take that away too, it leaves again, whatever they
-had said before. A statement learned in exactly the forgotten words is the exception: such a text
-is never learned again, whatever it is about, so there is nothing to make a candidate of, and
-taking the forget back is the way. As a line is now mostly worded as they said it, that is met more often. (A
+had said before. It does not matter whether they say it in the forgotten words or in others. (A
 line forgotten in an earlier release can come back once after the upgrade, when an older statement of theirs
 says it in clearly other words, or in another language. The notice says so, and forgetting it again is for good.) If they undo that leaving, it stays: only what they take away after the undo
 takes it out again. An inferred habit never replaces it, nor one they say outright in the same run

@@ -34,6 +34,11 @@ QUOTES: This source also carries source.turns, what the user typed in this sessi
 const SAID_AGAIN_PROMPT = `
 SAID AGAIN: This source is a message the user typed. When it states a preference, rule or decision that a record in input.existing already states, that is not an unchanged fact to leave out: return the record, with replaces set to its id and its content copied exactly. Only when the message itself states it; not when it merely mentions the same subject.`;
 
+/** Added only when a shown record was said after all this source tells of (F46): the host keeps the newer one, but only the
+ * model can tell that both are about the same thing. */
+const NEWER_PROMPT = `
+NEWER: This source is older than the records in input.existing that carry newer: true. A claim about the same subject as one of them is out of date: give it with replaces set to that id, whatever it says, and the host leaves it out. Never give it as a claim of its own.`;
+
 /** Strict: any broken claim rejects the reply. The store's salvage applies only inside `evolve`. */
 export function parseClaims(text: string): Claim[] {
 	const parsed = parseMemoryOutput(text);
@@ -106,15 +111,16 @@ export async function evolve(store: MemoryStore, sourceId: string, ctx: Extensio
 	try {
 		signal.throwIfAborted();
 		const payload = {
-			// `automated` is the host's bookkeeping for counting habits, not something for the model to weigh.
-			source: { ...run.source, automated: undefined, scope: originLabel(run.source.scope), content: clipBytes(redactEvidence(run.source.kind, run.source.content), 32_000) },
+			// `automated` is the host's bookkeeping for counting habits, not something for the model to weigh; nor are the times
+			// and texts it keeps to tell old from new (F46).
+			source: { ...run.source, automated: undefined, from: undefined, until: undefined, again: undefined, settled: undefined, scope: originLabel(run.source.scope), content: clipBytes(redactEvidence(run.source.kind, run.source.content), 32_000) },
 			// The host already dropped every record this source never mentions, so the model judges a
 			// short list instead of searching a long one. Retrieval is the host's job; judgement is the model's.
-			existing: run.candidates.map(({ id, kind, content, layer, scope, searchTerms, evidence, feedback }) => ({ id, kind, content: clipBytes(redact(content), MAX_CLAIM_BYTES), layer, origin: originLabel(scope), searchTerms, evidence, feedback })),
+			existing: run.candidates.map(({ id, kind, content, layer, scope, searchTerms, evidence, feedback }) => ({ id, kind, content: clipBytes(redact(content), MAX_CLAIM_BYTES), layer, origin: originLabel(scope), searchTerms, evidence, feedback, ...(run.newer?.includes(id) ? { newer: true } : {}) })),
 			// The shown records to give aliases (aliasRequests): left out when there are none.
 			aliasesFor: undefined as string[] | undefined,
 		};
-		const prompt = PROMPT + (run.source.turns?.length ? QUOTE_PROMPT : "") + (run.candidates.length && store.typedByThem(run.source) ? SAID_AGAIN_PROMPT : "");
+		const prompt = PROMPT + (run.source.turns?.length ? QUOTE_PROMPT : "") + (run.candidates.length && store.typedByThem(run.source) ? SAID_AGAIN_PROMPT : "") + (run.newer?.length ? NEWER_PROMPT : "");
 		const ask = () => { const ids = aliasRequests({ source: run.source, candidates: run.candidates.slice(0, payload.existing.length), aliasLimit: run.aliasLimit }); payload.aliasesFor = ids.length ? ids : undefined; };
 		ask();
 		// Conservative token estimate (limits.ts: one per CJK character, at most three bytes per token

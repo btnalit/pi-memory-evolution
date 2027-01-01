@@ -67,6 +67,11 @@ test('only a record the reply gives back word for word is said again: not one an
 		assert.deepEqual([find(s).kind, find(s).sourceEntryId], ['fact', 'user:a:1'], 'a fact is no preference');
 	})();
 	await using((s) => {
+		learn(s, source('user:a:1', 1), [preference]);
+		learn(s, source('user:b:1', 9), [{ kind: 'fact', content: RULE }]);
+		assert.deepEqual([find(s).kind, find(s).sourceEntryId], ['preference', 'user:a:1'], 'nor a preference a fact');
+	})();
+	await using((s) => {
 		learn(s, source('user:a:1', 1), [preference, { kind: 'preference', content: tabs }]);
 		s.act(find(s).id, 'pin');
 		const was = find(s);

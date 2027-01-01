@@ -550,12 +550,19 @@ export function turnedDownWith(state: HabitState, statements: readonly DurableMe
  * One that has not come in is always what its record is: when that one is gone or reads otherwise, it goes too, and is
  * made anew of what stands. None is made of a record an entry already speaks for, said outright or read by the check;
  * nor of one said, or made by their correction, before the person turned down a line with it (`turnedDownWith`); nor of
- * one that a line rested on when another took its place. */
+ * one that a line rested on when another took its place, unless they said it again after all the other rests on (F46). */
 export function carryStated(state: HabitState, records: readonly DurableMemory[], byId: ReadonlyMap<string, DurableMemory>, notOwn: ReadonlySet<string>, book: DayBook): void {
 	const open = new Map(records.filter((m) => stated(m) && m.content.length <= MAX_CLAIM_CHARS).map((m) => [m.id, m]));
 	for (const [m, from] of turnedDownWith(state, [...open.values()]))
 		if (!(from && Date.parse(m.evidence!.at) >= Date.parse(from) && saidSince(m, saidIn(m, notOwn), from, book))) open.delete(m.id);
-	for (const m of byId.values()) if (m.habit && m.supersededBy && byId.get(m.supersededBy)?.habit) for (const id of m.habit.cites) open.delete(id);
+	for (const m of byId.values()) {
+		let by = m.habit && m.supersededBy ? byId.get(m.supersededBy) : undefined;
+		for (let hops = 0; by?.habit && by.supersededBy && byId.has(by.supersededBy) && hops < 16; hops++) by = byId.get(by.supersededBy);
+		if (!by) continue;
+		// One they corrected is no line any more, but a statement of its own.
+		const at = Math.max(0, ...(by.habit ? by.habit.cites.map((id) => byId.get(id)) : [by]).map((rest) => Date.parse(rest?.evidence?.at ?? "") || 0));
+		for (const id of m.habit!.cites) if (!(Date.parse(open.get(id)?.evidence?.at ?? "") > at)) open.delete(id);
+	}
 	state.patterns = state.patterns.filter((p) => !isCandidate(p, byId) || (p.cites.every((id) => open.has(id)) && p.cites.some((id) => open.get(id)!.content === p.statement)));
 	const spoken = new Set(state.patterns.flatMap((p) => isCandidate(p, byId) || (inProfile(p, byId) && byId.get(habitId(p.owner, p.key))!.profile!.basis === "explicit") ? p.cites
 		: inProfile(p, byId) ? p.cites.filter((id) => p.check?.heard?.includes(latest(id, { byId, notOwn }))) : []));

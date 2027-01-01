@@ -735,11 +735,12 @@ test('a refusal on the store\'s own authority still stops the source, and says w
 // A source that ran after a newer source in the same scope was shown the record the newer one had
 // just rewritten — the payload carries no updatedAt, so the model could not know — and naming it
 // was refused on authority grounds: the whole reply was discarded, valid additions included, and the
-// source was paused for good with no reason recorded. Pinned records were in the same position, and
-// showing them had no upside: neither reinforcement nor alias enrichment applies to them. What is
-// shown is what may be named, so both are withheld before the model sees them. They stay in
-// `memories`, so a duplicate of their content is still recognised rather than re-added.
-test('a source is never shown a record it would be refused: one newer than itself, or a pinned one',()=>using(async(store)=>{
+// source was paused for good with no reason recorded. Withholding the record lost the old message's
+// news only half: with nothing to name, the model filed the older value beside the newer one (F46).
+// So the record is shown, marked, and a claim that names it is left out, the rest of the reply kept.
+// A pinned record is withheld: neither reinforcement nor alias enrichment applies to it. It stays in
+// `memories`, so a duplicate of its content is still recognised rather than re-added.
+test('a source is shown a record newer than itself marked so, and never a pinned one it would be refused',()=>using(async(store)=>{
 	const base=Date.now();
 	const at=(days:number)=>new Date(base+days*86_400_000).toISOString();
 	const original=store.readMemories()[0];
@@ -750,13 +751,17 @@ test('a source is never shown a record it would be refused: one newer than itsel
 		text:JSON.stringify({memories:[{kind:'fact',content:'Database uses PostgreSQL.',replaces:original.id}]})}));
 	const rewritten=store.readMemories().find(m=>m.content.includes('PostgreSQL'))!;
 	assert.equal(rewritten.updatedAt,at(2));
-	const run=store.beginEvolution('older',true)!;
-	assert.deepEqual(run.candidates.map(m=>m.id),[],'the rewritten record is newer than this source, so it must not be offered');
-	assert.ok(run.memories.some(m=>m.id===rewritten.id),'but it stays visible locally, so a restatement is deduplicated rather than added again');
-	// The delayed source completes: nothing it may name is missing, and its restatement is absorbed.
-	store.finishEvolution(run,[{kind:'fact',content:'Database uses PostgreSQL.'},{kind:'preference',content:'The user prefers PostgreSQL.'}],'fake/model');
+	const shown:{system:string;existing:{id:string;newer?:boolean}[]}[]=[];
+	const seen=async(_ctx:unknown,system:string,input:string,memories:object[])=>{shown.push({system,existing:JSON.parse(input).existing});return{model:'fake/model',text:JSON.stringify({memories})};};
+	// The delayed source completes: what it says of the same thing is left out, the rest is learned, and the record stays as it is.
+	await evolve(store,'older',host,AbortSignal.timeout(1000),(ctx,system,input)=>seen(ctx,system,input,
+		[{kind:'fact',content:'Database uses MySQL.',replaces:rewritten.id},{kind:'preference',content:'The user prefers PostgreSQL.'}]));
+	assert.deepEqual(shown[0]!.existing.map(({id,newer})=>[id,newer]),[[rewritten.id,true]]);
+	assert.match(shown[0]!.system,/NEWER: This source is older/);
 	assert.match(store.status(),/done=3/);
-	assert.equal(store.readMemories().filter(m=>m.status!=='forgotten').length,2);
+	assert.deepEqual(store.readMemories().filter(m=>m.status!=='forgotten').map(m=>m.content).sort(),['Database uses PostgreSQL.','The user prefers PostgreSQL.']);
+	assert.equal(store.readMemories().find(m=>m.id===rewritten.id)!.updatedAt,at(2));
+	assert.match(store.history()[0]!.reason,/out of date=1/);
 	// The same for a pinned record.
 	store.act(rewritten.id,'pin');
 	store.capture({id:'later',scope:'/project',kind:'user',content:'Remember: the database uses PostgreSQL now.',createdAt:at(3)});
@@ -764,15 +769,18 @@ test('a source is never shown a record it would be refused: one newer than itsel
 	assert.ok(!pinnedRun.candidates.some(m=>m.id===rewritten.id),'a pinned record is withheld');
 	assert.ok(pinnedRun.candidates.length>0,'while records this source may name are still offered');
 	assert.ok(pinnedRun.memories.some(m=>m.id===rewritten.id));
+	assert.equal(pinnedRun.newer,undefined,'nothing said after it is among them');
 	store.failEvolution(pinnedRun,'cancelled');
-	// Defence in depth for the newer-than-source case, with its reason recorded.
-	store.act(rewritten.id,'unpin');
-	store.capture({id:'stranded',scope:'/project',kind:'user',content:'Remember: the database uses PostgreSQL now.',createdAt:at(1)});
+	// Defence in depth for what a tool saw before the record it would update was last said, with its reason recorded.
+	const state=(id:string,content:string,days:number)=>{store.capture({id,scope:'/project',kind:'user',content:`Remember: ${content}`,createdAt:at(days)});
+		store.finishEvolution(store.beginEvolution(id,true)!,[{kind:'project_state',content}],'fake/model');return store.readMemories().find(m=>m.content===content)!;};
+	const branch=state('branch','The staging server runs on branch main.',0),build=state('build','The nightly build is paused.',3);
+	store.capture({id:'stranded',scope:'/project',kind:'progress',content:'The nightly build runs again.',targets:[branch.id],createdAt:at(1)});
 	const begin=store.beginEvolution.bind(store);
 	(store as unknown as {beginEvolution:unknown}).beginEvolution=(...args:Parameters<typeof begin>)=>{
-		const run=begin(...args);if(run)run.candidates=[...run.candidates,store.readMemories().find(m=>m.id===rewritten.id)!];return run;};
+		const run=begin(...args);if(run)run.candidates=[...run.candidates,build];return run;};
 	await assert.rejects(evolve(store,'stranded',host,AbortSignal.timeout(1000),async()=>({model:'fake/model',
-		text:JSON.stringify({memories:[{kind:'fact',content:'Database uses MySQL.',replaces:rewritten.id}]})})),
+		text:JSON.stringify({memories:[{kind:'project_state',content:'The nightly build runs again.',replaces:build.id}]})})),
 		(error:any)=>error.code==='write_rejected'&&error.diagnostic.reason==='newer_replaces');
 	assert.match(store.status(),/"reason":"newer_replaces"/);
 }));

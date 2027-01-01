@@ -929,3 +929,36 @@ test('only the line forgotten, and its record still there: it comes back once th
 		assert.deepEqual(shown(m).flat().filter((x) => !x.startsWith('(')), [VAGUE], `${how}, ${session}: on what they said since, not on what they had said before`);
 	})();
 });
+
+test('a line whose record the person forgot, or changed to something else, comes back once they lay it down again, in the same words or others', async () => {
+	const red = 'Keep the vault envelope in the red Harbor drawer', redTyped = 'From now on, keep the vault envelope in the red Harbor drawer.', others = 'The vault envelope lives in the blue Harbor drawer';
+	for (const back of [DRAWER, others]) for (const how of ['forgotten', 'changed', 'changed, and learning did not say so'] as const) await using(async (s, dir) => {
+		work(s);
+		again(s, 'u1', 9);
+		const m = model((c, _call, all) => ({ ...whole(c), replaces: all.entries.filter((e) => /red/u.test(e.statement) !== /red/u.test(c.statement)).map((e) => e.id) }));
+		await more(s, dir, m);
+		assert.deepEqual(profile(s), [[DRAWER, 'explicit']], 'fixture');
+		if (how === 'forgotten') s.act(s.readMemories().find((x) => x.content === DRAWER && !x.habit)!.id, 'forget');
+		else {
+			s.capture({ id: 'user:u2:6', scope: '/p', kind: 'user', content: redTyped, createdAt: ago(6) });
+			const run = s.beginEvolution('user:u2:6')!;
+			s.finishEvolution(run, [{ kind: 'preference', content: red, ...(how === 'changed' ? { replaces: run.candidates.find((x) => x.content === DRAWER)!.id } : {}) }], 'model');
+		}
+		for (let n = 0; n < 2; n++) await more(s, dir, m);
+		assert.deepEqual(profile(s), how === 'forgotten' ? [] : [[red, 'explicit']], `${how}: gone`);
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		s.capture({ id: 'user:u3:0', scope: '/p', kind: 'user', content: `From now on: ${back}.`, createdAt: ago(0) });
+		const run = s.beginEvolution('user:u3:0')!, standing = run.candidates.find((x) => x.content === red);
+		assert.equal(!!standing, how !== 'forgotten', 'fixture: what is there now is shown');
+		s.finishEvolution(run, [{ kind: 'preference', content: back, ...(how === 'changed' ? { replaces: standing!.id } : {}) }], 'model');
+		if (how !== 'changed, and learning did not say so') assert.deepEqual(s.readMemories().filter((x) => !x.habit && x.status === 'provisional').map((x) => x.content), [back], `${how}: the record`);
+		for (let n = 0; n < 2; n++) await more(s, dir, m);
+		assert.deepEqual(profile(s), [[back, 'explicit']], `${how}, then ${back}`);
+	})();
+});
+
+test('what was typed in a session whose name begins with the name of another is not that one\'s', using(async (s) => {
+	for (const session of ['a', 'ab', 'a-b', 'b']) s.capture({ id: `user:${session}:1`, scope: '/p', kind: 'user', content: `Typed in ${session}.`, createdAt: ago(1) });
+	const typed = s.typedIn();
+	assert.deepEqual(['a', 'ab', 'a-b', 'b'].map((session) => typed(session, 'local').map((x) => x.content)), [['Typed in a.'], ['Typed in ab.'], ['Typed in a-b.'], ['Typed in b.']]);
+}));
