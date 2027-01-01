@@ -239,4 +239,12 @@ test('the request says which records are newer only when one is, and never the t
 	assert.ok(asked.every(({ input }) => input.existing.some((m) => m.id === of(PNPM)!.id)), 'fixture: shown each time');
 	assert.deepEqual(asked.map(({ system, input }) => [/\nNEWER: /u.test(system), input.existing.some((m) => 'newer' in m)]), [[false, false], [false, false], [true, true]]);
 	assert.equal(s.readMemories().find((m) => m.content === PNPM)!.reinforcedAt !== undefined, true);
+
+	// Nor are they counted in what a call is taken to cost.
+	(host.model as unknown as { cost: object }).cost = { input: 1, output: 2, cacheRead: 1, cacheWrite: 1 };
+	for (const id of ['compact:d:1', 'compact:d:2']) { sum(id, PNPM, undefined, undefined, id.endsWith('1') ? { latest: () => Date.now() - 30_000 } : { earliest: undefined }); await ask(id); }
+	const spent = (id: string) => (s as unknown as { db: { prepare(q: string): { get(id: string): { usd: number } } } }).db.prepare('SELECT reserved_usd AS usd FROM model_calls WHERE source_id=?').get(id).usd;
+	assert.deepEqual([stored('compact:d:1').until === undefined, stored('compact:d:2').from], [false, undefined], 'fixture');
+	assert.ok(spent('compact:d:1') > 0);
+	assert.equal(spent('compact:d:1'), spent('compact:d:2'));
 }));

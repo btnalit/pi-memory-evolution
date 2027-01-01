@@ -123,6 +123,8 @@ export interface Source {
 	/** And the words in it (fingerprints) by which the person settles there on something else than what they had turned down. */
 	settled?: string[];
 }
+/** A source as a model is sent it: without the times and texts the host keeps to tell old from new (F46). */
+export const asSent = (source: Source): Source => ({ ...source, from: undefined, until: undefined, again: undefined, settled: undefined });
 /** The person's own turns kept with one summary, at most (F17 convention 7). */
 export const MAX_TURN_BYTES = 8192;
 /** The turns as kept: redacted, empty ones dropped, the newest that fit MAX_TURN_BYTES in their order
@@ -1105,7 +1107,7 @@ export class MemoryStore {
 				return undefined;
 			}
 			if (model !== undefined) {
-				const bytes = Buffer.byteLength(JSON.stringify(source)) + select().candidates
+				const bytes = Buffer.byteLength(JSON.stringify(asSent(source))) + select().candidates
 					.reduce((sum,m) => sum + Buffer.byteLength(JSON.stringify(m)), 0);
 				// The output estimate includes the room evolution reserves for each record this reply is
 				// asked to give aliases, counted on the untrimmed list, so it can only overstate.
