@@ -26,6 +26,7 @@ import { MAX_KEPT, mergeSeen, seenOf, sessionOfSource, validHabit, validProfile,
 import { awaiting, checkProfilePlan, groupHeader, member, onProbe, parseProfileState, probeAfter, probeOf, PROFILE_EVENT_KINDS, recoverClock, restoreStanding, standingOf, undoHeader, undoUnits, validHeader, wentOut, type ProbeOut, type ProfileEventKind, type ProfileHeader, type ProfilePlan, type ProfileState, type Clock } from './profile.ts';
 import { habitId, ownerOf, parseHabitState, sessionDays } from './patterns.ts';
 import { mergeNotice, NOTICE_LINES, parseNoticeMarks, saysSomething, TURNED_DOWN_VERSIONS, type NoticeClock, type NoticeEvent, type NoticeMarks } from './profile-notice.ts';
+import { CJK } from './halves.ts';
 import { dayBook, type SourceDay } from './data-days.ts';
 import { appliesHere } from './resident.ts';
 import { draftsOf, saidAgain, saysNothing, settledOn, stillSaid, withoutRefused, type Refused, type Since, type Typed } from './refused.ts';
@@ -1034,7 +1035,7 @@ export class MemoryStore {
 	 * with `naming`, whether that text has a word of one. */
 	hasFirm(scope: string, naming?: string): boolean {
 		const words = naming === undefined ? undefined : features(naming);
-		return this.readMemories(scope).some((m) => active(m) && !m.habit && firm(m) && (!words || mentions(words, m.content, m.searchTerms) > 0));
+		return this.readMemories(scope).some((m) => active(m) && !m.habit && firm(m) && (!words || mentions(words, m.content, m.searchTerms) > 0 || !!m.searchTerms?.some((term) => CJK.test(term) && naming!.includes(term))));
 	}
 	/** The single definition of what a source may reason about locally and what it may be shown.
 	 * The reservation estimate and the run itself must call this same function: an estimate cheaper

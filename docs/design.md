@@ -566,7 +566,8 @@ it was learned in goes on, and the model that summarizes it says the same in oth
    read when its summary comes in, and not kept. They said it when a sentence of theirs has 0.6 of the record's words (all of them
    when it has three or fewer) or every word of the line. In passing a person names little more than the choice, so a sentence that
    settles on something (`learningCue`, `changeOfMind` in `memory/learning.ts`) need only name a word of the line that the
-   record has not ("switch to pnpm"), or hardly anything but what the line says ("back to npm"). It is read by its clauses too,
+   record has not ("switch to pnpm"), or hardly anything but what the line says ("back to npm"). One that may as well tell how the
+   work goes ("npm reports an error now", a `hint`) settles on nothing. It is read by its clauses too,
    for an errand often goes with the change ("back to npm, and see if the tests pass"); what limits the change to this once or to the
    place at hand, or leaves it open, counts only in the same clause or ahead of it, but for a question about the change itself
    ("switch to pnpm, or should we stay"). Where a line says all of the record and more,
@@ -623,7 +624,9 @@ conversation it changed nothing, as a summary may not replace what the person la
 - **Which messages.** `changeOfMind` in `memory/learning.ts` looks for words of changing, and for no sign of a question, a trial, a
   plan or of somebody else. That is a coarse sieve to save calls, and it rather lets too much through: whether the remark lasts, and what it
   is about, the model judges. Such a message is kept as a source (`change`) only where a record stands that no summary may change
-  (`hasFirm`). An order ("change the port to 7444") must have a word of such a record as well, or every "change the button to blue" would cost a call.
+  (`hasFirm`). Two kinds must have a word or an alias of such a record as well: an order ("change the port to 7444"), or every "change the
+  button to blue" would cost a call, and a hint, which may be a change ("we release on Thursdays now") and as often tells how the work goes
+  ("the build is red now"). A new way of saying it belongs with the hints, not with the words that are enough by themselves.
 - **What the model is shown.** With such a message, and with one that has a cue and names no record at all ("from now on use pnpm"), up
   to 24 other records of the origin: first those that have any word in common with it, then those no summary may change, then rules before
   facts and work under way last. Too few shown, or in another order, and the one it changes may be missing: then the old rule and the new one
@@ -633,7 +636,8 @@ conversation it changed nothing, as a summary may not replace what the person la
 
 In trials on two models with the paragraph as it is now, 68 of 76 changes said in passing were made and none of 90 other sentences changed
 anything; of changes said outright that do not name the old rule 34 of 36 were made, and none of 40 new rules took the place of another. What
-was missed stayed as it was. A small sample. With well over 20 rules of the person's in one origin, "switch to npm" that names nothing may
+was missed stayed as it was. Of 39 hints that were changes one model made 32 and the other all, and of 82 ordinary sentences that name such a
+record neither changed anything. Of 40 changes in wordings the sieve was not written by, 24 were let through: the rest need a cue. Small samples. With well over 20 rules of the person's in one origin, "switch to npm" that names nothing may
 still miss the one it means, as that is not among the 24; naming the matter ("install packages with npm") puts it first.
 
 ### One thing on record twice

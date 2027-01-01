@@ -67,15 +67,19 @@ test("English: a reproach that invokes an earlier arrangement is a rule; a quest
 });
 
 test("a change of mind said in passing is told from a step at hand, a question and what somebody else says", () => {
-	for (const text of ["改用 pnpm", "还是用 npm 吧", "端口还是 7443", "以后不用 yarn 了", "let's go back to npm", "we're on pnpm now", "Never mind, use npm after all.", "看一下日志。另外改用 pnpm",
+	for (const text of ["改用 pnpm", "还是用 npm 吧", "端口还是 7443", "以后不用 yarn 了", "let's go back to npm", "we're on pnpm now", "we are on pnpm now", "Never mind, use npm after all.", "看一下日志。另外改用 pnpm",
 		// An errand that goes with the change, before it or after it.
 		"改回 npm，然后跑一下测试", "不用 yarn 了，把锁文件清理一下", "改用 pnpm，把锁文件改成新的", "先看日志，然后改用 pnpm", "go back to npm, and rerun the install first", "use npm, not pnpm, from now on",
 		"改用 pnpm，看看能不能跑通", "换成 k3s，可能要重启一下服务器", "不用 yarn 了，同事说锁文件也要删掉", "switch to pnpm, and see if the tests pass",
 		"改用 pnpm，如果报错就告诉我", "日志还是用中文写吧", "we use pnpm now, and you can delete the yarn lock"])
 		assert.equal(changeOfMind(text), "said", text);
+	// Told to the agent, or how something is now: a change only where it names something the person laid down (K60).
 	for (const text of ["把端口改成 7444", "change the port to 7444", "把端口改成 7444，更新那个文件"]) assert.equal(changeOfMind(text), "order", text);
+	for (const text of ["发版改周四了", "部署全都上 k3s 了", "新的包管理器是 pnpm", "备份提前到一点了", "we release on Thursdays now", "our new package manager is pnpm",
+		"our backups are on the NAS now", "our release notes live here now", "swapped yarn for pnpm", "现在报错了", "the build is red now"])
+		assert.equal(changeOfMind(text), "hint", text);
 	for (const text of ["这次先用 npm 装一下", "use npm for now", "要不要改用 pnpm？", "如果改用 pnpm 会怎样", "他说改用 pnpm", "把变量名改成 total", "change this function to async", "go to line 12",
-		"npm install 报错了", "看看日志", "如果改用 pnpm，要改哪些地方", "同事说，以后改用 pnpm", "maybe, switch to pnpm", "if it is faster, switch to pnpm", "日志里说改用 pnpm",
+		"npm install 报错了", "看看日志", "发版改周四了吗", "if we release on Thursdays now, tell the team", "这里换成 k3s", "他们换到 k3s 了", "run the new test", "ok, run the new tests", "the port goes here now", "如果改用 pnpm，要改哪些地方", "同事说，以后改用 pnpm", "maybe, switch to pnpm", "if it is faster, switch to pnpm", "日志里说改用 pnpm",
 		// Asked about the change itself, not about the errand after it.
 		"改用 pnpm，是不是更快", "改用 pnpm，行不行，你定", "switch to pnpm, or should we stay",
 		// What limits it, in a clause of its own.

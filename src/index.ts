@@ -1064,7 +1064,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				continue;
 			}
 			const intent = learningIntent(content), passing = intent.learn ? undefined : changeOfMind(content);
-			const change = !!passing && getStore().hasFirm(scopeOf(ctx), passing === "order" ? content : undefined);
+			const change = !!passing && getStore().hasFirm(scopeOf(ctx), passing === "said" ? undefined : content);
 			intents.push(change ? "change-of-mind" : intent.reason);
 			if (!intent.learn && !change) continue;
 			if (getStore().capture({ id, scope: scopeOf(ctx), kind: "user", content, createdAt: new Date(message.timestamp).toISOString(), ...(change ? { change: true as const } : {}) })) {

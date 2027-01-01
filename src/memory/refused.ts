@@ -146,13 +146,16 @@ interface Spoken { sentence: Read; at: number; settles: boolean; kept?: boolean 
 /** Of a long message, its start and its end are read: between them stands a log or a file more often than what the person says. */
 const MAX_SIDE = 1_000;
 const ownWords = (text: string): string => { const own = withoutPasted(text); return own.length > 2 * MAX_SIDE ? `${own.slice(0, MAX_SIDE)}\n${own.slice(-MAX_SIDE)}` : own; };
+/** Whether it changes something. Not by a hint: what tells how the work goes ("npm reports an error now") is no word on what they
+ * turned down, and here no model judges it. */
+const changes = (part: string): boolean => !["hint", undefined].includes(changeOfMind(part));
 /** The clauses that change something, each by itself: what follows one may be an errand ("改回 npm，然后跑一下测试"), which says nothing
  * of what was settled on. */
-const settledIn = (part: string): string[] => changeOfMind(part) ? part.split(/[，,]/u).filter((clause) => clause !== part && changeOfMind(clause)) : [];
+const settledIn = (part: string): string[] => changes(part) ? part.split(/[，,]/u).filter((clause) => clause !== part && changes(clause)) : [];
 /** The messages of a conversation are looked at several times while its summary comes in, and there may be hundreds. */
 const heard = new WeakMap<Typed, Spoken[]>();
 const sentencesOf = (said: readonly Typed[]): Spoken[] => said.flatMap((message) => heard.get(message) ?? heard.set(message, ownWords(message.text).split("\n").flatMap((line) => line.split(SENTENCE))
-	.filter((part) => !QUESTION.test(part)).flatMap((part) => [part, ...settledIn(part)]).map((part) => ({ sentence: read(part), at: message.at, kept: message.kept, settles: learningCue(part) || changeOfMind(part) !== undefined }))).get(message)!);
+	.filter((part) => !QUESTION.test(part)).flatMap((part) => [part, ...settledIn(part)]).map((part) => ({ sentence: read(part), at: message.at, kept: message.kept, settles: learningCue(part) || changes(part) }))).get(message)!);
 /** Words of settling on something, which are not what was settled on. */
 const SETTLING = new Set(["let", "go", "back", "switch", "switched", "move", "moved", "change", "changed", "use", "after", "all", "again", "now", "from", "on", "instead", "please", "actually", "ok", "stick", "stay", "no", "longer", "more", "mind",
 	"算了", "主意", "以后", "今后", "现在", "决定", "统一", "改用", "改成", "改到", "改回", "改为", "换成", "换到", "换回", "换用", "用回", "回到", "不用", "不要", "别再"]);

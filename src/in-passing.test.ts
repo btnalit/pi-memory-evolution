@@ -62,10 +62,12 @@ test('a remark in passing is learned from only where it may change something no 
 		});
 		for (const text of remarks) assert.equal(await say(text), undefined, `a summary may change all there is: ${text}`);
 		assert.equal(inputs.length, 0);
-		fill((s) => learn(s, typed('t', 3, 'Remember that the staging database listens on port 7443.', { scope: dir }), [{ kind: 'fact', content: 'The staging database listens on port 7443' }]));
+		fill((s) => learn(s, typed('t', 3, 'Remember that the staging database listens on port 7443.', { scope: dir }), [{ kind: 'fact', content: 'The staging database listens on port 7443', searchTerms: ['测试库', '文档站'] }]));
 		for (const text of remarks) assert.equal(await say(text), 'change', text);
 		for (const text of ['Change the staging database port to 7444', '把 staging 的端口改成 7444']) assert.equal(await say(text), 'change', text);
-		for (const text of ['Change the button to blue', '把版本号改成 1.2.0', 'Use pnpm just this once', '这次先用 pnpm', 'Should we switch to pnpm?', '同事说改用 pnpm', 'Run the tests again']) assert.equal(await say(text), undefined, text);
+		// How something is now may be a change of it, or tell how the work goes (K60).
+		for (const text of ['The staging database is on 7444 now', '测试库换端口了，7444', '文档站变成 7444']) assert.equal(await say(text), 'change', text);
+		for (const text of ['The build is red now', '现在报错了', '按钮变成灰色了', 'Change the button to blue', '把版本号改成 1.2.0', 'Use pnpm just this once', '这次先用 pnpm', 'Should we switch to pnpm?', '同事说改用 pnpm', 'Run the tests again']) assert.equal(await say(text), undefined, text);
 		assert.equal(await say('From now on use pnpm'), 'as ever', 'a cue is enough by itself');
 		assert.equal(await say('Switch to yarn', 'extension'), undefined, 'not the person');
 		await hooks.get('agent_settled')({ aborted: false }, ctx);
