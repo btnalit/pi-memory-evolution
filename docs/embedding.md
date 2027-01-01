@@ -462,7 +462,7 @@ person's own `/memory` command are not notices and stay where they are.
 |---|---|
 | `profile` | at the first prompt of the next session it applies to, after dreaming changed the person's habits ([being told](dreaming.md#phase-3--habits)) |
 | `dream` | when an automatic run that changed records ends |
-| `learning_failed` | when learning from a source failed; it tries again by itself. Without a `sourceId`, when another memory operation did, such as opening the store, or when no model has answered about habits in 2 automatic dreams in a row ([dreaming](dreaming.md#phase-3--habits)). Nothing stored is lost |
+| `learning_failed` | when learning from a source failed; it tries again by itself. Not for one at rest that fails again: `learning_paused` has told of it. Without a `sourceId`, when another memory operation did, such as opening the store, or when no model has answered about habits in 2 automatic dreams in a row ([dreaming](dreaming.md#phase-3--habits)). Nothing stored is lost |
 | `learning_paused` | when some sources have failed often enough to rest longer each time before they are tried again, by themselves: at a session's first prompt, and when more join them during a session |
 | `fallback` | when a background call used another model than the session's |
 | `fallback_remote` | just before learning or dreaming sends its input from a local model to a hosted one that `fallbackModels` does not list ([recovery](recovery.md)) |

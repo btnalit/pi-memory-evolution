@@ -143,6 +143,14 @@ test('the second send waits for the next run when learning has work, the lease i
 		assert.equal(report.habits.unanswered, undefined, `${what}: the stand-in was not asked, so nothing is held against the models`);
 		assert.equal(s.dreamState().cut, what === 'another process dreams' ? undefined : 1, `${what}: it goes on an hour later`);
 	});
+	// The same while the host thinks about the call: it is not sent, and the run goes on an hour later.
+	await using(async (s) => {
+		const f = fake(() => undefined);
+		const allow = async () => { const m = s.readMemories().find((m) => /number 2/u.test(m.content)); if (m?.status !== 'forgotten') s.act(m!.id, 'forget'); return true; };
+		await runDream(s, pi(), AbortSignal.timeout(5000), { policy: HABITS, manual: false, complete: f.complete as never, allow });
+		assert.ok(!f.asked.some((x) => x.startsWith('habits')), f.asked.join());
+		assert.equal(s.dreamState().cut, 1);
+	});
 	// A run the person asked for does not give way to learning.
 	await using(async (s) => {
 		const f = fake((kind, provider) => { if (kind === 'habits' && provider === 'primary') { meanwhile[0]![1](s); fails('timeout'); } });

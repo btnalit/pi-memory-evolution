@@ -313,6 +313,15 @@ test('what could not be learned before leaves half the calls of the hour to what
  assert.deepEqual(['old0', 'old1', 'old2', 'source'].map((id) => !!claim(id)), [true, true, false, true]);
 }, { callsPerHour: 4 }));
 
+test('a source at rest counts as such while it is tried again, and one in the last call of its first go does not', () => using(async (s, db) => {
+ s.capture(source('last'));
+ db.exec("UPDATE sources SET state='failed',calls=4,failures=4,last_error='timeout' WHERE id='source'; UPDATE sources SET calls=3 WHERE id='last'");
+ const begin = (id: string) => s.beginEvolution(id, 'auto', undefined, Date.now(), 'primary/model');
+ assert.ok(begin('source')); const run = begin('last')!;
+ assert.deepEqual(s.pausedKeys(), ['paused:source']);
+ s.failEvolution(run, 'timeout'); assert.deepEqual(s.pausedKeys(), ['paused:last', 'paused:source']);
+}));
+
 test('with one call an hour, what could not be learned before still gets it when nothing else needs it', () => using(async (s, db) => {
  db.exec("UPDATE sources SET state='failed',calls=4,failures=4,last_error='timeout'");
  assert.ok(s.beginEvolution('source', 'auto', undefined, Date.now(), 'primary/model'));

@@ -943,6 +943,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	const enqueue = (id: string, ctx: ExtensionContext, retry: RetryMode = false) => {
 		queued++;
 		const asked: string[] = [];
+		let resting = false;
 		const task = work.then(async () => {
 			try {
 				if (lifetime.signal.aborted) return "skipped";
@@ -962,6 +963,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				const onUsage = sessionUsage(ctx, id), toldRoute = announceRoute(ctx, "learning", id);
 				// Bound to now: what it learned from may be erased while the model answers, and must not come back.
 				const { allow } = gate(ctx, "learning", retry === true, signal, id);
+				resting = !!getStore().routingInfo(id).resting;
 				const applied = await evolveRouted(getStore().sinceNow(), id, ctx, signal,
 					onUsage ? (c, prompt, input, s) => complete(c, prompt, input, s, onUsage) : complete, retry, timeoutMs,
 					{ onSend: (model) => { asked.push(modelKey(model)); toldRoute(model); }, ...(allow ? { allow } : {}), ...(dependencies.learningFilter ? { learnable: learnable(ctx) } : {}) });
@@ -977,7 +979,9 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			} catch (error) {
 				if (lifetime.signal.aborted || error instanceof Overtaken) return "skipped";
 				if (error instanceof HeldBack) return "refused";
-				report(ctx, error, id, true, retry === true ? asked : []);
+				// That a source rests is told once (`announcePaused`), not at every later try that fails as well. One the
+				// person asked for is answered by the command.
+				report(ctx, error, id, !resting || ROUTE_CODES.includes(failureCode(error)), retry === true ? asked : []);
 				return "failed";
 			} finally { queued--; }
 		});

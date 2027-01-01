@@ -279,7 +279,7 @@ source attempts/calls/output failures/time, shared budget and recent selected-mo
 A successful fallback can show one informational notice per route pair/hour; a local model
 falling back to an unlisted remote one shows a warning instead (see above). Failures and
 pause summaries are also deduplicated across reloads, not re-armed by unrelated successes. That a provider lets no call
-through is told once a day, whichever message finds out.
+through is told once a day, whichever message finds out. That a message rests is told once, not each time it fails again.
 No exception bodies, credentials or failed model text are persisted in diagnostics.
 
 Schema **2–6 upgrade to 7**. Stop Pi and back up the whole state directory first; restart or

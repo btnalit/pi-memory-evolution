@@ -35,7 +35,7 @@ import { copiesIn, KEPT_METADATA, KEPT_TABLES, Overtaken, parseEraseMark, type E
 
 export type RetryMode = boolean | 'auto' | 'fallback';
 /** A source whose first go is used up. It rests, and then gets one call at a time (`restUntil`). */
-const pausedSQL = (p: RoutingPolicy) => `(${PAUSED_SQL} OR calls>=${p.sourceCalls} OR call_ms>=${p.sourceTimeMs})`;
+const pausedSQL = (p: RoutingPolicy, calls = 'calls') => `(${PAUSED_SQL} OR ${calls}>=${p.sourceCalls} OR call_ms>=${p.sourceTimeMs})`;
 // Selection and claim both check source budgets; route/global waits never modify source retry_at.
 const AUTOMATIC = "(state IN ('pending','failed') AND retry_at<=?)";
 
@@ -226,7 +226,7 @@ export interface StoreStatus {
 		running: number;
 		/** Failed, or its process ended in the middle: tried again by itself. */
 		failed: number;
-		/** Not tried again by itself: failed too often, or used up its calls or time. By the policy given. */
+		/** At rest: failed too often, or used up its calls or time, and tried again by itself after each rest. By the policy given. */
 		paused: number;
 		/** The time of the oldest source that is `waiting` or `failed`. It stays until that source is learned from,
 		 * so it shows learning that is stuck; sources also wait while no Pi runs. */
@@ -1571,9 +1571,10 @@ export class MemoryStore {
 		const row = this.db.prepare(`SELECT last_error,diagnostic,${pausedSQL(this.policy)} AS paused FROM sources WHERE id=?`).get(id);
 		return JSON.stringify([id, row?.last_error, row ? parseDiagnostic(row.diagnostic).reason : '', !!row?.paused]);
 	}
-	/** The sources that rest after their first go: what the notice about them is marked for, one by one. */
+	/** The sources that rest after their first go: what the notice about them is marked for, one by one. One being tried again
+	 * just now is among them, or it would be told of by itself once that has failed. */
 	pausedKeys(): string[] {
-		return this.db.prepare(`SELECT id FROM sources WHERE state IN ('pending','failed') AND ${pausedSQL(this.policy)} ORDER BY id`).all().map((r) => `paused:${r.id}`);
+		return this.db.prepare(`SELECT id FROM sources WHERE state IN ('pending','failed','running') AND ${pausedSQL(this.policy, "calls-(state='running')")} ORDER BY id`).all().map((r) => `paused:${r.id}`);
 	}
 	/** Reports what a real claim would find, so status cannot disagree with the path that spends money. */
 	budgetStatus(model: string, now = Date.now(), call?: CallOptions): string {
@@ -2254,10 +2255,10 @@ export class MemoryStore {
 	routeUntil(model: string, provider: string, now = Date.now()): number {
 		return routeUntil(this.db, modelLabel(model), modelLabel(provider), now);
 	}
-	routingInfo(id: string): { models: string[]; calls: number; outputFailures: number; error: string; model?: string; restedAt?: number } {
-		const row = this.db.prepare('SELECT call_models,calls,failures,failed_at,output_failures,last_error,diagnostic FROM sources WHERE id=?').get(id);
+	routingInfo(id: string): { models: string[]; calls: number; outputFailures: number; error: string; model?: string; restedAt?: number; /** Its first go is used up (`pausedSQL`). */ resting?: boolean } {
+		const row = this.db.prepare(`SELECT call_models,calls,failures,failed_at,output_failures,last_error,diagnostic,${pausedSQL(this.policy)} AS paused FROM sources WHERE id=?`).get(id);
 		const last = this.db.prepare('SELECT model FROM model_calls WHERE source_id=? ORDER BY attempt DESC LIMIT 1').get(id);
-		return row ? { models: parseModels(row.call_models), calls: Number(row.calls), outputFailures: Number(row.output_failures), error: String(row.last_error),
+		return row ? { models: parseModels(row.call_models), calls: Number(row.calls), outputFailures: Number(row.output_failures), error: String(row.last_error), resting: !!row.paused,
 			restedAt: restUntil(String(row.last_error) as FailureCode, Number(row.failures), Number(row.output_failures), Number(row.failed_at)), model: last ? String(last.model) : parseDiagnostic(row.diagnostic).model }
 			: { models: [], calls: 0, outputFailures: 0, error: '' };
 	}

@@ -53,7 +53,7 @@ function twice(stateDir: string): void {
 }
 /** A store that cannot be opened. */
 const unreadable = (stateDir: string): void => { mkdirSync(stateDir, { recursive: true }); writeFileSync(join(stateDir, 'memory.sqlite'), 'not a database, and long enough to be read as one'.repeat(20)); };
-/** A source whose learning is given up on until someone asks. */
+/** A source that has had its first go and rests. */
 const paused = (s: MemoryStore, id = 'user:p:1') => {
 	s.capture({ id, kind: 'user', scope: '/other', content: `Remember SQLite (${id}).`, createdAt: new Date().toISOString() });
 	for (let i = 0; i < 5; i++) s.failEvolution(s.beginEvolution(id, true)!, 'invalid_output');
@@ -514,4 +514,30 @@ test('no way to the model is told once a day, whichever message finds out, in Pi
 			f.store((s) => { assert.equal(s.pausedJobs(), 0); inner(s).exec("UPDATE sources SET state='done'"); });
 		}
 	} finally { f.close(); }
+});
+
+test('that a source rests is told once: a later try of its own that fails as well says nothing more, in Pi and to a host; what is said or asked for now still does', async () => {
+	const cloud = { provider: 'p', id: 'm', api: 'x', input: ['text'], cost: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } };
+	for (const host of [false, true]) for (const code of ['timeout', 'invalid_output', 'write_rejected', 'auth'] as const) {
+		const f = place();
+		try {
+			f.store((s) => { for (const n of [1, 2, 3]) paused(s, `user:p:${n}`); inner(s).exec('UPDATE sources SET retry_at=0,failed_at=0; DELETE FROM model_calls; DELETE FROM route_health'); });
+			let calls = 0;
+			const e = await f.session({ policy: { dream: { enabled: false } }, complete: async () => { calls++; throw new EvolutionError(code); } }, { model: cloud, ...(host ? { answer: () => undefined } : {}) });
+			await e.start(); await e.prompt();
+			const told = () => (host ? e.given.map((n) => n.text) : e.said).map((t) => /failed \((\w+)/u.exec(t)?.[1] ?? (/could not learn from 3/u.test(t) ? 'rests' : t));
+			for (let n = 1; n <= 3; n++) { await until(`call ${n}`, () => calls >= n); f.store((s) => inner(s).exec('DELETE FROM route_health')); }
+			await wait(40);
+			assert.deepEqual(told().sort(), code === 'auth' ? ['auth', 'rests'] : ['rests'], `${code}, ${host ? 'host' : 'Pi'}`);
+			if (code !== 'auth') {
+				await e.commands.get('memory')('evolve user:p:1', e.ctx);
+				const answers = e.said.filter((t) => t.includes(`failed (${code}`)).length;
+				assert.equal(answers, 1, `${code}: what the person asked for is answered, by the command alone`);
+				f.store((s) => inner(s).exec("UPDATE sources SET state='done'; DELETE FROM route_health"));
+				await e.says('Remember, staging uses port 8443.'); await e.settle();
+				await until('the new one', () => told().filter((t) => t === code).length === (host ? 1 : 2));
+			}
+			await e.close();
+		} finally { f.close(); }
+	}
 });

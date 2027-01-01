@@ -538,13 +538,15 @@ test('a run cut off again and again waits twice as long each time, a day at the 
 	assert.deepEqual([rest(), s.dreamState().cut], [1, 1], 'a group had its answer: from the start');
 }));
 
-test('a run that finds no call left in the hour goes on an hour later', using(async (s, dir) => {
+test('a run that finds no call left, in the hour or the day, goes on an hour later', async () => { for (const day of [false, true]) await using(async (s, dir) => {
 	seed(dir, atlas());
+	if (day) Object.assign(s, { policy: { ...s.policy, dailyEstimatedUsd: 0.000_001 } });
 	const db = openDatabase(join(dir, 'memory.sqlite'));
-	try { for (let k = 0; k < 10; k++) db.prepare("INSERT INTO model_calls(source_id,attempt,model,provider,at,outcome,finished_at) VALUES ('x',?,'fake/model','fake',?,'done',?)").run(k, Date.now(), Date.now()); } finally { db.close(); }
+	try { for (let k = 0; k < (day ? 1 : 10); k++) db.prepare("INSERT INTO model_calls(source_id,attempt,model,provider,at,outcome,finished_at) VALUES ('x',?,'fake/model','fake',?,'done',?)").run(k, Date.now(), Date.now()); } finally { db.close(); }
 	const report = await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, complete: async () => assert.fail('no call is left') });
-	assert.deepEqual([report.calls, s.dreamState().cut, s.dreamState().down], [0, 1, undefined]);
-}));
+	assert.deepEqual([report.calls, s.halfFree(), s.dreamState().cut, s.dreamState().down], [0, day, 1, undefined]);
+	assert.equal(dreamDue(s, DEFAULT_DREAM_POLICY, Date.parse(s.dreamState().lastRunAt!) + 3_600_000).due, true);
+})(); });
 
 test('a record no model answered about is asked about once a week, however often that fails, and is never taken for one the person undid', using(async (s, dir) => {
 	seed(dir, atlas());

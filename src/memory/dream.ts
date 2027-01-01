@@ -174,8 +174,8 @@ interface Run extends DreamOptions {
 	answered?: string;
 	/** The last call found no way to a model: every route rests, this one was closed, or the host let it go to none. */
 	down?: boolean;
-	/** It stops before its work is done: learning goes first, no call is left for it in this hour, or the person turned
-	 * down what a question holds while it was asked. */
+	/** It stops before its work is done: learning goes first, a ceiling leaves it no call, or the person turned down what
+	 * a question holds while it was asked. */
 	cut?: boolean;
 }
 /** A model that fails so was waited for and said nothing (F39). A refusal is an answer, and a host's no is no failure. */
@@ -632,7 +632,7 @@ async function routedCall(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 			if (!question.still()) { question.held = true; options.cut ||= !!once; return once && "stop"; }
 		}
 		if (!ready || !store.reserveDreamCall(callId, modelKey(model), call, bytes)) {
-			if (!store.halfFree()) options.cut = true;
+			options.cut = true;
 			if (!attempt || !once) return "stop";
 			once.held = true;
 			return undefined;
