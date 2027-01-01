@@ -14,6 +14,7 @@ import { KEPT_METADATA, KEPT_TABLES, Overtaken } from './erase.ts';
 import { CommandError } from './command-error.ts';
 import { fingerprint } from './privacy.ts';
 import { BUSY_TIMEOUT_MS } from './limits.ts';
+import { featuresOf } from './search.ts';
 import { openDatabase, type Database } from './sqlite.ts';
 import { passEntries } from '../../scripts/eval-profile/passed.ts';
 import type { CompleteMemory } from '../adapter/pi-api.ts';
@@ -127,7 +128,10 @@ test('the store goes on as a new one: what is said again is learned, dreamed on,
 	lived(s); await dream(s, model());
 	const forgotten = s.readMemories().find((m) => m.status === 'provisional')!;
 	s.act(forgotten.id, 'forget');
+	const kept = featuresOf(forgotten.content);
+	assert.equal(featuresOf(forgotten.content), kept, 'fixture: kept at hand');
 	const mark = Date.parse(s.erase().at), now = new Date(mark).toISOString();
+	assert.notEqual(featuresOf(forgotten.content), kept, 'no longer');
 	// Forgotten before, and blocked: said after, it is learned like anything else.
 	s.capture({ id: 'compact:new:1', scope: '/p', kind: 'summary', content: `## Constraints & Preferences\n- ${forgotten.content}`, createdAt: now });
 	assert.deepEqual(s.readMemories().map((m) => [m.content, m.status]), [[forgotten.content, 'provisional']]);

@@ -207,7 +207,7 @@ test('dreaming closed it with nothing in its place: a later conversation may hav
 	assert.deepEqual(inUse(), [NPM]);
 }));
 
-test('what took its place was turned down, not it: a conversation from before has it again, in the same words as in others; not after they forgot everything', using(({ s, say, sum, of, inUse, later }) => {
+test('what took its place was turned down: what it had replaced does not come back for that, in the same words or in others, until the person says it again', using(({ s, say, sum, of, inUse, later }) => {
 	const before = Date.now() - HOUR, P1 = 'The staging database listens on port 7443.', P2 = 'The staging database listens on port 7444.', P1_OTHER = 'Port 7443 is where the staging database listens.';
 	for (const [n, text] of [P1, P1_OTHER, P1].entries()) {
 		const taught = `${text.slice(0, -1)} (${n}).`;
@@ -216,9 +216,10 @@ test('what took its place was turned down, not it: a conversation from before ha
 		assert.deepEqual(inUse(), [P2]);
 		if (n < 2) later(() => s.act(of(P2)!.id, 'forget')); else later(() => s.forgetAll());
 		sum(`compact:old:${n}`, taught, [taught], undefined, { earliest: () => before });
-		assert.deepEqual(inUse(), n < 2 ? [taught] : [], `${n}`);
-		if (n < 2) later(() => s.act(of(taught)!.id, 'forget'));
+		assert.deepEqual(inUse(), [], `${n}`);
 	}
+	say('user:c:1', P1, [P1]);
+	assert.deepEqual(inUse(), [P1]);
 }));
 
 test('a message learned late leaves what was said after it, also when the reply does not say that both are about the same thing', using(({ s, say, sum, of, inUse }) => {
@@ -283,7 +284,7 @@ test('said plainly in a new conversation, another value is learned in the words 
 }));
 
 test('forget everything: an old conversation does not bring back what had been replaced by then, in that directory and no other', using(({ s, say, sum, of, inUse, later }) => {
-	const [A, B, AGAIN] = ['The staging database listens on port 7443.', 'The staging database listens on port 7444.', 'Port 7443 is where the staging database listens.'];
+	const [A, B, AGAIN] = ['The staging database listens on port 7443.', 'The staging database listens on port 7444.', 'Port 7443 is where the staging database listens.'], DAY = 'Releases go out on Tuesdays.';
 	const old = (id: string) => sum(id, AGAIN, [AGAIN], undefined, { earliest: () => -Infinity });
 	say('user:a:1', A, [A]);
 	say('user:a:2', B, [B], of(A));
@@ -291,12 +292,14 @@ test('forget everything: an old conversation does not bring back what had been r
 	say('user:q:1', NPM, [NPM], undefined, { scope: '/q' });
 	assert.equal(later(() => s.forgetAll('/q')).length, 1);
 	old('compact:o:1');
-	assert.deepEqual(inUse(), [AGAIN], 'nothing holds here, and it was not turned down');
+	assert.deepEqual(inUse(), [], 'what the person put in its place is turned down, and it does not hold for that (K43)');
+	sum('compact:o:4', DAY, [DAY], undefined, { earliest: () => -Infinity });
+	assert.deepEqual(inUse(), [DAY], 'nothing was turned down with everything here');
 	const [cleared] = later(() => s.forgetAll('/p'));
 	for (const id of ['compact:o:2', 'compact:o:3']) old(id);
 	assert.deepEqual(inUse(), []);
 	later(() => s.undo(cleared!));
-	assert.deepEqual(inUse(), [AGAIN]);
+	assert.deepEqual(inUse(), [DAY]);
 }));
 
 test('held back for two records, it takes the place of both or stays where it is', using(({ s, inUse, later }) => {
@@ -453,13 +456,12 @@ test('only a draft of that line goes: not one the person holds right or keeps on
 	s.finishEvolution(later(() => s.beginEvolution('compact:e:1', true))!, [{ kind: 'preference', content: 'The Nimbus repository installs with pnpm, in CI too', replaces: of(`${NIMBUS}, also in CI`)!.id }, { kind: 'preference', content: PNPM, replaces: of(NPM)!.id }], 'model');
 	const worded = of('The Nimbus repository installs with pnpm, in CI too')!;
 	assert.deepEqual([worded.status, of(`${NIMBUS}, also in CI`)!.status, of(`${NIMBUS}, also in CI`)!.supersededBy], ['provisional', 'forgotten', worded.id]);
-	later(() => s.act(worded.id, 'forget'));
 	// Nor one that learning made, be it from the same conversation.
 	const HARBOR = 'Install packages with pnpm in the Harbor repository';
 	sum('compact:d:1', HARBOR, [HARBOR]);
 	sum('compact:d:2', PNPM);
 	weaker('compact:d:2');
-	assert.deepEqual(inUse(), [NPM, DRAFT, SECOND, NIMBUS, HARBOR].sort());
+	assert.deepEqual(inUse(), [NPM, DRAFT, SECOND, NIMBUS, worded.content, HARBOR].sort());
 }));
 
 test('a claim the store does not bring back takes its draft along', using(({ s, sum, of, inUse }) => {

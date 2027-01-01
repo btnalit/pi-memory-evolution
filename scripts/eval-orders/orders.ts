@@ -24,8 +24,9 @@
  *   tool:X   a tool is seen to make a project state X.
  *   fix:X    the person corrects what stands to X.
  *   forget, wrong, clear (forget everything), undo (the last act that changed anything, all of it), close (dreaming retires it with nothing in its place)
- * What an act takes away it takes away in every wording in use: a summary's draft may stand beside a record that says the same,
- * and the person is told so after a forget.
+ * What an act takes away it takes away in every wording in use, and with all it had taken the place of: to forget that it is B
+ * does not say that it is A again (K43). The person names one record. Only what they said twice themselves, and so stands twice,
+ * they are told of and name as well.
  */
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -131,7 +132,12 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 				...drafts.map((m) => ({ kind: m.kind, content, replaces: m.id }))]
 			// Said again by the person, it is given back as it is (F45); a summary's unchanged fact is not.
 			: same ? (source.kind === "user" ? [{ kind: same.kind, content: same.content, replaces: same.id }] : drafted && same.kind !== kind && same.evidence?.method === "local" ? [{ kind, content, replaces: same.id }] : []) : [{ kind, content }];
-		return store.finishEvolution(run, claims, "model");
+		// Asked for it, a model tells which drafts say what another record says (K68).
+		const twins = !run.same ? [] : run.candidates.filter((m) => m.evidence?.method === "local" && !claims.some((c) => c.replaces === m.id && c.content !== m.content)).flatMap((m) => {
+			const alike = run.candidates.filter((o) => o.id !== m.id && valueOf(o.content) === valueOf(m.content)), other = alike.find((o) => o.evidence?.method !== "local") ?? alike[0];
+			return other ? [{ id: m.id, as: other.id }] : [];
+		});
+		return store.finishEvolution(run, claims, "model", {}, undefined, [], [], twins);
 	};
 
 	let truth: Truth = { value: "-", replaced: [], firm: false, at: 0, touched: 0, down: new Map(), cleared: 0, known: [], closed: new Map(), passing: new Set() }, wanted = ["-"];
@@ -149,7 +155,7 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 			}
 			step++; tick();
 			const [what, v] = act.split(":") as [string, string], was = truth, all = inUse().sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)), [standing, ...others] = all;
-			const alike = others.filter((m) => valueOf(m.content) === valueOf(standing!.content));
+			const alike = others.filter((m) => valueOf(m.content) === valueOf(standing!.content) && m.evidence?.basis !== "summary");
 			/** Both what the rules give and what held before are right: nothing in the words tells which was meant. */
 			let either = false;
 			/** A message that waits was typed after they turned this value down, and says it again; or another one, and then only a number tells the two apart. */
@@ -199,9 +205,10 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 				if (!last || (order.length > step && last.taught === last.truth.value && was.value === last.truth.value)) return end({ idle: true });
 				truth = copy(last.truth);
 				// Newest first. Part of it may be refused, as a record changed since, and the person is told: what is left of it is theirs to
-				// forget then, the draft of a line that was put away since, or when it was an undo that they undo, what does not hold.
+				// forget then: the draft of a line that was put away since, or when it was an undo that they undo, what does not hold. Not a
+				// draft that says what holds again: to forget that is to forget the thing.
 				for (const event of last.events) try { store.undo(event); } catch {
-					for (const m of inUse()) if (last.filed.has(m.id) || (last.undid && valueOf(m.content) !== truth.value)) store.act(m.id, "forget");
+					for (const m of inUse()) if (valueOf(m.content) !== truth.value && (last.filed.has(m.id) || last.undid)) store.act(m.id, "forget");
 					// What holds again does so in one wording, and stays turned down in the other.
 					if (last.undid && kind !== "fact" && truth.value !== "-") truth.passing.add(truth.value);
 				}
@@ -221,7 +228,7 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 				goes(); Object.assign(truth, { cleared: clock, known: [...new Set(store.readMemories().map((m) => valueOf(m.content)))], closed: new Map() });
 			} else if (what === "forget" || what === "wrong") {
 				for (const m of [standing, ...alike]) if (what === "forget") store.act(m.id, "forget"); else store.feedback(m.id, "incorrect");
-				goes(); truth.down.set(was.value, clock);
+				goes(); for (const gone of [was.value, ...was.replaced]) truth.down.set(gone, clock);
 			} else if (what === "fix") {
 				if (valueOf(standing.content) === v) return end({ idle: true });
 				store.act(standing.id, "correct", text(v));

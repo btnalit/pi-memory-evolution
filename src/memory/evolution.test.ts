@@ -261,8 +261,8 @@ test('the spend estimate counts alias room only for a model sent no ceiling, and
 		assert.equal(call?.aliasTokens,aliasTokens,'room per alias only when no ceiling bounds the reply');
 		const asked=aliasRequests({source,candidates}).length;
 		assert.equal(asked,MAX_ALIAS_RECORDS,'fixture: the full count is asked');
-		// With the paragraph on that (K56).
-		const bytes=Buffer.byteLength(JSON.stringify(source))+600+candidates.reduce((sum,m)=>sum+Buffer.byteLength(JSON.stringify(m)),0);
+		// With the paragraphs on that (K56, K68).
+		const bytes=Buffer.byteLength(JSON.stringify(source))+950+700+candidates.reduce((sum,m)=>sum+Buffer.byteLength(JSON.stringify(m)),0);
 		assert.ok(Math.abs(reserved()-estimatedCost(bytes,call,asked)!)<1e-12,'the recorded estimate is the one with the alias room');
 		assert.ok(Math.abs(estimatedCost(bytes,call,asked)!-estimatedCost(bytes,call)!-asked*aliasTokens*cost.output/1e6)<1e-12);
 	}

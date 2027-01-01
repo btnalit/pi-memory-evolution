@@ -110,6 +110,20 @@ test('said outright: in only while some of the person\'s own words it rests on s
 	assert.equal(lines([member('Use pnpm', { basis: 'explicit', cites: [summary.id] }), summary]).length, 1, 'resting on none of their words is not taken back: dreaming looks at it');
 });
 
+test('a habit dreaming found goes once nothing it was found in stands, and not before: one left, or what took its place, holds it (K11)', () => {
+	const from = (content: string, id: string, extra: Partial<DurableMemory> = {}): DurableMemory => ({ ...said(content, id, 20), evidence: { basis: 'summary', method: 'local', sourceId: `compact:${id}:1`, at: ago(20) }, ...extra });
+	const a = from('Ran the checks before the push', 'u1'), b = from('Checks first, then the push', 'u2'), habit = member('Run checks', { cites: [a.id, b.id], sessions: 2 }), gone = { status: 'forgotten' as const, updatedAt: ago(1) };
+	const shown = (...records: DurableMemory[]) => lines([habit, ...records]).length;
+	assert.deepEqual([shown(a, b), shown({ ...a, ...gone }, b), shown({ ...a, ...gone }, { ...b, ...gone }), shown({ ...a, ...gone }, { ...b, ...gone, status: 'conflicted' })], [1, 1, 0, 0]);
+	const next = from('Run the checks, then push', 'u3');
+	assert.equal(shown({ ...a, ...gone }, { ...b, ...gone, supersededBy: next.id }, next), 1, 'it was only worded anew');
+	assert.equal(shown({ ...a, ...gone }, { ...b, ...gone, supersededBy: next.id }, { ...next, ...gone }), 0);
+	assert.equal(shown({ ...a, ...gone }), 1, 'of one that is not on record nothing is known');
+	assert.equal(lines([{ ...habit, profile: { ...habit.profile!, heldAt: ago(0) } }, { ...a, ...gone }, { ...b, ...gone }]).length, 1, 'kept with an undo since');
+	const rows = residentRows(input([habit, a, b])), now = new Map([habit, { ...a, ...gone }, { ...b, ...gone }].map((m) => [m.id, m]));
+	assert.deepEqual([...residentDropped(rows, (id) => now.get(id), new Set(), '/a', new Set(), new Map())], [habit.id], 'and out of a session that has it already');
+});
+
 test('a line said outright names the person\'s words it rests on, for the digest to leave out; an inferred one names none', () => {
 	const own = said('Use pnpm', 'u1', 30), summary = { ...said('pnpm here', 'u2', 20), evidence: { basis: 'summary' as const, method: 'local' as const, sourceId: 'x', at: ago(20) } };
 	const stated = member('Use pnpm for installs', { basis: 'explicit', cites: [own.id, summary.id] }), inferred = member('Run checks', { cites: [summary.id] });

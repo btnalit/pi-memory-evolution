@@ -581,7 +581,8 @@ Other records may say the same in other words: what you typed, and the summary o
 `forget` or a `correct` lists the records of the same origin that are still in use and share most of its words, up to
 five, the closest first. After a correction those are the ones that are closer to the old wording than to the new, or say the
 opposite of it. **They are only listed, never forgotten or changed for you**: one may be about something next to it, or say the
-opposite. To forget some of them too, name them in one command: `/memory forget <id> <id>`. A record that says it in entirely
+opposite. Two kinds are not listed, as they go along and come back with the same undo: a record with the very same words, one part of them
+in another place at most, and another wording of the same thing that learning has already put together with it. To forget some of them too, name them in one command: `/memory forget <id> <id>`. A record that says it in entirely
 other words is not found; look for the subject with `/memory search`. When none is found the reply is the undo line alone.
 
 Arbitrary paraphrases or semantic identity across origins cannot be resolved reliably by a local hash. These safeguards
@@ -593,7 +594,10 @@ Forget is logical suppression, not secure erasure of history or the original Pi 
 **What you said last holds**, in the same words or in others, and however late it is learned from. Change a rule and change
 it back, and the first one stands again. What you forgot, corrected, marked wrong or undid comes back only when **you** say it
 again: in a message of its own ("remember", "from now on", "always"), or in passing ("back to npm") in any conversation whose
-summary has it. A question, or a remark that only touches the subject, does not count. Nothing else brings it back: not a message from before that is learned from only now, nor a summary of a
+summary has it. Forgetting the newer of two does not bring the older one back either: for that, say it, or undo the change. A question, or a remark that only
+touches the subject or tells how a run went, does not count, nor does what you paste: a code block, a quote, or the middle of a message of over 400
+characters. That holds for the message itself too, where it is learned from for a "remember" of your own or of the document.
+"Remember all of this:" makes the whole message yours. Nothing else brings it back: not a message from before that is learned from only now, nor a summary of a
 conversation in which you did not say it, whether that began before or after, and whatever the assistant wrote there. What a
 summary says never outranks what you typed, and of two conversations the one that tells of the later time holds. A project
 state is different: when a tool sees it really change back, it is so.

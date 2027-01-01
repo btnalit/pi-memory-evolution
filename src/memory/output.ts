@@ -54,7 +54,9 @@ export interface RecordAliases { id: string; searchTerms: string[] }
 /** The person's own words the reply found in the session for a record it did not write (F17 convention 3):
  * checked by the store against the session's turns, never taken as they are. */
 export interface RecordQuote { id: string; text: string }
-export interface ParsedOutput { claims: Claim[]; diagnostic: Diagnostic; indices: number[]; dropped: DroppedClaim[]; total: number; aliases: RecordAliases[]; quotes: RecordQuote[] }
+/** A draft the reply says states what another shown record states already (K68): a hint the store checks, as with quotes. */
+export interface SameThing { id: string; as: string }
+export interface ParsedOutput { claims: Claim[]; diagnostic: Diagnostic; indices: number[]; dropped: DroppedClaim[]; total: number; aliases: RecordAliases[]; quotes: RecordQuote[]; same: SameThing[] }
 
 export function parseMemoryOutput(text: string): ParsedOutput {
  const diagnostic: Diagnostic = { protocol: OUTPUT_PROTOCOL_VERSION, outputBytes: Buffer.byteLength(text) };
@@ -65,7 +67,7 @@ export function parseMemoryOutput(text: string): ParsedOutput {
  const value = jsonValue(text, fail);
  if (!value || typeof value !== 'object' || Array.isArray(value)) fail('result_shape');
  const root = value as Record<string, unknown>;
- if (Object.keys(root).some(k => k !== 'memories' && k !== 'aliases' && k !== 'quotes')) fail('unknown_field');
+ if (Object.keys(root).some(k => !['memories', 'aliases', 'quotes', 'same'].includes(k))) fail('unknown_field');
  if (!Array.isArray(root.memories)) fail('result_shape', 'memories');
  const memories = root.memories as unknown[];
  if (memories.length > MAX_CLAIMS) fail('too_many_claims', 'memories', memories.length);
@@ -125,7 +127,9 @@ export function parseMemoryOutput(text: string): ParsedOutput {
    const text = quoteText(value);
    if (quotes.length < MAX_ALIAS_RECORDS && id.trim() && id.length <= MAX_ALIAS_ID_CHARS && text) quotes.push({ id, text });
   }
- return { claims, diagnostic, indices, dropped, total: memories.length, aliases, quotes };
+ const same: SameThing[] = [], given = root.same && typeof root.same === 'object' && !Array.isArray(root.same) ? Object.entries(root.same as Record<string, unknown>) : [];
+ for (const [id, as] of given) if (same.length < MAX_ALIAS_RECORDS && typeof as === 'string' && [id, as].every((x) => x.trim() && x.length <= MAX_ALIAS_ID_CHARS)) same.push({ id, as });
+ return { claims, diagnostic, indices, dropped, total: memories.length, aliases, quotes, same };
 }
 /** A quote as a reply gives it: a string of at most MAX_QUOTE_CHARS once trimmed, else nothing. */
 function quoteText(value: unknown): string | undefined {

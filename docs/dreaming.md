@@ -1025,7 +1025,8 @@ in that order without skipping a line to fit a shorter one; each line is redacte
 bytes, its label included. The block is put together at a session's first prompt and kept for the whole session, an
 empty prompt included, so the front of the prompt stays the same and can be cached. Within the
 session a line only leaves: at once when the person forgets, corrects or undoes it, or takes back
-all the words one said outright rests on; a member a version took out or added shows from the next
+all the words one said outright rests on, or the last of the records an inferred one was found in. Such a line is not in the
+digest either, nor found by recall. A member a version took out or added shows from the next
 session. Turning `habits` or `resident` off empties the block from the next prompt for the rest of
 the session; turning it on waits for the next session.
 

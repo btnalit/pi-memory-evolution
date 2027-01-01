@@ -129,6 +129,12 @@ test('a line is theirs when they settled on it, in however few words; not by a r
 		[NPM, npm, 'npm install 报错了', false], [NPM, npm, '看看 Atlas repository 的日志', false], [NPM, npm, 'Atlas repository 的测试改到 CI 里跑', false], [NPM, npm, '现在 Atlas repository 用什么装 packages？', false], [NPM, npm, '这次先用 npm 装一下', false], [NPM, npm, '改用 pnpm', false],
 		// How the work goes now, which is no word on it (K60).
 		[NPM, npm, '现在 npm 报错了', false], [NPM, npm, 'the npm packages need an upgrade now', false], [HOST, '- The staging database runs on host alpha behind the VPN', '现在 alpha 重启了', false], [NPM, npm, 'we are on npm now', true], [PORT, port, '把端口改成 7443', true],
+		// It names all of the thing, to tell something else of it (K76).
+		[NPM, npm, 'npm install in the Atlas repository failed yesterday', false], [NPM, npm, 'Atlas 仓库里 npm install 昨天报过错', false], [NPM, npm, 'Atlas 仓库里用 npm 装 packages 卡住了', false],
+		[NPM, npm, 'in the Atlas repository we always install packages with npm', true], [NPM, npm, 'from now on a failed npm install in the Atlas repository stops the build', true],
+		// But the record may be of that itself, or the line: then it says what that says.
+		['The login test fails on Windows', '- The login test fails on Windows', 'the login test still fails on Windows', true], ['登录测试在 Windows 上会失败', '- 登录测试在 Windows 上会失败', '登录测试在 Windows 上还是会失败', true],
+		[NPM, '- Installing packages with npm in the Atlas repository fails behind the proxy', 'installing packages with npm in the Atlas repository fails behind the proxy', true],
 		// With an errand in the same sentence, which says nothing of what was settled on.
 		[NPM, npm, '改回 npm，然后跑一下测试，看看日志', true], [NPM, pnpm, '改用 pnpm，把锁文件改成新的', true], [NPM, pnpm, '改回 npm，然后跑一下测试', false],
 		[NPM, pnpm, '改用 pnpm', true], [NPM, pnpm, "we're on pnpm now, in CI too", true], [NPM, pnpm, '看看 Atlas repository 的日志', false],
@@ -213,12 +219,19 @@ test('whether the person said it again: later than they turned it down, by its n
 	assert.equal(again(NPM, "Let's go back to npm.", { now: PNPM }), true);
 	assert.equal(again(NPM, "Let's go back to pnpm.", { now: PNPM }), false);
 	assert.equal(again(NPM, 'npm install fails.'), false);
-	// What they paste is not what they say; of a long message its start and its end are read.
-	const SAID = 'Install the packages of Atlas with npm again.', log = 'GET /items 200\n'.repeat(200);
-	assert.deepEqual([`The README has:\n\`\`\`\n${SAID}\n\`\`\`\nWhy?`, `They wrote:\n> ${SAID}`, `\`\`\`\n${log}\`\`\`\n${SAID}`, `${log}${SAID}`, `${SAID}\n${log}`, `${log}${SAID}\n${log}`].map((text) => again(NPM, text)),
-		[false, false, true, true, true, false]);
+	// What they paste is not what they say, marked as pasted or not (K63).
+	const SAID = 'Install the packages of Atlas with npm again.', BACK = 'Go back to npm for the packages of Atlas.', log = 'GET /items 200\n'.repeat(200), readme = `# Atlas\n\n${SAID}\n\n${'It keeps the orders of the shop.\n'.repeat(60)}`;
+	for (const fence of ['```', '~~~']) assert.deepEqual([`The README has:\n${fence}\n${SAID}\n${fence}\nWhy?`, `\n${fence}\n${log}${fence}\n${SAID}`].map((text) => again(NPM, text)), [false, true], fence);
+	assert.deepEqual([`They wrote:\n> ${SAID}`, `The README has:\n\n    ${SAID}\n\nWhy?`, `I want this:\n\n    - ${SAID}`].map((text) => again(NPM, text)), [false, false, true]);
+	// Of a long message only what settles something counts, at its start and its end: the rest may be a document.
+	assert.deepEqual([`${log}${BACK}`, `${BACK}\n${log}`, `${log}${BACK}\n${log}`, `${log}${SAID}`, `${readme}\nWhat does it do`, `${readme}\n${BACK}`].map((text) => again(NPM, text)), [true, true, false, false, false, true]);
+	// Unless they make all of it theirs.
+	assert.deepEqual([`Remember all of this:\n\n${readme}`, `记住下面这些：\n\n${readme}`, `${readme}\n\nRead it and tell me what it does.`].map((text) => again(NPM, text)), [true, true, false]);
 	// A line written down of it may name more than the record does, and they too.
 	const SHORT = 'Install packages with npm', line = 'Packages of the Atlas repository are installed with npm', told = (text: string, lines = line) => saidAgain([{ was: record(SHORT), at: 10 }], [{ text, at: 11 }], lines).length === 1;
+	// A line there that says how a run went is not the record said again, though it has all its words (K76).
+	const FAILS = 'Installing packages with npm in the Atlas repository fails behind the proxy';
+	assert.equal(told(FAILS, `- ${FAILS}`), false);
 	assert.deepEqual([told('Atlas 还是用 npm'), told('Atlas 还是用 npm', ''), told('以后 Atlas 的日志放到 /var/log'), told('Atlas 改用 pnpm', 'In the Atlas repository packages are installed with pnpm')], [true, false, false, false]);
 });
 
@@ -442,17 +455,24 @@ const listed = (h: Hand, ...events: string[]) => h.s.stillSaid(...events).map((m
 test('what else says a forgotten record is listed, neighbours of the same shape are not, and nothing happens to them', using((h) => {
 	const others = maple(h), before = h.s.readMemories();
 	const forgotten = h.act(/^演示项目 maple/u, 'forget');
-	assert.deepEqual(listed(h, forgotten).sort(), others.sort());
-	assert.deepEqual(h.s.readMemories().filter((m) => m.content !== MAPLE), before.filter((m) => m.content !== MAPLE));
+	const here = listed(h, forgotten);
+	assert.ok(here.length && here.every((line) => others.includes(line)));
+	// The other of the two is that record in the very same words, and went with it.
+	const went = new Set([MAPLE, ...others.filter((line) => !here.includes(line))]);
+	assert.deepEqual(h.s.readMemories().filter((m) => went.has(m.content)).map((m) => m.status), [...went].map(() => 'forgotten'));
+	assert.deepEqual(h.s.readMemories().filter((m) => !went.has(m.content)), before.filter((m) => !went.has(m.content)));
 	assert.deepEqual(listed(h, h.act(/orchid/u, 'forget')), [], 'nothing else says it');
 	h.undo(forgotten);
-	assert.ok(listed(h, h.act(/^maple/u, 'forget')).includes(MAPLE), 'the person\'s own record, when it was not the one they named');
+	h.act(/^maple/u, 'forget');
+	assert.equal(h.s.readMemories().find((m) => m.content === MAPLE)!.status, 'forgotten', 'the person\'s own record too, when it was not the one they named');
 }));
 
 test('after a correction: who still has the old value, not who has the new one', using((h) => {
 	const others = maple(h);
 	h.say('user:s2:m', '改了。', ['maple 演示项目的备份目录改成 /data/maple 了']);
-	assert.deepEqual(listed(h, h.act(/^演示项目 maple/u, 'correct', '演示项目 maple 的备份目录是 /data/maple。')).sort(), others.sort());
+	const here = listed(h, h.act(/^演示项目 maple/u, 'correct', '演示项目 maple 的备份目录是 /data/maple。')), went = others.filter((line) => !here.includes(line));
+	assert.ok(here.length && here.every((line) => others.includes(line)));
+	assert.deepEqual(h.s.readMemories().filter((m) => went.includes(m.content)).map((m) => m.status), went.map(() => 'forgotten'), 'in the very same words: corrected with it');
 }));
 
 for (const [what, old, now, other, expected] of [

@@ -151,10 +151,12 @@ test('a rule said outright that hardly names the one it changes is shown it amon
 	const shown = (from: Source) => { s.capture(from); return s.beginEvolution(from.id)!.candidates.map((m) => m.content); };
 	// The oldest of 42, and the only one with a word of it.
 	const all = shown(typed('b', 60, 'From now on use pnpm for packages'));
-	assert.deepEqual([all.length, all[0]], [24, NPM]);
-	assert.equal(all.filter((c) => /^Topic\d*[02468] /u.test(c)).length, 20, 'the rules, and only then facts');
-	assert.ok(all.includes(DEPLOYS));
-	assert.deepEqual(all.slice(-2), [box(39)[0], box(37)[0]], 'the newest of them');
+	assert.equal(all[0], NPM);
+	const first = all.slice(0, 24);
+	assert.equal(first.filter((c) => /^Topic\d*[02468] /u.test(c)).length, 20, 'the rules, and only then facts');
+	assert.ok(first.includes(DEPLOYS));
+	assert.deepEqual(first.slice(-2), [box(39)[0], box(37)[0]], 'the newest of them');
+	assert.ok(all.length <= 24 + 12, 'and what is closest to these, which may be the same thing said twice');
 	learn(s, typed('b', 61, 'From now on use pnpm for packages'), [preference(PNPM, NPM)]);
 	assert.deepEqual([NPM, PNPM].map((content) => holds(s).includes(content)), [false, true]);
 }));

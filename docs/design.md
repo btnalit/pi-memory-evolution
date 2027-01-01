@@ -538,7 +538,9 @@ explicit controls are available without becoming approval gates for automatic le
 What else is about the same thing is listed for the person (`stillSaid` in `memory/refused.ts`): records in use of that
 origin that hold at least 0.6 of the vocabulary of the record they took away, by its own words and not its aliases, with
 the number rules below. After a correction only one that has more of the words it took out than of those it put in, or
-that says the opposite of it. Nothing is done to them. Of 41 rules people typed, 27 had something listed, 2.9 records on average,
+that says the opposite of it. Nothing is done to them, but for one that has the very same words, be one part in another place
+or a small word more in one (`sameWords`): that one goes along, in the same event, whoever said it. Where small words tie the others in another way, or words
+trade places across a third, it is only listed: "errors in results" is not "results in errors". Of 41 rules people typed, 27 had something listed, 2.9 records on average,
 real repetitions and neighbours on the same subject alike; with aliases it would be 12. One that says the opposite is listed too: the
 check for it goes by single words and would hide true repetitions among long records.
 
@@ -576,8 +578,13 @@ it was learned in goes on, and the model that summarizes it says the same in oth
    place at hand, or leaves it open, counts only in the same clause or ahead of it, but for a question about the change itself
    ("switch to pnpm, or should we stay"). Where a line says all of the record and more,
    the rest of it ("in the Atlas repository") is no such word, and a sentence with a number or a file the line has not settles on
-   something else. A question does not count, nor does a remark that only has the subject in it, nor what stands in a code block or a quote
-   they pasted; of a long message the first and the last 1,000 characters are read. Nor does a message kept as a source that names
+   something else. A question does not count, nor does a remark that only has the subject in it, or that names all of it to
+   tell how a run went ("npm install in the Atlas repository failed yesterday"; not where the record is of such a failure itself), nor what they pasted: a code block
+   (```, ~~~ or indented) or a quote. What is left of a message and longer than 400 characters may be a document without any such mark. Of that
+   the first and the last paragraph are read, and only for what settles something, unless one of the two makes all of it theirs ("remember all of this:"). A message of
+   theirs that is learned from by itself is held to the same (`onlyPasted`): what had gone, and stands in it only where they pasted it, is
+   not taken from it; there a sentence anywhere that settles on it is theirs, and with a block or a quote and nothing of their own
+   beside it nothing that had gone is. Nor does a message kept as a source that names
    another value ("the rack is called narwhal", of one called walrus): it is learned from by itself. A line that something the person put in use since says at least as well: the text of
    their correction, what they brought back, or what they stated, learned already or not (in a message that is kept as a
    source; one that only mentions it is not). It must have the numbers of the record that the
@@ -665,9 +672,24 @@ the two when they are shown both, and the other then stands beside the new value
   decides. A draft named in its own words is no sign that it still holds where something holds against those words.
 - None of these is confirmed by being shown. A tool's observation is shown the records it was nominated for, and nothing else.
 
+- **Two of the person's own count too.** They may have said one thing twice, far apart. With each record of theirs that is shown go the
+  closest ones, and `TWICE` is there whenever two or more stand that the source did not file. Of a record that states more than what changes the rest is
+  a claim of its own, and so it is for `DRAFTS`.
+- **The draft goes into the record that says it.** Where a summary is shown a draft beside another record, the request has the paragraph `SAME THING`: the
+  model names drafts that state what another record states, in the optional key `same`. The host holds each pair against the numbers, files, states
+  and names the two have (`cannotBeSame`) and folds the draft into the record: it gives way with `supersededBy` and `sameAs`, and the
+  conversations and quotes it was seen in count for the record. From then on the thing has two wordings and one record, and a
+  forget, a correction or a "wrong" puts every wording away, and the person who says it again in one of them has said it in all. This is done while it is learned, as it cannot be later: what the person forgot is never sent
+  to a model, and by words alone one in three records that look like it is another matter.
+- **And every value it had.** Changed from npm to pnpm, then pnpm forgotten: a summary that still says npm does not bring that back either. The person says it again, or
+  undoes the change.
+- **A line turned down while its summary waited** is left out when the summary is read at last, and its draft goes with it, as no model will see
+  that line to tell.
+
 In trials on two models the one that had changed only one of two in all of 16 messages changed both in all 16 with the paragraph, and in 12 of 12
 summaries; no record on another repository or server was touched. The same one had left the outdated draft standing in all of 23 summaries; with
-`DRAFTS` 22 of 23 were right on either model, and no other line was lost. A small sample.
+`DRAFTS` 22 of 23 were right on either model, and no other line was lost. Both folded 13 of 13 drafts that say the same and none of 14 that do not, and
+both changed the two records of the person's own in 16 of 16 messages, with no neighbour touched. Small samples.
 
 `scripts/eval-orders` holds all this against every order of what a person and their conversations can do about one thing, in the same words
 and in others, in summaries with Pi's headings and without, for records and for the lines of the profile (`npm run test:orders`).

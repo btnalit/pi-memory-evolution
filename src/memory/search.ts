@@ -134,6 +134,19 @@ export function features(text: string, includeSingle = false, recall: boolean | 
 	eachWord(takenApart(rest).toLowerCase(), includeSingle, !!recall, (word) => result.add(word));
 	return result;
 }
+/** What records say, taken apart: while one summary is filed and learned from, each record is held against it several times. */
+const taken = new Map<string, ReadonlySet<string>>(), MAX_TAKEN = 4_096;
+/** `features` of what a record says, kept for the next time. Not for a text that comes by once. */
+export function featuresOf(text: string): ReadonlySet<string> {
+	const known = taken.get(text);
+	if (known) return known;
+	if (taken.size >= MAX_TAKEN) taken.clear();
+	const words = features(text);
+	taken.set(text, words);
+	return words;
+}
+/** What was erased does not stay behind in memory either. */
+export const forgetFeatures = (): void => taken.clear();
 
 /** What recall reads in a stored record, from one pass over its text. Cutting the words is most of the first
  * question after a start, and a record that states a name in mixed case needs three answers of `features`:
@@ -223,7 +236,7 @@ function eachWord(prose: string, includeSingle: boolean, recall: boolean, found:
 
 /** Share of `memory`'s vocabulary that `source` mentions. Asymmetric on purpose: the question is
  * "does this source talk about that record", never "are these two texts the same size". */
-export function containment(source: Set<string>, memory: Set<string>): number {
+export function containment(source: ReadonlySet<string>, memory: ReadonlySet<string>): number {
 	if (!memory.size) return 0;
 	let shared = 0;
 	for (const feature of memory) if (source.has(feature)) shared++;
@@ -244,14 +257,14 @@ export function containment(source: Set<string>, memory: Set<string>): number {
  * counts only when it adds a feature the aliases named before it did not cover.
  *
  * `wordsOf`: a `features` that keeps what it read, where many sources are held against the same records. */
-export function mentions(source: Set<string>, content: string, searchTerms?: readonly string[], wordsOf: (text: string) => Set<string> = features): number {
+export function mentions(source: ReadonlySet<string>, content: string, searchTerms?: readonly string[], wordsOf: (text: string) => ReadonlySet<string> = features): number {
 	if (searchTerms && namedBy(source, searchTerms, wordsOf) >= 2) return 1;
 	return Math.max(containment(source, wordsOf(content)),
 		searchTerms?.length ? containment(source, wordsOf(searchTerms.join(" "))) : 0);
 }
 /** How many aliases appear in the source whole (every feature of the alias, not a share of them),
  * each adding a feature the ones before it did not cover. Counting stops at the two that matter. */
-export function namedBy(source: Set<string>, searchTerms: readonly string[], wordsOf: (text: string) => Set<string> = features): number {
+export function namedBy(source: ReadonlySet<string>, searchTerms: readonly string[], wordsOf: (text: string) => ReadonlySet<string> = features): number {
 	const covered = new Set<string>();
 	let named = 0;
 	for (const term of searchTerms) {

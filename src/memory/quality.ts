@@ -94,8 +94,9 @@ export function validFeedback(value: unknown): value is MemoryFeedback | undefin
 			&& (key === "utility" ? ["useful", "unhelpful"].includes(s.verdict) : ["accurate", "incorrect"].includes(s.verdict));
 	});
 }
+/** What a program typed is no statement of the person's (K33). */
 export function sourceEvidence(source: Source, method: "local" | "model"): Evidence {
-	return { basis: source.kind === "user" ? "user_statement" : source.kind === "progress" ? "tool_observation" : "summary",
+	return { basis: source.kind === "user" && !source.automated ? "user_statement" : source.kind === "progress" ? "tool_observation" : "summary",
 		method, sourceId: source.id, at: source.createdAt };
 }
 

@@ -4,7 +4,7 @@ import { MAX_CLAIM_CHARS, MIN_CLAIM_CHARS } from "./limits.ts";
 import { clipBytes, fingerprint, redact } from "./privacy.ts";
 import { isPathScope } from "./origin.ts";
 import { jsonValue } from "./output.ts";
-import { MAX_HABIT_CITES, mergeSeen, seenOf, sessionOfSource, type Habit, type SeenPair } from "./seen.ts";
+import { folded, MAX_HABIT_CITES, mergeSeen, seenOf, sessionOfSource, type Habit, type SeenPair } from "./seen.ts";
 import { appliesOf, clockOf, GLOBAL, ownSession, standing, type Applies, type DayBook, type Standing } from "./data-days.ts";
 import { disowned } from "./dream-select.ts";
 import { quotesOf } from "./quality.ts";
@@ -529,7 +529,12 @@ export function splitReplaced(state: HabitState, byId: ReadonlyMap<string, Durab
 		for (const [i, id] of p.cites.entries()) {
 			let before = byId.get(id), now = before;
 			if (p.holds?.includes(id)) continue;
-			for (let hops = 0; now && !active(now) && now.supersededBy && hops < 16; hops++) { before = now; now = byId.get(now.supersededBy); }
+			for (let hops = 0; now && !active(now) && now.supersededBy && hops < 16; hops++) {
+				const was = now;
+				now = byId.get(was.supersededBy!);
+				// Another wording of the same is no step away from it.
+				if (!folded(was)) before = was; else if (before === was) before = now;
+			}
 			if (!before || !now || now === before || !active(now) || !stated(now) || (now.mergedFrom ?? []).includes(before.id) || p.cites.includes(now.id)
 				|| !material(now) || ownerOf(now.scope) !== p.owner) continue;
 			p.cites[i] = before.id;

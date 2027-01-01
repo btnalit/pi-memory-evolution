@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DurableMemory } from './memory-store.ts';
 import { fingerprint } from './privacy.ts';
-import { carryStated, emptyHabitState, habitId, habitInput, habitMaterial, judgeHabits, joinFound, countPattern, parseHabitState, ownerOf, listOrder, wordedFrom,
+import { carryStated, splitReplaced, emptyHabitState, habitId, habitInput, habitMaterial, judgeHabits, joinFound, countPattern, parseHabitState, ownerOf, listOrder, wordedFrom,
 	HABIT_DATA_DAYS, HABIT_SESSIONS, HABIT_SPAN_DAYS, HABIT_PROMPT, type HabitState } from './patterns.ts';
 import { mergeSeen, seenOf, withSeen, MAX_SEEN } from './seen.ts';
 import { dayBook, EXIT_FLOOR_DAYS, type SourceDay } from './data-days.ts';
@@ -292,4 +292,17 @@ test('a statement of theirs the habit call puts under a line of the profile does
 	const claims = joinFound(state, 'local', [{ statement: 'line k1', same: 'k1', cites: [own.id], replaces: [{ key: 'k2' }] }], byId);
 	assert.deepEqual([state.patterns.map((p) => p.cites), [...claims]], [[[old.id], [old.id]], []]);
 	assert.deepEqual([...joinFound(state, 'local', [{ statement: 'line k1', same: 'k1', cites: [old.id], replaces: [{ key: 'k2' }] }], byId)], [['k2', 'k1']], 'control');
+});
+
+test('an entry rests on the record its statement gave way from, over however many steps; another wording of the same is no step (K68)', () => {
+	const said = (content: string, daysAgo: number, extra: Partial<DurableMemory> = {}) => { const m = pref(content, `s${daysAgo}`, daysAgo, extra); return { ...m, evidence: { ...m.evidence!, basis: 'user_statement' as const } }; };
+	const now = said('Releases go out on Fridays', 1), went = (by: DurableMemory, same = false) => ({ status: 'forgotten' as const, supersededBy: by.id, ...(same ? { sameAs: by.id } : {}) });
+	const later = said('Releases go out on Mondays', 5, went(now)), wording = said('Mondays are for releases', 5, went(later, true)), first = said('Releases go out on Tuesdays', 9, went(later)), twin = said('On Fridays releases go out', 2, went(now, true));
+	const before = said('Releases go out on Thursdays', 7, went(twin));
+	for (const [cited, rests, holds] of [[later, later, true], [first, later, true], [wording, later, true], [twin, twin, false], [before, before, true]] as const) {
+		const state = pattern(emptyHabitState(), [cited], 'Release on a fixed day'), entry = { ...pref('Release on a fixed day', 's0', 3), id: habitId('local', 'k1'), habit: { cites: [], sessions: 3, days: 3, lastAt: ago(1) }, profile: { version: 1, basis: 'inferred', applies: '/p' } } as unknown as DurableMemory;
+		splitReplaced(state, new Map([now, later, wording, first, twin, before, entry].map((m) => [m.id, m])));
+		const [p] = state.patterns;
+		assert.deepEqual([p!.cites, p!.holds], [[rests.id], holds ? [rests.id] : undefined], cited.content);
+	}
 });
