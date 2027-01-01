@@ -111,7 +111,10 @@ rename the tool to hide the conflict; an old installation would still run its ho
 - Only what a person types is learned as their words. A prompt another extension sends
   (Pi's `input` event with source `extension`, for example `pi.sendUserMessage`) is never a user
   statement and never applies a `memory <id> is useful` verdict; each such text matches one message,
-  so the user typing the same words later is the user again. A Pi run as a program files no
+  so the user typing the same words later is the user again. Pi writes such a message to the
+  session like any other, so the store keeps which ones they were, as a hash and a time without the
+  words: they are still known after Pi restarts, in a session that is resumed, cloned or forked. It keeps the
+  newest 1,000, from the first start of a release that does this. A Pi run as a program files no
   statements at all: `pi -p` or `--mode json` with neither stdin nor stdout a terminal, or a Pi
   started by another Pi (each standalone Pi sets `PI_MEMORY_EVOLUTION_PID` for the processes it
   starts, and a Pi that finds another Pi's value there is a program). Nor does a session that

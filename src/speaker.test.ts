@@ -26,10 +26,12 @@ async function speaker(setup: Speaker, fn: (f: any) => Promise<void>) {
 	await (setup.load ?? memoryEvolution)(pi, { stateDir, env, tty: setup.tty ?? { stdin: true, stdout: true }, timeoutMs: 30,
 		complete: async (_c, _p, input) => { inputs.push(input); return { model: 'test/active', text: '{"memories":[]}' }; }, ...setup.host });
 	const raw = async (name: string, event: any = {}) => { const r = await hooks.get(name)?.(event, ctx); await new Promise((res) => setImmediate(res)); return r; };
-	const say = async (text: string, source: 'interactive' | 'rpc' | 'extension' | undefined, at = Date.now()) => {
+	const say = async (text: string, source: 'interactive' | 'rpc' | 'extension' | undefined, when?: number) => {
 		if (source) await raw('input', { type: 'input', text, source });
 		await raw('before_agent_start', { prompt: text, systemPrompt: 'base' });
-		await raw('agent_end', { messages: [{ role: 'user', timestamp: at, content: text }] });
+		const message = { role: 'user', timestamp: when ?? Date.now(), content: text };
+		await raw('message_end', { message });
+		await raw('agent_end', { messages: [message] });
 		await raw('agent_settled', { aborted: false });
 	};
 	const compact = (id: string) => raw('session_compact', { compactionEntry: { id, timestamp: new Date().toISOString(), summary: '## Critical Context\n- Atlas database: Postgres 16 on port 5432.' } });
@@ -159,8 +161,8 @@ test('a feedback verdict in another extension\'s prompt is not the user\'s verdi
 }));
 
 test('each text another extension sent matches one message: a replay stays theirs, the user typing it later is the user', () => speaker({ mode: 'tui' }, async ({ raw, sources }) => {
-	const at = Date.now();
 	await raw('input', { type: 'input', text: PREF, source: 'extension' });
+	const at = Date.now();
 	const run = { messages: [{ role: 'user', timestamp: at, content: PREF }] };
 	await raw('agent_end', run); await raw('agent_settled', { aborted: false });
 	await raw('agent_end', run); await raw('agent_settled', { aborted: false });

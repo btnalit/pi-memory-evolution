@@ -649,14 +649,15 @@ test('F17: a host that cannot give the session\'s own turns gets no block, and /
 test('F17: a compaction in a session that showed the block keeps what the person typed, not what another extension sent or a command', async () => {
 	const f = await load({ habits: true, resident: true });
 	try {
-		branchOf(f.ctx, [
-			{ type: 'message', id: 'm1', message: { role: 'user', content: 'Please always run the check before a PR.', timestamp: 1000 } },
-			{ type: 'message', id: 'm2', message: { role: 'user', content: 'Summarize the open review threads for me.', timestamp: 2000 } },
-			{ type: 'message', id: 'm3', message: { role: 'assistant', content: [{ type: 'text', text: 'I will run the check before the PR.' }], timestamp: 2500 } },
-			{ type: 'message', id: 'm4', message: { role: 'user', content: '/memory status', timestamp: 3000 } },
-		]);
 		await f.hook('input', { type: 'input', text: 'Summarize the open review threads for me.', source: 'extension' });
 		await f.hook('input', { type: 'input', text: 'Please always run the check before a PR.', source: 'interactive' });
+		const now = Date.now();
+		branchOf(f.ctx, [
+			{ type: 'message', id: 'm1', message: { role: 'user', content: 'Please always run the check before a PR.', timestamp: now } },
+			{ type: 'message', id: 'm2', message: { role: 'user', content: 'Summarize the open review threads for me.', timestamp: now + 10 } },
+			{ type: 'message', id: 'm3', message: { role: 'assistant', content: [{ type: 'text', text: 'I will run the check before the PR.' }], timestamp: now + 20 } },
+			{ type: 'message', id: 'm4', message: { role: 'user', content: '/memory status', timestamp: now + 30 } },
+		]);
 		await f.prompt('Please always run the check before a PR.');
 		await f.compact('## Constraints & Preferences\n- Run the check before a PR.');
 		await f.store((s) => {

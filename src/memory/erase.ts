@@ -11,8 +11,9 @@ export const KEPT_TABLES: ReadonlySet<string> = new Set([
 	"model_calls", "route_health", "route_stats", "route_yield",
 ]);
 /** `legacy_import` is set to `not_found`, or the old ledgers beside the store would be imported again.
- * `resident_notice` holds a time only: what it told the person about the block is as true afterwards. */
-export const KEPT_METADATA: ReadonlySet<string> = new Set(["schema", "redaction", "legacy_import", "erased", "resident_notice", "speakers_since"]);
+ * `resident_notice` holds a time only: what it told the person about the block is as true afterwards.
+ * `program_messages` holds hashes: a conversation from before that goes on must still not take a program's words for the person's. */
+export const KEPT_METADATA: ReadonlySet<string> = new Set(["schema", "redaction", "legacy_import", "erased", "resident_notice", "speakers_since", "program_messages"]);
 
 /** The last time the memory was erased: metadata `erased`. What is told apart by it is `id`. */
 export interface EraseMark {

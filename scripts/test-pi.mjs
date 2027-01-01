@@ -28,6 +28,9 @@ let dreamCalls = 0;
 let longWorkCwd = '';
 // Set for the last section, the resident block: what the model was sent there.
 let block;
+// Set for the section on what another extension sends: the line every summary there states, and how many there were.
+// Pi finds the entry of a compaction by its text, so no two may read the same.
+let relayed, compactions = 0;
 // Never inherit provider keys: automatic fallback must not discover a live provider in a fixture.
 // Git work also must not inherit hooks, repo paths, signing or user configuration.
 const fixtureEnv = { PATH: process.env.PATH, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
@@ -57,6 +60,12 @@ const server = createServer(async (req, res) => {
 			const pair = groups.find((g) => g.records.filter((r) => r.content.includes('Zephyr release notes')).length === 2);
 			answer = JSON.stringify({ operations: pair ? [{ op: 'merge', group: pair.group, ids: pair.records.filter((r) => r.content.includes('Zephyr release notes')).map((r) => r.id),
 				kind: 'project_state', content: '[done] Zephyr release notes for the version 2 rollout plan drafted, then reviewed by docs.' }] : [] });
+		} else if (summarizing && relayed) {
+			answer = `## Constraints & Preferences\n- ${relayed}\n## Progress\n### Done\n- The footer is fixed, part ${++compactions}`;
+		} else if (semantic && relayed) {
+			// Says all it reads in a summary, and nothing of a message by itself: what comes back came from the summary.
+			const { source } = JSON.parse(text(input.messages.at(-1).content));
+			answer = JSON.stringify({ memories: source.kind === 'summary' && source.content.includes(relayed) ? [{ kind: 'preference', content: relayed }] : [] });
 		} else if (summarizing && block) {
 			answer = '## Goal\nA synthetic fix.\n## Constraints & Preferences\n- The user wants the full check run before every pull request\n- The user wants pnpm used for installs\n## Progress\n### Done\n- Synthetic fix written';
 		} else if (summarizing) {
@@ -140,9 +149,9 @@ async function stopChild() {
 	const kill = setTimeout(() => child.kill('SIGKILL'), 2000);
 	try { await closed; } finally { clearTimeout(terminate); clearTimeout(kill); }
 }
-async function startChild(cwd, agent = agentDir) {
+async function startChild(cwd, agent = agentDir, more = ['--no-session']) {
 	output = ''; errors = ''; childClosed = false; processError = undefined;
-	child = spawn(process.env.PI_TEST_BINARY ?? 'pi', ['--mode', 'rpc', '--no-session', '--no-extensions', '--tools', 'bash,memory_recall', '-e', fileURLToPath(new URL('../src/index.ts', import.meta.url))], {
+	child = spawn(process.env.PI_TEST_BINARY ?? 'pi', ['--mode', 'rpc', ...more, '--no-extensions', '--tools', 'bash,memory_recall', '-e', fileURLToPath(new URL('../src/index.ts', import.meta.url))], {
 		cwd, env: { ...fixtureEnv, HOME: dir, PI_CODING_AGENT_DIR: agent, PI_OFFLINE: '1', PI_SUBAGENT_AGENT_ID: '' }, stdio: ['pipe', 'pipe', 'pipe'],
 	});
 	child.on('error', (error) => { processError = error; });
@@ -448,7 +457,51 @@ try {
 	await waitFor(() => output.includes('Resident block so far: shown in 1 session(s); a line it showed came up again in the same session 2 time(s), your own words found in 1 of them'), '/memory status line about the block');
 	assert.equal(output.split('Your habits now stand in front of every session (2 lines here').length, 2, 'said once, over three prompts');
 	assert.equal(output.includes('extension_error'), false);
-	console.log('PASS: the resident block on by default, in every prompt, with the person\'s own turns learned from after a compaction, background learning usage in session totals (Pi 1.8+), post-compaction follow-ups, summary versioning across real compactions, dreaming merge/undo/no-redo on a real host, export and backup from a running host, natural requirement capture, early commit/push evidence after 12 diagnostics, project-name update nomination, partial acceptance preserved, learning diagnostics, evidence labels, feedback/quarantine without paid learning, read-only memory_recall round trip, real Pi model/auth, cross-session recall, natural-language questions, multi-hop focus/subject matching, unknown-topic barriers, explain diagnostics, no recall-time learning calls, topic switch, provenance, forget, tool-backed progress update, failed push not called success, automatic startup/timer recovery, no approval.');
+	await stopChild();
+
+	// K13: what another extension sends, in a session that is saved. Who sent a message is not in the session, so the
+	// next Pi process must know it from the store: after a restart, and in a fork, which is another session.
+	relayed = 'Always use npm to install packages in the Atlas repository';
+	const relayAgent = join(dir, 'agent-relay'), relayState = join(relayAgent, 'agent-suite', 'memory-evolution'), projectD = join(dir, 'project-d'), sessions = join(dir, 'sessions'), extension = join(dir, 'relay.ts');
+	for (const path of [relayAgent, projectD]) mkdirSync(path, { recursive: true });
+	for (const file of ['models.json', 'settings.json']) writeFileSync(join(relayAgent, file), readFileSync(join(agentDir, file)));
+	writeFileSync(extension, "export default (pi) => { pi.registerCommand('relay', { description: 'Sends the text as a user message', handler: async (args) => { pi.sendUserMessage(args); } }); };\n");
+	const relayStore = (fn) => { const into = new MemoryStore(relayState); try { return fn(into); } finally { into.close(); } };
+	relayStore((into) => {
+		into.capture({ id: 'user:before:1:x', scope: realpathSync(projectD), kind: 'user', content: `${relayed}.`, createdAt: new Date(Date.now() - 60_000).toISOString() });
+		into.finishEvolution(into.beginEvolution('user:before:1:x'), [{ kind: 'preference', content: relayed }], 'memory-test/memory-test');
+		into.act(into.readMemories()[0].id, 'forget');
+	});
+	const relay = (...more) => startChild(projectD, relayAgent, ['--session-dir', sessions, '-e', extension, ...more]);
+	/** Compacts, and tells whether the forgotten line is back and whether the summary is of a session nobody typed in. */
+	const compacted = async () => {
+		const { sessionId } = await rpc({ type: 'get_state' });
+		const db = openDatabase(join(relayState, 'memory.sqlite'));
+		try {
+			const filed = () => db.prepare('SELECT id, state, data FROM sources WHERE id LIKE ? ORDER BY rowid DESC').all(`compact:${sessionId}:%`);
+			const last = filed()[0]?.id;
+			await rpc({ type: 'compact' });
+			await waitFor(() => filed()[0]?.id !== last && filed()[0]?.state === 'done', 'the summary to be learned from');
+			return [relayStore((into) => into.readMemories().some((m) => m.content.includes('npm') && m.status !== 'forgotten')), JSON.parse(filed()[0].data).automated === true];
+		} finally { db.close(); }
+	};
+	await relay();
+	await ask(`/relay Fix the footer. ${relayed}.`);
+	await ask('/relay Go on.');
+	const { sessionFile } = await rpc({ type: 'get_state' });
+	await stopChild();
+	await relay('--fork', sessionFile);
+	assert.deepEqual(await compacted(), [false, true], 'a fork: what the extension sent is not the person saying it again, and nobody typed there');
+	await stopChild();
+	await relay('--session', sessionFile);
+	assert.deepEqual(await compacted(), [false, true], 'the same session, Pi started again');
+	await ask(`${relayed}, as before.`);
+	await ask('/relay Go on.');
+	await stopChild();
+	await relay('--session', sessionFile);
+	assert.deepEqual(await compacted(), [true, false], 'the person typed it there, before another restart');
+	assert.equal(output.includes('extension_error'), false);
+	console.log('PASS: the resident block on by default, in every prompt, with the person\'s own turns learned from after a compaction, background learning usage in session totals (Pi 1.8+), post-compaction follow-ups, summary versioning across real compactions, dreaming merge/undo/no-redo on a real host, export and backup from a running host, natural requirement capture, early commit/push evidence after 12 diagnostics, project-name update nomination, partial acceptance preserved, learning diagnostics, evidence labels, feedback/quarantine without paid learning, read-only memory_recall round trip, real Pi model/auth, cross-session recall, natural-language questions, multi-hop focus/subject matching, unknown-topic barriers, what another extension sent known after a restart and in a fork, explain diagnostics, no recall-time learning calls, topic switch, provenance, forget, tool-backed progress update, failed push not called success, automatic startup/timer recovery, no approval.');
 } finally {
 	store?.close();
 	await stopChild();

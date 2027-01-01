@@ -31,6 +31,7 @@ import { dayBook, type SourceDay } from './data-days.ts';
 import { appliesHere } from './resident.ts';
 import { draftsOf, saidAgain, saysNothing, settledOn, stillSaid, withoutRefused, type Refused, type Since, type Typed } from './refused.ts';
 import { addHostTotals, parseHostTotals, type HostTotals } from './host-counts.ts';
+import { parseProgramMessages, programMessagesText, withProgramMessage, type ProgramMessages } from './program-messages.ts';
 import { copiesIn, KEPT_METADATA, KEPT_TABLES, Overtaken, parseEraseMark, type Erased, type EraseMark } from './erase.ts';
 
 export type RetryMode = boolean | 'auto' | 'fallback';
@@ -442,6 +443,8 @@ export class MemoryStore {
 				// F44: what older releases captured does not say who was talking. Once, with nothing captured yet: from the start.
 				if (!this.db.prepare("SELECT 1 FROM metadata WHERE key='speakers_since'").get()) this.db.prepare("INSERT INTO metadata VALUES ('speakers_since',?)")
 					.run(new Date(this.db.prepare("SELECT 1 FROM sources LIMIT 1").get() ? Date.now() : 0).toISOString());
+				// Nor does a session say which of its messages a program sent: known from here on.
+				if (!this.db.prepare("SELECT 1 FROM metadata WHERE key='program_messages'").get()) this.saveProgramMessages({ since: Date.now(), sent: new Map() });
 				this.db.prepare("INSERT INTO metadata VALUES ('schema',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(SCHEMA_VERSION);
 			});
 			this.reRedact();
@@ -1861,6 +1864,21 @@ export class MemoryStore {
 		}
 		for (const session of typed) automated.delete(session);
 		return automated;
+	}
+	/** The messages no person typed, as far as they are known (program-messages.ts). */
+	programMessages(): ProgramMessages {
+		const text = String(this.db.prepare("SELECT value FROM metadata WHERE key='program_messages'").get()?.value);
+		// Nothing readable: nothing is known up to now.
+		if (this.programs?.text !== text) this.programs = { text, known: parseProgramMessages(text) ?? { since: Date.now(), sent: new Map() } };
+		return this.programs.known;
+	}
+	noteProgramMessage(key: string, at: number): void {
+		if (!Number.isSafeInteger(at) || this.programMessages().sent.has(key)) return;
+		this.transaction(() => this.saveProgramMessages(withProgramMessage(this.programMessages(), key, at)));
+	}
+	private programs?: { text: string; known: ProgramMessages };
+	private saveProgramMessages(known: ProgramMessages): void {
+		this.db.prepare("INSERT INTO metadata VALUES ('program_messages',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(programMessagesText(known));
 	}
 	/** F44: a release before `since` may have filed a program's words as the person's, a brief to a subagent for one, so
 	 * a session counts for a newly inferred habit only when its first source is not from before then. One with no source

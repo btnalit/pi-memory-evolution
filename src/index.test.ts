@@ -99,9 +99,9 @@ test('dreaming starts by itself only once Pi is idle and learning has nothing to
 		assert.equal(s.dreamRuns(1)[0]!.data.manual,false);
 	}finally{s.close();}
 },async()=>({model:'test/active',text:'{"operations":[]}'}),{},{pollMs:10,dreamIdleMs:30,dreamScanMs:0}));
-test('factory has no filesystem writes; eight relevant hooks, no approval/signal machinery',()=>fixture(async({stateDir,hooks})=>{
+test('factory has no filesystem writes; nine relevant hooks, no approval/signal machinery',()=>fixture(async({stateDir,hooks})=>{
 	assert.equal(existsSync(stateDir),false);
-	assert.deepEqual([...hooks.keys()],['session_start','session_compact','input','agent_end','agent_start','agent_settled','before_agent_start','session_shutdown']);
+	assert.deepEqual([...hooks.keys()],['session_start','session_compact','input','message_end','agent_end','agent_start','agent_settled','before_agent_start','session_shutdown']);
 }));
 test('subagent factory registers nothing and never creates state',()=>fixture(async({stateDir,hooks})=>{
 	assert.equal(hooks.size,0);assert.equal(existsSync(stateDir),false);

@@ -32,7 +32,11 @@ or automatic changes to project files, system configuration, skills or extension
    message of a Pi run as a program (non-terminal `-p`/`json`, started by another Pi through the
    inherited `PI_MEMORY_EVOLUTION_PID`, or a session without a UI opened in a process where one with a UI has
    started), is not the user's; such sessions' summaries are marked
-   `automated`. Pure memory lookup/inspection
+   `automated`. A session does not say who sent a message, so the store keeps a hash of its words and
+   time (metadata `program_messages`, the newest 1,000, no text and no session id), noted at
+   `message_end`, before Pi writes the message. A message that is not among them was typed, if it is no
+   older than `since`: when the store began to keep them, or what it had to drop. An older one says nothing
+   about who typed in the session. Pure memory lookup/inspection
    without a recognized work operation cannot trigger progress learning. The background
    model call for a captured source waits until Pi reports itself idle (`ctx.isIdle()`;
    without it, until this process sees no run in flight), so it never competes with a
