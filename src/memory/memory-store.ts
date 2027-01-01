@@ -1527,15 +1527,20 @@ export class MemoryStore {
 		// What this source may not teach may be out of use by now: what is filed under it would be gone with it.
 		const stands = (id: string) => { let m = now(id); for (let hops = 0; m?.supersededBy && hops < 16; hops++) m = now(m.supersededBy); return !!m && active(m); };
 		const leadsTo = (from: string, id: string) => { for (let m = now(from), hops = 0; m?.supersededBy && hops < 16; m = now(m.supersededBy), hops++) if (m.supersededBy === id) return true; return false; };
-		// A line of this source that the reply words anew: what it says there.
-		const worded = (id: string) => { const m = shown.get(id), by = m?.sourceEntryId === run.source.id ? now(id)?.supersededBy : undefined; return by === undefined ? m : now(by); };
+		const left = (id: string): string => { const m = now(id); return m && folded(m) ? left(m.supersededBy!) : id; }; // no circle: `leadsTo`
 		for (const pair of pairs) {
-			let draft = worded(pair.id), whole = worded(pair.as);
-			if (!draft || !whole || draft.id === whole.id || firm(draft) || draft.notMine || whole.notMine || cannotBeSame(draft, whole)) continue;
-			// Where the reply put another value in the place of one of them, the other goes the same way, unless it was said after this source. Of two
-			// that only summaries say, the one said last stands, or the thing would count as said earlier than it was.
-			const [gone, other] = [draft, whole].map((m) => !active(now(m.id)!));
-			if ((gone || other) && run.newer?.includes((gone ? whole : draft).id)) continue;
+			let draft = shown.get(pair.id), whole = shown.get(pair.as);
+			if (!draft || !whole || draft === whole || draft.notMine || whole.notMine || cannotBeSame(draft, whole)) continue;
+			// Where the reply put one of them out of use, for other words or another value, the other goes the same way. One said after this source
+			// does not: it holds, and what the reply says instead gives way to it, without counting as the same, which nobody said of it.
+			const [gone, other] = [draft, whole].map((m) => !active(now(m.id)!)), stays = gone ? whole : draft;
+			if ((gone || other) && run.newer?.includes(stays.id)) {
+				const said = now(now((gone ? draft : whole).id)!.supersededBy ?? "");
+				if (said?.sourceEntryId === run.source.id) after.set(said.id, { ...said, status: "forgotten", updatedAt: run.source.createdAt, revision: said.revision + 1, supersededBy: left(stays.id) });
+				continue;
+			}
+			if (firm(draft)) continue;
+			// Of two that only summaries say, the one said last stands, or the thing would count as said earlier than it was.
 			if (!firm(whole) && (gone || other ? gone : draft.sourceEntryId !== run.source.id && this.saidAt(draft) > this.saidAt(whole))) [draft, whole] = [whole, draft];
 			const { id } = draft, as = whole.id, current = after.get(id) ?? draft;
 			if (!active(current) || leadsTo(as, id) || !stands(as)) continue;
@@ -1545,7 +1550,6 @@ export class MemoryStore {
 			if (counted && draft.sourceEntryId === run.source.id) confirmed.add(as);
 		}
 		// Where that one was filed under another in turn, it counts for the one that is left.
-		const left = (id: string): string => { const m = now(id); return m && folded(m) ? left(m.supersededBy!) : id; }; // no circle: `leadsTo`
 		for (const one of filed) { if (confirmed.has(one.into)) confirmed.add(left(one.into)); one.into = left(one.into); }
 		return filed;
 	}

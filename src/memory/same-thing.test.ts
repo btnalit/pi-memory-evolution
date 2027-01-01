@@ -431,6 +431,32 @@ test('and where the reply puts one of them out of use for another value, the oth
 		learn(s, summary(1, SAID)); learn(s, summary(30, DRAFT));
 		tick(typed(40, ''));
 		learn(s, { ...summary(20, NOW), id: 'compact:c41:1' }, [{ content: PNPM, names: SAID }], { [DRAFT]: SAID });
-		assert.ok(holds(s).includes(DRAFT));
+		assert.deepEqual(holds(s), [DRAFT, NOW].sort());
+	}));
+	// The reply may word a line of this source anew, or take it for a change: it is asked for no more than that the line goes. So what it
+	// says instead is never filed as a wording of what the line was the same as: that would lose a change, and forget it with the other.
+	for (const theirs of [false, true]) for (const since of [false, true]) for (const turned of [false, true]) await t.test(`its own line; ${theirs ? 'they said' : 'a summary has'} the other ${since ? 'since' : 'before'}${turned ? ', named first' : ''}`, using((s) => {
+		const minute = since ? 30 : 1;
+		if (theirs) say(s, minute, SAID); else learn(s, summary(minute, SAID));
+		tick(typed(40, ''));
+		learn(s, { ...summary(20, DRAFT), id: 'compact:c41:1' }, [{ content: PNPM, names: DRAFT }], turned ? { [SAID]: DRAFT } : { [DRAFT]: SAID });
+		const stands = holds(s);
+		assert.deepEqual([stands.includes(SAID), stands.includes(PNPM), stands.includes(DRAFT)], [theirs || since, !since, false]);
+		assert.equal(find(s, PNPM)?.sameAs, undefined);
+	}));
+	// Of two that have it since, one goes under the other first. What the reply says instead gives way to the one that is left.
+	await t.test('its own line, and two since', using((s) => {
+		learn(s, summary(30, SAID)); learn(s, summary(35, OTHER));
+		tick(typed(40, ''));
+		learn(s, { ...summary(20, DRAFT), id: 'compact:c41:1' }, [{ content: PNPM, names: DRAFT }], { [SAID]: OTHER, [DRAFT]: SAID });
+		assert.deepEqual([holds(s), find(s, PNPM).supersededBy], [[OTHER], find(s, OTHER).id]);
+	}));
+	// What it says instead is on record already: it gives way all the same, but not where the person said it.
+	for (const theirs of [false, true]) await t.test(`its own line, for what ${theirs ? 'they said' : 'a summary had'} before`, using((s) => {
+		if (theirs) say(s, 1, PNPM); else learn(s, summary(1, PNPM));
+		learn(s, summary(30, SAID));
+		tick(typed(40, ''));
+		learn(s, { ...summary(20, DRAFT), id: 'compact:c41:1' }, [{ content: PNPM, names: DRAFT }], { [DRAFT]: SAID });
+		assert.deepEqual(holds(s), [...(theirs ? [PNPM] : []), SAID].sort());
 	}));
 });
