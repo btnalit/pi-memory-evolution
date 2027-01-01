@@ -847,8 +847,10 @@ export class MemoryStore {
 			// Blocked, and nothing tells why: a ledger of old forgot it (`blockLegacyForgets`).
 			if (!held.length && !turnedDown()) return undefined;
 			// With nothing in its place, and not turned down, dreaming closed it: a conversation from before that still has it. Not so
-			// one that was only held back for what is gone now.
-			if (source.kind === "summary" && !source.again?.includes(hash) && !(instead.length ? instead.every((m) => this.tellsOfLater(source, m)) : held.every((m) => m.status === "conflicted" || this.beganAfter(source, m)) || turnedDown())) return undefined;
+			// one that was only held back for what is gone now, or whose place was taken by what the person turned down.
+			const open = (m: DurableMemory) => m.status === "conflicted" || this.beganAfter(source, m)
+				|| !!m.supersededBy && !!this.textsActedOn().get(fingerprint(this.lastOf(m.supersededBy)?.content ?? ""))?.some((g) => !g.all && g.was.scope === m.scope);
+			if (source.kind === "summary" && !source.again?.includes(hash) && !(instead.length ? instead.every((m) => this.tellsOfLater(source, m)) : held.every(open) || turnedDown())) return undefined;
 		}
 		// A corrected record keeps the id of its first text, so that id may be taken by another text.
 		const prior = held.find((m) => m.kind === item.kind), filed = claimId(source.scope, item.kind, item.content);
@@ -863,11 +865,16 @@ export class MemoryStore {
 	private insteadOf(m: DurableMemory): DurableMemory[] {
 		const standing = new Map<string, DurableMemory>();
 		for (const id of m.supersededBy ? [m.supersededBy] : m.conflictsWith ?? []) {
-			let by = this.get(id);
-			for (let hops = 0; by && !active(by) && by.supersededBy && hops < 16; hops++) by = this.get(by.supersededBy);
+			const by = this.lastOf(id);
 			if (by && active(by)) standing.set(by.id, by);
 		}
 		return [...standing.values()];
+	}
+	/** The record at the end of the line of those that took each other's place, or the first one in use. */
+	private lastOf(id: string): DurableMemory | undefined {
+		let by = this.get(id);
+		for (let hops = 0; by && !active(by) && by.supersededBy && hops < 16; hops++) by = this.get(by.supersededBy);
+		return by;
 	}
 	/** When what a record holds was last said, or held right by the person; not when dreaming last worded it. What a
 	 * summary told was said by the newest thing it tells of, however long after that it was written. */

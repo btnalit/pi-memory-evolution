@@ -161,6 +161,20 @@ test('dreaming closed it with nothing in its place: a later conversation may hav
 	assert.deepEqual(inUse(), [NPM]);
 }));
 
+test('what took its place was turned down, not it: a conversation from before has it again, in the same words as in others; not after they forgot everything', using(({ s, say, sum, of, inUse, later }) => {
+	const before = Date.now() - HOUR, P1 = 'The staging database listens on port 7443.', P2 = 'The staging database listens on port 7444.', P1_OTHER = 'Port 7443 is where the staging database listens.';
+	for (const [n, text] of [P1, P1_OTHER, P1].entries()) {
+		const taught = `${text.slice(0, -1)} (${n}).`;
+		say(`user:a:${n}`, taught, [taught]);
+		say(`user:b:${n}`, P2, [P2], of(taught));
+		assert.deepEqual(inUse(), [P2]);
+		if (n < 2) later(() => s.act(of(P2)!.id, 'forget')); else later(() => s.forgetAll());
+		sum(`compact:old:${n}`, taught, [taught], undefined, { earliest: () => before });
+		assert.deepEqual(inUse(), n < 2 ? [taught] : [], `${n}`);
+		if (n < 2) later(() => s.act(of(taught)!.id, 'forget'));
+	}
+}));
+
 test('set aside because a summary may not change what they typed, it stands once they say it', using(({ s, say, sum, of, inUse }) => {
 	say('user:a:1', NPM, [NPM]);
 	sum('compact:b:1', PNPM, [PNPM], of(NPM));

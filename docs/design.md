@@ -588,10 +588,11 @@ what was said now (`MemoryStore.again`):
 - **The person types it.** It stands, unless what has taken its place was said later than this message.
 - **A summary** brings back only what its reply puts in the place of the record that stands there now, by the usual rank of
   evidence, and only when its conversation is sure to tell of a later time: it began after that record was said
-  (`from`), or is the one that record is from, or the person says it there themselves (`again`). In other words, such a claim is measured
-  against the records the standing one took the place of. What a summary says was said by the newest message it tells of
-  (`until`), not when it was written. These three, and fingerprints of the words by which the person settled on something else there
-  (`settled`), are kept with the source and never sent to a model.
+  (`from`), or is the one that record is from, or the person says it there themselves (`again`). In other words, such a claim is
+  measured against the records the standing one took the place of. Where nothing stands in its place, because the person turned that
+  down, it brings it back as well; not what dreaming closed, which a conversation from before would have again each time. What a
+  summary says was said by the newest message it tells of (`until`), not when it was written. These three, and fingerprints of the
+  words by which the person settled on something else there (`settled`), are kept with the source and never sent to a model.
 - **A tool** brings back a project state by replacing the one that stands. It sees what is so now.
 
 `scripts/eval-orders` holds this against every order of what a person and their conversations can do about one thing, in the same words

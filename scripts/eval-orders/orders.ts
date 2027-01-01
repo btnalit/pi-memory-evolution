@@ -60,8 +60,7 @@ interface Truth {
 	down: Map<string, number>;
 	/** When they forgot everything, and what was known by then. */
 	cleared: number; known: string[];
-	/** What went with nothing left in its place, though the person did not turn it down, and when: dreaming put it away, or they
-	 * turned down what had replaced it. */
+	/** What dreaming put away with nothing left in its place, or went with everything, and when. */
 	closed: Map<string, number>;
 	/** What they turned down and then said again only in passing. Without a number a later summary that has it in other words is
 	 * not told from one that has another value. */
@@ -123,7 +122,7 @@ export function play(order: readonly string[], { kind, same, named = true }: Opt
 				truth.down.delete(v); truth.closed.delete(v); truth.passing.delete(v);
 			};
 			/** Nothing holds any more. */
-			const goes = () => { for (const x of was.replaced) if (!was.down.has(x)) truth.closed.set(x, clock); Object.assign(truth, { value: "-", replaced: [], firm: false, at: 0, touched: 0 }); };
+			const goes = () => { Object.assign(truth, { value: "-", replaced: [], firm: false, at: 0, touched: 0 }); };
 			/** Without a number two values of one matter share all other words: one may go with the other that was turned down. */
 			const besideOne = (since: number) => was.value === "-" && kind !== "fact" && [...was.down.values()].some((at) => at > since);
 
@@ -165,7 +164,7 @@ export function play(order: readonly string[], { kind, same, named = true }: Opt
 			} else if (what === "close") {
 				event = store.applyDream([{ ...standing, status: "forgotten", revision: standing.revision + 1 }], new Map([[standing.id, standing.revision]]), "local", "Dream 12345678 hygiene: fragments=1");
 				if (!event) return end({ idle: true });
-				goes(); truth.closed.set(was.value, clock);
+				goes(); for (const x of [was.value, ...was.replaced]) if (!was.down.has(x)) truth.closed.set(x, clock);
 			} else if (what === "clear") {
 				event = store.forgetAll().at(-1);
 				goes(); Object.assign(truth, { cleared: clock, known: [...new Set(store.readMemories().map((m) => valueOf(m.content)))], closed: new Map() });
