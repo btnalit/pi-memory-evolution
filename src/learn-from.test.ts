@@ -213,6 +213,7 @@ test("what another extension sent is not the person's words", () => erased(async
 	await p.turn('Look at the logs.');
 	await p.fire('input', { source: 'extension', text: `Continue: always deploy ${OLD}.` });
 	await p.fire('before_agent_start', { prompt: `Continue: always deploy ${OLD}.`, systemPrompt: 'S' });
+	old.now = Date.now();
 	const sent = old.add({ role: 'user', content: `Continue: always deploy ${OLD}.` });
 	await p.fire('agent_end', { messages: [sent] }); await p.fire('agent_settled');
 	await p.compact(SUMMARY); await p.settled();

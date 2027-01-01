@@ -44,7 +44,8 @@ test('a remark in passing is learned from only where it may change something no 
 		const before = kept().length;
 		await hooks.get('input')({ type: 'input', text, source }, ctx);
 		await hooks.get('before_agent_start')({ prompt: text, systemPrompt: 'base' }, ctx);
-		await hooks.get('agent_end')({ messages: [{ role: 'user', timestamp: clock += 1000, content: text }] }, ctx);
+		// What an extension sends is made into a message after that; the person's messages are all of an hour ago here.
+		await hooks.get('agent_end')({ messages: [{ role: 'user', timestamp: source === 'extension' ? Date.now() : clock += 1000, content: text }] }, ctx);
 		await hooks.get('agent_settled')({ aborted: false }, ctx);
 		const now = kept().slice(before);
 		assert.ok(now.length < 2, text);

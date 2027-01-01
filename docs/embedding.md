@@ -821,7 +821,8 @@ no question here, no `/memory` command for it and no tool the agent could call. 
 - **What stays** is what model calls cost and which models are resting, or erasing would be a way around the call
   limits; no text, and nothing that tells what a call was about. The time of the erase stays, and `/memory status` and
   [`status()`](#how-the-memory-is-doing) show it. In the store of a standalone install the time its person was told
-  about the resident block stays too.
+  about the resident block stays too. So do the hashes, with their times, of the newest 1,000 messages that other extensions or
+  programs sent: a conversation from before that is gone on with must still not take their words for the person's.
 - **`scrubbed`** says whether the database file is clean too. When it is `false`, another process was reading: the
   records are gone and nothing can read them back through memory, but old text may still be in free parts of the file.
   Whoever opens the store next cleans it, a Pi process or `openMemoryAdmin()`; `/memory status` says so until then.

@@ -24,6 +24,7 @@ import { evolveRouted, routeCandidates, modelKey } from './memory/scheduler.ts';
 import { HeldBack } from './memory/evolution.ts';
 import { localityOf } from "./memory/locality.ts";
 import { clipBytes, fingerprint, redact } from "./memory/privacy.ts";
+import { MAX_PROGRAM_MESSAGES, messageKey } from "./memory/program-messages.ts";
 import { completeMemory, HEADER_VALUE, isReservedHeader, RESERVED_HEADER_PREFIXES, RESERVED_HEADERS, type CompleteMemory, type UsageSink } from "./adapter/pi-api.ts";
 import { NOTICE_COOLDOWN_MS, RECOVERY_POLL_MS, ROUTE_CODES, EvolutionError, failureCode } from "./memory/recovery.ts";
 import { modelLabel } from './memory/diagnostics.ts';
@@ -383,10 +384,13 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		const scripted = mode !== undefined ? mode === "print" || mode === "json" : ctx.hasUI === false;
 		return scripted && (processMarks[UI_SEEN] === true || (!tty.stdin && !tty.stdout));
 	};
-	/** Sessions this process saw a prompt for, whether any of those came from the user, the (normalized)
-	 * texts other extensions sent there not yet seen as a message, and the messages already matched to
-	 * one (so a replay is still theirs). A Pi without the `input` event leaves this empty. */
-	const voices = new Map<string, { human: boolean; sent: string[]; theirs: string[] }>();
+	/** Sessions this process saw a prompt for, since when, whether any of those came from the user, and the
+	 * (normalized) texts other extensions sent there, with the time, not yet seen as a message. A Pi without
+	 * the `input` event leaves this empty. */
+	const voices = new Map<string, { from: number; human: boolean; sent: { text: string; at: number }[] }>();
+	/** The messages matched to one of those, by `messageKey`. The store has them too, for the processes after
+	 * this one (`programMessages`); here they are known even if it could not be written. */
+	const theirs = new Set<string>();
 	const sessionOf = (ctx: ExtensionContext): string | undefined => { try { return ctx.sessionManager.getSessionId(); } catch { return undefined; } };
 	/** Records this process showed the agent in each session, by the digest or memory_recall: a later
 	 * summary of that session saying one again is the agent's echo, not the person saying it again, so it
@@ -402,15 +406,30 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		for (const key of shownIn.keys()) { if (shownIn.size <= SHOWN_SESSIONS) break; shownIn.delete(key); }
 	};
 	const shownTo = (ctx: ExtensionContext): Iterable<string> => shownIn.get(sessionOf(ctx) ?? "") ?? [];
-	/** A session nobody typed in: a program's run, or one only other extensions prompted. Its summaries
-	 * are still learned from, but never count as the user's habits. */
+	/** The user messages of this session's branch, oldest first; none where the host cannot show it. */
+	const userMessages = (ctx: ExtensionContext): { id: string; text: string; at: number }[] => {
+		const manager = ctx.sessionManager as { getBranch?: () => { id: string; type: string; message?: { role?: string; content?: unknown; timestamp?: number } }[] };
+		if (typeof manager.getBranch !== "function") return [];
+		return manager.getBranch().filter((e) => e.type === "message" && e.message?.role === "user")
+			.map(({ id, message }) => ({ id, text: normalize(userText(message!.content)).trim(), at: Number(message!.timestamp) }));
+	};
+	/** A session nobody typed in: a program's run, or one only programs and other extensions prompted. Its
+	 * summaries are still learned from, but never count as the user's habits. What was said before this
+	 * process saw a prompt here, the messages themselves tell; one older than what is known of them tells nothing. */
 	const automated = (ctx: ExtensionContext): boolean => {
 		if (programProcess(ctx)) return true;
 		const voice = voices.get(sessionOf(ctx) ?? "");
-		return !!voice && !voice.human;
+		if (voice?.human) return false;
+		let sent = !!voice;
+		try {
+			for (const { text, at } of userMessages(ctx)) {
+				if (voice && at >= voice.from) break;
+				if (sentByProgram(ctx, text, at)) sent = true;
+				else if (at >= getStore().programMessages().since) return false;
+			}
+		} catch { /* as far as this process knows */ }
+		return sent;
 	};
-	/** Whether a user message is one another extension sent: each text it sent matches one message, so
-	 * the same words typed by the user later are still theirs. */
 	/** Whether the host can give a session's own turns (its branch): the resident block needs them (F17 convention 5). */
 	const hasTurns = (ctx: ExtensionContext): boolean => {
 		try { return typeof (ctx.sessionManager as { getBranch?: unknown }).getBranch === "function"; } catch { return false; }
@@ -420,31 +439,26 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	const ownWords = (ctx: ExtensionContext, since?: number): OwnWords[] => {
 		if (programProcess(ctx)) return [];
 		try {
-			const manager = ctx.sessionManager as { getBranch?: () => { id: string; type: string; message?: { role?: string; content?: unknown; timestamp?: number } }[] };
-			if (typeof manager.getBranch !== "function") return [];
-			const words: OwnWords[] = [];
-			for (const { id, type, message } of manager.getBranch()) {
-				if (type !== "message" || message?.role !== "user") continue;
-				const text = normalize(userText(message.content)).trim();
-				if (!text || /^\/[^\s/]+(?:\s|$)/u.test(text) || sentByExtension(ctx, text, Number(message.timestamp))) continue;
-				words.push({ entry: id, text, at: Number(message.timestamp) });
-			}
-			return since === undefined ? words : words.filter((w) => w.at >= since);
+			return userMessages(ctx).filter(({ text, at }) => text && !/^\/[^\s/]+(?:\s|$)/u.test(text) && !sentByProgram(ctx, text, at))
+				.map(({ id, text, at }) => ({ entry: id, text, at })).filter((w) => since === undefined || w.at >= since);
 		} catch { return []; }
 	};
 	/** The same, for checking learning's quotes (F17 conventions 3, 7). The store keeps them only for a
 	 * session that showed the block, redacted and bounded. */
 	const personTurns = (ctx: ExtensionContext, since?: number): string[] => ownWords(ctx, since).map((w) => w.text);
-	const sentByExtension = (ctx: ExtensionContext, text: string, at: number): boolean => {
-		const voice = voices.get(sessionOf(ctx) ?? "");
-		if (!voice) return false;
-		const key = `${at}\u0000${text.trim()}`;
-		if (voice.theirs.includes(key)) return true;
-		const index = voice.sent.indexOf(text.trim());
-		if (index < 0) return false;
-		voice.sent.splice(index, 1);
-		voice.theirs.push(key);
-		if (voice.theirs.length > EXTENSION_TEXTS) voice.theirs.shift();
+	/** Whether no person typed a user message: another extension sent it, or a program did in a run before this
+	 * one. Each text an extension sends is one message, made after it was sent, so the same words typed by the
+	 * user, before or after, are still theirs. Pi may put a note on its images below the text. */
+	const sentByProgram = (ctx: ExtensionContext, text: string, at: number): boolean => {
+		const key = messageKey(text, at);
+		if (theirs.has(key)) return true;
+		const sent = voices.get(sessionOf(ctx) ?? "")?.sent ?? [], said = text.trim();
+		const index = sent.findIndex((s) => at >= s.at && (said === s.text || said.startsWith(`${s.text}\n\n[Image`.trimStart())));
+		if (index < 0) return getStore().programMessages().sent.has(key);
+		sent.splice(index, 1);
+		theirs.add(key);
+		for (const old of theirs) { if (theirs.size <= MAX_PROGRAM_MESSAGES) break; theirs.delete(old); }
+		try { getStore().noteProgramMessage(key, at); } catch (error) { report(ctx, error); }
 		return true;
 	};
 	// How the digest and memory_recall word evidence: a host gets provenance words it can show its
@@ -1001,7 +1015,8 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	// interrupted and dropped the run that finished the work as `no-user`. So runs are collected here
 	// and read once, at `agent_settled`, when Pi promises no further run for this prompt.
 	let busy = false, settledSeen = false, lastTurnAt = Date.now(), lastDreamScan = 0;
-	let pendingTurn: { prompt?: { text: string; at: number }; messages: TurnMessage[]; ctx?: ExtensionContext } | undefined;
+	type TurnPrompt = { text: string; at: number; /** Another extension sent it. */ sent?: boolean };
+	let pendingTurn: { prompt?: TurnPrompt; messages: TurnMessage[]; ctx?: ExtensionContext } | undefined;
 	const canAskIdle = (ctx: ExtensionContext) => typeof (ctx as { isIdle?: unknown }).isIdle === "function";
 	// Pi 0.85+ reports idleness itself, covering retries, compaction and queued continuations; a
 	// context without it falls back to this process's own view of the turn.
@@ -1048,15 +1063,16 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		const tail = ownWordsTail(ctx, () => getStore().tailAnchors(), words, start, compaction);
 		return tail && getStore().capture({ ...tail, scope: scopeOf(ctx), kind: "summary", ...(automated(ctx) ? { automated: true as const } : {}) }, { shown: shownTo(ctx), turns: words.map((w) => w.text), said: () => words, earliest: () => start }) ? tail.id : undefined;
 	};
-	const learnFromTurn = (ctx: ExtensionContext, collected: readonly TurnMessage[], prompt?: { text: string; at: number }) => {
+	const learnFromTurn = (ctx: ExtensionContext, collected: readonly TurnMessage[], prompt?: TurnPrompt) => {
 		const start = learningStart(ctx);
 		if (start === false) { lastLearning = diagnosticText({ stage: "skipped", reason: "the host's learnFrom gave no usable time" }); return; }
 		// A run that threw before any message was kept reports only its failure message, so the user's
 		// prompt (recorded at before_agent_start) stands in for the message Pi did not repeat.
 		// The prompt was normalized when recorded; the collected user messages are normalized here, so
 		// learning cues, source text and progress inspection never see a host's routing marker.
-		const messages: TurnMessage[] = prompt && !collected.some((m) => m.role === "user")
-			? [{ role: "user", content: prompt.text, timestamp: prompt.at } as TurnMessage, ...collected]
+		const standIn = collected.some((m) => m.role === "user") ? undefined : prompt;
+		const messages: TurnMessage[] = standIn
+			? [{ role: "user", content: standIn.text, timestamp: standIn.at } as TurnMessage, ...collected]
 			: collected.map((m) => m.role === "user" ? { ...m, content: normalize(userText(m.content)) } as TurnMessage : m);
 		let capturedStatements = 0;
 		const intents: string[] = [];
@@ -1066,7 +1082,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			if (message.role !== "user" || !Number.isFinite(message.timestamp)) continue;
 			if (start !== undefined && message.timestamp < start) { intents.push("before-start"); continue; }
 			const content = typeof message.content === "string" ? message.content : message.content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
-			if (program || sentByExtension(ctx, content, message.timestamp)) { intents.push("program"); continue; }
+			if (program || sentByProgram(ctx, content, message.timestamp) || (standIn?.sent && message === messages[0])) { intents.push("program"); continue; }
 			const feedback = feedbackCue(content);
 			const id = `user:${ctx.sessionManager.getSessionId()}:${message.timestamp}:${fingerprint(redact(content))}`;
 			if (feedback) {
@@ -1236,17 +1252,27 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			void enqueue(id, ctx);
 		}
 	}));
-	// Who sent each prompt: Pi 1.x tells extensions before the prompt runs. Nothing is changed or stored here.
+	// Who sent each prompt: Pi tells extensions before the prompt runs. Nothing is changed or stored here.
 	pi.on("input", guard((event, ctx) => {
 		const session = sessionOf(ctx);
 		if (session === undefined) return;
-		const voice = voices.get(session) ?? { human: false, sent: [], theirs: [] };
+		const voice = voices.get(session) ?? { from: Date.now(), human: false, sent: [] };
 		voices.set(session, voice);
 		if (event.source !== "extension") { if (!programProcess(ctx)) voice.human = true; return; }
 		const text = normalize(typeof event.text === "string" ? event.text : "").trim();
-		if (!text) return;
-		voice.sent.push(text);
+		if (!text && !event.images?.length) return;
+		voice.sent.push({ text, at: Date.now() });
 		if (voice.sent.length > EXTENSION_TEXTS) voice.sent.shift();
+	}));
+	// And here it is a message, before Pi writes it to the session, where nothing says who sent it: kept at
+	// once, as this process may end before the turn does. Of a program's run, only where the session is saved.
+	pi.on("message_end", guard((event, ctx) => {
+		if (event.message.role !== "user") return;
+		const program = programProcess(ctx);
+		if (program ? !ctx.sessionManager.getSessionFile?.() : !voices.get(sessionOf(ctx) ?? "")?.sent.length) return;
+		const text = normalize(userText(event.message.content)).trim(), at = event.message.timestamp;
+		if (program) getStore().noteProgramMessage(messageKey(text, at), at);
+		else sentByProgram(ctx, text, at);
 	}));
 	pi.on("agent_end", guard((event, ctx) => {
 		lastTurnAt = Date.now();
@@ -1275,7 +1301,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		const empty = !promptText.trim();
 		// /memory explain describes the latest prompt, not an earlier one this prompt replaced.
 		if (empty) lastRecall = diagnosticText({ ...(dependencies.onDigest ? { delivery: 'host' } : {}), prompt: "empty: nothing recalled", injected: 0, digestBytes: 0 });
-		pendingTurn = { messages: [], ...(empty ? {} : { prompt: { text: promptText, at: Date.now() } }) };
+		pendingTurn = { messages: [], ...(empty ? {} : { prompt: { text: promptText, at: Date.now(), sent: voices.get(sessionOf(ctx) ?? "")?.sent.some((s) => s.text === promptText.trim()) === true } }) };
 		// The digest a host may still be placing answers the previous prompt, empty or not.
 		currentDigest?.abort();
 		// The resident block goes on every prompt, an empty one too, so the front of the prompt stays the same.
