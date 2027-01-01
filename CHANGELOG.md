@@ -2,6 +2,23 @@
 
 All notable changes to pi-memory-evolution are documented here.
 
+## [0.16.1](https://github.com/btnalit/pi-memory-evolution/compare/v0.16.0...v0.16.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **profile:** check a stated rule again when the person says it again ([#181](https://github.com/btnalit/pi-memory-evolution/issues/181)) ([c7d00da](https://github.com/btnalit/pi-memory-evolution/commit/c7d00dadf1feea585512941fc680855178e2b22f))
+
+
+### Automation
+
+* bump googleapis/release-please-action from 5.0.3 to 5.0.4 in the actions-minor-patch group ([#178](https://github.com/btnalit/pi-memory-evolution/issues/178)) ([b5d79f6](https://github.com/btnalit/pi-memory-evolution/commit/b5d79f61605886d0e9c36830c3f29c3aad5aeb8f))
+
+
+### Maintenance
+
+* **deps-dev:** bump the development-minor-patch group with 2 updates ([#179](https://github.com/btnalit/pi-memory-evolution/issues/179)) ([14be01c](https://github.com/btnalit/pi-memory-evolution/commit/14be01cfdd82ea922d0dcc4cc12fe4b0a506b1e7))
+
 ## [0.16.0](https://github.com/btnalit/pi-memory-evolution/compare/v0.15.0...v0.16.0) (2026-12-25)
 
 
