@@ -10,7 +10,7 @@ test('the line of the profile ends where the rules say: every order of two acts,
 	const { orders, wrong } = await sweepProfile(2);
 	assert.ok(orders > 20, `${orders} orders`);
 	assert.deepEqual(wrong, []);
-	for (const order of ['say:A, say:B, say:A', 'say:A, line, say:A', 'say:A, record, undo', 'say:A, fix:B, say:A'])
+	for (const order of ['say:A, say:B, say:A', 'say:A, line, say:A', 'say:A, record, undo', 'say:A, fix:B, say:A', 'say:B, say:A, fix:B, undo'])
 		for (const same of [true, false]) for (const named of [true, false]) for (const each of [true, false]) {
 			const { idle, held, trail } = await playProfile(order.split(', '), { same, named, each });
 			// With no dreaming in between there is no line yet to act on.

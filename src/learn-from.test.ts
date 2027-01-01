@@ -131,6 +131,16 @@ test('what is new in an old conversation is learned at its end too, and the next
 	assert.equal(sources(stateDir).filter((s) => s.kind === 'summary').length, 2, 'opened and closed: nothing new');
 }));
 
+test('with a time to learn from, what the person forgot and then says again in passing stays in their own words that are filed', () => erased(async ({ stateDir, old, from }) => {
+	const p = await boot(old, stateDir, { learnFrom: from });
+	await p.turn('Always run the linter first in this repo.', 1, ECHO); await p.settled();
+	page(stateDir, (admin) => admin.forget(admin.list().find((m) => /linter/u.test(m.content))!.id));
+	old.now = Math.max(old.now, Date.now() + 1000);
+	await p.turn('Restart staging, and run the linter first again in this repo.', 12, ECHO);
+	await p.stop();
+	assert.deepEqual(sources(stateDir).filter((s) => s.kind === 'summary').map(said), [['U: Always run the linter first in this repo.', 'U: Restart staging, and run the linter first again in this repo.']]);
+}));
+
 test('a conversation that began after the start is learned from as before, and every one with no limit', () => erased(async ({ stateDir, from, next }) => {
 	const kept: unknown[] = [];
 	for (const learnFrom of [undefined, from, 0]) {

@@ -957,6 +957,26 @@ test('a line whose record the person forgot, or changed to something else, comes
 	})();
 });
 
+test('a line that another took the place of, and that one a third, does not come back by a message from before the third', using(async (s, dir) => {
+	const drawer = (colour: string) => `Keep the vault envelope in the ${colour} Harbor drawer`, colourOf = (text: string) => /blue|red|green/u.exec(text)![0];
+	const m = model((c, _call, all) => ({ ...whole(c), replaces: all.entries.filter((e) => colourOf(e.statement) !== colourOf(c.statement)).map((e) => e.id) }));
+	// Learning never says that they are about the same thing, so the three records stand side by side.
+	const lay = async (id: string, colour: string, days: number) => {
+		s.capture({ id, scope: '/p', kind: 'user', content: `From now on, keep the vault envelope in the ${colour} Harbor drawer.`, createdAt: ago(days) });
+		s.finishEvolution(s.beginEvolution(id)!, [{ kind: 'preference', content: drawer(colour) }], 'model');
+		for (let n = 0; n < 2; n++) await more(s, dir, m);
+	};
+	work(s);
+	for (const [colour, days] of [['blue', 9], ['red', 6], ['green', 3]] as const) {
+		await lay(`user:${colour}:1`, colour, days);
+		assert.deepEqual(profile(s), [[drawer(colour), 'explicit']], 'fixture');
+	}
+	await lay('user:late:1', 'blue', 4.5);
+	assert.deepEqual(profile(s), [[drawer('green'), 'explicit']]);
+	await lay('user:now:1', 'blue', 1);
+	assert.deepEqual(profile(s), [[drawer('blue'), 'explicit']]);
+}));
+
 test('what was typed in a session whose name begins with the name of another is not that one\'s', using(async (s) => {
 	for (const session of ['a', 'ab', 'a-b', 'b']) s.capture({ id: `user:${session}:1`, scope: '/p', kind: 'user', content: `Typed in ${session}.`, createdAt: ago(1) });
 	const typed = s.typedIn();

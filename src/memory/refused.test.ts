@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MemoryStore, type DurableMemory } from './memory-store.ts';
-import { saidAgain, saysNothing, withoutRefused } from './refused.ts';
+import { saidAgain, saysNothing, settledOn, withoutRefused } from './refused.ts';
 
 // F34, invariant I18: what the person forgot, corrected or undid is not learned again from a summary of the conversation
 // that still holds it, nor of a new one in which they did not say it again (F46). First the text alone, then what the store does with it; src/forgotten-summary.test.ts has the
@@ -13,8 +13,8 @@ import { saidAgain, saysNothing, withoutRefused } from './refused.ts';
 const record = (r: string | { content: string; searchTerms: string[] }) => (typeof r === 'string' ? { content: r } : r) as DurableMemory;
 type Records = Parameters<typeof record>[0][];
 /** `text` without what says again one of `refused`, all turned down at 10. */
-const left = (refused: Records, text: string, { records = [], inUse = [], learned = [], said = [], itself }: { records?: Records; inUse?: Records; learned?: Records; said?: { text: string; at: number }[]; itself?: boolean } = {}) =>
-	withoutRefused(refused.map((r) => ({ was: record(r), at: 10, ...(itself ? { itself } : {}) })), () => ({ records: records.map(record), inUse: inUse.map(record), said, learned: learned.map((r) => ({ was: record(r), at: 11 })) }))(text);
+const left = (refused: Records, text: string, { records = [], inUse = [], learned = [], said = [], itself, settled }: { records?: Records; inUse?: Records; learned?: Records; said?: { text: string; at: number }[]; itself?: boolean; settled?: (word: string) => boolean } = {}) =>
+	withoutRefused(refused.map((r) => ({ was: record(r), at: 10, ...(itself ? { itself } : {}), ...(settled ? { settled } : {}) })), () => ({ records: records.map(record), inUse: inUse.map(record), said, learned: learned.map((r) => ({ was: record(r), at: 11 })) }))(text);
 
 test('a line that says again what was turned down goes: reworded, in another language, or by its number alone', () => {
 	const PORT = 'Database port is 7444.', MYSQL = 'The project database is MySQL.', POSTGRES = 'The project database is Postgres.', NPM = 'Use npm to install dependencies.';
@@ -122,13 +122,15 @@ test('from a conversation that began after, only what says the thing itself goes
 });
 
 test('a line is theirs when they settled on it, in however few words; not by a remark with its subject in it, a question, or a step at hand', () => {
-	const SHORT = 'Install packages with npm', NPM = 'Install packages with npm in the Atlas repository', npm = '- Packages of the Atlas repository are installed with npm', pnpm = '- Install packages with pnpm in the Atlas repository';
+	const HOST = 'The staging database runs on host alpha', SHORT = 'Install packages with npm', NPM = 'Install packages with npm in the Atlas repository', npm = '- Packages of the Atlas repository are installed with npm', pnpm = '- Install packages with pnpm in the Atlas repository';
 	const PORT = 'The staging database listens on port 7443', port = '- Port 7443 is where the staging database listens', ZH = '提交信息用中文写';
 	for (const [refused, line, text, stays] of [
 		[NPM, npm, '还是用 npm 吧', true], [NPM, npm, "let's go back to npm", true], [NPM, npm, 'We install packages with npm in this repository', true],
 		[NPM, npm, 'npm install 报错了', false], [NPM, npm, '看看 Atlas repository 的日志', false], [NPM, npm, 'Atlas repository 的测试改到 CI 里跑', false], [NPM, npm, '现在 Atlas repository 用什么装 packages？', false], [NPM, npm, '这次先用 npm 装一下', false], [NPM, npm, '改用 pnpm', false],
 		[NPM, pnpm, '改用 pnpm', true], [NPM, pnpm, "we're on pnpm now, in CI too", true], [NPM, pnpm, '看看 Atlas repository 的日志', false],
 		[PORT, port, '端口还是 7443', true], [PORT, port, '7443 端口被占了', false], [PORT, port, 'staging database 连不上', false],
+		[HOST, '- The staging database runs on host alpha behind the VPN', '以后都走 VPN', false], [HOST, '- The staging database runs on host alpha behind the VPN', 'we moved back to alpha', true],
+		[NPM, '- Packages of Atlas are installed with npm, the logs are kept', '以后 logs 都放到 /var/log', false],
 		// The line itself, word for word, however little it has of the record.
 		['The staging server of the shop runs on branch release', "- The shop's staging server has branch main", "The shop's staging server has branch main.", true],
 		// What the line says beyond the record (the repository here) is not the choice, and another file or number is another thing.
@@ -136,6 +138,21 @@ test('a line is theirs when they settled on it, in however few words; not by a r
 		// Few words: all but one are no more than its subject.
 		[ZH, '- 写提交信息用中文', '改回中文', true], [ZH, '- 写提交信息用中文', '提交信息写短一点', false],
 	] as const) for (const itself of [true, false]) assert.equal(left([refused], line, { itself, said: [{ text, at: 11 }] }), stays ? line : '', `${refused} / ${line} / ${text}`);
+});
+
+test('a word they settled on lets a line through that is close to what they turned down, unless it says all of that, or its number', () => {
+	const settled = (word: string) => word === 'replica' || word === 'pnpm', kept = (refused: string, line: string) => left([refused], line, { itself: true, settled }) === line;
+	assert.equal(kept('Install packages with npm in the Atlas repository', 'Install packages with pnpm in the Atlas repository'), true);
+	assert.equal(kept('Install packages with npm in the Atlas repository', 'Install packages with yarn in the Atlas repository'), false);
+	assert.equal(kept('Install packages with npm', 'Install packages with npm, not pnpm'), false);
+	assert.equal(kept('The staging database listens on port 7443', 'The replica of the staging database has port 7443'), false);
+});
+
+test('the words they settled on are looked for in what was written down of it, and not where that lacks the file or number they named', () => {
+	const on = (text: string, written: string) => settledOn([{ was: record('Install packages with npm in the Atlas repository'), at: 10 }], [{ text, at: 11 }], written);
+	assert.deepEqual([on('改用 pnpm', '- Atlas 仓库改用 pnpm 装包'), on('改用 pnpm', '- 看了日志'), on('看看 pnpm', '- pnpm 的日志')], [['pnpm'], [], []]);
+	assert.deepEqual(on('以后 Nimbus 的日志放到 /var/log', '- Nimbus 用 npm 装包'), []);
+	assert.ok(on('以后 Nimbus 的日志放到 /var/log', '- Nimbus 的日志放到 /var/log').includes('nimbus'));
 });
 
 test('a line about another file is not about the one that was turned down', () => {

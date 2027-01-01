@@ -58,6 +58,8 @@ test('said again in the same words the record stands again as one newly said, an
 	assert.deepEqual(inUse(), [NPM]);
 	assert.deepEqual([back.id, back.createdAt, back.sourceEntryId, back.supersededBy, back.seen?.map(([session]) => session)], [first.id, first.createdAt, 'user:c:1', undefined, undefined], 'the same record, said in the session it is from now and no other');
 	assert.equal(of(PNPM)!.supersededBy, back.id);
+	const blocked = () => (s as unknown as { db: { prepare(q: string): { all(): { hash: string }[] } } }).db.prepare('SELECT hash FROM blocked').all().map((row) => row.hash);
+	assert.deepEqual(blocked(), [fingerprint(PNPM)], 'its text is no longer kept out, that of the other is');
 	later(() => s.undo(s.history()[0]!.id));
 	assert.deepEqual(inUse(), [PNPM]);
 }));
@@ -104,6 +106,25 @@ test('the record in words of another language stays away as well: what is learne
 	assert.match(run!.source.content, /npm/u, 'fixture: the line itself does not show it');
 	assert.deepEqual(inUse(), ['Releases go out on Tuesdays.']);
 	assert.match(s.history()[0]!.reason, /out of date=2/u);
+	// Nor in the place of what stands.
+	sum('compact:c:1', PNPM, [PNPM], undefined, { said: () => [{ text: PNPM, at: Date.now() - 1000 }] });
+	sum('compact:d:1', `- Atlas 仓库里一律用 npm 装包\n- ${PNPM}`, ['Packages in the Atlas repository are installed with npm.'], of(PNPM));
+	assert.deepEqual(inUse(), [PNPM, 'Releases go out on Tuesdays.']);
+}));
+
+test('said again in one origin it is still turned down in another, and said again in a session that is not theirs it is not said again', using(({ s, say, sum, of, inUse, later }) => {
+	const q = (id: string, kind: 'user' | 'summary', content: string, claim: string) => later(() => { s.capture({ id, scope: '/q', kind, content, createdAt: new Date().toISOString() }); const run = s.beginEvolution(id, true); if (run) s.finishEvolution(run, [{ kind: 'preference', content: claim }], 'model'); });
+	const inQ = () => s.readMemories().filter((m) => m.scope === '/q' && m.status === 'provisional').map((m) => m.content), OTHER = 'Packages in the Atlas repository are installed with npm.';
+	say('user:a:1', NPM, [NPM]);
+	q('user:q:1', 'user', NPM, NPM);
+	for (const m of s.readMemories()) later(() => s.act(m.id, 'forget'));
+	assert.deepEqual([inUse(), inQ()], [[], []]);
+	say('user:b:1', NPM, [NPM]);
+	q('compact:r:1', 'summary', `## Notes\n${OTHER}`, OTHER);
+	assert.deepEqual([inUse(), inQ()], [[NPM], []]);
+	later(() => s.disownSessions(['b']));
+	sum('compact:c:1', OTHER, [OTHER]);
+	assert.deepEqual(inUse().filter((content) => content === OTHER), []);
 }));
 
 test('what they settle on instead, in passing, is learned though it shares most words with what they forgot; not what only the summary says', using(({ s, say, sum, of, inUse, later, stored }) => {
@@ -120,6 +141,20 @@ test('what they settle on instead, in passing, is learned though it shares most 
 	s.capture({ id: 'compact:d:1', scope: '/p', kind: 'summary', content: `## Notes\n${SUMMED}`, createdAt: new Date().toISOString() }, { earliest: () => Date.now() - 60_000, ...passing('改用 pnpm') });
 	later(() => s.act(of(PNPM)!.id, 'forget'));
 	assert.equal(later(() => s.beginEvolution('compact:d:1', true)), undefined, 'nothing left in it');
+	assert.deepEqual(inUse(), []);
+}));
+
+test('turned down once more while the summary in which they said it waits, it stays turned down, whatever language that is in', using(({ s, say, of, inUse, later }) => {
+	say('user:a:1', NPM, [NPM]);
+	later(() => s.act(of(NPM)!.id, 'forget'));
+	// As if its words had shown what it speaks of.
+	for (const [id, field, hash] of [['compact:b:1', 'again', fingerprint(NPM)], ['compact:c:1', 'settled', fingerprint('pnpm')]] as const) {
+		later(() => s.capture({ id, scope: '/p', kind: 'summary', content: '## Notes\n- 装包的做法定了', createdAt: new Date().toISOString() }, { earliest: () => Date.now() - 60_000 }));
+		(s as unknown as { db: { prepare(q: string): { run(...a: string[]): void } } }).db.prepare(`UPDATE sources SET data=json_set(data,'$.${field}',json_array(?)) WHERE id=?`).run(hash, id);
+	}
+	for (const content of [NPM, PNPM]) { say(`user:d:${content.length}`, `From now on: ${content}`, [content]); later(() => s.act(of(content)!.id, 'forget')); }
+	for (const [id, content] of [['compact:b:1', 'Packages in the Atlas repository are installed with npm.'], ['compact:c:1', 'Packages in the Atlas repository are installed with pnpm.']] as const)
+		s.finishEvolution(later(() => s.beginEvolution(id, true))!, [{ kind: 'preference', content }], 'model');
 	assert.deepEqual(inUse(), []);
 }));
 
@@ -143,7 +178,7 @@ test('of two conversations the one that tells of the later time holds, however l
 	sum('compact:c:1', NPM, [NPM], of(PNPM), { earliest: at(-1), latest: at(0) });
 	assert.deepEqual(inUse(), [NPM]);
 	// A later summary of the same conversation tells of what came after its earlier one, whatever the times say.
-	sum('compact:c:2', PNPM, [PNPM], of(NPM), { earliest: at(-1), latest: at(0) });
+	sum('compact:c:2', PNPM, [PNPM], of(NPM), { earliest: at(-1), latest: at(-0.5) });
 	assert.deepEqual(inUse(), [PNPM]);
 	assert.equal(s.readMemories().length, 2);
 }));
@@ -173,6 +208,56 @@ test('what took its place was turned down, not it: a conversation from before ha
 		assert.deepEqual(inUse(), n < 2 ? [taught] : [], `${n}`);
 		if (n < 2) later(() => s.act(of(taught)!.id, 'forget'));
 	}
+}));
+
+test('a message learned late leaves what was said after it, also when the reply does not say that both are about the same thing', using(({ s, say, sum, of, inUse }) => {
+	const start = Date.now(), late = { createdAt: new Date(start + 1.5 * HOUR).toISOString() }, YARN = 'Install packages with yarn in the Atlas repository.';
+	say('user:a:1', NPM, [NPM]);
+	say('user:b:1', PNPM, [PNPM], of(NPM));
+	say('user:c:1', YARN, [YARN], of(PNPM));
+	say('user:d:1', NPM, [NPM], undefined, late);
+	assert.deepEqual(inUse(), [YARN], 'two changes later');
+	// What a summary said against it was held back; they had said so themselves before they said what stands.
+	say('user:e:1', 'Releases go out on Fridays.', ['Releases go out on Fridays.']);
+	sum('compact:f:1', 'Releases go out on Mondays.', ['Releases go out on Mondays.'], of('Releases go out on Fridays.'));
+	say('user:g:1', 'Releases go out on Mondays.', ['Releases go out on Mondays.'], undefined, late);
+	assert.deepEqual([inUse(), of('Releases go out on Mondays.')?.status], [[YARN, 'Releases go out on Fridays.'].sort(), 'conflicted']);
+}));
+
+test('what the person marked accurate holds against a message of theirs from before they did', using(({ s, say, sum, of, inUse, later }) => {
+	sum('compact:a:1', NPM, [NPM]);
+	const between = { createdAt: new Date(Date.now() + 60_000).toISOString() };
+	later(() => s.feedback(of(NPM)!.id, 'accurate'));
+	assert.deepEqual(say('user:b:1', PNPM, [PNPM], of(NPM), between)!.newer, [of(NPM)!.id]);
+	assert.deepEqual(inUse(), [NPM]);
+	// Nor does the record go by such a message that has its very words.
+	const was = of(NPM)!;
+	say('user:b:2', NPM, [NPM], undefined, between);
+	assert.deepEqual(of(NPM)!.evidence, was.evidence);
+}));
+
+test('a summary that may not change what they typed leaves the record it had before as it was', using(({ s, say, sum, of }) => {
+	say('user:a:1', NPM, [NPM]);
+	say('user:b:1', PNPM, [PNPM], of(NPM));
+	const was = of(NPM);
+	sum('compact:c:1', NPM, [NPM], of(PNPM));
+	assert.deepEqual(of(NPM), was);
+}));
+
+test('what was said before they forgot everything is not learned afterwards, whether or not there was a record, unless they take that back', using(({ s, say, of, inUse, later }) => {
+	const begin = (id: string) => later(() => s.beginEvolution(id, true));
+	say('user:a:1', NPM, [NPM]);
+	for (const n of [2, 3]) say(`user:a:${n}`, PNPM);
+	const [cleared] = later(() => s.forgetAll());
+	say('user:a:4', 'Releases go out on Fridays.', ['Releases go out on Fridays.']);
+	assert.equal(begin('user:a:2'), undefined);
+	later(() => s.undo(cleared!));
+	s.finishEvolution(begin('user:a:3')!, [{ kind: 'preference', content: PNPM, replaces: of(NPM)!.id }], 'model');
+	assert.deepEqual(inUse(), [PNPM, 'Releases go out on Fridays.']);
+	// Another origin, where nothing was learned yet.
+	s.capture({ id: 'user:z:1', scope: '/q', kind: 'user', content: NPM, createdAt: new Date().toISOString() });
+	later(() => s.forgetAll('/q'));
+	assert.equal(begin('user:z:1'), undefined);
 }));
 
 test('set aside because a summary may not change what they typed, it stands once they say it', using(({ s, say, sum, of, inUse }) => {
@@ -253,7 +338,10 @@ test('the request says which records are newer only when one is, and never the t
 	assert.ok(asked.every(({ input }) => input.existing.some((m) => m.id === of(PNPM)!.id)), 'fixture: shown each time');
 	assert.deepEqual(asked.map(({ system, input }) => [/\nNEWER: /u.test(system), input.existing.some((m) => 'newer' in m)]), [[false, false], [false, false], [true, true]]);
 	assert.equal(s.readMemories().find((m) => m.content === PNPM)!.reinforcedAt !== undefined, true);
-
+	// A claim that is broken is not made up for by those that are out of date.
+	say('user:a:5', 'Install the packages of the Atlas repository with npm.', undefined, undefined, { createdAt: new Date(Date.now() - 4.5 * HOUR).toISOString() });
+	const old = [1, 2, 3, 4].map((n) => ({ kind: 'preference', content: `${NPM} (${n})`, replaces: of(PNPM)!.id }));
+	await assert.rejects(evolve(s, 'user:a:5', host, new AbortController().signal, async () => ({ model: 'fake/model', text: JSON.stringify({ memories: [...old, { kind: 'preference', content: '' }] }) })), (error: { code?: string }) => error.code === 'invalid_output');
 	// Nor are they counted in what a call is taken to cost.
 	(host.model as unknown as { cost: object }).cost = { input: 1, output: 2, cacheRead: 1, cacheWrite: 1 };
 	for (const id of ['compact:d:1', 'compact:d:2']) { sum(id, PNPM, undefined, undefined, id.endsWith('1') ? { latest: () => Date.now() - 30_000 } : { earliest: undefined }); await ask(id); }

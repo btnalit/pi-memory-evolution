@@ -1337,7 +1337,7 @@ export class MemoryStore {
 				&& mentions(features(`${own.content} ${(own.searchTerms ?? []).join(" ")}`), shown.content, shown.searchTerms) >= RELATED_CONTAINMENT
 				&& containment(features(own.content), features(shown.content)) < 1);
 			if (run.source.kind !== "progress") for (const shown of run.candidates)
-				if (shown.kind !== "project_state" && !run.newer?.includes(shown.id) && (reaffirmed.has(shown.id) || (!targets.has(shown.id) && !spokeFor(shown)))) confirmed.add(shown.id);
+				if (shown.kind !== "project_state" && (reaffirmed.has(shown.id) || (!targets.has(shown.id) && !spokeFor(shown)))) confirmed.add(shown.id);
 			dropped.sort((a, b) => a.index - b.index);
 			const back = new Map<string, readonly SeenPair[]>();
 			// Judged over the claims the source could have taken: set-aside additions are neither kept nor broken.
@@ -2442,8 +2442,8 @@ export class MemoryStore {
 		}
 		// One learned again from evidence later than that is not turned down any more (F46): only the person brings one back. Not
 		// by what an undo brought back, which keeps its evidence, nor by words they said are not theirs.
-		if (gone.size) for (const m of this.readMemories()) {
-			const acts = m.habit || m.notMine || !m.evidence ? undefined : gone.get(fingerprint(m.content));
+		if (gone.size) for (const m of this.readMemories().filter(this.theirs())) {
+			const acts = m.habit || !m.evidence ? undefined : gone.get(fingerprint(m.content));
 			const left = acts?.filter((g) => g.was.scope !== m.scope || g.at >= Date.parse(m.evidence!.at));
 			if (left?.length) gone.set(fingerprint(m.content), left); else if (acts) gone.delete(fingerprint(m.content));
 		}
@@ -2451,9 +2451,8 @@ export class MemoryStore {
 	}
 	/** What the person turned down that a source may not teach again (F34, F46): what they turned down after all it tells of,
 	 * and for a summary also what they did since its conversation began, or before that. After they forgot everything a new
-	 * conversation may teach any of it. A tool may teach all: it sees what is so now. */
+	 * conversation may teach any of it. A tool may teach all but what they did after it looked. */
 	private refusedOf(source: Source, since = source.from === undefined ? Date.parse(source.createdAt) : Date.parse(source.from)): (TurnedDown & Refused)[] {
-		if (source.kind === "progress") return [];
 		// Not a habit dreaming found: saying no to it says nothing against the records it was counted from (patterns.ts).
 		// Nor what dreaming did, undone: the records stand again as they were read.
 		return [...this.textsActedOn().values()].flat().filter((g) => !g.was.habit && (this.sharedBlocks || g.was.scope === source.scope)
@@ -2473,19 +2472,24 @@ export class MemoryStore {
 		const again = [...new Set(told.map((g) => fingerprint(g.was.content)))].filter((hash) => !still.has(hash));
 		return { ...(again.length ? { again } : {}), ...(settled.length ? { settled } : {}) };
 	}
+	/** Whether what a record goes by was the person's: not marked as not theirs, itself or the session it was said in. */
+	private theirs(): (m: DurableMemory) => boolean {
+		const marked = this.disownedSessions();
+		return (m) => !m.notMine && (m.evidence?.basis === "manual_correction" || !marked.has(sessionOfSource(m.evidence?.sourceId ?? m.sourceEntryId) ?? ""));
+	}
 	/** What stands against leaving those out: what the person put in use or said since (`told`: in the conversation itself),
 	 * and what was learned since. */
 	private sinceRefused(source: Source, refused: readonly TurnedDown[], told: readonly Typed[] = []): Since {
 		const mine = (scope: string) => this.sharedBlocks || scope === source.scope;
 		const first = Math.min(...refused.map((g) => g.at)), kept = new Set<string>();
 		for (const row of this.db.prepare("SELECT id,scope,data FROM events WHERE json_extract(data,'$.actor')='manual' AND rowid>=?").iterate(Math.min(...refused.map((g) => g.row))))
-			for (const m of parseEvent(row.data, row.id, row.scope).after) kept.add(m.id);
-		const notTheirs = this.disownedSessions();
+			for (const m of parseEvent(row.data, row.id, row.scope).after) if (active(m)) kept.add(m.id);
+		const notTheirs = this.disownedSessions(), theirs = this.theirs();
 		const said = this.db.prepare("SELECT data FROM sources WHERE json_extract(data,'$.kind')='user' AND json_extract(data,'$.createdAt')>?").all(new Date(first).toISOString())
 			.map((row) => parseSource(row.data)).filter((s) => !s.automated && mine(s.scope) && !notTheirs.has(sessionOfSource(s.id) ?? "")).map((s) => ({ text: s.content, at: Date.parse(s.createdAt) }));
 		const all = this.readMemories().filter((m) => !m.habit && mine(m.scope)), inUse = all.filter(active);
-		const learned = all.flatMap((m) => (m.notMine || !m.evidence || Date.parse(m.evidence.at) <= first ? [] : [{ was: m, at: Date.parse(m.evidence.at) }]));
-		return { said: [...said, ...told], inUse, learned, records: inUse.filter((m) => kept.has(m.id) || (m.evidence?.basis === "user_statement" && Date.parse(m.updatedAt) >= first)) };
+		const learned = all.flatMap((m) => (!theirs(m) || !m.evidence || Date.parse(m.evidence.at) <= first ? [] : [{ was: m, at: Date.parse(m.evidence.at) }]));
+		return { said: [...said, ...told], inUse, learned, records: inUse.filter((m) => !m.notMine && (kept.has(m.id) || (m.evidence?.basis === "user_statement" && theirs(m) && Date.parse(m.updatedAt) >= first))) };
 	}
 	/** Takes out of a source what it may not teach again: the conversation still holds it and its summary says it in other
 	 * words, which no block of the text itself catches (refused.ts). The person's turns kept with it go the same way. Returns

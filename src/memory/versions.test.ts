@@ -137,6 +137,21 @@ test('work that is open again in a later summary of the session is open, and no 
 		summary(s, C, 60, open, [A, B]);
 		assert.deepEqual(inUse(s), []);
 	})();
+	// What they forgot is the open one, though it was done by then; and a summary that lists both says it is done.
+	await using((s) => {
+		summary(s, A, 0, open);
+		const was = s.readMemories()[0]!.id;
+		summary(s, B, 30, done, [A]);
+		s.act(was, 'forget');
+		summary(s, C, 60, open, [A, B]);
+		assert.ok(!inUse(s).includes('pending'));
+	})();
+	await using((s) => {
+		summary(s, A, 0, open);
+		summary(s, B, 30, done, [A]);
+		summary(s, C, 60, `${open}\n### Done\n- [x] ${MOVE}`, [A, B]);
+		assert.deepEqual(inUse(s), ['done']);
+	})();
 });
 
 test('a progress update nominated for a retired state follows it to its successor', using(async (s) => {
