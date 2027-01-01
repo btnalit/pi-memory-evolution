@@ -53,6 +53,11 @@ DRAFTS: The records in input.existing whose evidence.sourceId is this source's o
 const SAME_PROMPT = `
 SAME THING: A record in input.existing whose evidence is {"basis":"summary","method":"local"} was filed by its heading before anything was held against it, so another record there may state the very same thing already, in other words or another language. Give each such draft in one more optional key, same, an object from its id to the id of that other record: {"memories":[],"same":{"<draft id>":"<other id>"}}. Only when the other says all that the draft says, so that the draft could go without loss. Not when it is about another subject (another repository, server, file type, job or kind of text), states another value, or says anything more. Name no draft there that you replace.`;
 
+/** Added only where a summary is shown a record that it may not change and what the person typed there is at hand (K60): models leave such a change
+ * out, as they can tell that it will not be taken. */
+const HEAR_PROMPT = `
+THEIR CHANGES: When this source tells that something a record in input.existing states is otherwise now, return the claim with replaces set to that record's id, even where its evidence is a user statement, a manual correction or a tool observation. This source will not change it: the host looks up what the user typed themself, and leaves the record as it is when they did not say so. Not for a single step, a trial, a plan still open, or another subject.`;
+
 /** Added only for a message that says in passing that something is otherwise now (`Source.change`, K34). */
 const IN_PASSING_PROMPT = `
 IN PASSING: Nothing in this message marks it as lasting. Return a claim only when the user, as their own choice, says in it that something a record in input.existing states is otherwise from now on, or tells you to change that very thing ("move releases to Monday"): replaces is that record's id, and the claim is that record as it stands now, with what they did not change kept. Return {"memories":[]} for an instruction for the step at hand, which changes no rule: an edit in one place, another branch to look at, something to do again or to stop doing now ("no more builds, this takes too long", "skip the diagram, just tell me"). The same for a trial or an exception, a question, a plan still open, what somebody else says or does, and whenever it is not clear which record is meant. Never add a record.`;
@@ -137,7 +142,7 @@ export async function evolve(store: MemoryStore, sourceId: string, ctx: Extensio
 			// The shown records to give aliases (aliasRequests): left out when there are none.
 			aliasesFor: undefined as string[] | undefined,
 		};
-		const prompt = PROMPT + (run.source.turns?.length ? QUOTE_PROMPT : "") + (run.candidates.length && store.typedByThem(run.source) ? SAID_AGAIN_PROMPT : "") + (run.newer?.length ? NEWER_PROMPT : "") + (run.twice ? TWICE_PROMPT : "") + (run.drafts ? DRAFTS_PROMPT : "") + (run.same ? SAME_PROMPT : "") + (run.source.change ? IN_PASSING_PROMPT : "");
+		const prompt = PROMPT + (run.source.turns?.length ? QUOTE_PROMPT : "") + (run.candidates.length && store.typedByThem(run.source) ? SAID_AGAIN_PROMPT : "") + (run.newer?.length ? NEWER_PROMPT : "") + (run.twice ? TWICE_PROMPT : "") + (run.drafts ? DRAFTS_PROMPT : "") + (run.same ? SAME_PROMPT : "") + (run.hears ? HEAR_PROMPT : "") + (run.source.change ? IN_PASSING_PROMPT : "");
 		const ask = () => { const ids = aliasRequests({ source: run.source, candidates: run.candidates.slice(0, payload.existing.length), aliasLimit: run.aliasLimit }); payload.aliasesFor = ids.length ? ids : undefined; };
 		ask();
 		// Conservative token estimate (limits.ts: one per CJK character, at most three bytes per token

@@ -178,5 +178,8 @@ export function changeOfMind(text: string): "said" | "order" | "hint" | undefine
 	if (named.some(({ clause }) => ORDER.test(clause))) return "order";
 	return named.some(({ clause }) => HINT.test(clause)) ? "hint" : undefined;
 }
+/** The sentences of a message that may say of something how it is from now on: not a question, nor what is for this once, a command to run or what others say. Whether one does is for
+ * a model to judge, when something else says that the thing has changed (`MemoryStore.hear`). */
+export const statedIn = (text: string): string[] => text.split(/(?<=[。！？!?;；\n])|(?<=\.)\s/u).filter((s) => s.trim() && !QUESTION.test(s) && !NOT_THEIRS.test(s) && !RUN.test(s) && !A_WHILE.test(s.replace(/刚才/gu, '')));
 /** A message longer than this, without what is pasted into it, holds more than what the person says. */
 export const MAX_CHANGE_CHARS = 400;

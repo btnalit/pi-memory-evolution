@@ -26,7 +26,8 @@ import { folded, MAX_KEPT, mergeSeen, seenOf, sessionOfSource, validHabit, valid
 import { awaiting, checkProfilePlan, groupHeader, member, onProbe, parseProfileState, probeAfter, probeOf, PROFILE_EVENT_KINDS, recoverClock, restoreStanding, standingOf, undoHeader, undoUnits, validHeader, wentOut, type ProbeOut, type ProfileEventKind, type ProfileHeader, type ProfilePlan, type ProfileState, type Clock } from './profile.ts';
 import { habitId, ownerOf, parseHabitState, sessionDays } from './patterns.ts';
 import { mergeNotice, NOTICE_LINES, parseNoticeMarks, saysSomething, TURNED_DOWN_VERSIONS, type NoticeClock, type NoticeEvent, type NoticeMarks } from './profile-notice.ts';
-import { CJK } from './halves.ts';
+import { CJK, halvesOf } from './halves.ts';
+import { changeOfMind, MAX_CHANGE_CHARS, statedIn, withoutPasted } from './learning.ts';
 import { dayBook, type SourceDay } from './data-days.ts';
 import { appliesHere } from './resident.ts';
 import { cannotBeSame, draftsOf, onlyPasted, sameWords, saidAgain, saysNoMore, saysNothing, settledOn, stillSaid, withoutRefused, type Refused, type Since, type Typed } from './refused.ts';
@@ -131,9 +132,11 @@ export interface Source {
 	/** On a message the person typed with nothing that marks it as lasting: they say that something is otherwise now
 	 * (`changeOfMind`). It may change a record, never add one (K34). */
 	change?: true;
+	/** On a message the person typed, found that way: the records it may change. */
+	about?: string[];
 }
 /** A source as a model is sent it: without what only the host reads (F46, K34). */
-export const asSent = (source: Source): Source => ({ ...source, from: undefined, until: undefined, again: undefined, settled: undefined, change: undefined });
+export const asSent = (source: Source): Source => ({ ...source, from: undefined, until: undefined, again: undefined, settled: undefined, change: undefined, about: undefined });
 /** The person's own turns kept with one summary, at most (F17 convention 7). */
 export const MAX_TURN_BYTES = 8192;
 /** The turns as kept: redacted, empty ones dropped, the newest that fit MAX_TURN_BYTES in their order
@@ -147,6 +150,19 @@ function keptTurns(turns: readonly string[]): string[] {
 		const size = Buffer.byteLength(turn) + (kept.length ? 1 : 0);
 		if (bytes + size > MAX_TURN_BYTES) break;
 		kept.unshift(turn); bytes += size;
+	}
+	return kept;
+}
+/** What they typed as kept: without what is pasted into it, redacted, the newest that fit MAX_TURN_BYTES, oldest first. Of a long message only its
+ * first and its last paragraph, and those only if they say that something changes: the rest may be a document (K63). */
+function keptTyped(said: readonly Typed[]): { text: string; at: number }[] {
+	const kept: { text: string; at: number }[] = [];
+	for (let bytes = 0, i = said.length - 1; i >= 0; i--) {
+		const { text, at } = said[i]!, own = withoutPasted(text).trim(), parts = own.split(/\n\s*\n/u).map((p) => p.trim()).filter(Boolean);
+		if (!own) continue;
+		const short = redact(own.length <= MAX_CHANGE_CHARS ? own : [...new Set([parts[0]!, parts.at(-1)!])].filter((p) => changeOfMind(p)).join("\n\n")).trim();
+		if (short && (bytes += Buffer.byteLength(short) + 1) > MAX_TURN_BYTES) break;
+		if (short) kept.unshift({ text: short, at });
 	}
 	return kept;
 }
@@ -171,6 +187,8 @@ export interface EvolutionRun {
 	drafts?: true;
 	/** A draft filed by its heading is among them, and may say what another says already (K68). */
 	same?: true;
+	/** One that no summary may change is among them, and the person's own words of that conversation are at hand (K60). */
+	hears?: true;
 	outputFailures: number;
 	previousError: FailureCode | '';
 	previousDiagnostic: Diagnostic;
@@ -274,7 +292,9 @@ export const MEMORY_KINDS = new Set<MemoryKind>(["fact", "preference", "decision
 /** What no summary may change: the person said or settled it, or a tool saw the state. */
 const firm = (m: DurableMemory): boolean => !mayReplace(m, { basis: "summary", method: "model", sourceId: m.sourceEntryId, at: m.updatedAt });
 /** Room for the paragraphs only some requests have (`NEWER_PROMPT`, `TWICE_PROMPT`, `DRAFTS_PROMPT`, `SAME_PROMPT`, `IN_PASSING_PROMPT`), beside the room every call has. */
-const NEWER_PROMPT_BYTES = 300, TWICE_PROMPT_BYTES = 500, DRAFTS_PROMPT_BYTES = 950, SAME_PROMPT_BYTES = 700, CHANGE_PROMPT_BYTES = 900;
+const NEWER_PROMPT_BYTES = 300, TWICE_PROMPT_BYTES = 500, DRAFTS_PROMPT_BYTES = 950, SAME_PROMPT_BYTES = 700, CHANGE_PROMPT_BYTES = 900, HEAR_PROMPT_BYTES = 700;
+/** How many messages of theirs one change is looked for in, not counting the last word on it after those, and a whole summary's: each is a call. */
+const MAX_HEARD = 2, MAX_HEARD_ALL = 6;
 /** Of what gave way to a record: how much is looked at when that is turned down, or said again. */
 const MAX_WENT = 24;
 /** How many records are shown with a message that names none of them. */
@@ -285,7 +305,7 @@ const MAX_CLOSEST = 3, MAX_BESIDE = 12;
 /** Filed by a summary's heading as it stood there: no model has held it against what else is on record. */
 const filedByHeading = (m: DurableMemory): boolean => m.evidence?.method === "local";
 /** What of the store a source is learned from with. */
-type Shown = { memories: DurableMemory[] } & Required<Pick<EvolutionRun, "candidates" | "newer" | "unnamed">> & { twice: boolean; drafts: boolean; same: boolean };
+type Shown = { memories: DurableMemory[] } & Required<Pick<EvolutionRun, "candidates" | "newer" | "unnamed">> & { twice: boolean; drafts: boolean; same: boolean; hears: boolean };
 const active = (m: DurableMemory) => m.status !== "forgotten" && m.status !== "conflicted";
 /** A Pi session id as `sessionOfSource` reads it out of a source id. */
 const validSession = (session: unknown): session is string => typeof session === "string" && !!session && session.length <= 512 && !/[\u0000-\u001f:]/u.test(session);
@@ -388,7 +408,9 @@ export class MemoryStore {
 				CREATE TABLE IF NOT EXISTS resident_shown (session TEXT NOT NULL, habit TEXT NOT NULL, pattern TEXT NOT NULL, shown_at TEXT NOT NULL, PRIMARY KEY(session,habit));
 				CREATE TRIGGER IF NOT EXISTS sources_done_drop_turns AFTER UPDATE OF state ON sources
 					WHEN NEW.state='done' AND json_extract(NEW.data,'$.turns') IS NOT NULL
-					BEGIN UPDATE sources SET data=json_remove(NEW.data,'$.turns') WHERE id=NEW.id; END;`);
+					BEGIN UPDATE sources SET data=json_remove(NEW.data,'$.turns') WHERE id=NEW.id; END;
+				CREATE TRIGGER IF NOT EXISTS sources_done_drop_typed AFTER UPDATE OF state ON sources
+					WHEN NEW.state='done' BEGIN DELETE FROM metadata WHERE key='typed:'||NEW.id; END;`);
 			this.transaction(() => {
 				const schema = this.db.prepare("SELECT value FROM metadata WHERE key='schema'").get();
 				if (schema && !SUPPORTED_SCHEMAS.includes(String(schema.value))) throw new Error("Unsupported memory database version");
@@ -989,7 +1011,7 @@ export class MemoryStore {
 		if (!isSource(input)) throw new Error("Invalid memory source");
 		const ancestors = input.kind === "summary" && Array.isArray(options.ancestors)
 			? new Set(options.ancestors.filter((id) => typeof id === "string" && id !== input.id && id.length <= 512).slice(0, MAX_ANCESTORS)) : undefined;
-		const { turns: _given, from: _from, until: _until, again: _again, settled: _settled, ...rest } = input;
+		const { turns: _given, from: _from, until: _until, again: _again, settled: _settled, about: _about, ...rest } = input;
 		const source: Source = { ...rest, createdAt: new Date(input.createdAt).toISOString(), content: clipBytes(redact(input.content), 32_000) };
 		return this.transaction(() => {
 			// Whoever still has it in hand, nothing from before an erase comes in again.
@@ -1017,6 +1039,11 @@ export class MemoryStore {
 			const whole = source.content, nothing = source.kind === "summary" && this.leaveOutRefused(source, said) === "nothing";
 			// With nothing left to learn it is filed as done: it still marks the stretch as filed and the day as worked.
 			if (nothing) delete source.turns;
+			// Where a record stands that no summary may change, or may stand once what waits is learned from, what they typed there is kept with it (`hear`).
+			else if (source.kind === "summary" && (this.hasFirm(source.scope) || this.db.prepare("SELECT 1 FROM sources WHERE state<>'done' AND json_extract(data,'$.kind')='user' AND json_extract(data,'$.scope')=? LIMIT 1").get(source.scope))) {
+				const own = keptTyped(said());
+				if (own.length) this.db.prepare("INSERT INTO metadata VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(`typed:${source.id}`, JSON.stringify(own));
+			}
 			this.db.prepare("INSERT INTO sources(id,data,state) VALUES (?,?,?)").run(source.id, JSON.stringify(source), nothing ? "done" : "pending");
 			const claims = source.kind === "summary" ? extractStructuredMemories(source.content) : [];
 			const memories = new Map<string, DurableMemory>();
@@ -1110,13 +1137,15 @@ export class MemoryStore {
 		// The cap is applied AFTER the filter. Capping first hid every matching record that had aged
 		// past the 32 most recent, so in any scope with more than 32 records an older one could never
 		// be shown again, and therefore never superseded — only accumulated alongside.
-		const vocabulary = source.kind === "progress" ? undefined : features(source.content);
+		const vocabulary = source.kind === "progress" ? undefined : features(source.content), about = this.aboutOf(source);
 		const nearness = (words: ReadonlySet<string>, m: DurableMemory) => mentions(words, m.content, m.searchTerms, featuresOf);
+		const names = (m: DurableMemory) => nearness(vocabulary!, m) >= RELATED_CONTAINMENT;
 		// One said after all a source tells of is shown to it, marked `newer`: what the source says of the same thing is out of date
 		// then, and only the model can tell that it is the same thing (F46).
 		const nameable = (m: DurableMemory) => m.layer !== "pinned" && (source.kind !== "progress" || Date.parse(m.updatedAt) <= Date.parse(source.createdAt)) && (!learnable || learnable(m));
 		const candidates = (vocabulary === undefined ? scoped
-			: scoped.filter((m) => nearness(vocabulary, m) >= RELATED_CONTAINMENT)).filter(nameable).slice(0, MAX_CANDIDATES);
+			// What a message was looked up for comes first: the cap must not leave it out.
+			: [...scoped.filter((m) => about.has(m.id)), ...scoped.filter((m) => !about.has(m.id) && names(m))]).filter(nameable).slice(0, MAX_CANDIDATES);
 		const others = () => scoped.filter((m) => !candidates.includes(m) && nameable(m));
 		// "Use pnpm from now on" names nothing of what it changes: with a message of theirs that says so, or that names no record
 		// at all, the model is shown what is known here and tells what it is about (K34, K45). First what has words in common with the
@@ -1124,7 +1153,7 @@ export class MemoryStore {
 		// are all below it, where the one the message is about has a word or two of it and the others none. Then what the person laid
 		// down, and rules before facts.
 		const rule = (m: DurableMemory) => Number(m.kind === "preference" || m.kind === "decision") - Number(m.kind === "project_state");
-		const unnamed = !this.typedByThem(source) || (!source.change && candidates.length) ? [] : others().map((m) => ({ m, near: nearness(vocabulary!, m) }))
+		const unnamed = (source.about && source.change) || !this.typedByThem(source) || (!source.change && candidates.some(names)) ? [] : others().map((m) => ({ m, near: nearness(vocabulary!, m) }))
 			.sort((a,b) => b.near-a.near || Number(firm(b.m))-Number(firm(a.m)) || rule(b.m)-rule(a.m))
 			.slice(0, Math.min(MAX_UNNAMED, MAX_CANDIDATES - candidates.length)).map(({ m }) => m);
 		candidates.push(...unnamed);
@@ -1149,7 +1178,8 @@ export class MemoryStore {
 		const twice = source.kind !== "progress" && before.length > 1 && (theirs || !before.every(firm));
 		// The recency window, and the older records shown after it: recency-ordered like `scoped`.
 		const same = source.kind === "summary" && before.length > 0 && candidates.length > 1 && candidates.some(filedByHeading);
-		return { memories: scoped.filter((m, i) => i < MAX_CANDIDATES || candidates.includes(m)), candidates, same, newer: source.kind === "progress" ? [] : candidates.filter((m) => this.saidSince(source, m)).map((m) => m.id), unnamed: unnamed.map((m) => m.id), twice, drafts: before.length > 0 && before.length < candidates.length };
+		return { memories: scoped.filter((m, i) => i < MAX_CANDIDATES || candidates.includes(m)), candidates, same, newer: source.kind === "progress" ? [] : candidates.filter((m) => this.saidSince(source, m)).map((m) => m.id), unnamed: unnamed.map((m) => m.id), twice, drafts: before.length > 0 && before.length < candidates.length,
+			hears: candidates.some(firm) && this.keptWith(source).length > 0 };
 	}
 
 	/** A progress source's nominated records, each followed through `supersededBy` to the record that
@@ -1163,6 +1193,10 @@ export class MemoryStore {
 			if (memory && active(memory) && memory.scope === source.scope && memory.kind === "project_state") resolved.add(memory.id);
 		}
 		return resolved;
+	}
+	/** The records a message was looked up for, each followed to what stands in its place, unless that was said later than the message. */
+	private aboutOf(source: Source): Set<string> {
+		return new Set((source.about ?? []).flatMap((id) => { const m = this.lastOf(id); return m && this.saidAt(m) <= Date.parse(source.createdAt) ? [m.id] : []; }));
 	}
 	beginEvolution(id: string, retry: RetryMode = false, timeoutMs = EVOLUTION_TIMEOUT_MS, now = Date.now(), model?: string, call?: CallOptions, learnable?: Learnable): EvolutionRun | undefined {
 		return this.claimSource(id, retry, timeoutMs, now, model, call, learnable) as EvolutionRun | undefined;
@@ -1194,9 +1228,11 @@ export class MemoryStore {
 			// A progress source only updates records it nominated and may name. When none is left - each
 			// forgotten, retired with no successor, or followed to one newer than the observation - no
 			// reply could change anything, so it ends here instead of spending a call on an empty list.
-			if (source.kind === "progress" && !select().candidates.length) {
+			// Nor is there anything left to ask of a message that was looked up for a record which has gone since.
+			const about = this.aboutOf(source), toAsk = (shown: Shown) => shown.candidates.some((m) => !source.about || about.has(m.id));
+			if ((source.kind === "progress" || (source.about && source.change)) && !toAsk(select())) {
 				// Unless one of them changed after the host was asked about it: then the source waits, and is looked at again.
-				if (learnable && this.selectCandidates(source, (m) => learnable(m) !== false).candidates.length) return undefined;
+				if (learnable && toAsk(this.selectCandidates(source, (m) => learnable(m) !== false))) return undefined;
 				this.db.prepare("UPDATE sources SET state='done',lease=0 WHERE id=?").run(id);
 				return undefined;
 			}
@@ -1217,7 +1253,7 @@ export class MemoryStore {
 			}
 			if (model !== undefined) {
 				const bytes = Buffer.byteLength(JSON.stringify(asSent(source))) + (source.change ? CHANGE_PROMPT_BYTES : 0)
-					+ (select().newer.length ? NEWER_PROMPT_BYTES : 0) + (select().twice ? TWICE_PROMPT_BYTES : 0) + (select().drafts ? DRAFTS_PROMPT_BYTES : 0) + (select().same ? SAME_PROMPT_BYTES : 0) + select().candidates
+					+ (select().newer.length ? NEWER_PROMPT_BYTES : 0) + (select().twice ? TWICE_PROMPT_BYTES : 0) + (select().drafts ? DRAFTS_PROMPT_BYTES : 0) + (select().same ? SAME_PROMPT_BYTES : 0) + (select().hears ? HEAR_PROMPT_BYTES : 0) + select().candidates
 					.reduce((sum,m) => sum + Buffer.byteLength(JSON.stringify(m)), 0);
 				// The output estimate includes the room evolution reserves for each record this reply is
 				// asked to give aliases, counted on the untrimmed list, so it can only overstate.
@@ -1232,10 +1268,10 @@ export class MemoryStore {
 			timeoutMs = Math.min(timeoutMs, call?.local ? this.policy.localTimeoutMs : this.policy.timeoutMs, retry === true || again ? timeoutMs : Math.max(1, this.policy.sourceTimeMs - Number(row.call_ms)));
 			this.db.prepare(`UPDATE sources SET state='running', attempt=attempt+1, lease=? WHERE id=?`).run(now + timeoutMs + LEASE_GRACE_MS, id);
 			if (source.id !== id) throw new Error("Invalid source identity");
-			const { memories, candidates, newer, unnamed, twice, drafts, same } = select();
+			const { memories, candidates, newer, unnamed, twice, drafts, same, hears } = select();
 			// The stored diagnostic explains the last completed outcome. Claiming an attempt must not erase it:
 			// a cancelled or interrupted run would otherwise leave a paused source with no recorded reason.
-			return { source, attempt: Number(row.attempt) + 1, generation: this.generation(source.scope), memories, candidates, ...(newer.length ? { newer } : {}), ...(unnamed.length ? { unnamed } : {}), ...(twice ? { twice } : {}), ...(drafts ? { drafts } : {}), ...(same ? { same } : {}), timeoutMs, correctOutput,
+			return { source, attempt: Number(row.attempt) + 1, generation: this.generation(source.scope), memories, candidates, ...(newer.length ? { newer } : {}), ...(unnamed.length ? { unnamed } : {}), ...(twice ? { twice } : {}), ...(drafts ? { drafts } : {}), ...(same ? { same } : {}), ...(hears ? { hears } : {}), timeoutMs, correctOutput,
 				outputFailures: Number(row.output_failures), previousDiagnostic: parseDiagnostic(row.diagnostic),
 				previousError: FAILURE_CODES.includes(row.last_error as FailureCode) ? row.last_error as FailureCode : '' };
 		});
@@ -1317,8 +1353,10 @@ export class MemoryStore {
 			// What was said later, or holds against this source, holds against the same words in every claim of the reply: the thing may
 			// be on record twice, and only one of the two be older.
 			const against = new Map<string, DurableMemory>(), replaced = new Map<string, DurableMemory[]>();
+			const told: { claim: Claim; old: DurableMemory }[] = [];
 			for (const claim of claims) {
 				const old = claim.replaces && run.candidates.find((m) => m.id === claim.replaces);
+				if (run.hears && old && firm(old) && !same(old, claim) && !run.newer?.includes(old.id) && !refused(claim.content)) told.push({ claim, old });
 				if (old) replaced.set(fingerprint(claim.content), [...replaced.get(fingerprint(claim.content)) ?? [], old]);
 				if (old && !same(old, claim) && (run.newer?.includes(old.id) || !mayReplace(old, incoming) || this.saysWhatWent(run.source, claim, old))) against.set(fingerprint(claim.content), old);
 			}
@@ -1502,6 +1540,10 @@ export class MemoryStore {
 			// After `record`, so a record this batch also changed is confirmed on top of that change.
 			this.reinforce(confirmed, run.source.createdAt);
 			for (const { into, seen } of wordings) this.seenToo(into, seen);
+			if (told.length) {
+				const own = run.memories.filter((m) => m.sourceEntryId === run.source.id);
+				this.hear(run.source, told, (claim) => own.filter((m) => claims.some((c) => c.replaces === m.id && c.content === claim.content) || draftsOf(claim, own).includes(m)));
+			}
 			this.db.prepare("UPDATE sources SET state='done',lease=0,failures=0,output_failures=0,retry_at=0,failed_at=0,last_error='',diagnostic=? WHERE id=?")
 				.run(JSON.stringify(diagnostic), run.source.id);
 			// A reply with no claims at all, to a source long enough to hold some, is a receipt that the
@@ -1516,6 +1558,64 @@ export class MemoryStore {
 				considered ? 1 - dropped.length / considered : ignored || empty ? null : 1, counted ? !empty : undefined);
 			return event;
 		});
+	}
+	/** What the person typed in the conversation of a summary that waits, as `capture` kept it where a record stands that no summary may change
+	 * (metadata `typed:<its id>`, gone when it is done). Apart from the source, so that it goes to no model: not by an older release either. */
+	private keptWith(source: Source): { text: string; at: number }[] {
+		try {
+			const kept: unknown = JSON.parse(String(this.db.prepare("SELECT value FROM metadata WHERE key=?").get(`typed:${source.id}`)?.value ?? "[]"));
+			return Array.isArray(kept) ? kept.filter((t) => typeof t?.text === "string" && Number.isSafeInteger(t.at)) : [];
+		} catch { return []; }
+	}
+	/** A summary told that something the person laid down is otherwise now. That is no ground to change it, but it tells where to look: what
+	 * they typed there since they last said the old thing, with a word of the new one that the old one has not, is filed as the passing
+	 * remark it is (K34), at the time they typed it, for a model to judge by itself. So it does not hang on `changeOfMind` knowing the words
+	 * (K60), nor on that record having been shown when a message of theirs was learned from (K45). */
+	private hear(source: Source, told: readonly { claim: Claim; old: DurableMemory }[], lines: (claim: Claim) => readonly DurableMemory[]): void {
+		const session = sessionOfSource(source.id), wordsIn = (...texts: string[]) => new Set(texts.flatMap((t) => [...featuresOf(t)].map(foldPlural)));
+		if (!session || this.disownedSessions().has(session)) return;
+		const kept = this.keptWith(source), asked = new Map<number, { text: string; about: string[] }>();
+		for (const { claim, old } of told) {
+			// Where no message has a word of the new one: the line it was read from is in the language they typed in, which the record often is
+			// not, but it may tell of other things too. Failing that, what has a word of the old one. One too many costs a call, and changes nothing.
+			const had = wordsIn(old.content, ...old.searchTerms ?? []), fresh = (...texts: string[]) => { const words = wordsIn(...texts); for (const w of had) words.delete(w); return words; };
+			const now = fresh(claim.content, ...claim.searchTerms ?? []), line = fresh(...lines(claim).map((m) => m.content)), since = this.saidAt(old);
+			const said = wordsIn(claim.content, ...claim.searchTerms ?? []), back = new Set([...had].filter((w) => !said.has(w)));
+			const typed = kept.filter((t) => t.at > since).map((t) => {
+				const words = [...wordsIn(...statedIn(t.text))], count = (of: ReadonlySet<string>) => words.filter((w) => of.has(w)).length;
+				const halves = halvesOf(t.text), on = (no: boolean) => new Set(halves.filter((h) => (h.says === "no") === no).flatMap((h) => [...h.words].map(foldPlural)));
+				const asked = on(false), turned = [...on(true)].filter((w) => !asked.has(w));
+				return { ...t, by: [count(now), count(line), count(had)], back: count(back), no: turned.some((w) => now.has(w)) ? 2 : turned.some((w) => line.has(w)) ? 1 : 0 };
+			});
+			// Who says no to the new one means the old one, whatever they said of it before that.
+			const last = Math.max(0, ...typed.filter((t) => t.no === 2).map((t) => t.at)), left = typed.filter((t) => t.at > last && !t.no);
+			const how = [0, 1, 2].find((i) => left.some((t) => t.by[i]! > 0)) ?? 0;
+			const meant = left.filter((t) => t.by[how]! > 0).sort((a, b) => b.by[how]! - a.by[how]! || b.by[2]! - a.by[2]! || b.at - a.at).slice(0, MAX_HEARD), until = Math.max(...meant.map((t) => t.at));
+			// They may have taken it back since ("scratch that, npm stays"), which the summary missed: the last they typed after those of the old one or
+			// the new goes first. Where it says the old one again, those before it are not asked about.
+			const after = left.filter((t) => t.at > until && (t.by[0]! > 0 || t.back > 0)).at(-1);
+			for (const { text, at } of [...after ? [after] : [], ...meant]) {
+				const one = asked.get(at);
+				if (one) one.about = [...new Set([...one.about, old.id])]; else if (asked.size < MAX_HEARD_ALL) asked.set(at, { text, about: [old.id] });
+			}
+		}
+		// The last of them first: what it changes is not asked of those before it.
+		for (const [at, { text: typed, about }] of [...asked].sort(([a], [b]) => b - a)) {
+			const text = redact(typed);
+			const known = this.db.prepare("SELECT data,state FROM sources WHERE id>=? AND id<?").all(`user:${session}:${at}:`, `user:${session}:${at};`).map((row) => ({ was: parseSource(row.data), state: String(row.state) }));
+			const id = `user:${session}:${at}:${fingerprint(text)}`;
+			if (!known.length) this.db.prepare("INSERT INTO sources(id,data,state) VALUES (?,?,'pending')").run(id, JSON.stringify({ id, scope: source.scope, kind: "user", content: text, createdAt: new Date(at).toISOString(), change: true, about } satisfies Source));
+			// One that waits is asked about them when its turn comes. One that was learned from is asked once more, unless it taught
+			// something: that the person may have undone since.
+			else for (const { was, state } of known) if (was.scope === source.scope && state !== "running" && !was.about && (state !== "done" || !this.taught(was.id)))
+				this.db.prepare(`UPDATE sources SET data=?${state === "done" ? ",state='pending',lease=0,failures=0,output_failures=0,retry_at=0,failed_at=0,last_error='',corrections=0,calls=0,call_models='[]',call_ms=0" : ""} WHERE id=?`)
+					.run(JSON.stringify({ ...was, about, ...(state === "done" ? { change: true } : {}) } satisfies Source), was.id);
+		}
+	}
+	/** Whether anything was ever recorded from a source, even if it does not stand any more. */
+	private taught(id: string): boolean {
+		return !!this.db.prepare(`SELECT 1 FROM events e, json_each(e.data,'$.after') a WHERE instr(json_extract(e.data,'$.reason'),?)>0
+			AND json_extract(a.value,'$.evidence.sourceId')=? LIMIT 1`).get(id, id);
 	}
 	/** Files a draft that says what another record shown with it says already under that one, as one more wording of it (K68): whatever the
 	 * person then does to that record is done to the thing, however it was worded. The model tells that it is the same; here only what
@@ -2985,9 +3085,14 @@ export class MemoryStore {
 		// there is nothing to undo about having been mentioned - so the current stamp is carried
 		// forward onto the restored record rather than reverted with it.
 		// `seen` likewise: a restatement in another session writes no event either (see `restate`).
-		const settled = (memory: DurableMemory | undefined) => memory && JSON.stringify({ ...memory, reinforcedAt: undefined, seen: undefined });
-		for (const after of event.after)
-			if (settled(this.get(after.id)) !== settled(after)) throw new CommandError("Memory changed since this event; undo refused");
+		// Nor are its revision and the texts it rejects: an undo puts a record back as it was but for those, so what was changed
+		// and undone since has not changed, and the person can go back one step after another (K79).
+		const settled = (memory: DurableMemory | undefined) => memory && JSON.stringify({ ...memory, revision: undefined, suppressedHashes: undefined, reinforcedAt: undefined, seen: undefined });
+		event.after = event.after.map((after) => {
+			const now = this.get(after.id);
+			if (!now || settled(now) !== settled(after)) throw new CommandError("Memory changed since this event; undo refused. Undo what changed it since first (/memory history)");
+			return now;
+		});
 		const blockedNow = () => new Set(this.db.prepare("SELECT scope,hash FROM blocked").all().map((r) => `${String(r.scope)}\u0000${String(r.hash)}`));
 		const blockedBefore = blockedNow();
 		// Every undo records the block rows it changed (below), so undoing an undo is its exact inverse:
@@ -3403,6 +3508,7 @@ function isSource(value: unknown): value is Source {
 		&& (s.automated === undefined || s.automated === true) && (s.change === undefined || (s.change === true && s.kind === "user"))
 		&& (s.turns === undefined || (s.kind === "summary" && Array.isArray(s.turns) && s.turns.length > 0
 			&& s.turns.every((t) => typeof t === "string" && !!t.trim()) && Buffer.byteLength(s.turns.join("\n")) <= MAX_TURN_BYTES))
+		&& (s.about === undefined || (s.kind === "user" && Array.isArray(s.about) && s.about.length > 0 && s.about.every((id) => typeof id === "string" && !!id)))
 		&& [s.from, s.until].every((t) => t === undefined || (s.kind === "summary" && typeof t === "string" && Number.isFinite(Date.parse(t))))
 		&& [s.again, s.settled].every((list) => list === undefined || (s.kind === "summary" && Array.isArray(list) && list.every((hash) => typeof hash === "string")))
 		&& typeof s.createdAt === "string" && Number.isFinite(Date.parse(s.createdAt));

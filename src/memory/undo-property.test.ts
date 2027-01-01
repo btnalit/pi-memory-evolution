@@ -89,6 +89,51 @@ test('undo and redo are exact inverses over random sequences, and every rejected
 	}
 });
 
+// Only the texts that are rejected grow with it: each undo says no to what it takes away.
+test('one change after another can be undone, the newest first, and each gives back what was before it', () => {
+	let undone = 0;
+	for (let seed = 1; seed <= 120; seed++) {
+		const random = rng(seed), pick = <T>(list: T[]) => list[Math.floor(random() * list.length)]!;
+		const dir = mkdtempSync(join(tmpdir(), 'pme-undo-steps-')), s = new MemoryStore(join(dir, 'state'));
+		const inUse = () => s.readMemories('/p').filter((m) => m.status !== 'forgotten').map((m) => ({ id: m.id, status: m.status, content: m.content, kind: m.kind, layer: m.layer,
+			evidence: m.evidence, feedback: m.feedback, updatedAt: m.updatedAt, partners: [...(m.conflictsWith ?? [])].sort() })).sort((a, b) => a.id.localeCompare(b.id));
+		try {
+			s.capture({ id: 'seed', scope: '/p', kind: 'summary', content: SUMMARY, createdAt: new Date().toISOString() });
+			const steps: { event: string; before: ReturnType<typeof inUse>; what: string }[] = [];
+			for (let step = 0; step < 8; step++) {
+				const live = s.readMemories('/p').filter((m) => m.status !== 'forgotten');
+				if (!live.length) break;
+				const m = pick(live), other = pick(live), before = inUse(), what = pick(['forget', 'correct', 'conflict', 'settle', 'resolve', 'wrong', 'right', 'pin', 'learn', 'learn', 'learn'] as const);
+				try {
+					const event = what === 'forget' || what === 'pin' || what === 'resolve' ? s.act(m.id, what) : what === 'correct' ? s.act(m.id, 'correct', pick(TEXTS)) : what === 'conflict' ? s.act(m.id, 'conflict', other.id)
+						: what === 'settle' ? s.settleConflict(m.id) : what === 'learn' ? learn(s, m.id, pick(TEXTS)) : s.feedback(m.id, what === 'right' ? 'accurate' : 'incorrect');
+					if (event && !steps.some((one) => one.event === event)) steps.push({ event, before, what });
+				} catch { /* refused: nothing changed */ }
+			}
+			for (const { event, before, what } of steps.reverse()) {
+				const was = s.readMemories('/p');
+				s.undo(event); undone++;
+				const now = new Map(s.readMemories('/p').map((m) => [m.id, m.revision]));
+				assert.ok(was.every((m) => now.get(m.id)! >= m.revision), `seed ${seed}: ${what}: no record goes back to a revision it had`);
+				assert.deepEqual(inUse(), before, `seed ${seed}: ${what}, of ${steps.map((one) => one.what).join(' < ')}`);
+			}
+		} finally { s.close(); rmSync(dir, { recursive: true, force: true }); }
+	}
+	assert.ok(undone > 300, `${undone} undone`);
+});
+
+test('what was really changed since is not undone', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'pme-undo-since-')), s = new MemoryStore(join(dir, 'state'));
+	try {
+		s.capture({ id: 'seed', scope: '/p', kind: 'summary', content: SUMMARY, createdAt: new Date().toISOString() });
+		const { id } = s.readMemories('/p').find((m) => m.content === TEXTS[0])!, first = s.act(id, 'correct', TEXTS[3]!), second = s.feedback(id, 'useful')!;
+		assert.throws(() => s.undo(first), /Memory changed since this event/u);
+		s.undo(second);
+		s.undo(first);
+		assert.equal(s.readMemories('/p').find((m) => m.id === id)!.content, TEXTS[0]);
+	} finally { s.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 // Records the redo does not touch may change between an undo and its redo. The redo then still keeps
 // every rejected text blocked, never blocks a text an active record holds unless something rejects it
 // or a record is conflicted over it, and refuses rather than set aside words another record now holds.
