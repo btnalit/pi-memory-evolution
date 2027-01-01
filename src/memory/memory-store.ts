@@ -161,6 +161,8 @@ export interface EvolutionRun {
 	unnamed?: string[];
 	/** Two of them may say the same thing, so a change has to reach both (K48). */
 	twice?: true;
+	/** Drafts of this summary's own lines are among them, beside other records: what may not be learned has to put its draft away (K56). */
+	drafts?: true;
 	outputFailures: number;
 	previousError: FailureCode | '';
 	previousDiagnostic: Diagnostic;
@@ -261,8 +263,8 @@ export type MemoryAction = "correct" | "forget" | "pin" | "unpin" | "conflict" |
 export const MEMORY_KINDS = new Set<MemoryKind>(["fact", "preference", "decision", "project_state"]);
 /** What no summary may change: the person said or settled it, or a tool saw the state. */
 const firm = (m: DurableMemory): boolean => !mayReplace(m, { basis: "summary", method: "model", sourceId: m.sourceEntryId, at: m.updatedAt });
-/** Room for the paragraphs only some requests have (`NEWER_PROMPT`, `TWICE_PROMPT`, `IN_PASSING_PROMPT`), beside the room every call has. */
-const NEWER_PROMPT_BYTES = 300, TWICE_PROMPT_BYTES = 500, CHANGE_PROMPT_BYTES = 900;
+/** Room for the paragraphs only some requests have (`NEWER_PROMPT`, `TWICE_PROMPT`, `DRAFTS_PROMPT`, `IN_PASSING_PROMPT`), beside the room every call has. */
+const NEWER_PROMPT_BYTES = 300, TWICE_PROMPT_BYTES = 500, DRAFTS_PROMPT_BYTES = 600, CHANGE_PROMPT_BYTES = 900;
 /** How many records are shown with a message that names none of them. */
 const MAX_UNNAMED = 24;
 /** With each line of a summary that was filed as a draft: how many of the records closest to it are shown though the summary does
@@ -271,7 +273,7 @@ const MAX_CLOSEST = 3, MAX_BESIDE = 12;
 /** Whether two records, one of them a draft filed by a heading, may say the same thing in other words (K48). */
 const twins = (a: DurableMemory, b: DurableMemory): boolean => [a, b].some((m) => m.evidence?.method === "local") && (draftsOf(a, [b]).length > 0 || draftsOf(b, [a]).length > 0);
 /** What of the store a source is learned from with. */
-type Shown = { memories: DurableMemory[] } & Required<Pick<EvolutionRun, "candidates" | "newer" | "unnamed">> & { twice: boolean };
+type Shown = { memories: DurableMemory[] } & Required<Pick<EvolutionRun, "candidates" | "newer" | "unnamed">> & { twice: boolean; drafts: boolean };
 const active = (m: DurableMemory) => m.status !== "forgotten" && m.status !== "conflicted";
 /** A Pi session id as `sessionOfSource` reads it out of a source id. */
 const validSession = (session: unknown): session is string => typeof session === "string" && !!session && session.length <= 512 && !/[\u0000-\u001f:]/u.test(session);
@@ -1099,9 +1101,10 @@ export class MemoryStore {
 		// One thing may be on record twice, as it was said and as a summary's draft in other words, and only one of the two be named:
 		// left out, the other would stand beside the change (K48).
 		for (const m of others()) if (candidates.some((c) => twins(c, m))) beside([m]);
-		const twice = source.kind !== "progress" && candidates.some((a, i) => candidates.slice(i + 1).some((b) => twins(a, b)));
+		const before = candidates.filter((m) => m.sourceEntryId !== source.id);
+		const twice = source.kind !== "progress" && before.some((a, i) => before.slice(i + 1).some((b) => twins(a, b)));
 		// The recency window, and the older records shown after it: recency-ordered like `scoped`.
-		return { memories: scoped.filter((m, i) => i < MAX_CANDIDATES || candidates.includes(m)), candidates, newer: source.kind === "progress" ? [] : candidates.filter((m) => this.saidSince(source, m)).map((m) => m.id), unnamed: unnamed.map((m) => m.id), twice };
+		return { memories: scoped.filter((m, i) => i < MAX_CANDIDATES || candidates.includes(m)), candidates, newer: source.kind === "progress" ? [] : candidates.filter((m) => this.saidSince(source, m)).map((m) => m.id), unnamed: unnamed.map((m) => m.id), twice, drafts: before.length > 0 && before.length < candidates.length };
 	}
 
 	/** A progress source's nominated records, each followed through `supersededBy` to the record that
@@ -1166,7 +1169,7 @@ export class MemoryStore {
 			}
 			if (model !== undefined) {
 				const bytes = Buffer.byteLength(JSON.stringify(asSent(source))) + (source.change ? CHANGE_PROMPT_BYTES : 0)
-					+ (select().newer.length ? NEWER_PROMPT_BYTES : 0) + (select().twice ? TWICE_PROMPT_BYTES : 0) + select().candidates
+					+ (select().newer.length ? NEWER_PROMPT_BYTES : 0) + (select().twice ? TWICE_PROMPT_BYTES : 0) + (select().drafts ? DRAFTS_PROMPT_BYTES : 0) + select().candidates
 					.reduce((sum,m) => sum + Buffer.byteLength(JSON.stringify(m)), 0);
 				// The output estimate includes the room evolution reserves for each record this reply is
 				// asked to give aliases, counted on the untrimmed list, so it can only overstate.
@@ -1181,10 +1184,10 @@ export class MemoryStore {
 			timeoutMs = Math.min(timeoutMs, call?.local ? this.policy.localTimeoutMs : this.policy.timeoutMs, retry === true ? timeoutMs : Math.max(1, this.policy.sourceTimeMs - Number(row.call_ms)));
 			this.db.prepare(`UPDATE sources SET state='running', attempt=attempt+1, lease=? WHERE id=?`).run(now + timeoutMs + LEASE_GRACE_MS, id);
 			if (source.id !== id) throw new Error("Invalid source identity");
-			const { memories, candidates, newer, unnamed, twice } = select();
+			const { memories, candidates, newer, unnamed, twice, drafts } = select();
 			// The stored diagnostic explains the last completed outcome. Claiming an attempt must not erase it:
 			// a cancelled or interrupted run would otherwise leave a paused source with no recorded reason.
-			return { source, attempt: Number(row.attempt) + 1, generation: this.generation(source.scope), memories, candidates, ...(newer.length ? { newer } : {}), ...(unnamed.length ? { unnamed } : {}), ...(twice ? { twice } : {}), timeoutMs, correctOutput,
+			return { source, attempt: Number(row.attempt) + 1, generation: this.generation(source.scope), memories, candidates, ...(newer.length ? { newer } : {}), ...(unnamed.length ? { unnamed } : {}), ...(twice ? { twice } : {}), ...(drafts ? { drafts } : {}), timeoutMs, correctOutput,
 				outputFailures: Number(row.output_failures), previousDiagnostic: parseDiagnostic(row.diagnostic),
 				previousError: FAILURE_CODES.includes(row.last_error as FailureCode) ? row.last_error as FailureCode : '' };
 		});
@@ -1322,7 +1325,9 @@ export class MemoryStore {
 						drop('replaces_kind', index, 'kind'); continue;
 					}
 					targets.add(old.id);
-					if (same(old, claim)) {
+					// A draft named in its own words still holds, but not where something holds against the line it is of (K56).
+					const holds = against.get(fingerprint(claim.content));
+					if (same(old, claim) && !(holds && drafts.includes(old))) {
 						// Naming a record and replacing it with itself is an explicit "this still holds", so it
 						// must count at least as much as leaving it standing silently. Without this, a summary
 						// source that reaffirms a record outright moves nothing while one that says nothing
@@ -1332,7 +1337,6 @@ export class MemoryStore {
 						goesBy(old);
 						annotate(old, claim.searchTerms); continue;
 					}
-					const holds = against.get(fingerprint(claim.content));
 					if ((holds && mayReplace(old, incoming)) || refused(claim.content)) { outdated++; untaken.push({ claim, by: holds ?? old }); continue; }
 					// The draft of this very line is filed anew as well, when its heading made it another kind of thing than the record it changes.
 					const draft = drafts.find((m) => m.id !== old.id && m.kind !== claim.kind && fingerprint(m.content) === fingerprint(claim.content));

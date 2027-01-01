@@ -567,8 +567,9 @@ it was learned in goes on, and the model that summarizes it says the same in oth
    when it has three or fewer) or every word of the line. In passing a person names little more than the choice, so a sentence that
    settles on something (`learningCue`, `changeOfMind` in `memory/learning.ts`) need only name a word of the line that the
    record has not ("switch to pnpm"), or hardly anything but what the line says ("back to npm"). It is read by its clauses too,
-   for an errand often goes with the change ("back to npm, and rerun the tests"); what limits the change to this once, or to the
-   place at hand, counts only in the same clause or ahead of it. Where a line says all of the record and more,
+   for an errand often goes with the change ("back to npm, and see if the tests pass"); what limits the change to this once or to the
+   place at hand, or leaves it open, counts only in the same clause or ahead of it, but for a question about the change itself
+   ("switch to pnpm, or should we stay"). Where a line says all of the record and more,
    the rest of it ("in the Atlas repository") is no such word, and a sentence with a number or a file the line has not settles on
    something else. A question does not count, nor does a remark that only has the subject in it, nor what stands in a code block or a quote
    they pasted; of a long message the first and the last 1,000 characters are read. Nor does a message kept as a source that names
@@ -642,17 +643,22 @@ stand beside "npm is what installs packages in the Atlas repository" until dream
 the two when they are shown both, and the other then stands beside the new value. So:
 
 - **Both are shown.** With each record shown goes a draft that may say the same thing, or the record such a draft may be of (`twins`, by the
-  measure of `draftsOf` in `memory/refused.ts`, either way round). Where two such are shown, the request has the paragraph `TWICE`: return the claim
-  once for each of them. Whether they really say the same, the model tells. Words do not tell two repositories or two servers
+  measure of `draftsOf` in `memory/refused.ts`, either way round). Where two such are shown that the source at hand did not file, the request has the paragraph `TWICE`: return
+  the claim once for each of them. Whether they really say the same, the model tells. Words do not tell two repositories or two servers
   apart, so the host never puts one away by itself because it is like the other.
 - **Both give way**, whatever their kinds. The record itself is replaced first and keeps its kind; the draft, which has its kind from a
   heading, then gives way to the same new record.
 - **A summary is shown what its lines may change.** "Releases were moved to Thursdays" has too few words of "Releases go out on Mondays" to
   name it. With each line filed as a draft go the 3 records closest to it, 12 at most for a summary.
+- **Its own drafts are asked for.** What the person said, or a later conversation, holds against a line of a summary, and the draft of that line has to
+  go with the claim. Some models return no claim at all when they can tell that it may not change what stands. So where a summary is shown
+  drafts of its own beside other records, the request has the paragraph `DRAFTS`: return the claim for the other record and for the draft as well, and the host
+  decides. A draft named in its own words is no sign that it still holds where something holds against those words.
 - None of these is confirmed by being shown. A tool's observation is shown the records it was nominated for, and nothing else.
 
 In trials on two models the one that had changed only one of two in all of 16 messages changed both in all 16 with the paragraph, and in 12 of 12
-summaries; no record on another repository or server was touched. A small sample.
+summaries; no record on another repository or server was touched. The same one had left the outdated draft standing in all of 23 summaries; with
+`DRAFTS` 22 of 23 were right on either model, and no other line was lost. A small sample.
 
 `scripts/eval-orders` holds all this against every order of what a person and their conversations can do about one thing, in the same words
 and in others, in summaries with Pi's headings and without, for records and for the lines of the profile (`npm run test:orders`).

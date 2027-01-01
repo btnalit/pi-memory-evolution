@@ -204,3 +204,48 @@ test('the request has the paragraph only then, and the call is taken to cost tha
 	assert.ok(Buffer.byteLength(more) <= 500);
 	assert.equal(Math.round((costs - cost) * 1e6), draft + 500);
 }));
+
+test('a line of a summary that may not be learned: the reply names its draft as well, in its words or in others, and the draft goes (K56)', async () => {
+	const OTHER = 'Packages of the Atlas repository come from pnpm', TUESDAY = 'Releases go out on Tuesdays';
+	for (const [words, kind, heading] of [[NOW, 'preference', 'Constraints & Preferences'], [OTHER, 'preference', 'Constraints & Preferences'], [NOW, 'fact', 'Critical Context']] as const) for (const late of [false, true]) for (const first of [false, true]) await using((s) => {
+		// What they typed holds against a summary; so does what came from a later conversation, against one learned late.
+		learn(s, late ? summary('a', 20, 'x', SAID) : typed('a', 1, `Remember: ${SAID}.`), [preference(SAID)]);
+		const both = [preference(words, SAID), { kind, content: words, names: NOW }];
+		const { run } = learn(s, summary('b', 10, heading, NOW, TUESDAY), first ? both.reverse() : both);
+		assert.deepEqual([run.drafts, run.twice, run.newer?.length], [true, undefined, late ? 1 : undefined]);
+		assert.deepEqual(holds(s), [`${kind}: ${TUESDAY}`, `preference: ${SAID}`].sort(), 'another line of it is learned');
+		const draft = records(s).find((m) => m.content === NOW && m.kind === kind)!;
+		assert.deepEqual([draft.status, draft.conflictsWith], ['conflicted', [find(s, SAID)!.id]]);
+	})();
+});
+
+test('named in its own words with nothing against it, a draft still holds; where the other record may be changed, one of the two is left', async () => {
+	await using((s) => {
+		learn(s, typed('a', 1, 'Remember: The Atlas repository has two owners.'), [preference('The Atlas repository has two owners')]);
+		const { run } = learn(s, summary('b', 10, 'Constraints & Preferences', NOW), [preference(NOW, NOW)]);
+		assert.equal(run.drafts, true);
+		assert.deepEqual(holds(s), ['preference: The Atlas repository has two owners', `preference: ${NOW}`]);
+	})();
+	for (const words of [NOW, 'Packages of the Atlas repository come from pnpm']) for (const first of [false, true]) await using((s) => {
+		learn(s, summary('a', 1, 'x', SAID), [preference(SAID)]);
+		const both = [preference(words, SAID), preference(words, NOW)];
+		learn(s, summary('b', 10, 'Constraints & Preferences', NOW), first ? both.reverse() : both);
+		assert.deepEqual(holds(s), [`preference: ${words}`]);
+	})();
+});
+
+test('the paragraph on drafts is in the request of a summary that has some beside other records, and in no other', using(async (s) => {
+	const host = { model: { provider: 'fake', id: 'model' } } as unknown as ExtensionContext;
+	const ask = async (from: Source) => {
+		let sent = '';
+		s.capture(from);
+		assert.equal(await evolve(s, from.id, host, AbortSignal.timeout(1000), async (_ctx, system) => { sent = system; return { model: 'fake/model', text: '{"memories":[]}' }; }), true);
+		return sent;
+	};
+	const alone = await ask(summary('a', 1, 'Key Decisions', NOW)), beside = await ask(summary('b', 2, 'Key Decisions', 'Releases go out on Tuesdays', 'The Atlas repository keeps its packages with pnpm in one place'));
+	assert.ok(beside.startsWith(alone));
+	assert.match(beside.slice(alone.length), /^\nDRAFTS: [^\n]+$/u);
+	assert.ok(Buffer.byteLength(beside.slice(alone.length)) <= 600);
+	// Prose files no draft, and a message none at all.
+	for (const from of [{ ...summary('c', 3, 'x'), content: `The person and the agent talked. ${NOW}.` }, typed('c', 4, `Remember: ${NOW}.`)]) assert.ok(!(await ask(from)).includes('DRAFTS'));
+}));

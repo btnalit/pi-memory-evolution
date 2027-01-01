@@ -34,6 +34,7 @@ import { mock } from "node:test";
 import type { Claim } from "../../src/memory/extractor.ts";
 import { changeOfMind, learningCue } from "../../src/memory/learning.ts";
 import { MemoryStore, type Source } from "../../src/memory/memory-store.ts";
+import { mayReplace } from "../../src/memory/quality.ts";
 
 const HOUR = 3_600_000, SCOPE = "/p";
 /** In memory where the system has room for files there: a disk makes it four times as long. */
@@ -122,8 +123,12 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 		const run = store.beginEvolution(source.id, true);
 		if (!run) return undefined;
 		const alike = run.candidates.filter((m) => valueOf(m.content) === v), same = alike.find((m) => m.kind !== kind) ?? alike[0], others = run.candidates.filter((m) => valueOf(m.content) !== v), content = text(v, drafted ? 4 : 0);
-		const claims: Claim[] = !run.source.content.includes(message ?? line) ? []
-			: others.length && (named || run.newer?.length || source.kind === "progress") ? (run.twice || source.kind === "progress" ? others : others.slice(0, 1)).map((o) => ({ kind: o.evidence?.method === "local" && source.kind === "summary" ? kind : o.kind, content, replaces: o.id }))
+		// Some models say nothing of a line that they think may not change what stands, unless they are asked for its draft as well (K56).
+		const moves = others.some((o) => !run.newer?.includes(o.id) && mayReplace(o, { basis: "summary", method: "model", sourceId: source.id, at: source.createdAt }));
+		const drafts = run.drafts ? run.candidates.filter((m) => m.sourceEntryId === source.id) : [];
+		const claims: Claim[] = !run.source.content.includes(message ?? line) || (others.length && source.kind === "summary" && !run.drafts && !moves) ? []
+			: others.length && (named || run.newer?.length || source.kind === "progress") ? [...(run.twice || source.kind === "progress" ? others : others.slice(0, 1)).map((o) => ({ kind: o.evidence?.method === "local" && source.kind === "summary" ? kind : o.kind, content, replaces: o.id })),
+				...drafts.map((m) => ({ kind: m.kind, content, replaces: m.id }))]
 			// Said again by the person, it is given back as it is (F45); a summary's unchanged fact is not.
 			: same ? (source.kind === "user" ? [{ kind: same.kind, content: same.content, replaces: same.id }] : drafted && same.kind !== kind && same.evidence?.method === "local" ? [{ kind, content, replaces: same.id }] : []) : [{ kind, content }];
 		return store.finishEvolution(run, claims, "model");

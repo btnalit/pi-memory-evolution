@@ -43,6 +43,11 @@ NEWER: This source is older than the records in input.existing that carry newer:
 const TWICE_PROMPT = `
 TWICE: One thing may be on record more than once in input.existing, in other words or another language. When this source changes it, change every record that states the old thing: return the claim once for each of them, with the same content, and replaces set to that record's id. A record about another subject is not one of them, however alike its words: another repository, server, file type or kind of text.`;
 
+/** Added only where a summary is shown drafts of its own lines beside other records: some models say nothing of a line that they
+ * think may not change what stands, and its draft would stay (K56). */
+const DRAFTS_PROMPT = `
+DRAFTS: The records in input.existing whose evidence.sourceId is this source's own id were filed from its lines before you read it. When such a line says something else than another record in input.existing about the same subject, return the claim twice, with the same content: once with replaces set to the other record's id, and once with replaces set to the draft's id. Do so too when the other record is newer or stronger evidence: leaving the claim out would leave the draft standing beside it, and the host decides which of the two holds.`;
+
 /** Added only for a message that says in passing that something is otherwise now (`Source.change`, K34). */
 const IN_PASSING_PROMPT = `
 IN PASSING: Nothing in this message marks it as lasting. Return a claim only when the user, as their own choice, says in it that something a record in input.existing states is otherwise from now on, or tells you to change that very thing ("move releases to Monday"): replaces is that record's id, and the claim is that record as it stands now, with what they did not change kept. Return {"memories":[]} for an instruction for the step at hand, which changes no rule: an edit in one place, another branch to look at, something to do again or to stop doing now ("no more builds, this takes too long", "skip the diagram, just tell me"). The same for a trial or an exception, a question, a plan still open, what somebody else says or does, and whenever it is not clear which record is meant. Never add a record.`;
@@ -127,7 +132,7 @@ export async function evolve(store: MemoryStore, sourceId: string, ctx: Extensio
 			// The shown records to give aliases (aliasRequests): left out when there are none.
 			aliasesFor: undefined as string[] | undefined,
 		};
-		const prompt = PROMPT + (run.source.turns?.length ? QUOTE_PROMPT : "") + (run.candidates.length && store.typedByThem(run.source) ? SAID_AGAIN_PROMPT : "") + (run.newer?.length ? NEWER_PROMPT : "") + (run.twice ? TWICE_PROMPT : "") + (run.source.change ? IN_PASSING_PROMPT : "");
+		const prompt = PROMPT + (run.source.turns?.length ? QUOTE_PROMPT : "") + (run.candidates.length && store.typedByThem(run.source) ? SAID_AGAIN_PROMPT : "") + (run.newer?.length ? NEWER_PROMPT : "") + (run.twice ? TWICE_PROMPT : "") + (run.drafts ? DRAFTS_PROMPT : "") + (run.source.change ? IN_PASSING_PROMPT : "");
 		const ask = () => { const ids = aliasRequests({ source: run.source, candidates: run.candidates.slice(0, payload.existing.length), aliasLimit: run.aliasLimit }); payload.aliasesFor = ids.length ? ids : undefined; };
 		ask();
 		// Conservative token estimate (limits.ts: one per CJK character, at most three bytes per token
