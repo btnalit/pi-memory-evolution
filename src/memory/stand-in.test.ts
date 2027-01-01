@@ -75,6 +75,7 @@ test('no answer from the selected model: one stand-in is asked, for the habits a
 		assert.equal(s.profileMembers().length, 1, `${code}: the habit is in the profile`);
 		assert.ok(report.failures.includes(`primary/model: habits ${code}`), 'which call failed is said');
 		assert.equal(report.habits.unanswered, undefined, 'it was answered');
+		assert.equal(s.dreamState().down, undefined, `${code}: the run reached a model`);
 	});
 });
 

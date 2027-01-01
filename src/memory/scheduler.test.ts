@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { MemoryStore } from './memory-store.ts';
 import { Database } from './sqlite.ts';
-import { EvolutionError, type FailureCode } from './recovery.ts';
+import { EvolutionError, ROUTE_CODES, type FailureCode } from './recovery.ts';
 import { evolveRouted, modelKey, routeCandidates } from './scheduler.ts';
 import { loadRoutingPolicy } from './routing-policy.ts';
 
@@ -345,7 +345,7 @@ test('no way to the model costs a source nothing of its own, however long it las
   for (code of ['provider', 'auth', 'quota', 'rate_limit'] as const) {
    calls = 0;
    const begun = clock;
-   for (; clock < begun + 1440 * minute; clock += minute) if (s.pending(undefined, 'auto')) await evolveRouted(s, 'source', only, signal(), async () => { calls++; throw new EvolutionError(code!); }, 'auto').catch(() => {});
+   for (; clock < begun + 1440 * minute; clock += minute) if (s.pending(undefined, 'auto')) await evolveRouted(s, 'source', only, signal(), async () => { calls++; clock += 7000; throw new EvolutionError(code!); }, 'auto').catch(() => {});
    const own = db.prepare('SELECT state,failures,output_failures,calls,call_ms FROM sources').get()!;
    assert.deepEqual({ ...own }, { state: 'failed', failures: 0, output_failures: 0, calls: 0, call_ms: 0 }, code);
    assert.equal(s.pausedJobs(), 0);
@@ -395,7 +395,10 @@ test('what was refused never goes to a stand-in, whatever goes wrong the next ti
   const asked: string[] = []; let code: FailureCode = first;
   const go = (ctx = both) => evolveRouted(s, 'source', ctx, signal(), async (c) => { asked.push(modelKey(c.model!)); throw new EvolutionError(code); }, 'auto').catch(() => {});
   await go(); code = then;
-  for (let i = 0; i < 4; i++) { db.exec('UPDATE sources SET retry_at=0'); if (i % 2) db.exec('DELETE FROM route_health'); await go(); }
+  for (let i = 0; i < 4; i++) { db.exec('UPDATE sources SET retry_at=0'); if (i % 2) db.exec('DELETE FROM route_health'); await go();
+   const { rest } = db.prepare('SELECT retry_at-failed_at AS rest FROM sources').get()!;
+   if (!i && !ROUTE_CODES.includes(then)) assert.ok(Number(rest) >= 86_400_000, `${first}, then ${then}: it rests a day at the least, ${rest}`);
+  }
   assert.ok(asked.length > 2); assert.ok(!asked.includes('backup/model'), `${first}, then ${then}: ${asked.join()}`);
   assert.equal(s.routingInfo('source').error, first, 'the reason stands');
   const mine = { ...both, model: backup } as unknown as ExtensionContext;

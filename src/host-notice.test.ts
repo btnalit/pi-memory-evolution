@@ -59,7 +59,7 @@ const paused = (s: MemoryStore, id = 'user:p:1') => {
 	for (let i = 0; i < 5; i++) s.failEvolution(s.beginEvolution(id, true)!, 'invalid_output');
 };
 /** The database under a store. */
-const inner = (s: MemoryStore) => (s as unknown as { db: { exec(sql: string): void } }).db;
+const inner = (s: MemoryStore) => (s as unknown as { db: { exec(sql: string): void; prepare(sql: string): { get(...v: unknown[]): Record<string, unknown> | undefined } } }).db;
 const DREAM = { policy: { dream: { enabled: true, habits: false } } } as const;
 
 test('a dream\'s result goes to the host once, as data, with or without a UI, and the run can be undone by its id', async () => {
@@ -507,11 +507,30 @@ test('no way to the model is told once a day, whichever message finds out, in Pi
 			const m = { provider: host ? 'theirs' : 'mine', id: 'm', input: ['text'] };
 			const e = await f.session({ policy: { dream: { enabled: false } }, complete: async () => { calls++; throw new EvolutionError('auth'); } }, { model: m, ...(host ? { answer: () => undefined } : {}) });
 			await e.start(); await e.prompt();
-			for (let n = 1; n <= 3; n++) { await until(`call ${n}`, () => calls === n); await wait(30); f.store((s) => inner(s).exec('DELETE FROM route_health; UPDATE sources SET retry_at=0 WHERE state=\'failed\'')); }
+			for (let n = 1; n <= 3; n++) { await until(`call ${n}`, () => calls === n); await wait(30); f.store((s) => inner(s).exec("DELETE FROM route_health; UPDATE sources SET retry_at=0,last_checked=0 WHERE state='pending'")); }
 			const told = host ? e.given.map((n) => n.text) : e.said;
 			assert.deepEqual(told, ['Memory operation failed (auth); local records retained, and learning goes on by itself once calls to that model go through again. /memory status shows diagnostics, retry times and paused jobs.']);
 			await e.close();
-			f.store((s) => { assert.equal(s.pausedJobs(), 0); inner(s).exec("UPDATE sources SET state='done'"); });
+			f.store((s) => {
+				assert.equal(Number(inner(s).prepare('SELECT COUNT(DISTINCT source_id) AS n FROM model_calls WHERE model=?').get(`${m.provider}/m`)!.n), 3, 'each found out');
+				assert.equal(s.noticeTaken(`closed:${m.provider}/m:auth`, Date.now() + 23 * 3_600_000), true, 'for a day');
+				assert.equal(s.pausedJobs(), 0); inner(s).exec("UPDATE sources SET state='done'");
+			});
+		}
+	} finally { f.close(); }
+});
+
+test('another model selected in Pi takes up by itself what rests, without waiting for the end of the rest', async () => {
+	const f = place(), day = 86_400_000;
+	try {
+		f.store((s) => { paused(s); s.selected('mine/m'); inner(s).exec(`UPDATE sources SET failed_at=${Date.now() - 2 * day},retry_at=${Date.now() + 28 * day}; DELETE FROM model_calls; DELETE FROM route_health`); });
+		for (const provider of ['mine', 'theirs']) {
+			let calls = 0;
+			const e = await f.session({ policy: { dream: { enabled: false } }, complete: async () => { calls++; return { model: `${provider}/m`, text: '{"memories":[]}' }; } }, { model: { provider, id: 'm', input: ['text'] } });
+			await e.start();
+			if (provider === 'mine') await wait(40); else await until('the other model', () => calls);
+			await e.close();
+			assert.equal(calls, provider === 'mine' ? 0 : 1);
 		}
 	} finally { f.close(); }
 });
