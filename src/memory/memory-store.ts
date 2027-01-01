@@ -1527,13 +1527,16 @@ export class MemoryStore {
 		// What this source may not teach may be out of use by now: what is filed under it would be gone with it.
 		const stands = (id: string) => { let m = now(id); for (let hops = 0; m?.supersededBy && hops < 16; hops++) m = now(m.supersededBy); return !!m && active(m); };
 		const leadsTo = (from: string, id: string) => { for (let m = now(from), hops = 0; m?.supersededBy && hops < 16; m = now(m.supersededBy), hops++) if (m.supersededBy === id) return true; return false; };
+		// A line of this source that the reply words anew: what it says there.
+		const worded = (id: string) => { const m = shown.get(id), by = m?.sourceEntryId === run.source.id ? now(id)?.supersededBy : undefined; return by === undefined ? m : now(by); };
 		for (const pair of pairs) {
-			let draft = shown.get(pair.id), whole = shown.get(pair.as);
-			if (!draft || !whole || draft === whole || firm(draft) || draft.notMine || whole.notMine || cannotBeSame(draft, whole)) continue;
-			// Of two that only summaries say, the one said last stands, or the thing would count as said earlier than it was. Where the reply put
-			// one of them out of use, for other words or another value, the other goes the same way.
-			const out = [draft, whole].map((m) => !active(now(m.id)!));
-			if (!firm(whole) && (out.includes(true) ? out[0] : draft.sourceEntryId !== run.source.id && this.saidAt(draft) > this.saidAt(whole))) [draft, whole] = [whole, draft];
+			let draft = worded(pair.id), whole = worded(pair.as);
+			if (!draft || !whole || draft.id === whole.id || firm(draft) || draft.notMine || whole.notMine || cannotBeSame(draft, whole)) continue;
+			// Where the reply put another value in the place of one of them, the other goes the same way, unless it was said after this source. Of two
+			// that only summaries say, the one said last stands, or the thing would count as said earlier than it was.
+			const [gone, other] = [draft, whole].map((m) => !active(now(m.id)!));
+			if ((gone || other) && run.newer?.includes((gone ? whole : draft).id)) continue;
+			if (!firm(whole) && (gone || other ? gone : draft.sourceEntryId !== run.source.id && this.saidAt(draft) > this.saidAt(whole))) [draft, whole] = [whole, draft];
 			const { id } = draft, as = whole.id, current = after.get(id) ?? draft;
 			if (!active(current) || leadsTo(as, id) || !stands(as)) continue;
 			after.set(id, { ...current, status: "forgotten", updatedAt: run.source.createdAt, revision: draft.revision + 1, supersededBy: as, sameAs: as });

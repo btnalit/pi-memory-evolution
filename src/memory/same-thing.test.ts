@@ -136,6 +136,15 @@ test('but into one that the same reply words anew: it goes along into that', usi
 	assert.equal(folded(find(s, DRAFT)), true);
 }));
 
+test('of the two, the one said last stands, also where the reply words anew the line of an older conversation', async (t) => {
+	for (const [draft, whole] of [[OTHER, DRAFT], [DRAFT, OTHER]] as const) await t.test(draft, using((s) => {
+		learn(s, summary(30, DRAFT));
+		tick(typed(40, ''));
+		learn(s, { ...summary(20, OTHER), id: 'compact:c41:1' }, [{ content: SAID, names: OTHER }], { [draft]: whole });
+		assert.deepEqual(holds(s), [DRAFT]);
+	}));
+});
+
 test('a claim that replaces the draft goes before what the reply says of it, and two into each other leave one', using((s) => {
 	say(s, 1, SAID);
 	learn(s, summary(10, DRAFT), [{ content: 'Packages come from the mirror in Lisbon', names: DRAFT }], { [DRAFT]: SAID });
@@ -416,5 +425,12 @@ test('and where the reply puts one of them out of use for another value, the oth
 		learn(s, summary(1, SAID)); learn(s, summary(5, DRAFT));
 		learn(s, summary(20, NOW), [{ content: PNPM, names: named }], { [draft]: whole });
 		assert.deepEqual(holds(s), [NOW, PNPM].sort());
+	}));
+	// Not one said after this summary's conversation: that is the last that was said of it.
+	await t.test('said since', using((s) => {
+		learn(s, summary(1, SAID)); learn(s, summary(30, DRAFT));
+		tick(typed(40, ''));
+		learn(s, { ...summary(20, NOW), id: 'compact:c41:1' }, [{ content: PNPM, names: SAID }], { [DRAFT]: SAID });
+		assert.ok(holds(s).includes(DRAFT));
 	}));
 });

@@ -32,7 +32,7 @@ test('longer orders that used to end wrong', (t) => {
 	// They had said A again before they forgot B, and it is learned from only then: A is what they said last, whichever way it had given way to B.
 	for (const order of ['sum:A, fix:B, forget, late:A', 'say:A, fix:B, forget, late:A', 'say:A, say:B, forget, late:A', 'talk:A, say:B, forget, late:A']) endsRight(order, ['preference', 'fact', 'project_state']);
 	// Undone, and undone again, and another conversation has it in other words; three that have it, and it is forgotten once.
-	for (const order of ['talk:A, undo, undo, talk:A', 'talk:A, talk:A, talk:A, forget', 'talk:A, sum:B, sum:B, forget', 'pass:B, talk:A, past:A, forget']) endsRight(order, ['preference', 'fact', 'project_state']);
+	for (const order of ['talk:A, undo, undo, talk:A', 'talk:A, talk:A, talk:A, forget', 'talk:A, sum:B, sum:B, forget', 'pass:B, talk:A, past:A, forget', 'talk:A, past:A, past:B']) endsRight(order, ['preference', 'fact', 'project_state']);
 	endsRight('sum:A, wrong, sum:B, clear, undo, sum:A', ['fact']);
 	const [facts, states] = (['fact', 'project_state'] as const).map((kind) => actsOf(kind).map((acts) => acts.filter((act) => act.startsWith('tool'))));
 	assert.deepEqual([facts, states], [[[], []], [['tool:A', 'tool:B'], ['tool:A', 'tool:B']]]);
