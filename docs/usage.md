@@ -286,9 +286,11 @@ rename the tool to hide the conflict; an old installation would still run its ho
   cap each source at **4 reserved calls / 2 models / 300 seconds** (the model you have selected is
   always allowed), and all models and
   processes share **20 calls per rolling hour**. Three output failures or five generic
-  failures also pause work; a write refused on the store's own authority (pinned, cross-origin,
-  or a record already newer than what a tool saw) pauses immediately, while a model that breaks the
-  output contract is corrected and retried like any other invalid output. `/memory status`
+  failures also end a source's first go; a write refused on the store's own authority (pinned, cross-origin,
+  or a record already newer than what a tool saw) ends it immediately, while a model that breaks the
+  output contract is corrected and retried like any other invalid output. After its first go a source
+  is never given up: it gets one call after each rest, and the rests grow from an hour to 30 days, or to one day when
+  only the network, the provider or your credentials were the trouble. `/memory status`
   explains routes, budgets and actual outcomes. `/memory evolve` overrides source limits
   for one attempt with the selected model, never shared ceilings or settled jobs. When that fails,
   it names the model and suggests choosing another with `/model`. [Full policy/configuration](recovery.md).
@@ -402,7 +404,8 @@ notice says nothing about a habit that stays too long, so look there at the ones
 
 **One is missing.** A rule you stated that is not listed was read and not taken for a rule. Say it again, in the same
 words or in others, and it is checked again at the next dream. That takes learning to note that you said it, which a
-model may miss.
+model may miss. When no model gave a usable answer about the new lines, the list says so under the members: they are kept, and asked
+about again by themselves.
 
 **Fix it.** Each of these works at once, and prints the command that takes it back:
 
@@ -755,7 +758,7 @@ Legacy claims previously excluded by cwd filtering become eligible too. This sha
 relevant stored claims with the active Pi session/provider, not raw session archives.
 
 Empty/missing ledgers do not mark an import completed. After supplying files, use
-`/memory import [directory]`. Provably empty v6 snapshots can reopen safely; a zero claim
+`/memory import [directory]`. One that failed on damaged files is tried again each time Pi starts. Provably empty v6 snapshots can reopen safely; a zero claim
 count alone never authorizes replay of a real consumed ledger. See [migration details](recovery.md).
 
 These migration fixes do not replay an already completed real import or retroactively erase
@@ -790,7 +793,7 @@ JSONL, not changes made in the new database.
   history, or correct the record explicitly when you know the current state.
 - **Pending/failed jobs:** normally no command is needed: leave Pi running and recovery
   automatically processes due work. `/memory status` distinguishes scheduled retries from
-  paused sources and shows the next eligible time (the next poll may be up to 15 seconds
+  resting (`paused`) sources and shows the next eligible time (the next poll may be up to 15 seconds
   later when no local work is queued). After a crash, the 150-second lease must expire first.
   Inspect source call/time/output limits as well as failure count. Status distinguishes
   `auth`, `quota`, `rate_limit`, `context_limit`, `request`, `safety`, transport, output and

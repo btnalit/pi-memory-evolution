@@ -347,6 +347,10 @@ test("damaged or unreadable legacy action ledger stops import, never fails open"
 			// The failure is persisted, not a transient in-memory flag.
 			const reopened=new MemoryStore(dir);
 			try{assert.match(reopened.status(),/Legacy import: failed/);assert.equal(reopened.readMemories().length,0);}finally{reopened.close();}
+			// Put in order, the next open imports it: nobody has to ask for it.
+			rmSync(join(dir,"memory-actions.jsonl"),{recursive:true,force:true});
+			const repaired=new MemoryStore(dir);
+			try{assert.match(repaired.status(),/Legacy import: completed/);assert.ok(repaired.capture(source()));}finally{repaired.close();}
 		}finally{rmSync(dir,{recursive:true,force:true});}
 	}
 });

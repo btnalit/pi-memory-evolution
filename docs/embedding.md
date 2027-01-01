@@ -462,8 +462,8 @@ person's own `/memory` command are not notices and stay where they are.
 |---|---|
 | `profile` | at the first prompt of the next session it applies to, after dreaming changed the person's habits ([being told](dreaming.md#phase-3--habits)) |
 | `dream` | when an automatic run that changed records ends |
-| `learning_failed` | when learning from a source failed; it tries again by itself. Without a `sourceId`, when another memory operation did, such as opening the store, or when no model has answered about habits in 2 automatic dreams in a row ([dreaming](dreaming.md#phase-3--habits)). Nothing stored is lost |
-| `learning_paused` | when learning from some sources no longer tries again by itself: at a session's first prompt, and when more join them during a session |
+| `learning_failed` | when learning from a source failed; it tries again by itself. Not for one at rest that fails again: `learning_paused` has told of it. Without a `sourceId`, when another memory operation did, such as opening the store, or when no model has answered about habits in 2 automatic dreams in a row ([dreaming](dreaming.md#phase-3--habits)). Nothing stored is lost |
+| `learning_paused` | when some sources have failed often enough to rest longer each time before they are tried again, by themselves: at a session's first prompt, and when more join them during a session |
 | `fallback` | when a background call used another model than the session's |
 | `fallback_remote` | just before learning or dreaming sends its input from a local model to a hosted one that `fallbackModels` does not list ([recovery](recovery.md)) |
 | `host_error` | once per load, when the host's own code is wrong: its `filter`, `learningFilter` or `requestHeaders` returned a promise, or its `learnFrom` gave no usable time. For the host's developer, not for the person |
@@ -488,8 +488,8 @@ returns `false` or answers later is not, and `/memory status` counts it. Then:
   after each further dream without an answer, under the same `id`, until it is received, and then not again before
   habits have been answered once.
 
-What was received is not given again, except that learning which stays paused is told once more after 90 days. A failure or a fallback that goes on happening is told once an hour at most, each
-hour under a new `id`. The same notice can still come twice, when two processes start a session together, or when the host's yes came
+What was received is not given again, except that a source which still could not be learned is told of once more after 90 days. A failure or a fallback that goes on happening is told once an hour at most, each
+hour under a new `id`; that no call to a model gets through (`auth`, `quota`, `rate_limit`, `provider`) once a day, whichever source finds out. The same notice can still come twice, when two processes start a session together, or when the host's yes came
 too late or as the session closed: compare the `id`. A `profile` notice that has gained a newer change since is
 another notice, with another `id`.
 
@@ -614,7 +614,8 @@ against the hourly ceiling, and the person is told nothing.
   [recognisably say it](#what-a-single-forget-keeps-out), so that it is not learned again, and is dropped when nothing else is in it. A
   call that had been sent the text is called off, and the source waits again. Up to 0.16.1 such a source was dropped whole.
 - An automatic dream is asked about before it begins. Held back, it has not run and stays due. When a later
-  call of a run is held back, the run ends as it does when the hour's calls are used up: what it did stays, and the rest waits for the next.
+  call of a run is held back, the run ends: what it did stays, and the rest waits for the next, which needs nothing new to begin
+  ([when it is due](dreaming.md#trigger)).
 
 A host that holds calls back for long should look at [`status()`](#how-the-memory-is-doing): `learning.oldestWaitingAt` is the time of
 the oldest source still waiting, and `host.counts` says how often calls were held back and when last.
@@ -850,7 +851,7 @@ if (learning.paused || learning.lastFailure || host.counts.filterPromise) …
 |---|---|
 | `at` | when this was read |
 | `learning.waiting`, `running`, `failed` | sources (a statement, a summary, a tool result) still to be learned from: not tried yet, being learned from now, or failed and tried again by itself |
-| `learning.paused` | sources not tried again by itself: they failed too often or used up their calls or time. `/memory status` lists them and `/memory evolve <source-id>` tries one again |
+| `learning.paused` | sources that failed too often or used up their calls or time: they rest, and are tried again by themselves, one call after each rest ([limits](recovery.md)). `/memory status` lists them with the next time, and `/memory evolve <source-id>` tries one at once |
 | `learning.oldestWaitingAt` | the time of the oldest source that is `waiting` or `failed`; it stays until that source is learned from, or dropped because the user forgot or corrected all it says |
 | `learning.lastLearnedAt` | when a source was last learned from, whether or not that changed a record |
 | `learning.lastFailure` | `{ at, code }`: the latest failure of a source that is still not learned from, a `paused` one too. Codes: `timeout`, `rate_limit`, `quota`, `auth`, `invalid_output`, … as in `/memory status` |

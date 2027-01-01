@@ -53,11 +53,13 @@ function twice(stateDir: string): void {
 }
 /** A store that cannot be opened. */
 const unreadable = (stateDir: string): void => { mkdirSync(stateDir, { recursive: true }); writeFileSync(join(stateDir, 'memory.sqlite'), 'not a database, and long enough to be read as one'.repeat(20)); };
-/** A source whose learning is given up on until someone asks. */
+/** A source that has had its first go and rests. */
 const paused = (s: MemoryStore, id = 'user:p:1') => {
 	s.capture({ id, kind: 'user', scope: '/other', content: `Remember SQLite (${id}).`, createdAt: new Date().toISOString() });
 	for (let i = 0; i < 5; i++) s.failEvolution(s.beginEvolution(id, true)!, 'invalid_output');
 };
+/** The database under a store. */
+const inner = (s: MemoryStore) => (s as unknown as { db: { exec(sql: string): void; prepare(sql: string): { get(...v: unknown[]): Record<string, unknown> | undefined } } }).db;
 const DREAM = { policy: { dream: { enabled: true, habits: false } } } as const;
 
 test('a dream\'s result goes to the host once, as data, with or without a UI, and the run can be undone by its id', async () => {
@@ -248,10 +250,10 @@ test('learning that stands paused is given at the first prompt, not before and n
 		await e.prompt(); await wait(60);
 		assert.equal(e.given.length, 1, 'once, however often it is looked at');
 		const [n] = e.given;
-		assert.deepEqual(n, { id: n!.id, kind: 'learning_paused', level: 'warning', text: 'Memory automatic recovery paused for 1 source(s); records retained. /memory status shows reasons; /memory evolve <source-id> retries one source.', ids: [] });
+		assert.deepEqual(n, { id: n!.id, kind: 'learning_paused', level: 'warning', text: 'Memory could not learn from 1 message(s) yet; they are kept, and tried again by themselves after a longer rest each time. /memory status shows why and when.', ids: [] });
 		f.store((s) => paused(s, 'user:p:2'));
 		await until('the second source', () => e.given.length === 2);
-		assert.match(e.given[1]!.text, /paused for 2 source/u);
+		assert.match(e.given[1]!.text, /from 2 message/u);
 		assert.notEqual(e.given[1]!.id, n!.id, 'other sources: another notice');
 		e.newSession('s2'); await e.prompt(); await wait(30);
 		assert.deepEqual(e.given.slice(2).map((x) => x.id), [e.given[1]!.id], 'not taken: again, as it stands now');
@@ -259,7 +261,7 @@ test('learning that stands paused is given at the first prompt, not before and n
 		assert.equal(e.given.length, 3, 'taken');
 		assert.equal(e.said.length, 0);
 		await e.close();
-		assert.ok(f.store((s) => s.noticeTaken(`paused:${s.pausedNoticeKey()}`, Date.now() + 30 * 86_400_000)), 'and not again next month for the same sources');
+		assert.ok(f.store((s) => s.pausedKeys().every((key) => s.noticeTaken(key, Date.now() + 30 * 86_400_000))), 'and not again next month for the same sources');
 	} finally { f.close(); }
 });
 
@@ -304,7 +306,7 @@ test('a failure or a fallback is given as it happens, with its source, and again
 		const h = await f.session({ complete: async () => { throw new EvolutionError('auth'); } }, { answer: () => undefined, model: { ...hosted, id: 'third' }, ui: false });
 		await h.says('Remember, the cache is Redis.'); await h.settle();
 		await until('the failure', () => h.of('learning_failed').length === 1);
-		assert.match(h.of('learning_failed')[0]!.text, /^Memory operation failed \(auth\); local records retained\. \/memory status shows/u);
+		assert.match(h.of('learning_failed')[0]!.text, /^Memory operation failed \(auth\); local records retained, and learning goes on by itself once calls to that model go through again\. \/memory status shows/u);
 		assert.match(h.of('learning_failed')[0]!.sourceId!, /^user:s1:/u);
 		assert.deepEqual([...e.said, ...g.said, ...h.said], []);
 		await h.close();
@@ -438,7 +440,7 @@ test('without onNotice everything is said in Pi\'s UI as before, marked first, o
 		const e = await f.session(DREAM);
 		await e.start();
 		await until('both', () => e.said.length === 2);
-		assert.match(e.said[0]!, /^Memory dreaming \(run|^Memory automatic recovery paused/u);
+		assert.match(e.said[0]!, /^Memory dreaming \(run|^Memory could not learn/u);
 		await e.prompt(); await wait(40);
 		assert.equal(e.said.length, 2);
 		await e.close();
@@ -452,7 +454,7 @@ test('without onNotice everything is said in Pi\'s UI as before, marked first, o
 		await until('the dream', () => g.store((s) => s.dreamRuns(1)[0]?.finishedAt));
 		await wait(30);
 		assert.deepEqual(quiet.said, [], 'no UI: nothing is said');
-		assert.ok(g.store((s) => !s.noticeTaken(`dream:${s.dreamRuns(1)[0]!.id}`) && !s.noticeTaken(`paused:${s.pausedNoticeKey()}`)), 'nor marked said');
+		assert.ok(g.store((s) => !s.noticeTaken(`dream:${s.dreamRuns(1)[0]!.id}`) && !s.noticeTaken(s.pausedKeys()[0]!)), 'nor marked said');
 		await quiet.close();
 	} finally { g.close(); }
 });
@@ -469,7 +471,7 @@ test('with commands: false there is no /memory, no text names it, and memory_rec
 			assert.deepEqual([...e.tools.keys()], ['memory_recall']);
 			const all = () => [...e.said, ...e.given.map((n) => n.text)];
 			await e.prompt(); await e.settle(); await e.start();
-			await until('the first two', () => [/dreaming/u, /paused/u].every((p) => all().some((t) => p.test(t))));
+			await until('the first two', () => [/dreaming/u, /could not learn/u].every((p) => all().some((t) => p.test(t))));
 			await e.says('Remember, staging uses port 8443.'); await e.settle();
 			await until('the failure', () => all().some((t) => /operation failed/u.test(t)));
 			texts.push(...all());
@@ -494,4 +496,67 @@ test('onNotice and commands are checked at load', () => {
 	for (const bad of ['false', 0, null]) assert.throws(() => createMemoryEvolution({ commands: bad } as never), /createMemoryEvolution: commands must be true or false/u);
 	assert.throws(() => createMemoryEvolution({ command: false } as never), /Unknown createMemoryEvolution option: command \(expected .*onNotice, commands, learnFrom\)/u);
 	assert.throws(() => createMemoryEvolution({ onNotices: () => {} } as never), /Unknown createMemoryEvolution option: onNotices/u);
+});
+
+test('no way to the model is told once a day, whichever message finds out, in Pi and to a host; the messages are not among those that rest', async () => {
+	const f = place();
+	try {
+		for (const host of [false, true]) {
+			f.store((s) => { for (const n of [1, 2, 3]) s.capture({ id: `user:${host}:${n}`, kind: 'user', scope: '/other', content: `Remember SQLite (${n}).`, createdAt: new Date().toISOString() }); });
+			let calls = 0;
+			const m = { provider: host ? 'theirs' : 'mine', id: 'm', input: ['text'] };
+			const e = await f.session({ policy: { dream: { enabled: false } }, complete: async () => { calls++; throw new EvolutionError('auth'); } }, { model: m, ...(host ? { answer: () => undefined } : {}) });
+			await e.start(); await e.prompt();
+			for (let n = 1; n <= 3; n++) { await until(`call ${n}`, () => calls === n); await wait(30); f.store((s) => inner(s).exec("DELETE FROM route_health; UPDATE sources SET retry_at=0,last_checked=0 WHERE state='pending'")); }
+			const told = host ? e.given.map((n) => n.text) : e.said;
+			assert.deepEqual(told, ['Memory operation failed (auth); local records retained, and learning goes on by itself once calls to that model go through again. /memory status shows diagnostics, retry times and paused jobs.']);
+			await e.close();
+			f.store((s) => {
+				assert.equal(Number(inner(s).prepare('SELECT COUNT(DISTINCT source_id) AS n FROM model_calls WHERE model=?').get(`${m.provider}/m`)!.n), 3, 'each found out');
+				assert.equal(s.noticeTaken(`closed:${m.provider}/m:auth`, Date.now() + 23 * 3_600_000), true, 'for a day');
+				assert.equal(s.pausedJobs(), 0); inner(s).exec("UPDATE sources SET state='done'");
+			});
+		}
+	} finally { f.close(); }
+});
+
+test('another model selected in Pi takes up by itself what rests, without waiting for the end of the rest', async () => {
+	const f = place(), day = 86_400_000;
+	try {
+		f.store((s) => { paused(s); s.selected('mine/m'); inner(s).exec(`UPDATE sources SET failed_at=${Date.now() - 2 * day},retry_at=${Date.now() + 28 * day}; DELETE FROM model_calls; DELETE FROM route_health`); });
+		for (const provider of ['mine', 'theirs']) {
+			let calls = 0;
+			const e = await f.session({ policy: { dream: { enabled: false } }, complete: async () => { calls++; return { model: `${provider}/m`, text: '{"memories":[]}' }; } }, { model: { provider, id: 'm', input: ['text'] } });
+			await e.start();
+			if (provider === 'mine') await wait(40); else await until('the other model', () => calls);
+			await e.close();
+			assert.equal(calls, provider === 'mine' ? 0 : 1);
+		}
+	} finally { f.close(); }
+});
+
+test('that a source rests is told once: a later try of its own that fails as well says nothing more, in Pi and to a host; what is said or asked for now still does', async () => {
+	const cloud = { provider: 'p', id: 'm', api: 'x', input: ['text'], cost: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } };
+	for (const host of [false, true]) for (const code of ['timeout', 'invalid_output', 'write_rejected', 'auth'] as const) {
+		const f = place();
+		try {
+			f.store((s) => { for (const n of [1, 2, 3]) paused(s, `user:p:${n}`); inner(s).exec('UPDATE sources SET retry_at=0,failed_at=0; DELETE FROM model_calls; DELETE FROM route_health'); });
+			let calls = 0;
+			const e = await f.session({ policy: { dream: { enabled: false } }, complete: async () => { calls++; throw new EvolutionError(code); } }, { model: cloud, ...(host ? { answer: () => undefined } : {}) });
+			await e.start(); await e.prompt();
+			const told = () => (host ? e.given.map((n) => n.text) : e.said).map((t) => /failed \((\w+)/u.exec(t)?.[1] ?? (/could not learn from 3/u.test(t) ? 'rests' : t));
+			for (let n = 1; n <= 3; n++) { await until(`call ${n}`, () => calls >= n); f.store((s) => inner(s).exec('DELETE FROM route_health')); }
+			await wait(40);
+			assert.deepEqual(told().sort(), code === 'auth' ? ['auth', 'rests'] : ['rests'], `${code}, ${host ? 'host' : 'Pi'}`);
+			if (code !== 'auth') {
+				await e.commands.get('memory')('evolve user:p:1', e.ctx);
+				const answers = e.said.filter((t) => t.includes(`failed (${code}`)).length;
+				assert.equal(answers, 1, `${code}: what the person asked for is answered, by the command alone`);
+				f.store((s) => inner(s).exec("UPDATE sources SET state='done'; DELETE FROM route_health"));
+				await e.says('Remember, staging uses port 8443.'); await e.settle();
+				await until('the new one', () => told().filter((t) => t === code).length === (host ? 1 : 2));
+			}
+			await e.close();
+		} finally { f.close(); }
+	}
 });
