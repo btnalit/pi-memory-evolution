@@ -906,9 +906,9 @@ test('status counts paused sources and gives the ceilings by the policy given, a
 	const strict = status({ routing: { callsPerHour: 7, dailyEstimatedUsd: 2, sourceCalls: 1 } });
 	assert.deepEqual([strict.calls.perHour, strict.calls.usdPerDay, strict.learning.paused, strict.learning.failed], [7, 2, 1, 0], 'one call is all a source gets under this policy');
 	assert.equal(strict.learning.oldestWaitingAt, null, 'nothing more comes by itself');
-	// Broken off with its one call used up: it waits, or is paused, by the policy too.
+	// Broken off, it takes none of its source's calls: it waits under either policy, and the hour still counts it.
 	s.failEvolution(learning, 'cancelled');
-	assert.deepEqual([status().learning.waiting, status({ routing: { sourceCalls: 1 } }).learning.paused], [1, 2]);
+	assert.deepEqual([status().learning.waiting, status({ routing: { sourceCalls: 1 } }).learning.paused, status().calls.lastHour], [1, 1, 1]);
 }));
 
 test('status says when dreaming last ran, when the memory was erased and that an import of old ledgers holds up learning', () => withStore((s, dir, status) => {

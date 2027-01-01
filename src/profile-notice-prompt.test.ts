@@ -9,7 +9,7 @@ import { MemoryStore, type Source } from './memory/memory-store.ts';
 import { NOTICE_HELP } from './memory/profile-notice.ts';
 import { DEFAULT_DREAM_POLICY } from './memory/dream-policy.ts';
 import { runDream } from './memory/dream.ts';
-import { HABIT_PROMPT } from './memory/patterns.ts';
+import { HABIT_PROMPT, parseHabitState } from './memory/patterns.ts';
 import { ENTRY_PROMPT } from './memory/entry.ts';
 import { passEntries } from '../scripts/eval-profile/passed.ts';
 import { openDatabase } from './memory/sqlite.ts';
@@ -311,6 +311,10 @@ test('an inferred habit that joined between two versions is said, listed and giv
 		await e.run(notice!.split('\n')[0]!.split('/memory ')[1]!);
 		await e.run('profile');
 		assert.equal(e.notes.at(-1), 'No profile here yet.', 'the command in the line takes it out');
+		// K21: a line that no model answers about is not in the list, and here it says so.
+		await f.store((s) => { s.setHabitState({ ...parseHabitState(s.habitState())!, atMost: { local: 2 } }); });
+		await e.run('profile');
+		assert.match(e.notes.at(-1)!, /^No profile here yet\.\nMore may be waiting: no model gave a usable answer when it was asked to check new lines\. .* asked about again by themselves/u);
 		await e.run('status');
 		assert.match(e.notes.at(-1)!, /\nProfile in this project: version 1, 0 member\(s\) .*turned down in the last 8 versions: 1\n/u);
 	} finally { await e.shutdown(); f.close(); }

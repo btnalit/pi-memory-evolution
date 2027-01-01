@@ -2,7 +2,7 @@ import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { completeMemory, type CompleteMemory } from '../adapter/pi-api.ts';
 import { modelLabel } from './diagnostics.ts';
 import { evolve, HeldBack, type CallHooks } from './evolution.ts';
-import { failureCode, type FailureCode } from './recovery.ts';
+import { FAILURE_WINDOW_MS, REFUSED, failureCode, type FailureCode } from './recovery.ts';
 import type { MemoryStore, RetryMode } from './memory-store.ts';
 import { EMPTY_RECORD, proven, reliability, unreliable, yieldsNothing } from './route-stats.ts';
 import { FAILURE_CODES } from './recovery.ts';
@@ -141,15 +141,23 @@ export async function evolveRouted(store: MemoryStore, id: string, ctx: Extensio
   const why = lastCode ?? store.routeCode(modelKey(primary), primary.provider)
    ?? (FAILURE_CODES.includes(info.error as FailureCode) ? info.error as FailureCode : undefined);
   const candidates = passOverEmpty(store, routeCandidates(ctx, store, why, failed));
-  const candidate = candidates.find(m => !attempted.has(modelKey(m))
+  // Twice unreadable: another model is asked at once, the same one only after a rest.
+  const resting = (m: Model) => info.outputFailures >= 2 && info.model === modelKey(m) && ['invalid_output','output_limit'].includes(info.error) && (info.restedAt ?? 0) > Date.now();
+  // What was refused is asked again of the one the person has selected only, never of a stand-in.
+  const open = candidates.filter(m => !attempted.has(modelKey(m)) && !(REFUSED.includes(info.error) && modelKey(m) !== modelKey(primary))
    && !(sibling(m) && !siblingEligible(lastCode))
-   && (retry === true || (store.routeAvailable(modelKey(m), m.provider)
-    && !(info.outputFailures >= 2 && info.model === modelKey(m) && ['invalid_output','output_limit'].includes(info.error))
+   && (retry === true
     // One of a source's model slots is always the primary's: stand-ins that failed while it rested
     // must not lock the user's own model out of the source for good.
-    && (info.models.includes(modelKey(m)) || modelKey(m) === modelKey(primary)
-     || (info.models.filter(k => k !== modelKey(primary)).length < store.policy.sourceModels - 1)))));
-  if (!candidate) break;
+    || info.models.includes(modelKey(m)) || modelKey(m) === modelKey(primary)
+    || info.models.filter(k => k !== modelKey(primary)).length < store.policy.sourceModels - 1));
+  const candidate = open.find(m => retry === true || (store.routeAvailable(modelKey(m), m.provider) && !resting(m)));
+  if (!candidate) {
+   // Nobody can be asked now. It is looked at again a little later, at no cost, by when a route may be back or the person have selected
+   // another model. Until then it holds no place in the queue, where it would keep dreaming from running.
+   if (open.length) store.rest(id, Math.min(Date.now() + FAILURE_WINDOW_MS, ...open.map(m => resting(m) ? info.restedAt! : store.routeUntil(modelKey(m), m.provider))));
+   break;
+  }
   attempted.add(modelKey(candidate));
   try {
    // Only a known route failure justifies bypassing source backoff for an alternate model.

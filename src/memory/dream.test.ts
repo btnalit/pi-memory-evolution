@@ -117,6 +117,8 @@ test('selection: only changed, related, untidy records reach a model, and identi
 	const seen = new Map([a, b, c].map((m) => [m.id, { revision: 1, attempts: 0 }]));
 	assert.equal(selectGroups([a, b, c], context({ seen }), 10).groups.length, 0, 'nothing changed since the last look');
 	assert.equal(selectGroups([a, b, c], context({ seen: new Map([[a.id, { revision: 1, attempts: 1 }]]) }), 10).groups.length, 1, 'one failed look is retried');
+	const gaveUp = (days: number) => selectGroups([a, b, c], context({ seen: new Map([a, b, c].map((m) => [m.id, { revision: 1, attempts: 2, at: context().now - days * 86_400_000 }])) }), 10).groups.length;
+	assert.deepEqual([gaveUp(6), gaveUp(8)], [0, 1], 'after two it rests for a week, and is looked at again with nothing changed');
 	// Same input, same plan.
 	assert.deepEqual(selectGroups([a, b, c, lone], context(), 10), selectGroups([a, b, c, lone], context(), 10));
 });
@@ -487,6 +489,10 @@ test('one dreamer at a time; an automatic run yields to learning; the trigger wa
 	assert.equal(complete.calls, 0, 'learning has work, so the automatic run makes no call');
 	assert.ok(yielded.waiting > 0);
 	s.finishEvolution(s.beginEvolution('user:s9:1')!, [], 'fake/model');
+	// It gave way, so it is no run for the day.
+	assert.match(dreamDue(s, DEFAULT_DREAM_POLICY).why, /^next after /u, 'not at once');
+	assert.equal(dreamDue(s, DEFAULT_DREAM_POLICY, Date.now() + 61 * 60_000).due, true, 'an hour later it goes on');
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, complete: async () => { throw new Error('no answer'); } });
 	assert.match(dreamDue(s, DEFAULT_DREAM_POLICY).why, /^next after /u, 'ran within the last 24 hours');
 	// A backlog bigger than one run clears is worked through every 6 hours instead of every 24 (#86).
 	const waiting = s.dreamState().waiting, later = Date.now() + 7 * 3_600_000;
@@ -494,6 +500,89 @@ test('one dreamer at a time; an automatic run yields to learning; the trigger wa
 	assert.match(dreamDue(s, { ...DEFAULT_DREAM_POLICY, groupsPerRun: waiting }, later).why, /^next after /u, 'one run can clear it: daily');
 	assert.equal(dreamDue(s, { ...DEFAULT_DREAM_POLICY, groupsPerRun: waiting - 1 }, later).due, true, 'a backlog: sooner');
 	assert.match(dreamDue(s, { ...DEFAULT_DREAM_POLICY, groupsPerRun: waiting - 1 }, Date.now() + 5 * 3_600_000).why, /^next after /u);
+}));
+
+// A session closed or switched in the middle of a run: counted as the day's run, what it had not come to waited a day, and for
+// 5 sessions, or a week and one session, after that.
+test('a run cut off goes on an hour later, with nothing new since, and one that did its work does not', using(async (s) => {
+	const text = 'Always run the linter before every commit';
+	for (let k = 0; k < 6; k++) {
+		const id = `user:said${k}:1`;
+		s.capture({ id, scope: '/p', kind: 'user', content: `Remember: ${text}.`, createdAt: new Date(Date.now() - (12 - 2 * k) * 86_400_000).toISOString() });
+		s.finishEvolution(s.beginEvolution(id, true)!, [{ kind: 'preference', content: text }], 'fake/model');
+	}
+	const stop = new AbortController(), hour = 3_600_000;
+	await runDream(s, host, stop.signal, { policy: DEFAULT_DREAM_POLICY, complete: async () => { stop.abort(); throw new Error('closed'); } });
+	const cut = Date.parse(s.dreamState().lastRunAt!);
+	assert.deepEqual(s.dreamMaterial(), { sessions: 0, changes: 0 });
+	assert.match(dreamDue(s, DEFAULT_DREAM_POLICY, cut + hour / 2).why, /^next after /u);
+	assert.equal(dreamDue(s, DEFAULT_DREAM_POLICY, cut + hour).due, true);
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, complete: replying(() => []) });
+	const ran = Date.parse(s.dreamState().lastRunAt!);
+	assert.match(dreamDue(s, DEFAULT_DREAM_POLICY, ran + hour).why, /^next after /u);
+	assert.match(dreamDue(s, DEFAULT_DREAM_POLICY, ran + 25 * hour).why, /^waiting for 5 sessions/u);
+}));
+
+// Where every session ends before the call does, an hour each time would be 24 calls a day for nothing.
+test('a run cut off again and again waits twice as long each time, a day at the most, until one has an answer', using(async (s, dir) => {
+	seed(dir, atlas());
+	for (let k = 0; k < 6; k++) { const id = `user:said${k}:1`, text = 'Always run the linter before every commit'; // so that habits are asked about too
+		s.capture({ id, scope: '/p', kind: 'user', content: `Remember: ${text}.`, createdAt: new Date(Date.now() - (12 - 2 * k) * 86_400_000).toISOString() });
+		s.finishEvolution(s.beginEvolution(id, true)!, [{ kind: 'preference', content: text }], 'fake/model'); }
+	const hour = 3_600_000, rest = () => { const from = Date.parse(s.dreamState().lastRunAt!); for (let h = 1; h <= 24; h++) if (dreamDue(s, DEFAULT_DREAM_POLICY, from + h * hour).due) return h; return undefined; };
+	const cutOff = (answers = 0) => { const stop = new AbortController(); return runDream(s, host, stop.signal, { policy: DEFAULT_DREAM_POLICY, complete: async () => { if (answers-- > 0) return { text: '{"operations":[]}', model: 'fake/model' }; stop.abort(); throw new Error('closed'); } }); };
+	const rests: unknown[] = [];
+	for (let k = 0; k < 7; k++) { await cutOff(); rests.push(rest()); }
+	assert.deepEqual(rests, [1, 2, 4, 8, 16, 24, 24]);
+	await cutOff(1);
+	assert.deepEqual([rest(), s.dreamState().cut], [1, 1], 'a group had its answer: from the start');
+}));
+
+test('a run that finds no call left in the hour goes on an hour later', using(async (s, dir) => {
+	seed(dir, atlas());
+	const db = openDatabase(join(dir, 'memory.sqlite'));
+	try { for (let k = 0; k < 10; k++) db.prepare("INSERT INTO model_calls(source_id,attempt,model,provider,at,outcome,finished_at) VALUES ('x',?,'fake/model','fake',?,'done',?)").run(k, Date.now(), Date.now()); } finally { db.close(); }
+	const report = await runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, complete: async () => assert.fail('no call is left') });
+	assert.deepEqual([report.calls, s.dreamState().cut, s.dreamState().down], [0, 1, undefined]);
+}));
+
+test('a record no model answered about is asked about once a week, however often that fails, and is never taken for one the person undid', using(async (s, dir) => {
+	seed(dir, atlas());
+	const [m] = s.readMemories(), day = 86_400_000, now = Date.now();
+	for (let week = 0; week < 12; week++) s.markDreamSeen([m!.id], true, now + week * 7 * day);
+	const { attempts, at } = s.dreamContext().seen.get(m!.id)!;
+	assert.deepEqual([attempts, at], [2, now + 77 * day]);
+}));
+
+// Offline, or with a key that ran out, just when a run was due: that was the day's run too, and after it came the wait for new sessions.
+test('a run that reached no model is made up for an hour later once one has answered, once, and waits for nothing new the next day', using(async (s, dir) => {
+	const said = (k: number) => { const id = `user:said${k}:1`; s.capture({ id, scope: '/p', kind: 'user', content: 'Remember: Always run the linter before every commit.', createdAt: new Date(Date.now() - (12 - 2 * k) * 86_400_000).toISOString() });
+		s.finishEvolution(s.beginEvolution(id, true)!, [{ kind: 'preference', content: 'Always run the linter before every commit' }], 'fake/model'); };
+	for (let k = 0; k < 6; k++) said(k);
+	const hour = 3_600_000, run = (complete: CompleteMemory) => runDream(s, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, complete });
+	const last = () => Date.parse(s.dreamState().lastRunAt!), why = (h: number) => dreamDue(s, DEFAULT_DREAM_POLICY, last() + h * hour);
+	const answered = () => { const db = openDatabase(join(dir, 'memory.sqlite')); try { db.prepare("INSERT INTO model_calls(source_id,attempt,model,provider,at,outcome,finished_at) VALUES ('x',?,'fake/model','fake',?,'done',?)").run(Date.now(), last() + 1, last() + 1); db.exec('DELETE FROM route_health'); } finally { db.close(); } };
+	await run(async () => { throw new EvolutionError('auth'); });
+	assert.deepEqual([s.dreamState().down, s.dreamState().cut], [1, undefined]);
+	assert.match(why(23).why, /^next after /u, 'nobody has been answered since'); assert.equal(why(24).due, true, 'with nothing new');
+	answered(); assert.match(why(0.5).why, /^next after /u); assert.equal(why(1).due, true);
+	await new Promise((r) => setTimeout(r, 5));
+	await run(async () => { throw new EvolutionError('auth'); });
+	assert.equal(s.dreamState().down, 2); answered();
+	assert.match(why(23).why, /^next after /u, 'made up for once a day'); assert.equal(why(24).due, true);
+	const db = openDatabase(join(dir, 'memory.sqlite')); try { db.exec('DELETE FROM route_health'); } finally { db.close(); }
+	await run(replying(() => []));
+	assert.equal(s.dreamState().down, undefined); assert.match(why(25).why, /^waiting for 5 sessions/u);
+}));
+
+test('a closed way to the model is no failed answer about the records it was asked about', using(async (s, dir) => {
+	seed(dir, atlas());
+	const ask = (code: 'auth' | 'provider') => runDream(s, host, AbortSignal.timeout(5000), { policy: { ...DEFAULT_DREAM_POLICY, habits: false }, manual: true, complete: async () => { throw new EvolutionError(code); } });
+	assert.equal((await ask('auth')).calls, 1);
+	assert.deepEqual([...s.dreamContext().seen.values()], []);
+	const db = openDatabase(join(dir, 'memory.sqlite')); try { db.exec('DELETE FROM route_health'); } finally { db.close(); }
+	assert.equal((await ask('provider')).calls, 1);
+	assert.deepEqual([...s.dreamContext().seen.values()].map((x) => x.attempts), [1, 1], 'an outage may be what the call asks for');
 }));
 
 // With habits on, a quiet user still gets a run each week they work: without it a habit said in three
@@ -800,5 +889,6 @@ test('a merge call the host holds back, or whose quote is forgotten while the ho
 		assert.deepEqual(asked, second ? ['primary', 'backup'] : ['primary'], why); assert.deepEqual(sent, second ? ['primary'] : []);
 		assert.deepEqual([report.failures, report.calls, report.groups, report.events], [second ? ['primary/model: timeout'] : [], second ? 1 : 0, 0, 0]);
 		assert.ok(plan.every((m) => !s.dreamContext().seen.has(m.id)), `${why}: not marked as looked at`);
+		assert.equal(s.dreamState().down, why === 'forgotten' ? undefined : 1, `${why}: a run the host let reach no model is made up for`);
 	})();
 });

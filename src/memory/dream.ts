@@ -6,7 +6,7 @@ import type { DreamPolicy } from "./dream-policy.ts";
 import { answerCeiling, estimateTokens, MAX_OUTPUT_TOKENS } from "./limits.ts";
 import { clipBytes, fingerprint, redactEvidence } from "./privacy.ts";
 import { containment, features } from "./search.ts";
-import { failureCode, EvolutionError, type FailureCode } from "./recovery.ts";
+import { failureCode, EvolutionError, ROUTE_CODES, type FailureCode } from "./recovery.ts";
 import type { Diagnostic } from "./diagnostics.ts";
 import { contextFor, modelKey, routeCandidates, siblingEligible } from "./scheduler.ts";
 import { callTimeoutMs } from "./locality.ts";
@@ -114,10 +114,14 @@ export function dreamDue(store: MemoryStore, policy: DreamPolicy, now = Date.now
 	const state = store.dreamState();
 	// A backlog bigger than one run can clear is worked through four times as often (at least an hour
 	// apart); each run's group and call budget, and the shared spend ceilings, stay as they are (#86).
-	const hours = state.waiting > policy.groupsPerRun ? Math.max(1, policy.minHours / 4) : policy.minHours;
+	const usual = state.waiting > policy.groupsPerRun ? Math.max(1, policy.minHours / 4) : policy.minHours;
+	// One that ended before its work was done, as the session closed or learning had to go first, is no run for the day: the next
+	// goes on from it an hour later, whatever is new since. Cut off again and again with nothing answered, it waits twice as long each time.
+	// Nor is one that reached no model, once a model has answered somebody since: one more run that day, and if that reaches none either, the next day's.
+	const hours = state.cut ? Math.min(usual, 2 ** (state.cut - 1)) : state.down === 1 && state.lastRunAt && store.answeredSince(Date.parse(state.lastRunAt)) ? 1 : usual;
 	if (state.lastRunAt && now - Date.parse(state.lastRunAt) < hours * 3_600_000)
 		return { due: false, why: `next after ${new Date(Date.parse(state.lastRunAt) + hours * 3_600_000).toISOString()}` };
-	if (state.lastRunAt && !state.waiting) {
+	if (state.lastRunAt && !state.waiting && !state.cut && !state.down) {
 		const material = store.dreamMaterial(state);
 		// With habits on, a quiet user who works a session or two a week still gets a run each week they
 		// work: without it a habit said in three of their sessions waited weeks for the next run to be
@@ -168,6 +172,11 @@ interface Run extends DreamOptions {
 	silent: Set<string>;
 	/** The one that answered last, unless it has gone silent since. */
 	answered?: string;
+	/** The last call found no way to a model: every route rests, this one was closed, or the host let it go to none. */
+	down?: boolean;
+	/** It stops before its work is done: learning goes first, no call is left for it in this hour, or the person turned
+	 * down what a question holds while it was asked. */
+	cut?: boolean;
 }
 /** A model that fails so was waited for and said nothing (F39). A refusal is an answer, and a host's no is no failure. */
 const SILENT: readonly FailureCode[] = ["timeout", "provider", "interrupted"];
@@ -242,7 +251,7 @@ export async function runDream(base: MemoryStore, ctx: ExtensionContext, signal:
 			const question: Question = { still: () => !movedSince(store, sent).size && allQuotable(store, quoted) };
 			const reply = await routedCall(store, ctx, primary, DREAM_PROMPT, input, signal, options, report, question);
 			if (reply === "stop") break;
-			if (!reply) { if (!question.held) store.markDreamSeen(sent.keys(), true); continue; }
+			if (!reply) { if (!question.held && !question.closed) store.markDreamSeen(sent.keys(), true); continue; }
 			// Turned down while the model answered: the answer may be worded from it, so the groups wait for the next run.
 			if (!allQuotable(store, quoted)) continue;
 			let outcome;
@@ -285,6 +294,7 @@ export async function runDream(base: MemoryStore, ctx: ExtensionContext, signal:
 		report.waiting = Math.max(0, selection.waiting - processed);
 		// Phase 3: habits, after the merges so it reads the records as they now stand.
 		if (!signal.aborted && (manual || !store.learningBusy())) await findHabits(store, ctx, primary, signal, options, report);
+		else options.cut = true;
 	};
 	let kept = false;
 	try { await phases(); }
@@ -292,7 +302,8 @@ export async function runDream(base: MemoryStore, ctx: ExtensionContext, signal:
 		if (!(error instanceof Overtaken)) throw error;
 		report.failures.push("ended early, another Pi process took over");
 	} finally {
-		kept = base.finishDreamRun(runId, options.tellHost && !manual && changedSomething(report) ? { ...report, untold: true } : report, startedAt, watermark, report.waiting);
+		kept = base.finishDreamRun(runId, options.tellHost && !manual && changedSomething(report) ? { ...report, untold: true } : report, startedAt, watermark, report.waiting, undefined,
+			{ cut: !!options.cut || signal.aborted, down: !!options.down, answered: report.models.length > 0 });
 		base.dreamLease(runId, Date.now(), true);
 	}
 	// Erased while it ran: nothing it did is left, and there is nothing to tell of it.
@@ -420,7 +431,7 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 		// settled and what is said to be one of those (F43); not once they changed something meanwhile.
 		let ask: Asked[] | undefined = planned.waiting;
 		for (let calls = 0; ask?.length && calls < MAX_CHECKS; calls++) {
-			if (calls && (signal.aborted || movedMeanwhile(store, byId, notOwn).any)) break;
+			if (calls && (signal.aborted || movedMeanwhile(store, byId, notOwn).any)) { options.cut = true; break; }
 			ask = (await checkEntries(store, ctx, primary, signal, options, report, { state, byId, notOwn, book, replaced, confirmed, lasting }, ask))?.reverse();
 		}
 		const { rests } = movedMeanwhile(store, byId, notOwn);
@@ -490,15 +501,16 @@ async function checkEntries(store: MemoryStore, ctx: ExtensionContext, primary: 
 	const reply = await routedCall(store, ctx, primary, ENTRY_PROMPT, call.input, signal, options, report, question);
 	if (reply === "stop") return;
 	// As with a merge: what it quoted was turned down meanwhile, so what waits is asked about again without it.
-	if (reply && !allQuotable(store, call.quoted)) return;
+	if (reply && !allQuotable(store, call.quoted)) { options.cut = true; return; }
 	const giveUp = (a: Asked, why: string) => {
 		const id = habitId(a.pattern.owner, a.pattern.key);
-		if (failed(a)) report.failures.push(`entry check: ${id} set down until another session says it (${why})`);
+		if (failed(a)) report.failures.push(`entry check: ${id} set down for a week, or until another session says it (${why})`);
 	};
 	// No model answered: that says nothing of any one line, and may be because there were too many of them. The next run
 	// asks about half as many, down to one alone, which then counts as a failure of its own (F39). A model that did
 	// answer, by refusing or with nothing to read, counts for each of them, and they are asked one at a time.
 	if (!reply) {
+		if (question.closed) return;
 		if (call.candidates.size > 1 && !question.answered) (c.state.atMost ??= {})[owner] = Math.ceil(call.candidates.size / 2);
 		else for (const { asked: a } of call.candidates.values()) giveUp(a, "no answer");
 		return;
@@ -563,6 +575,8 @@ interface Question {
 	still: () => boolean;
 	/** A stand-in was there and was not asked, because `still` or its like said no: that is no failure. */
 	held?: boolean;
+	/** The key, the quota or a limit kept the call from being answered: no failure of what it asks either. */
+	closed?: boolean;
 }
 /** One a run wants one answer to: the habits and the entry check. No call left this hour holds a stand-in back too. */
 interface OneAnswer extends Question {
@@ -595,6 +609,7 @@ async function routedCall(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 			&& store.routeAvailable(modelKey(m), m.provider) && !(failed && m.provider === failed.provider && !siblingEligible(code)));
 		if (!model) {
 			// Every model that could be asked is resting after failures of its own: that is no answer from them either.
+			options.down = true;
 			if (!attempt) once?.tried.push(`${modelKey(primary)}: ${store.routeCode(modelKey(primary), primary.provider) ?? "unavailable"}`);
 			return attempt ? undefined : "stop";
 		}
@@ -605,7 +620,7 @@ async function routedCall(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 		}
 		if (attempt) {
 			store.renewDream(report.runId);
-			if ((once && !options.manual && store.learningBusy()) || !question.still()) { question.held = true; return once && "stop"; }
+			if ((once && !options.manual && store.learningBusy()) || !question.still()) { question.held = true; options.cut ||= !!once; return once && "stop"; }
 		}
 		const callId = `dream:${report.runId}:${report.calls + 1}`;
 		const call = { provider: model.provider, pricing: model.cost, outputTokens: reserve, promptBytes: Buffer.byteLength(prompt) }, bytes = Buffer.byteLength(input);
@@ -613,10 +628,11 @@ async function routedCall(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 		// and is no failure. Its answer can take a while: what the person forgot or corrected meanwhile is not sent.
 		const ready = !options.allow || store.dreamCallReady(modelKey(model), call, bytes);
 		if (ready && options.allow) {
-			if (!(await options.allow(model))) { question.held = true; return "stop"; }
-			if (!question.still()) { question.held = true; return once && "stop"; }
+			if (!(await options.allow(model))) { question.held = options.down = true; return "stop"; }
+			if (!question.still()) { question.held = true; options.cut ||= !!once; return once && "stop"; }
 		}
 		if (!ready || !store.reserveDreamCall(callId, modelKey(model), call, bytes)) {
+			if (!store.halfFree()) options.cut = true;
 			if (!attempt || !once) return "stop";
 			once.held = true;
 			return undefined;
@@ -634,7 +650,7 @@ async function routedCall(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 			const result = await Promise.race([complete(contextFor(ctx, model), prompt, input, limited, options.onUsage), cancelled]);
 			store.finishDreamCall(callId, "done", "", result.diagnostic ?? {});
 			report.usd += result.diagnostic?.reportedUsd ?? 0;
-			options.answered = modelKey(model);
+			options.answered = modelKey(model); options.down = question.closed = false;
 			if (!report.models.includes(result.model)) report.models.push(result.model);
 			return { text: result.text, model: result.model };
 		} catch (error) {
@@ -644,6 +660,8 @@ async function routedCall(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 			report.usd += diagnostic.reportedUsd ?? 0;
 			report.failures.push(`${modelKey(model)}: ${once ? `${once.what} ` : ""}${code}`);
 			if (signal.aborted) return "stop";
+			options.down = ROUTE_CODES.includes(code);
+			question.closed = options.down && code !== "provider";
 			if (SILENT.includes(code)) {
 				options.silent.add(modelKey(model));
 				if (options.answered === modelKey(model)) delete options.answered;

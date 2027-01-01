@@ -245,6 +245,12 @@ tick, and the tick does nothing else while learning work is pending.
    yields to learning after one call (the first real one did, when a compaction arrived a second
    after it started) used to wait a full day to resume. Each run's group and call budget and the
    shared spend ceilings stay the same ([#86](https://github.com/btnalit/pi-memory-evolution/issues/86)).
+   A run that ended before its work was done, as the session closed or was switched, as it gave way to learning, as no call
+   was left for it in that hour or as you turned down what a question holds while it was asked, is not a completed one: the next is due an hour later, and point 5 does not hold it. What the one
+   before had finished is not asked about again. When run after run ends so with nothing answered, as where every session is shorter than
+   a call, the wait is 2, 4, 8 hours and so on, up to the usual time between runs. Nor is one whose last call reached no model (no network, a key or a quota gone, or [the host](embedding.md) held it back):
+   once a model has answered anything since, one more run is due, an hour after it began. If that reaches none either, the next
+   day's run is due without new material. A key, a quota or a limit that kept a call out is no failure of the records or the lines it asked about.
 4. The trigger has not been evaluated in the last 10 minutes.
 5. There is new material since the last run: at least `minSessions` (5) distinct Pi sessions
    among captured source ids, **or** at least `minChanges` (40) memory changes in history. A first
@@ -384,8 +390,8 @@ The **group** is the unit:
 - Beyond that, or when an operation names a record outside its group or one record twice, that
   group is set aside. The call's other groups still apply. The first evaluation run used a
   call-wide bound, and one bad operation took down four groups at a time. A group set aside for
-  naming a record outside it or one twice was not answered, so it is retried once, as the groups
-  of a failed call are; a group set aside by the content rules is not sent again until it changes.
+  naming a record outside it or one twice was not answered, so it is retried once, and then once a week,
+  as the groups of a failed call are; a group set aside by the content rules is not sent again until it changes.
 - A reply that is not the contract at all, or output that still redacts to a placeholder,
   fails the whole call, and so does a reply none of whose operations could be judged (each one
   malformed or naming a record outside its group, `invalid_output/claim_shape`): it did not
@@ -768,7 +774,7 @@ says no part of it is no evidence, and the whole of it must have been said more 
   answer, or a model did answer but refused, sent nothing that can be read, or left the candidate
   out, that is a failure of each candidate concerned. The ones that never failed are asked about first,
   all together; once there are none, the others one at a time. After three failures in a row a candidate
-  waits for another session to say it, which the run reports.
+  waits for a week, or for another session to say it, which the run reports.
 
 From then on the wording stands. The habit call can add records to the line, never reword it (the run
 reports how often it tried); something the person says outright about it later is checked by itself
@@ -1105,7 +1111,7 @@ none is left from the sixth version on.
 What is kept, and for how long: the trace holds ids only, kept like the sources it belongs to. The
 person's turns are kept only with a summary of a session that showed the block, redacted, at most 8 KB
 (the newest that fit), and dropped as soon as that summary is learned from; a summary whose learning keeps
-failing until it is paused, or that is not learned at all (learning off), keeps them until it is. A quote
+failing, or that is not learned at all (learning off), keeps them until it is. A quote
 stays on its record while the record rests on that summary, and is kept as its content is: a forgotten record
 is no longer used, nor is its quote, and both stay in the history, as forgetting erases nothing. A backup
 holds the turns and the quotes, an export the quotes only. When the person corrects the record or says it themselves, the quote is dropped,

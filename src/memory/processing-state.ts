@@ -1,6 +1,6 @@
 import type { Database } from './sqlite.ts';
 import { fingerprint } from './privacy.ts';
-import { CALL_WINDOW_MS, FAILURE_WINDOW_MS, MAX_WINDOW_FAILURES, NOTICE_COOLDOWN_MS, type FailureCode } from './recovery.ts';
+import { CALL_WINDOW_MS, FAILURE_WINDOW_MS, MAX_WINDOW_FAILURES, NOTICE_COOLDOWN_MS, ROUTE_CODES, type FailureCode } from './recovery.ts';
 import { DEFAULT_POLICY, type RoutingPolicy } from './routing-policy.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { MAX_OUTPUT_TOKENS } from './limits.ts';
@@ -47,6 +47,19 @@ export function reserveCall(db: Database, source: string, attempt: number, model
  db.prepare("DELETE FROM model_calls WHERE at<? AND outcome!='running'").run(now - 86_400_000);
  db.prepare('INSERT INTO model_calls(source_id,attempt,model,provider,at,reserved_usd) VALUES (?,?,?,?,?,?)').run(source, attempt, model, provider, now, reserveUsd);
 }
+const HOUR_MS = 3_600_000;
+/** How long a route rests that did not let a call through: twice as long each time in a row, an hour at the most, so that an outage
+ * of days costs a call an hour. In a row: since it last answered, in the day that calls are kept. */
+function restOf(db: Database, by: 'model' | 'provider', id: unknown, base: number, from = 1): number {
+ const n = Number(db.prepare(`SELECT COUNT(*) AS n FROM model_calls WHERE ${by}=? AND outcome='failed' AND code IN (${ROUTE_CODES.map(c => `'${c}'`).join()})
+  AND finished_at>COALESCE((SELECT MAX(finished_at) FROM model_calls WHERE ${by}=? AND outcome='done'),0)`).get(String(id), String(id))!.n);
+ return n < from ? 0 : Math.min(HOUR_MS, base * 2 ** Math.min(n - from, 10));
+}
+/** Whether the way a call took has answered anybody since: what fails on it then is likelier the source's own fault. */
+export function answeredSince(db: Database, source: string, attempt: number, code: FailureCode, since: number): boolean {
+ const by = code === 'auth' || code === 'quota' ? 'provider' : 'model';
+ return !!db.prepare(`SELECT 1 FROM model_calls WHERE ${by}=(SELECT ${by} FROM model_calls WHERE source_id=? AND attempt=?) AND outcome='done' AND finished_at>? LIMIT 1`).get(source, attempt, since);
+}
 /** `kept` is the share of a done reply's claims that survived salvage, credited to the route's record;
  * null credits nothing either way (a reply with no claim the source could have taken). `produced`,
  * when given, is the done reply's produce receipt: whether it held any claim at all (route-stats.ts). */
@@ -57,7 +70,10 @@ export function finishCall(db: Database, source: string, attempt: number, outcom
  const reported = diagnostic.reportedUsd !== undefined && (outcome === 'done' || diagnostic.inputTokens || diagnostic.outputTokens) ? diagnostic.reportedUsd : null;
  db.prepare("UPDATE model_calls SET outcome=?,finished_at=?,code=?,charged_usd=?,input_tokens=?,output_tokens=? WHERE source_id=? AND attempt=?")
   .run(outcome, now, code, reported, diagnostic.inputTokens ?? null, diagnostic.outputTokens ?? null, source, attempt);
- db.prepare('UPDATE sources SET call_ms=call_ms+? WHERE id=?').run(Math.max(0, now - Number(row.at)), source);
+ // One called off (the session closed or switched, or the person forgot what the source holds) says nothing of the source, so it takes
+ // none of its own calls or time. The ceilings for the hour and the day count it like any other: it was sent.
+ if (outcome === 'cancelled') db.prepare('UPDATE sources SET calls=MAX(0,calls-1) WHERE id=?').run(source);
+ else db.prepare('UPDATE sources SET call_ms=call_ms+? WHERE id=?').run(Math.max(0, now - Number(row.at)), source);
  // A dream reply answers a different contract: whether it parsed says nothing about learning, so it is
  // credited neither way. Refusals are provider facts and still count.
  const dream = source.startsWith('dream:');
@@ -70,17 +86,18 @@ export function finishCall(db: Database, source: string, attempt: number, outcom
  if (['auth','quota'].includes(code)) {
   // Credentials and account quota are provider-wide: no sibling on that provider can help.
   scope = `provider:${row.provider}`;
-  delay = code === 'auth' ? 900_000 : 3_600_000;
+  delay = restOf(db, 'provider', row.provider, code === 'auth' ? 900_000 : HOUR_MS);
  } else if (code === 'rate_limit') {
   // tpm/rpm ceilings are per model on the major providers, so a provider-wide wait would also
   // block a sibling holding its own budget. Retry-After still widens the wait when supplied.
-  scope = `model:${row.model}`; delay = 60_000;
+  scope = `model:${row.model}`; delay = restOf(db, 'model', row.model, 60_000);
  } else if (['request','context_limit'].includes(code)) { scope = `model:${row.model}`; delay = 3_600_000; }
  else if (['provider','timeout','interrupted'].includes(code) || (!dream && ['invalid_output','output_limit'].includes(code))) {
   const output = ['invalid_output','output_limit'].includes(code);
   const family = output ? "'invalid_output','output_limit'" : "'provider','timeout','interrupted'";
   const count = Number(db.prepare(`SELECT COUNT(*) AS n FROM model_calls WHERE model=? AND outcome='failed' AND code IN (${family}) AND finished_at>?${output ? " AND source_id NOT LIKE 'dream:%'" : ''}`).get(row.model, now - FAILURE_WINDOW_MS)!.n);
-  if (count >= 2) { scope = `model:${row.model}`; delay = FAILURE_WINDOW_MS; }
+  delay = Math.max(count >= 2 ? FAILURE_WINDOW_MS : 0, code === 'provider' ? restOf(db, 'model', row.model, FAILURE_WINDOW_MS, 2) : 0);
+  if (delay) scope = `model:${row.model}`;
  }
  if (scope) db.prepare('INSERT INTO route_health VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET until=MAX(until,excluded.until),code=excluded.code')
   .run(scope, now + Math.max(delay, diagnostic.retryAfterMs ?? 0), code);

@@ -34,7 +34,7 @@ export interface DreamContext {
 	/** Changed in the last few minutes: possibly in flight elsewhere. */
 	recentlyChanged: ReadonlySet<string>;
 	/** What earlier runs already looked at, at which revision, and how often a call about it failed. */
-	seen: ReadonlyMap<string, { revision: number; attempts: number }>;
+	seen: ReadonlyMap<string, { revision: number; attempts: number; at?: number }>;
 	/** The newest compaction source id of each session, by capture time. */
 	latestVersion: ReadonlyMap<string, string>;
 	/** Records the user marked conflicted themselves: theirs to resolve, never expired. */
@@ -50,6 +50,9 @@ export function earlierVersion(m: DurableMemory, ctx: DreamContext): boolean {
 
 /** A `dream_seen` attempts value: the user undid dreaming's change to this record at this revision. */
 export const DREAM_REVERTED = 9;
+/** Looks in a row without a usable answer after which an unchanged record rests, for `DREAM_REST_MS` at a time. */
+export const MAX_DREAM_ATTEMPTS = 2;
+const DREAM_REST_MS = 7 * 86_400_000;
 /** The user undid dreaming's change to this record and it has not changed since: leave it alone. */
 export const reverted = (m: DurableMemory, ctx: DreamContext): boolean => { const s = ctx.seen.get(m.id); return !!s && s.revision === m.revision && s.attempts === DREAM_REVERTED; };
 
@@ -180,7 +183,7 @@ export function selectGroups(memories: readonly DurableMemory[], ctx: DreamConte
 		neighbours.get(records[i]!.id)!.push(records[j]!); neighbours.get(records[j]!.id)!.push(records[i]!);
 	}
 	const debt = new Map(universe.map((m) => [m.id, debtOf(m, neighbours.get(m.id)!, ctx)]));
-	const dirty = (m: DurableMemory) => { const s = ctx.seen.get(m.id); return !s || s.revision !== m.revision || s.attempts === 1; };
+	const dirty = (m: DurableMemory) => { const s = ctx.seen.get(m.id); return !s || s.revision !== m.revision || s.attempts === 1 || (s.attempts >= MAX_DREAM_ATTEMPTS && ctx.now - (s.at ?? ctx.now) >= DREAM_REST_MS); };
 	const taken = new Set<string>();
 	const groups: DreamGroup[] = [];
 	// A record already looked at and unchanged was judged tidy as it stands: only its relation to the

@@ -64,7 +64,7 @@ const using = (fn: (s: MemoryStore, dir: string) => Promise<void>) => async () =
 };
 const profile = (s: MemoryStore) => s.readMemories().filter(member).map((m) => [m.content, m.profile!.basis]).sort();
 const patterns = (s: MemoryStore) => parseHabitState(s.habitState())!.patterns;
-const waiting = (s: MemoryStore) => patterns(s).filter((p) => p.own).map((p) => p.check?.asks);
+const waiting = (s: MemoryStore) => patterns(s).filter((p) => p.own).map((p) => { const { at: _at, ...asks } = p.check?.asks ?? {}; return p.check?.asks && asks; });
 /** The calls of the hour are free again. */
 const hourLater = (dir: string) => { const db = openDatabase(join(dir, 'memory.sqlite')); try { db.prepare('DELETE FROM model_calls').run(); } finally { db.close(); } };
 
@@ -214,6 +214,7 @@ test('what the person takes back while a call is out neither comes in nor stays 
 		});
 		await dream(s, m);
 		assert.equal(m.calls.length, at, name);
+		assert.equal(s.dreamState().cut, what === 'not theirs' && at === 3 ? undefined : 1, `${name}: what still waits is asked about an hour later`);
 		assert.ok(!profile(s).some(([line]) => /drawer/u.test(line!)), name);
 		assert.doesNotMatch(JSON.stringify(s.habitState()), /blue drawer/u, name);
 		// The other one has its answers so far; that call's own is not used once a message it quotes holds what was turned down.

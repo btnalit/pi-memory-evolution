@@ -769,7 +769,7 @@ test('after three calls in a row without an answer a pattern waits for another s
 	const reports = [];
 	for (let i = 0; i < 5; i++) reports.push(await dream(s, f));
 	assert.equal(f.asked.length, MAX_CHECK_FAILURES);
-	assert.equal(reports.flatMap((r) => r.failures).filter((x) => x.includes('set down until another session says it')).length, 1);
+	assert.equal(reports.flatMap((r) => r.failures).filter((x) => x.includes('set down for a week, or until another session says it')).length, 1);
 	f.raw = undefined;
 	s.capture(said('s4', 12, 'Review the branch with the checklist (docs).'));
 	await dream(s, f);
@@ -1013,7 +1013,7 @@ test('quoted words lay a line down only when the sentence they stand in speaks o
 	for (const rule of ['以后都这么来', '按这个来', '就这么定了', '记住这条', '以后都是这样', '以后也一样', '以后每次都这样']) assert.ok(aboutLine(rule, `标题用蓝色。${rule}。`, '标题一律用蓝色'), rule);
 });
 
-test('after a failure one is asked at a time, the least tried first; one set down waits for another session', () => {
+test('after a failure one is asked at a time, the least tried first; one set down waits for another session, or a week', () => {
 	const records = [record('A', 'a', 1), record('B', 'b', 9), record('C', 'c', 20)];
 	const [x, y] = [asked('Do A first', records), asked('Do B first', records)];
 	assert.equal(askNow([x, y]).length, 2);
@@ -1021,6 +1021,9 @@ test('after a failure one is asked at a time, the least tried first; one set dow
 	assert.deepEqual(askNow([x, y]), [y]);
 	failed(x); assert.equal(failed(x), true);
 	assert.deepEqual(askNow([x]), []);
+	const week = asked('Do A first', records, {}, { check: structuredClone(x.pattern.check!) });
+	assert.deepEqual(askNow([week], Infinity, Date.now() + 6 * 86_400_000), []);
+	assert.deepEqual(askNow([week], Infinity, Date.now() + 8 * 86_400_000), [week], 'or for a week');
 	const more = asked('Do A first', [...records, record('D', 'd', 25)], {}, { check: x.pattern.check! });
 	assert.deepEqual(askNow([more]), [more]);
 	assert.deepEqual(more.pattern.check!.asks, {});

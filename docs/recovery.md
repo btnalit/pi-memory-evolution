@@ -123,14 +123,14 @@ Last-checked ordering moves temporarily unroutable sources behind other eligible
 
 | Result | Automatic action |
 | --- | --- |
-| HTTP 401/403 | Cool down that provider for 15 minutes; try an allowed other provider. Pi owns auth resolution/refresh. |
+| HTTP 401/403 | Cool down that provider for 15 minutes, then 30, then an hour each time; try an allowed other provider. Pi owns auth resolution/refresh. |
 | HTTP 402 or fixed quota/billing code | Cool down the provider for 1 hour or a later supplied reset; try another provider. |
-| HTTP 429 without a known quota code | Cool down that **model** for at least 60 seconds and at least `Retry-After`, since tpm/rpm ceilings are usually per model; try another provider, or an allowlisted model of the same provider. |
+| HTTP 429 without a known quota code | Cool down that **model** for at least 60 seconds, twice as long each time in a row up to an hour, and at least `Retry-After`, since tpm/rpm ceilings are usually per model; try another provider, or an allowlisted model of the same provider. |
 | Timeout (the call's own deadline, or HTTP 408) | Try one alternate at once, with what is left of the source's time; two recent transport failures cool down that model for 15 minutes. |
-| Network/5xx failure | Delayed retry; two recent transport failures cool down that model for 15 minutes and permit fallback. |
+| Network/5xx failure | Delayed retry; two in a row cool down that model for 15 minutes, then 30, then an hour each time, and permit fallback. |
 | Context overflow or HTTP 400/404/422 | Do not resend unchanged requests to that model immediately; cool it down for 1 hour and permit a compatible backup. |
-| Invalid JSON / output truncation / **broken output contract** | Initial attempt, at most one corrective prompt naming the rule that was broken, then an alternate model. Three output failures pause the source; two failures do not authorize repeatedly probing the same model. |
-| Unsafe/unauthorized write or recognized safety/refusal | Reject and pause that source. No fallback to circumvent safety or write guards, in learning or in dreaming. |
+| Invalid JSON / output truncation / **broken output contract** | Initial attempt, at most one corrective prompt naming the rule that was broken, then an alternate model. Three output failures end the source's first go; two do not authorize repeatedly probing the same model, so with no other to ask it rests too. |
+| Unsafe/unauthorized write or recognized safety/refusal | Reject, and rest that source for a day at the least. No fallback to circumvent safety or write guards, in learning or in dreaming: it is asked again of the model you have selected only. |
 | Stale result | Re-read on a bounded delayed retry; not counted as a provider-health failure. It **is** counted against the source's own budgets — one of its reserved calls, and one failure with backoff — because the request was sent and may have been billed. Only an event that changed a memory in the scope makes a result stale; a capture with no local claims, feedback, a pin or a reply that changed nothing does not. |
 | Cancellation / shutdown / reload | Release the lease without adding a failure; already-reserved requests may still have consumed quota. |
 | Unknown error | Safe generic category and bounded transport retry; no guessing that arbitrary error prose means insufficient credit. |
@@ -224,7 +224,10 @@ Limits apply together:
 - **20 reservations per rolling hour across all models/providers/processes**, not 20 per
   fallback model. An exhausted shared budget cannot be bypassed by switching providers.
 - **4 reserved calls, 2 models and 300 seconds per source** by default, and always the active model. Reservations include
-  failed/preflight/cancelled attempts conservatively; they are not exact server billing counts.
+  failed/preflight attempts conservatively; they are not exact server billing counts. A call called off because the
+  session closed or was switched, or because the person forgot what the source holds, takes none of its source's calls
+  or time, and counts under the hourly and daily ceilings like any other. From the fourth one within 24 hours on, the source
+  rests for 1, 2, 4 and then 6 hours before the next: where sessions are shorter than a call, it is not sent at every start.
   The model slots bound the stand-ins, so `sourceModels: 1` means the active model only, with no
   stand-in. The active model is never held back by them: when the user switches models in Pi, the
   sources that wait go to the new one (before 0.14.0 a source two models had failed could not).
@@ -238,6 +241,19 @@ Limits apply together:
 - One persisted format-correction allowance survives cancellation/reload. Safety validation
   and transactional all-or-nothing writes apply equally to every backup model.
 - The older five-failure safety cap is also retained, including crashes and pre-upgrade work.
+- **No way to the model costs a source nothing.** When the network, the credentials, the quota or a rate limit kept the call from
+  being answered, that says nothing of the source: no call, time or failure of its own is counted, and it is due again when the
+  cooldown of the route ends, an hour at the most after the route works again. In a long outage that is one call an hour for all
+  sources together. Only where the same route has answered somebody since the source last failed on it is the failure its own. So one
+  source that always makes the server fail is tried once an hour for as long as there is nothing else to learn.
+- **No limit of a source is the end of it.** These are for its first go. Once one is reached (4 calls, 300 seconds, five
+  failures, three unusable replies, a refusal) the source rests, and then gets **one call after each rest**, with the whole
+  time of a call and no stand-in after it. By the number of failures so far the rest is 1 hour, 6 hours, 1 day, 3, 7 and then
+  30 days. Where such a failure of the route counted as its own, it
+  is never more than a day. What no model could read, or one refused, rests for a day at the least. These calls leave half
+  the hour's reservations to what you say now, and what has not had its first go is always taken first. Once you select another model in Pi, that one tries them without waiting for the end of a long rest, each once a day at the
+  most. `/memory status` counts such a source as `paused` and shows when it is next.
+  A message learned late ends where it would have, learned in time: it never replaces what you have said since.
 - `/memory evolve [source-id]` may override source backoff/route cooldown/source caps for
   **one** explicit attempt, without clearing counters. It cannot bypass shared request or
   estimated-cost ceilings and does not loop through backup models: it asks the model selected in Pi,
@@ -262,14 +278,15 @@ stats and `/session` breakdown include background learning; earlier hosts lack t
 source attempts/calls/output failures/time, shared budget and recent selected-model outcomes.
 A successful fallback can show one informational notice per route pair/hour; a local model
 falling back to an unlisted remote one shows a warning instead (see above). Failures and
-pause summaries are also deduplicated across reloads, not re-armed by unrelated successes.
+pause summaries are also deduplicated across reloads, not re-armed by unrelated successes. That a provider lets no call
+through is told once a day, whichever message finds out.
 No exception bodies, credentials or failed model text are persisted in diagnostics.
 
 Schema **2–6 upgrade to 7**. Stop Pi and back up the whole state directory first; restart or
 reload all processes after updating. Claims, IDs, histories, forgetting and evidence dates
 are preserved. Existing v6 call receipts seed source counts/model history where available;
 missing history is not invented. Known v6 route-contaminated waits are separated from the
-original source backoff. Earlier paused five-failure jobs are not indiscriminately reset.
+original source backoff. Jobs an earlier release had paused are tried again, one call each, as above.
 Older code rejects schema 7; rollback requires a matching backup, not editing the marker.
 
 Empty/missing legacy input no longer consumes the one-time import opportunity. Supply valid

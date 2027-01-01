@@ -10,7 +10,7 @@ import { quotedIn } from "./quality.ts";
 import { sessionOfSource } from "./seen.ts";
 import { CJK, SMALL, halvesOf, saysNoTo } from "./halves.ts";
 import { appliesOf, GLOBAL, type Applies, type DayBook } from "./data-days.ts";
-import { enough, fold, follow, habitId, HABIT_KINDS, heardOf, isCandidate, latest, MAX_CHECK_FAILURES, ownerOf, sessionDays, stated, tidyCheck, turnedDownFrom, turnedDownWith, VOTES, wholly, type Check, type HabitState, type Pattern } from "./patterns.ts";
+import { enough, fold, follow, habitId, HABIT_KINDS, heardOf, isCandidate, latest, CHECK_REST_MS, MAX_CHECK_FAILURES, ownerOf, sessionDays, stated, tidyCheck, turnedDownFrom, turnedDownWith, VOTES, wholly, type Check, type HabitState, type Pattern } from "./patterns.ts";
 import { member, type Asked } from "./profile.ts";
 import { lineage, originalsOf, type Original } from "./originals.ts";
 
@@ -588,14 +588,14 @@ export function hopeless(a: Asked, evidence: Evidence, aside: (why: string) => v
 const urgent = (a: Asked, b: Asked): number => Number(b.said) - Number(a.said) || b.claims.length - a.claims.length;
 /** The candidates one call may ask about: all that had no such call before. The ones that were in a call without a usable
  * answer for them wait for those, and are asked one at a time, the one with the fewest such calls first, so one that no
- * model answers does not keep the others waiting; after MAX_CHECK_FAILURES in a row it is set down until another session
- * says it. `atMost`: after a call no model answered (`HabitState.atMost`). */
-export function askNow(asked: readonly Asked[], atMost = Infinity): Asked[] {
+ * model answers does not keep the others waiting; after MAX_CHECK_FAILURES in a row it is set down for a week, or until another
+ * session says it. `atMost`: after a call no model answered (`HabitState.atMost`). */
+export function askNow(asked: readonly Asked[], atMost = Infinity, now = Date.now()): Asked[] {
 	const open = asked.filter((a) => {
 		const asks = a.pattern.check?.asks;
 		if (!asks?.down) return true;
-		if ([...a.count.said.keys()].every((s) => asks.down!.includes(s))) return false;
-		delete asks.down; delete asks.fails;
+		if (now - (asks.at ?? 0) < CHECK_REST_MS && [...a.count.said.keys()].every((s) => asks.down!.includes(s))) return false;
+		delete asks.down; delete asks.at; delete asks.fails;
 		return true;
 	});
 	const fails = (a: Asked) => a.pattern.check?.asks?.fails ?? 0;
@@ -606,11 +606,11 @@ export function askNow(asked: readonly Asked[], atMost = Infinity): Asked[] {
 /** Whether it is a statement of the person's own that was in a call and is not settled. */
 export const undecided = (a: Asked): boolean => byVote(a) && !!(a.pattern.check?.asks?.votes || a.pattern.check?.asks?.fails);
 /** A call gave no usable answer for `a`; true when it is now set down. */
-export function failed(a: Asked): boolean {
+export function failed(a: Asked, now = Date.now()): boolean {
 	const c = a.pattern.check ??= {}, asks = c.asks ??= {};
 	asks.fails = (asks.fails ?? 0) + 1;
 	if (asks.fails < MAX_CHECK_FAILURES) return false;
-	asks.down = [...a.count.said.keys()];
+	asks.down = [...a.count.said.keys()]; asks.at = now;
 	return true;
 }
 /** What still waits once the profile is planned is marked on its pattern, so the next
@@ -620,8 +620,8 @@ export function markWaiting(state: HabitState, waiting: readonly Asked[]): void 
 	for (const p of state.patterns) {
 		const a = by.get(p.key);
 		if (a) {
-			const c = p.check ??= {}, { fails, down, due, votes, over } = c.asks ?? {};
-			c.asks = { ...(fails ? { fails } : {}), ...(down ? { down } : {}), ...(due || a.due ? { due: true as const } : {}), ...(votes ? { votes } : {}), ...(over ? { over } : {}) };
+			const c = p.check ??= {}, { fails, down, at, due, votes, over } = c.asks ?? {};
+			c.asks = { ...(fails ? { fails } : {}), ...(down ? { down, ...(at ? { at } : {}) } : {}), ...(due || a.due ? { due: true as const } : {}), ...(votes ? { votes } : {}), ...(over ? { over } : {}) };
 			for (const key of a.claims) if (!c.claims?.[key]) (c.claims ??= {})[key] = [];
 		} else if (p.check) delete p.check.asks;
 		if (p.check) { const check = tidyCheck(p.check); if (check) p.check = check; else delete p.check; }

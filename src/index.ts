@@ -8,7 +8,7 @@ import { feedbackCue } from "./memory/feedback.ts";
 import { join, resolve } from "node:path";
 import { isSubagentProcess } from "./child-process.ts";
 import { MemoryStore, nothingUndone, type DurableMemory, type Learnable, type MemoryAction, type ProfileUndo, type RetryMode } from "./memory/memory-store.ts";
-import { ownerOf } from "./memory/patterns.ts";
+import { ownerOf, parseHabitState } from "./memory/patterns.ts";
 import { isPathScope } from "./memory/origin.ts";
 import { recallQuery, resolveRecallQuery, retrieveMemories, selectRelevantMemories } from "./memory/retriever.ts";
 import { changeOfMind, learningIntent } from "./memory/learning.ts";
@@ -25,7 +25,7 @@ import { HeldBack } from './memory/evolution.ts';
 import { localityOf } from "./memory/locality.ts";
 import { clipBytes, fingerprint, redact } from "./memory/privacy.ts";
 import { completeMemory, HEADER_VALUE, isReservedHeader, RESERVED_HEADER_PREFIXES, RESERVED_HEADERS, type CompleteMemory, type UsageSink } from "./adapter/pi-api.ts";
-import { NOTICE_COOLDOWN_MS, RECOVERY_POLL_MS, EvolutionError, failureCode } from "./memory/recovery.ts";
+import { NOTICE_COOLDOWN_MS, RECOVERY_POLL_MS, ROUTE_CODES, EvolutionError, failureCode } from "./memory/recovery.ts";
 import { modelLabel } from './memory/diagnostics.ts';
 import { INVALID_POLICY_MESSAGE } from './memory/routing-policy.ts';
 import { archiveLegacyFiles } from './memory/legacy-files.ts';
@@ -152,8 +152,8 @@ export interface HostNotice {
 	id: string;
 	/** `profile`: dreaming changed the person's habits. `dream`: an automatic run changed records.
 	 * `learning_failed`: learning from `sourceId` failed, or, without one, another memory operation did;
-	 * records are kept, and learning tries again by itself. `learning_paused`: it no longer does, for some
-	 * sources. `fallback`: another model than the session's was used in the background. `fallback_remote`:
+	 * records are kept, and learning tries again by itself. `learning_paused`: some sources have failed
+	 * often enough to rest for longer each time before they are tried again. `fallback`: another model than the session's was used in the background. `fallback_remote`:
 	 * one that takes the input from a local model to a hosted one not on the allowed list, said before the
 	 * request goes. `host_error`: the host's own code is wrong (its `filter` returned a promise, say); it is
 	 * for the host's developer, not for the person. */
@@ -799,10 +799,10 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	};
 	/** Says something of the moment, to the host or in Pi's UI: again only when it happens again and an hour has
 	 * passed. `key` is what it is about; a host's id names the hour too, so it does not drop next week's as a repeat. */
-	const say = (ctx: ExtensionContext, key: string, notice: Omit<HostNotice, "id" | "ids">): void => {
-		if (!onNotice) { if (ctx.hasUI && getStore().takeNotice(key)) notify(ctx, notice.text, notice.level); return; }
+	const say = (ctx: ExtensionContext, key: string, notice: Omit<HostNotice, "id" | "ids">, keepMs = NOTICE_COOLDOWN_MS): void => {
+		if (!onNotice) { if (ctx.hasUI && getStore().takeNotice(key, Date.now(), keepMs)) notify(ctx, notice.text, notice.level); return; }
 		const current = getStore().sinceNow();
-		if (!current.noticeTaken(key)) give({ id: noticeId(notice.kind, `${key}:${Math.floor(Date.now() / NOTICE_COOLDOWN_MS)}`), ids: [], ...notice }, () => { current.takeNotice(key); });
+		if (!current.noticeTaken(key)) give({ id: noticeId(notice.kind, `${key}:${Math.floor(Date.now() / NOTICE_COOLDOWN_MS)}`), ids: [], ...notice }, () => { current.takeNotice(key, Date.now(), keepMs); });
 	};
 	const noticeId = (kind: HostNotice["kind"], key: string): string => `${kind}:${fingerprint(key)}`;
 	/** The host's own code is wrong. Said once per load. */
@@ -826,12 +826,14 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		lastErrorSource = sourceId;
 		lastError = policyFailure(error)
 			? `Memory is disabled: ${join(stateDir, 'recovery.json')} is invalid. Fix or remove it, then /reload. Records are untouched.`
-			: `Memory operation failed (${failureCode(error)}${reason}); local records retained.${askedOnly(error, asked)}${advice("/memory status shows diagnostics, retry times and paused jobs.")}`;
+			: `Memory operation failed (${failureCode(error)}${reason}); local records retained${sourceId && ROUTE_CODES.includes(failureCode(error)) && !asked.length ? ", and learning goes on by itself once calls to that model go through again" : ""}.${askedOnly(error, asked)}${advice("/memory status shows diagnostics, retry times and paused jobs.")}`;
 		if (!announce) return;
 		const notice = { kind: "learning_failed", level: "warning", text: lastError, ...(sourceId ? { sourceId } : {}) } as const;
 		const operation = `operation:${failureCode(error)}:${reason}`;
 		try {
-			say(ctx, sourceId ? getStore().jobNoticeKey(sourceId) : operation, notice);
+			// No way to the model is one thing to tell, once a day, whichever message happens to find out.
+			const closed = sourceId && detail.model && ROUTE_CODES.includes(failureCode(error));
+			say(ctx, closed ? `closed:${detail.model}:${failureCode(error)}` : sourceId ? getStore().jobNoticeKey(sourceId) : operation, notice, closed ? 24 * NOTICE_COOLDOWN_MS : undefined);
 		} catch {
 			if (localWarning) return;
 			localWarning = true;
@@ -916,9 +918,13 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	 * (Habit.lastAt, T9 convention 8); with the block on, also which are not in it and why. Read only. */
 	const profileView = (current: MemoryStore, ctx: ExtensionContext): string => {
 		const here = current.profileMembers(scopeOf(ctx)), { policy } = dreamPolicy(), on = blockOn(policy, blockPlaced, hasTurns(ctx));
-		if (!here.length) return `No profile here yet.${policy.habits ? "" : " Habits are off (dream.json \"habits\")."}`;
+		// A line that waits for its last check is not in the list, and nothing else here tells why (K21).
+		const state = parseHabitState(current.habitState()), owner = ownerOf(scopeOf(ctx));
+		const unanswered = policy.habits && (state?.atMost?.[owner] || state?.patterns.some((p) => p.owner === owner && p.check?.asks?.fails))
+			? "\nMore may be waiting: no model gave a usable answer when it was asked to check new lines. They are kept and asked about again by themselves, within a week at the latest." : "";
+		if (!here.length) return `No profile here yet.${policy.habits ? "" : " Habits are off (dream.json \"habits\")."}${unanswered}`;
 		return [`Profile here: ${here.length} member(s). /memory forget <id> takes one out; /memory profile undo [N] [global] undoes a version.`,
-			...here.map(({ memory: m, probing }) => `- ${m.id} (${m.profile!.basis === "explicit" ? "stated" : "inferred"}) ${redact(m.content).replace(/\s+/gu, " ").trim()}; applies ${m.profile!.applies === "global" ? "everywhere" : "in this project"}; since version ${m.profile!.version}; last said ${m.habit?.lastAt?.slice(0, 10) ?? "not known"}${on && awaiting(m) ? "; not in the block yet: waiting to be said again" : probing ? `; out on probe${on ? ": not in the block until you say it again" : ""}` : ""}`)].join("\n");
+			...here.map(({ memory: m, probing }) => `- ${m.id} (${m.profile!.basis === "explicit" ? "stated" : "inferred"}) ${redact(m.content).replace(/\s+/gu, " ").trim()}; applies ${m.profile!.applies === "global" ? "everywhere" : "in this project"}; since version ${m.profile!.version}; last said ${m.habit?.lastAt?.slice(0, 10) ?? "not known"}${on && awaiting(m) ? "; not in the block yet: waiting to be said again" : probing ? `; out on probe${on ? ": not in the block until you say it again" : ""}` : ""}`)].join("\n") + unanswered;
 	};
 	/** Cross-provider fallback stays on by default and never blocks a route. But a stand-in that takes
 	 * learning input off the user's own machine or network, to a hosted model they never listed in
@@ -1152,14 +1158,17 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	let prompted = false;
 	const pausedGiven = new Set<string>();
 	const announcePaused = (ctx: ExtensionContext, first = false): void => {
-		const current = getStore().sinceNow(), paused = current.pausedJobs();
+		const current = getStore().sinceNow(), keys = current.pausedKeys(), paused = keys.length;
 		if (!paused || !(onNotice ? prompted : ctx.hasUI)) return;
-		const key = `paused:${current.pausedNoticeKey()}`;
-		const text = `Memory automatic recovery paused for ${paused} source(s); records retained.${advice("/memory status shows reasons; /memory evolve <source-id> retries one source.")}`;
-		if (!onNotice) { if (current.takeNotice(key)) notify(ctx, text, 'warning'); return; }
-		if ((!first && pausedGiven.has(key)) || current.noticeTaken(key)) return;
-		pausedGiven.add(key);
-		give({ id: noticeId("learning_paused", key), kind: "learning_paused", level: "warning", text, ids: [] }, () => { current.takeNotice(key, Date.now(), PAUSED_NOTICE_MS); });
+		// Once for each: as they are learned one by one, those left are not told of again.
+		const untold = keys.filter((key) => !current.noticeTaken(key));
+		if (!untold.length) return;
+		const text = `Memory could not learn from ${paused} message(s) yet; they are kept, and tried again by themselves after a longer rest each time.${advice("/memory status shows why and when.")}`;
+		const told = (): void => { for (const key of untold) current.takeNotice(key, Date.now(), PAUSED_NOTICE_MS); };
+		if (!onNotice) { told(); notify(ctx, text, 'warning'); return; }
+		if (!first && untold.every((key) => pausedGiven.has(key))) return;
+		for (const key of untold) pausedGiven.add(key);
+		give({ id: noticeId("learning_paused", keys.join()), kind: "learning_paused", level: "warning", text, ids: [] }, told);
 	};
 	const maybeDream = async (ctx: ExtensionContext): Promise<void> => {
 		const now = Date.now();
@@ -1176,6 +1185,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			if (pendingTurn && canAskIdle(ctx) && hostIdle(ctx)) flushTurn(ctx);
 			if (queued === 0) {
 				getStore().recoverExpired();
+				if (ctx.model) getStore().selected(modelKey(ctx.model));
 				const pending = held() ? undefined : getStore().pending(undefined, "auto");
 				if (pending) await enqueue(pending, ctx, "auto");
 				else if (!lifetime.signal.aborted) await maybeDream(ctx);
