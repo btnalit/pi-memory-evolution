@@ -148,14 +148,14 @@ test('turned down once more while the summary in which they said it waits, it st
 	say('user:a:1', NPM, [NPM]);
 	later(() => s.act(of(NPM)!.id, 'forget'));
 	// As if its words had shown what it speaks of.
-	for (const [id, field, hash] of [['compact:b:1', 'again', fingerprint(NPM)], ['compact:c:1', 'settled', fingerprint('pnpm')]] as const) {
+	for (const [id, field, word, content, claim] of [['compact:b:1', 'again', NPM, NPM, 'Packages in the Atlas repository are installed with npm.'], ['compact:c:1', 'settled', 'pnpm', 'Install packages with the new tool in the Atlas repository.', 'Packages in the Atlas repository are installed with pnpm.']] as const) {
 		later(() => s.capture({ id, scope: '/p', kind: 'summary', content: '## Notes\n- 装包的做法定了', createdAt: new Date().toISOString() }, { earliest: () => Date.now() - 60_000 }));
-		(s as unknown as { db: { prepare(q: string): { run(...a: string[]): void } } }).db.prepare(`UPDATE sources SET data=json_set(data,'$.${field}',json_array(?)) WHERE id=?`).run(hash, id);
+		(s as unknown as { db: { prepare(q: string): { run(...a: string[]): void } } }).db.prepare(`UPDATE sources SET data=json_set(data,'$.${field}',json_array(?)) WHERE id=?`).run(fingerprint(word), id);
+		say(`user:d:${field}`, `From now on: ${content}`, [content]);
+		later(() => s.act(of(content)!.id, 'forget'));
+		s.finishEvolution(later(() => s.beginEvolution(id, true))!, [{ kind: 'preference', content: claim }], 'model');
+		assert.deepEqual(inUse(), [], id);
 	}
-	for (const content of [NPM, PNPM]) { say(`user:d:${content.length}`, `From now on: ${content}`, [content]); later(() => s.act(of(content)!.id, 'forget')); }
-	for (const [id, content] of [['compact:b:1', 'Packages in the Atlas repository are installed with npm.'], ['compact:c:1', 'Packages in the Atlas repository are installed with pnpm.']] as const)
-		s.finishEvolution(later(() => s.beginEvolution(id, true))!, [{ kind: 'preference', content }], 'model');
-	assert.deepEqual(inUse(), []);
 }));
 
 test('settling on something else in the same place does not bring it back, though the summary names the place with it', using(({ s, say, sum, of, inUse, later }) => {
@@ -247,13 +247,14 @@ test('a summary that may not change what they typed leaves the record it had bef
 test('what was said before they forgot everything is not learned afterwards, whether or not there was a record, unless they take that back', using(({ s, say, of, inUse, later }) => {
 	const begin = (id: string) => later(() => s.beginEvolution(id, true));
 	say('user:a:1', NPM, [NPM]);
-	for (const n of [2, 3]) say(`user:a:${n}`, PNPM);
+	const LOGS = 'Logs of the billing worker go to syslog.';
+	for (const n of [2, 3]) say(`user:a:${n}`, LOGS);
 	const [cleared] = later(() => s.forgetAll());
 	say('user:a:4', 'Releases go out on Fridays.', ['Releases go out on Fridays.']);
 	assert.equal(begin('user:a:2'), undefined);
 	later(() => s.undo(cleared!));
-	s.finishEvolution(begin('user:a:3')!, [{ kind: 'preference', content: PNPM, replaces: of(NPM)!.id }], 'model');
-	assert.deepEqual(inUse(), [PNPM, 'Releases go out on Fridays.']);
+	s.finishEvolution(begin('user:a:3')!, [{ kind: 'preference', content: LOGS }], 'model');
+	assert.deepEqual(inUse(), [NPM, LOGS, 'Releases go out on Fridays.']);
 	// Another origin, where nothing was learned yet.
 	s.capture({ id: 'user:z:1', scope: '/q', kind: 'user', content: NPM, createdAt: new Date().toISOString() });
 	later(() => s.forgetAll('/q'));
@@ -269,6 +270,16 @@ test('set aside because a summary may not change what they typed, it stands once
 	say('user:d:1', PNPM, [PNPM], of(NPM));
 	assert.deepEqual(inUse(), [PNPM]);
 	assert.equal(s.readMemories().length, 2);
+}));
+
+test('set aside by what is gone now, a conversation from before may have it again', using(({ s, say, sum, of, inUse, later }) => {
+	const before = Date.now() - HOUR;
+	say('user:a:1', NPM, [NPM]);
+	sum('compact:b:1', PNPM, [PNPM], of(NPM));
+	later(() => { const m = of(NPM)!; assert.ok(s.applyDream([{ ...m, status: 'forgotten', revision: m.revision + 1 }], new Map([[m.id, m.revision]]), 'local', 'retire')); });
+	assert.deepEqual([inUse(), of(PNPM)?.status], [[], 'conflicted']);
+	sum('compact:c:1', PNPM, [PNPM], undefined, { earliest: () => before });
+	assert.deepEqual(inUse(), [PNPM]);
 }));
 
 test('a tool that sees a state has come back updates it, also against a correction, but brings back none that was forgotten', using(({ s, say, of, inUse, later }) => {

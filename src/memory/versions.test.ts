@@ -146,6 +146,16 @@ test('work that is open again in a later summary of the session is open, and no 
 		summary(s, C, 60, open, [A, B]);
 		assert.ok(!inUse(s).includes('pending'));
 	})();
+	// Said again in passing there, it is for learning to bring back: what is blocked is no draft of the summary's own.
+	await using((s) => {
+		summary(s, A, 0, open);
+		const was = s.readMemories()[0]!.id, at = new Date(Date.now() + 60_000);
+		summary(s, B, 30, done, [A]);
+		s.act(was, 'forget');
+		s.capture({ id: C, scope: '/p', kind: 'summary', content: open, createdAt: at.toISOString() }, { ancestors: [A, B], said: () => [{ text: `${MOVE}, that is still open.`, at: at.getTime() - 1000 }] });
+		assert.ok(s.beginEvolution(C, true)?.source.content.includes(MOVE), 'fixture');
+		assert.ok(!inUse(s).includes('pending'));
+	})();
 	await using((s) => {
 		summary(s, A, 0, open);
 		summary(s, B, 30, done, [A]);

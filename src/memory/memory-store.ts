@@ -837,7 +837,7 @@ export class MemoryStore {
 	 * tool brings back only what the reply puts in the place of the record that stands there now (`named`), and a summary
 	 * only from a conversation sure to tell of a later time: one that began before the change has the old thing from then. */
 	private again(source: Source, item: Claim, named?: DurableMemory): DurableMemory | undefined {
-		const hash = fingerprint(item.content), turnedDown = () => this.textsActedOn().has(hash);
+		const hash = fingerprint(item.content);
 		const held = this.db.prepare("SELECT id FROM memories WHERE scope=? AND hash=?").all(source.scope, hash).map((row) => this.get(String(row.id))!).filter((m) => !m.habit);
 		if (held.some(active)) return undefined;
 		const instead = held.flatMap((m) => this.insteadOf(m));
@@ -845,12 +845,12 @@ export class MemoryStore {
 		else {
 			if (source.kind === "user" || instead.some((m) => m.id !== named?.id) || (named && !mayReplace(named, sourceEvidence(source, "model")))) return undefined;
 			// Blocked, and nothing tells why: a ledger of old forgot it (`blockLegacyForgets`).
-			if (!held.length && !turnedDown()) return undefined;
+			if (!held.length && !this.textsActedOn().has(hash)) return undefined;
 			// With nothing in its place, and not turned down, dreaming closed it: a conversation from before that still has it. Not so
 			// one that was only held back for what is gone now, or whose place was taken by what the person turned down.
 			const open = (m: DurableMemory) => m.status === "conflicted" || this.beganAfter(source, m)
 				|| !!m.supersededBy && !!this.textsActedOn().get(fingerprint(this.lastOf(m.supersededBy)?.content ?? ""))?.some((g) => !g.all && g.was.scope === m.scope);
-			if (source.kind === "summary" && !source.again?.includes(hash) && !(instead.length ? instead.every((m) => this.tellsOfLater(source, m)) : held.every(open) || turnedDown())) return undefined;
+			if (source.kind === "summary" && !source.again?.includes(hash) && !(instead.length ? instead.every((m) => this.tellsOfLater(source, m)) : held.every(open))) return undefined;
 		}
 		// A corrected record keeps the id of its first text, so that id may be taken by another text.
 		const prior = held.find((m) => m.kind === item.kind), filed = claimId(source.scope, item.kind, item.content);
