@@ -809,7 +809,9 @@ export class MemoryStore {
 	 * person may say the same there, later than this or outright where this is only a summary's, and then that holds
 	 * (`again`). A waiting progress source follows the successor when it runs (`resolveTargets`), or ends without a call. */
 	private suppress(memory: DurableMemory): void { this.db.prepare("INSERT OR IGNORE INTO blocked VALUES (?,?)").run(memory.scope, fingerprint(memory.content)); }
-	/** Blocks the text of a record the person retracted, and cancels what waits and repeats it.
+	/** Blocks the text of a record the person retracted, and takes it out of what waits and repeats it. What else a message or a
+	 * summary says is still learned from, without those lines (`leaveOutRefused`); one that says nothing else ends here, and so
+	 * does everything that waits when they forgot all there is. A call under way was sent the text, so it is called off (K50).
 	 * `claimHashes`: a cache of each pending source's extracted claim hashes, for a caller that blocks many
 	 * records in one transaction (`forgetAll`); without it every record re-parsed every pending source. */
 	private block(memory: DurableMemory, claimHashes?: Map<string, Set<string>>): void {
@@ -829,7 +831,9 @@ export class MemoryStore {
 				|| (claimHashes ? cachedClaimHashes(claimHashes, source).has(hash)
 					: extractStructuredMemories(source.content, Infinity).some((claim) => fingerprint(claim.content) === hash))) {
 				finishCall(this.db, source.id, Number(row.attempt), 'cancelled', Date.now(), 'cancelled');
-				this.db.prepare("UPDATE sources SET state='done',lease=0 WHERE id=?").run(source.id);
+				const rest = source.kind === "progress" || claimHashes ? "" : withoutRefused([{ was: memory, at: Date.now(), itself: source.kind === "user" }], () => ({ records: [], inUse: [], said: [], learned: [] }))(source.content);
+				const more = rest !== source.content && !rest.includes(memory.content) && !saysNothing(rest);
+				this.db.prepare(`UPDATE sources SET state=${more ? "CASE state WHEN 'running' THEN 'pending' ELSE state END" : "'done'"},lease=0 WHERE id=?`).run(source.id);
 			}
 		}
 	}
