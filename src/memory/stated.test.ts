@@ -923,9 +923,9 @@ test('only the line forgotten, and its record still there: it comes back once th
 		m.check = whole;
 		assert.deepEqual([await more(s, dir, m), profile(s)], [0, []], 'gone');
 		await new Promise((resolve) => setTimeout(resolve, 5));
-		again(s, session, 0, { how });
+		again(s, session, 0, { how, message: VAGUE });
 		await more(s, dir, m);
 		assert.deepEqual(profile(s).map(([, basis]) => basis), ['explicit'], how);
-		assert.deepEqual(shown(m).flat().filter((x) => x === CLEAR), [CLEAR], 'on what they said since, not on what they had said before');
+		assert.deepEqual(shown(m).flat().filter((x) => !x.startsWith('(')), [VAGUE], `${how}, ${session}: on what they said since, not on what they had said before`);
 	})();
 });
