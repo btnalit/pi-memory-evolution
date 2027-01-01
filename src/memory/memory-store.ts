@@ -24,7 +24,7 @@ import { CONFLICT_EXPIRY_MS, DREAM_REVERTED, disowned, type DreamContext } from 
 import type { DreamEdit } from './originals.ts';
 import { MAX_KEPT, mergeSeen, seenOf, sessionOfSource, validHabit, validProfile, validSeen, withSeen, type Habit, type Profile, type SeenPair } from './seen.ts';
 import { awaiting, checkProfilePlan, groupHeader, member, onProbe, parseProfileState, probeAfter, probeOf, PROFILE_EVENT_KINDS, recoverClock, restoreStanding, standingOf, undoHeader, undoUnits, validHeader, wentOut, type ProbeOut, type ProfileEventKind, type ProfileHeader, type ProfilePlan, type ProfileState, type Clock } from './profile.ts';
-import { habitId, ownerOf, parseHabitState, sessionDays } from './patterns.ts';
+import { habitId, HABIT_KINDS, ownerOf, parseHabitState, sessionDays } from './patterns.ts';
 import { mergeNotice, NOTICE_LINES, parseNoticeMarks, saysSomething, TURNED_DOWN_VERSIONS, type NoticeClock, type NoticeEvent, type NoticeMarks } from './profile-notice.ts';
 import { dayBook, type SourceDay } from './data-days.ts';
 import { appliesHere } from './resident.ts';
@@ -1080,6 +1080,15 @@ export class MemoryStore {
 				if (active(current) && JSON.stringify(current.searchTerms) !== JSON.stringify(searchTerms))
 					after.set(memory.id, { ...current, searchTerms, revision: memory.revision + 1 });
 			};
+			// Only what the person typed is them saying it (F45): a program's message is no statement of theirs.
+			const typed = this.typedByThem(run.source);
+			const same = (m: DurableMemory, claim: Claim) => fingerprint(m.content) === fingerprint(claim.content)
+				&& (m.kind === claim.kind || (typed && HABIT_KINDS.has(m.kind) && HABIT_KINDS.has(claim.kind)));
+			/** The record goes by this source from now on; its kind stays. */
+			const goesBy = (m: DurableMemory) => {
+				if ((typed || run.source.kind === "progress") && mayReplace(m, incoming)) after.set(m.id, { ...after.get(m.id) ?? m, sourceEntryId: run.source.id,
+					updatedAt: run.source.createdAt, evidence: incoming, status: "provisional", revision: m.revision + 1 });
+			};
 			for (const [position, claim] of claims.entries()) {
 				const index = salvage.indices[position] ?? position;
 				if (run.source.kind === "progress" && !claim.replaces) { ignored++; continue; }
@@ -1104,20 +1113,20 @@ export class MemoryStore {
 					// bullet under its heading ("Constraints & Preferences" holds progress notes too), and a
 					// summary pass reading the same kind of evidence may correct that guess. Summary evidence
 					// ranks every kind alike, so the change moves no authority - only the aging policy of the kind.
-					const reclassify = claim.kind !== old.kind;
+					// A preference the person types again as a decision, or the other way round, is the same rule said again.
+					const reclassify = claim.kind !== old.kind && !same(old, claim);
 					if (reclassify && !(run.source.kind === "summary" && old.evidence?.basis === "summary" && old.evidence.method === "local" && mayReplace(old, incoming))) {
 						drop('replaces_kind', index, 'kind'); continue;
 					}
 					targets.add(old.id);
-					if (!reclassify && fingerprint(old.content) === fingerprint(claim.content)) {
+					if (same(old, claim)) {
 						// Naming a record and replacing it with itself is an explicit "this still holds", so it
 						// must count at least as much as leaving it standing silently. Without this, a summary
 						// source that reaffirms a record outright moves nothing while one that says nothing
 						// about it confirms it - the stronger signal worth less than the weaker one.
 						reaffirmed.add(old.id);
 						quoteOn(old, claim.quote);
-						if (run.source.kind !== "summary" && mayReplace(old, incoming)) after.set(old.id, { ...old, sourceEntryId: run.source.id,
-							updatedAt: run.source.createdAt, evidence: incoming, status: "provisional", revision: old.revision + 1 });
+						goesBy(old);
 						annotate(old, claim.searchTerms); continue;
 					}
 					// Reclassified word for word: the text is not superseded, only filed anew, so it is neither
@@ -1153,8 +1162,13 @@ export class MemoryStore {
 					const next = this.claim(run.source, claim, "model");
 					if (next) { stage(next); quoteOn(next, claim.quote); }
 					else {
-						const same = run.memories.find((m) => m.kind === claim.kind && fingerprint(m.content) === fingerprint(claim.content));
-						annotate(same, claim.searchTerms); quoteOn(same, claim.quote);
+						// A record the model was shown, given back word for word for what the person typed: they said it again,
+						// whether or not the reply names it (F45). Not for a summary, which mostly has such a line from what it
+						// was shown, nor for a record another claim of this reply names.
+						const again = typed ? run.candidates.find((m) => same(m, claim) && !claims.some((c) => c.replaces === m.id)) : undefined;
+						if (again) goesBy(again);
+						const known = again ?? run.memories.find((m) => m.kind === claim.kind && fingerprint(m.content) === fingerprint(claim.content));
+						annotate(known, claim.searchTerms); quoteOn(known, claim.quote);
 					}
 				}
 			}
@@ -1181,7 +1195,8 @@ export class MemoryStore {
 			// terms and did not contradict it. That is "not disputed by evidence that mentioned it", not
 			// "verified" - enough to keep a record out of dormancy, never enough to raise its authority.
 			//
-			// The model producing content the store already holds is deliberately NOT a signal. The whole
+			// The model producing content the store already holds is deliberately NOT a signal, unless the source is
+			// what the person typed (F45, `typed` above). The whole
 			// content of every candidate is in front of it and the prompt asks for aliases on unchanged
 			// records, so re-emitting one is the cheapest move available, not independent re-derivation.
 			// Progress sources are excluded because their candidates are host-nominated targets, not
@@ -1475,6 +1490,28 @@ export class MemoryStore {
 	 * parent's entries, ids included, and must not file the parent's last stretch again. */
 	tailAnchors(): Set<string> {
 		return new Set(this.db.prepare("SELECT id FROM sources WHERE id LIKE 'tail:%'").all().map((row) => String(row.id).split(":").slice(2).join(":")));
+	}
+	/** Whether a source is a message the person typed: not a program's, nor from a session they said is not theirs. */
+	typedByThem(source: Source): boolean {
+		return source.kind === "user" && !source.automated && !this.disownedSessions().has(sessionOfSource(source.id) ?? "");
+	}
+	/** The messages one person typed in a session, as far as they were kept (each that learning was to read), as the
+	 * store stands now (F45). A host's session may hold several people: only what this `owner` (`ownerOf`) typed is
+	 * theirs. Not one a record was read from that they said is not their words. */
+	typedIn(): (session: string, owner: string) => { id: string; at: string; content: string }[] {
+		const kept = new Map<string, Source[]>();
+		let notTheirs: Set<string> | undefined;
+		const read = (session: string) => {
+			if (!notTheirs) {
+				const undone = this.undoneIn();
+				notTheirs = new Set(this.db.prepare("SELECT id,scope,data FROM events WHERE json_extract(data,'$.actor')='manual' AND json_extract(data,'$.reason')='Not mine'").all()
+					.filter((row) => !undone(String(row.id))).flatMap((row) => parseEvent(row.data, row.id, row.scope).after.map((m) => m.sourceEntryId)));
+			}
+			return this.db.prepare("SELECT data FROM sources WHERE id>=? AND id<?").all(`user:${session}:`, `user:${session};`).map((row) => parseSource(row.data))
+				.filter((source) => this.typedByThem(source) && !notTheirs!.has(source.id));
+		};
+		return (session, owner) => (kept.get(session) ?? kept.set(session, read(session)).get(session)!)
+			.filter((source) => ownerOf(source.scope) === owner).map(({ id, createdAt, content }) => ({ id, at: createdAt, content }));
 	}
 	sourceContent(id: string): { kind: string; content: string } | undefined {
 		const row = this.db.prepare("SELECT data FROM sources WHERE id=?").get(id);

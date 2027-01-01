@@ -1,7 +1,7 @@
 // A store this release wrote, opened and edited by the last published release, then read back here.
 // Phase 3 adds record fields (`seen`, `habit`, `profile`), metadata (`dream_habits`, F20's `check` in it, `disowned_sessions`,
 // `profile_state`), event fields (`kind`, `profile`, `undoes` on a `profile_undo`), F17's `quotes` on a record, `turns` on a
-// source and the `resident_shown` table, F43's `own` and `votes` in `dream_habits`, and keeps #120's `notMine`; an older release must
+// source and the `resident_shown` table, F43's `own` and `votes` in `dream_habits`, F45's message ids in its `heard`, and keeps #120's `notMine`; an older release must
 // neither refuse the store nor drop what it does not know. A store that was erased (metadata `erased`, `host_counts`) opens there too.
 // Downloads the old release from the npm registry (`npm pack`), so it needs the network; run it in CI.
 import assert from 'node:assert/strict';
@@ -24,7 +24,9 @@ assert.match(OLD, /^\d+\.\d+\.\d+$/u, 'DOWNGRADE_VERSION must be an exact versio
 const dir = mkdtempSync(join(tmpdir(), 'pme-downgrade-'));
 const stateDir = join(dir, 'state');
 const RULES = { done: 'Always sign mail with the full name', open: 'Always name branches after the ticket' };
-const asksOf = (s, statement) => parseHabitState(s.habitState()).patterns.find((p) => p.own && p.statement === statement)?.check?.asks;
+/** One they said twice in the same words, which the check finds to be no rule (F45). */
+const TWICE = 'The staging branch is rebased on Mondays';
+const checkOf = (s, statement) => parseHabitState(s.habitState()).patterns.find((p) => p.own && p.statement === statement)?.check;
 try {
 	// The old release's own source, outside node_modules (Node strips types only outside it).
 	execFileSync('npm', ['pack', `pi-memory-evolution@${OLD}`, '--pack-destination', dir, '--ignore-scripts', '--silent'], { cwd: dir, stdio: 'pipe', timeout: 120_000 });
@@ -71,11 +73,18 @@ try {
 			s.capture({ id: `user:${session}:5`, scope: '/p', kind: 'user', content: rule, createdAt: day(5) });
 			s.finishEvolution(s.beginEvolution(`user:${session}:5`), [{ kind: 'preference', content: rule }], 'model');
 		}
+		for (const session of ['first', 'again']) {
+			s.capture({ id: `user:${session}:${session === 'first' ? 6 : 5}`, scope: '/p', kind: 'user', content: `${TWICE}, remember.`, createdAt: day(session === 'first' ? 6 : 5) });
+			s.finishEvolution(s.beginEvolution(`user:${session}:${session === 'first' ? 6 : 5}`), [{ kind: 'preference', content: TWICE }], 'model');
+		}
+		const twice = s.readMemories().find((m) => m.content === TWICE), heard = [twice.id, 'user:again:5'];
+		assert.equal(twice.sourceEntryId, 'user:again:5', 'fixture: it goes by the later message');
 		let checks = 0;
 		const complete = async (_ctx, system, input) => {
 			if (system === ENTRY_PROMPT) {
-				const reply = JSON.parse(passEntries(input)), sent = JSON.parse(input).candidates;
-				return { model: 'fake/model', text: JSON.stringify(checks++ ? { candidates: reply.candidates.filter((c) => sent.find((x) => x.id === c.id).statement !== RULES.open) } : reply) };
+				const sent = JSON.parse(input).candidates, statementOf = (c) => sent.find((x) => x.id === c.id).statement;
+				const candidates = JSON.parse(passEntries(input)).candidates.map((c) => statementOf(c) === TWICE ? { ...c, says: null } : c);
+				return { model: 'fake/model', text: JSON.stringify({ candidates: checks++ ? candidates.filter((c) => statementOf(c) !== RULES.open) : candidates }) };
 			}
 			if (system !== HABIT_PROMPT) return { model: 'fake/model', text: JSON.stringify({ operations: [] }) };
 			const sent = JSON.parse(input);
@@ -87,7 +96,8 @@ try {
 		const all = s.readMemories();
 		const habit = all.find((m) => m.habit && m.status !== 'forgotten' && m.profile?.basis === 'inferred');
 		assert.ok(all.some((m) => m.content === RULES.done && m.profile?.basis === 'explicit'), 'fixture: a rule of theirs in the profile');
-		assert.deepEqual(asksOf(s, RULES.open), { fails: 2, votes: [1, 0] }, 'fixture: and one with an answer still to come');
+		assert.deepEqual(checkOf(s, RULES.open).asks, { fails: 2, votes: [1, 0] }, 'fixture: and one with an answer still to come');
+		assert.deepEqual(checkOf(s, TWICE).heard, heard, 'fixture: and one that is settled, read by the record and by the later message');
 		assert.ok(habit, 'fixture: a habit was written');
 		assert.equal(habit.profile?.applies, '/p', 'fixture: in the profile');
 		assert.ok(habit.habit.key, 'fixture: the habit carries its pattern\'s key');
@@ -110,7 +120,7 @@ try {
 		const toCorrect = all.find((m) => m.quotes?.some((q) => q.session === 's9'));
 		assert.ok(toCorrect, 'fixture: another record with the person\'s words');
 		assert.deepEqual(quoted?.quotes, [{ session: 's7', text: 'keep each commit to one change' }], 'fixture: a record with the person\'s words');
-		ids = { habit: habit.id, repeated: repeated.id, plain: plain.id, brief: brief.id, quoted: quoted.id, corrected: toCorrect.id, count: all.length, key: habit.habit.key, check };
+		ids = { habit: habit.id, repeated: repeated.id, plain: plain.id, brief: brief.id, quoted: quoted.id, corrected: toCorrect.id, count: all.length, key: habit.habit.key, check, heard };
 	} finally { s.close(); }
 
 	// The old release opens it, reads it and its history, and edits it: a pin on a record with sessions,
@@ -131,9 +141,9 @@ try {
 		// It corrects a record that carries the person's words: it does not know them, and carries them through.
 		old.act(ids.corrected, 'correct', 'Squash fixups into their commits before merging.');
 		old.capture(said('s6', 0, 'Keep pull requests small.'));
-		// It dreams over the list with the person's statements in it.
+		// It dreams over the list with the person's statements in it; one that checks them itself is answered.
 		const report = await oldDream(old, { model: { provider: 'fake', id: 'model' } }, AbortSignal.timeout(10_000), { policy: { ...OLD_POLICY, habits: true }, manual: true,
-			complete: async () => ({ model: 'fake/model', text: JSON.stringify({ operations: [], patterns: [], single: [] }) }) });
+			complete: async (_ctx, _system, input) => ({ model: 'fake/model', text: JSON.parse(input).candidates ? passEntries(input) : JSON.stringify({ operations: [], patterns: [], single: [] }) }) });
 		assert.deepEqual(report.failures, [], `${OLD} dreams over it`);
 	} finally { old.close(); }
 
@@ -174,12 +184,13 @@ try {
 		assert.deepEqual(state.patterns.find((p) => p.key === ids.key)?.check, ids.check, 'and so is what the entry check found, session by session (F20)');
 		assert.deepEqual(Object.values(RULES).map((rule) => state.patterns.filter((p) => p.own && p.statement === rule).length), [1, 1], 'and the statements of the person\'s own (F43)');
 		assert.ok([...byId.values()].some((m) => m.content === RULES.done && m.profile?.basis === 'explicit'), 'the one that was in is in');
+		assert.deepEqual(checkOf(s, TWICE).heard, ids.heard, 'and by what the one settled as no rule was read (F45)');
 		// Known limit, as for `notMine`: an older release's correction carries `seen` through (it does
 		// not know the field), so the corrected record keeps the old text's sessions until edited here.
 		assert.equal(byId.get(ids.plain).content, 'Run the full test suite before a PR.');
 		await runDream(s, { model: { provider: 'fake', id: 'model' } }, AbortSignal.timeout(10_000), { policy: { ...DEFAULT_DREAM_POLICY, habits: true }, manual: true,
 			complete: async (_ctx, system, input) => ({ model: 'fake/model', text: system === ENTRY_PROMPT ? passEntries(input) : JSON.stringify({ operations: [], patterns: [], single: [] }) }) });
-		assert.deepEqual(s.readMemories().filter((m) => m.profile?.basis === 'explicit' && m.status !== 'forgotten').map((m) => m.content).sort(), Object.values(RULES).sort(), 'and the other one comes in here');
+		assert.deepEqual(s.readMemories().filter((m) => m.profile?.basis === 'explicit' && m.status !== 'forgotten').map((m) => m.content).sort(), Object.values(RULES).sort(), 'and the other one comes in here; the settled one is not asked about again');
 		assert.equal(s.readMemories().find((m) => m.id === ids.habit).status, 'forgotten', 'the habit forgotten there is not written again');
 		assert.equal(s.erase().scrubbed, true);
 		s.addHostCounts({ counts: { onDigestTimeout: { n: 2, last: Date.now() } }, dropped: { reserved: ['cookie'], present: [], tooLong: [] } });

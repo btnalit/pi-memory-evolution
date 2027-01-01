@@ -828,6 +828,22 @@ them, the second in the reverse order. It stops when a call brings no answer or 
 something meanwhile, and the next run goes on from the answers there are. A statement none of whose
 messages can be shown waits until there is one.
 
+One settled as no rule is asked about again when the person says it again, and only then: one more round, two
+answers that agree as before. Said in other words it makes a record, and so a candidate, of its own. Said in the
+same words it is the record there is, and what is kept of the check is not only that the record was read but by
+which message. So learning has to say so. Its request for a message the person typed carries one paragraph more
+when there are records to show beside it: give a record back, copied exactly, when the message states what that
+record says already. A record given back word for word goes by the new message from then on, whether the reply
+names it (`replaces`) or not, and whether it calls it a preference or a decision. Every other request is as it
+was. A summary that repeats the statement does not count as saying it, nor does a program's message or one from a
+session that is not theirs; and when learning files nothing, nobody knows that it was said again. Whether a real
+model gives the record back was not tested.
+
+The check is shown what the person typed each time, not only the message a record said again goes by now: one laid
+down clearly and mentioned in passing later is judged on both. From each session the record was said in, that is
+the message closest to it, by the measure learning is shown records by. Where several people share a session, only
+the person's own; and never one that holds what they took back.
+
 When the person changed their mind and both records stand, because learning did not see that the one replaces the
 other, the check is asked whether one candidate takes the place of another, too. Only the later comes in then:
 later by the time of the message, and only where the one holds wherever the other does. Both answers that make
@@ -839,7 +855,7 @@ With two yeses it joins at that run, in one `profile_change` event at the versio
 explicit`: no three sessions, no version to wait for, in the project it was said in. One rule said in two projects
 is one line, for everywhere, when the same run reads both; read by two runs, each stays in its own. When a record it rests on
 was forgotten or corrected before that is written, by another process too, it is not, and the next run looks
-again. With two noes only that it was read is kept; a habit counted from several sessions may still say the
+again. With two noes only that it was read, and by which message, is kept; a habit counted from several sessions may still say the
 same, and comes in by its count. It is a habit record like any other, and the
 person's own record is left as it is, often in the same words: forgetting either forgets both. It leaves by the same exit line as any member, at a version.
 If the person takes away what it rests on (forgets or corrects that record, marks it not theirs,

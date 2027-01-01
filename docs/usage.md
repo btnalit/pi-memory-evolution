@@ -388,6 +388,10 @@ applies here with its id, whether you stated it or it was inferred, and when you
 notice says nothing about a habit that stays too long, so look there at the ones last said long ago.
 `/memory show <id>` shows what one rests on.
 
+**One is missing.** A rule you stated that is not listed was read and not taken for a rule. Say it again, in the same
+words or in others, and it is checked again at the next dream. That takes learning to note that you said it, which a
+model may miss.
+
 **Fix it.** Each of these works at once, and prints the command that takes it back:
 
 | Command | What it does |

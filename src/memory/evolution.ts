@@ -29,6 +29,11 @@ Use replaces only for the SAME fact about the SAME explicitly identifiable subje
 const QUOTE_PROMPT = `
 QUOTES: This source also carries source.turns, what the user typed in this session, word for word. In this session the assistant was shown some of the user's habits and followed them, so the summary may write down what the assistant did as something the user wants. For each claim about what the user wants, prefers, decided or always does, also give quote: the user's own words from source.turns that state it, copied exactly (a few words up to one sentence, at most ${MAX_QUOTE_CHARS} characters). quote is the one field allowed besides replaces and searchTerms. Give no quote when only the assistant or the summary says it and the user's turns do not: never make one up, paraphrase or translate it; the host checks every quote against source.turns and drops one it cannot find there. For an input.existing record that the user's turns in this session state and that you neither replace nor repeat, put the user's words under quotes, an object keyed by its exact id: {"memories":[],"quotes":{"<id>":"…"}}. A quote is never a reason to add, keep or change a claim.`;
 
+/** Added only for a message the user typed (F45): otherwise a rule they repeat is left out as unchanged, and the host
+ * never learns that they said it themselves, or again. */
+const SAID_AGAIN_PROMPT = `
+SAID AGAIN: This source is a message the user typed. When it states a preference, rule or decision that a record in input.existing already states, that is not an unchanged fact to leave out: return the record, with replaces set to its id and its content copied exactly. Only when the message itself states it; not when it merely mentions the same subject.`;
+
 /** Strict: any broken claim rejects the reply. The store's salvage applies only inside `evolve`. */
 export function parseClaims(text: string): Claim[] {
 	const parsed = parseMemoryOutput(text);
@@ -109,7 +114,7 @@ export async function evolve(store: MemoryStore, sourceId: string, ctx: Extensio
 			// The shown records to give aliases (aliasRequests): left out when there are none.
 			aliasesFor: undefined as string[] | undefined,
 		};
-		const prompt = PROMPT + (run.source.turns?.length ? QUOTE_PROMPT : "");
+		const prompt = PROMPT + (run.source.turns?.length ? QUOTE_PROMPT : "") + (run.candidates.length && store.typedByThem(run.source) ? SAID_AGAIN_PROMPT : "");
 		const ask = () => { const ids = aliasRequests({ source: run.source, candidates: run.candidates.slice(0, payload.existing.length), aliasLimit: run.aliasLimit }); payload.aliasesFor = ids.length ? ids : undefined; };
 		ask();
 		// Conservative token estimate (limits.ts: one per CJK character, at most three bytes per token

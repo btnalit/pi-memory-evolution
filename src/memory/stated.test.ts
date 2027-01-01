@@ -668,3 +668,264 @@ test('set down after three calls without a usable answer in a row, also when the
 	await dream(s, m);
 	assert.deepEqual([m.calls.length, waiting(s)], [4, [{ fails: 3, down: ['u1'], votes: [1, 0] }]]);
 }));
+
+// F45 (issue 177): one settled as no rule is asked about again once the person says it again, in the same words too.
+
+const DRAWER = 'Keep the vault envelope in the blue Harbor drawer', CLEAR = 'From now on, keep the vault envelope in the blue Harbor drawer.', VAGUE = 'The vault envelope, blue Harbor drawer, as I said';
+/** How learning files what it reads: as a record of its own, as the one it was shown, or not at all. */
+type How = 'new' | 'replaces' | 'nothing';
+interface Again { how?: How; message?: string; content?: string; scope?: string; kind?: 'user' | 'summary'; automated?: boolean }
+/** The person types (or a program, or a summary, holds) `message`, and learning files `content`. */
+function again(s: MemoryStore, session: string, daysAgo: number, { how = 'new', message = CLEAR, content = DRAWER, scope = '/p', kind = 'user', automated }: Again = {}): void {
+	const id = `${kind === 'user' ? 'user' : 'compact'}:${session}:${daysAgo}`;
+	s.capture({ id, scope, kind, content: kind === 'user' ? message : `## Notes\n${message}`, createdAt: ago(daysAgo), ...(automated ? { automated: true } : {}) });
+	const run = s.beginEvolution(id)!, old = run.candidates.find((m) => m.content === content);
+	if (how === 'replaces') assert.ok(old, 'fixture: the model was shown the record');
+	s.finishEvolution(run, how === 'nothing' ? [] : [{ kind: 'preference', content, ...(how === 'replaces' ? { replaces: old!.id } : {}) }], 'model');
+}
+/** How many calls of the check one more run makes. */
+const more = async (s: MemoryStore, dir: string, m: Model) => { const before = m.calls.length; hourLater(dir); await dream(s, m); return m.calls.length - before; };
+/** What the check was shown of each session in the last call: their message, or the record. */
+const shown = (m: Model) => m.calls.at(-1)!.candidates.map((c) => c.records.map((r) => r.message ?? `(${r.text})`));
+
+test('a statement settled as no rule is asked about again once the person says it again, in the same words or others, and only then', async () => {
+	const other = { message: 'Remember: vault envelopes never leave the blue drawer.', content: 'Vault envelopes never leave the blue drawer' };
+	const cases: [string, Again, boolean][] = [
+		['filed as new, in the very words of the record', { how: 'new' }, true],
+		['filed as the record it is', { how: 'replaces' }, true],
+		['in other words', other, true],
+		// Learning did not say so: nobody knows that they said it again.
+		['learning files nothing', { how: 'nothing' }, false],
+		['a summary that has it word for word', { kind: 'summary' }, false],
+		['a summary, filed as the record it is', { kind: 'summary', how: 'replaces' }, false],
+		['a program', { automated: true }, false],
+		['a program, filed as the record it is', { automated: true, how: 'replaces' }, false],
+	];
+	for (const [what, how, asks] of cases) for (const verdict of ['yes', 'no']) await using(async (s, dir) => {
+		work(s);
+		again(s, 'u1', 6);
+		const m = model(() => none), record = s.readMemories().find((x) => x.content === DRAWER)!;
+		assert.deepEqual([await more(s, dir, m), await more(s, dir, m)], [2, 0], 'settled as none');
+		again(s, 'u2', 3, how);
+		if (verdict === 'yes') m.check = whole;
+		const line = [[how.content ?? DRAWER, 'explicit']];
+		assert.deepEqual([await more(s, dir, m), profile(s)], [asks ? 2 : 0, asks && verdict === 'yes' ? line : []], `${what}, ${verdict}`);
+		assert.deepEqual([await more(s, dir, m), profile(s)], [0, asks && verdict === 'yes' ? line : []], `${what}, ${verdict}: settled`);
+		if (!asks) assert.equal(s.readMemories().find((x) => x.id === record.id)!.sourceEntryId, record.sourceEntryId, `${what}: the record is still what they typed`);
+	})();
+});
+
+test('each time the person says it again costs one round of calls, however often that was; so does saying it twice in one session', async () => {
+	for (const how of ['new', 'replaces'] as const) await using(async (s, dir) => {
+		work(s);
+		const m = model(() => none), calls: number[] = [];
+		for (const [session, day] of [['u1', 9], ['u2', 7], ['u3', 5], ['u3', 3]] as const) {
+			again(s, session, day, { how: day === 9 ? 'new' : how });
+			calls.push(await more(s, dir, m), await more(s, dir, m));
+		}
+		assert.deepEqual(calls, [2, 0, 2, 0, 2, 0, 2, 0], how);
+		assert.equal(patterns(s).filter((p) => p.own).length, 1, 'still the one statement');
+	})();
+});
+
+test('a session that is not theirs has not said it again; given back to them, it has', using(async (s, dir) => {
+	work(s);
+	const m = model(() => none);
+	again(s, 'u1', 6);
+	assert.equal(await more(s, dir, m), 2);
+	again(s, 'u2', 3, { how: 'replaces' });
+	s.disownSessions(['u2']);
+	assert.equal(await more(s, dir, m), 0);
+	// What is typed there from now on is not taken for theirs either.
+	again(s, 'u2', 2, { message: VAGUE });
+	assert.equal(s.readMemories().find((x) => x.content === DRAWER)!.sourceEntryId, 'user:u2:3');
+	s.reownSessions(['u2']);
+	assert.deepEqual([await more(s, dir, m), shown(m), await more(s, dir, m)], [2, [[CLEAR, `${CLEAR}\n${VAGUE}`]], 0]);
+	s.disownSessions(['u2']);
+	assert.equal(await more(s, dir, m), 0, 'the record was read before that');
+}));
+
+test('one said again while a call about it is out is asked about in the next run', using(async (s, dir) => {
+	work(s);
+	again(s, 'u1', 6);
+	const m = model((_c, call) => { if (call === 2) again(s, 'u2', 3, { how: 'replaces' }); return none; });
+	assert.deepEqual([await more(s, dir, m), await more(s, dir, m), await more(s, dir, m)], [2, 2, 0]);
+}));
+
+test('the check is shown what the person typed each time, also once the record goes by a later message', async () => {
+	// The record is in one language and the message in another: the search terms of the record find it.
+	const chinese = '以后信封一律放进蓝色抽屉。';
+	for (const first of [CLEAR, chinese]) await using(async (s, dir) => {
+		work(s);
+		const id = 'user:u1:6';
+		s.capture({ id, scope: '/p', kind: 'user', content: first, createdAt: ago(6) });
+		s.finishEvolution(s.beginEvolution(id)!, [{ kind: 'preference', content: DRAWER, searchTerms: ['信封', '蓝色', '抽屉', 'vault envelope', 'blue drawer'] }], 'model');
+		// Theirs too, of the same session: further from the record, and about something else; and a program's in that session.
+		again(s, 'u1', 5.5, { how: 'nothing', message: 'Remember to look for the vault envelope in every drawer today' });
+		again(s, 'u1', 5, { message: 'Remember that the meeting is on Mondays.', content: 'The meeting is on Mondays' });
+		s.capture({ id: 'user:u1:4', scope: '/p', kind: 'user', content: `${CLEAR} (program)`, createdAt: ago(4), automated: true });
+		again(s, 'u2', 3, { how: 'replaces', message: VAGUE });
+		// A session whose summary says it, and where they typed of something else.
+		again(s, 'u3', 2, { how: 'nothing', message: 'Always greet the harbour master by name' });
+		said(s, 'u3', 2, DRAWER);
+		const m = model((c) => ({ says: c.records.find((r) => r.message === first)?.message ?? null }));
+		await more(s, dir, m);
+		const rows = m.calls[0]!.candidates.find((c) => c.statement === DRAWER)!.records;
+		assert.deepEqual(rows.map((r) => r.message), [first, VAGUE, undefined]);
+		assert.deepEqual(profile(s), [[DRAWER, 'explicit']], 'the clear one makes it a rule');
+		assert.equal(await more(s, dir, m), 0);
+	})();
+});
+
+test('said clearly and then in passing in one session, both are shown; a statement said once is shown as it was, whatever else they typed', async () => {
+	for (const twice of [true, false]) await using(async (s, dir) => {
+		work(s);
+		again(s, 'u1', 6);
+		const m = model(() => none);
+		if (twice) for (const [day, message] of [[5.5, CLEAR], [5, VAGUE]] as const) again(s, 'u1', day, { how: 'replaces', message });
+		else {
+			// Of the same subject, and no rule: learning files nothing of the one, and a summary has the record again beside the other.
+			again(s, 'u1', 5, { how: 'nothing', message: 'Remember to look into the blue Harbor drawer for the vault envelope today' });
+			again(s, 'u2', 4, { how: 'nothing', message: 'Always look for the vault envelope in the blue Harbor drawer first' });
+			said(s, 'u2', 3, DRAWER);
+		}
+		await more(s, dir, m);
+		assert.deepEqual(shown(m), [twice ? [`${CLEAR}\n${VAGUE}`] : [CLEAR, `(${DRAWER})`]]);
+		if (!twice) return;
+		// In the same words both times it is there once.
+		again(s, 'u1', 4, { how: 'replaces' });
+		await more(s, dir, m);
+		assert.deepEqual(shown(m), [[CLEAR]]);
+	})();
+});
+
+test('a session several people of a host share shows each only what they typed', using(async (s, dir) => {
+	for (const scope of ['host:a', 'host:b']) for (let d = 96; d > 89; d--) s.capture({ id: `user:w${d}${scope}:x`, scope, kind: 'user', content: 'go on', createdAt: ago(d) });
+	const typed = { 'host:a': [CLEAR, VAGUE], 'host:b': ['From now on I keep the vault envelope in the blue Harbor drawer, my code is under it.', 'Vault envelope: blue Harbor drawer for me as well'] } as const;
+	for (const [i, scope] of (['host:a', 'host:b'] as const).entries()) {
+		again(s, 'g1', 6 - i / 10, { scope, message: typed[scope][0] });
+		again(s, 'g2', 3 - i / 10, { scope, message: typed[scope][1], how: 'replaces' });
+	}
+	const seen = new Map<string, Set<string>>();
+	const m = model((c) => { const all = c.records.map((r) => r.message!); (seen.get(all[1]!) ?? seen.set(all[1]!, new Set()).get(all[1]!)!).add(all[0]!); return none; });
+	for (let run = 0; run < 2; run++) await more(s, dir, m);
+	assert.deepEqual([...seen].map(([last, first]) => [[...first], last]).sort(), Object.values(typed).map(([first, last]) => [[first], last]).sort());
+}));
+
+test('what the person took back is not shown again beside what they say later', async () => {
+	const red = 'Keep the vault envelope in the red Harbor drawer', redTyped = 'From now on, keep the vault envelope in the red Harbor drawer.';
+	const cases: [string, (s: MemoryStore) => void, string[]][] = [
+		// A program's brief, learned as theirs before it was told apart, is not theirs for having the same rule in it.
+		['marked not theirs', (s) => { s.notMine([s.readMemories().find((x) => x.content === DRAWER)!.id]); }, [`(${DRAWER})`, VAGUE]],
+		['marked not theirs, and that undone', (s) => { s.undo(s.notMine([s.readMemories().find((x) => x.content === DRAWER)!.id]).events[0]!); }, [CLEAR, VAGUE]],
+		// The same message laid down something they forgot since.
+		['another record of that message forgotten', (s) => s.act(s.readMemories().find((x) => x.content === red)!.id, 'forget'), [`(${DRAWER})`, VAGUE]],
+		['nothing taken back', () => {}, [CLEAR, VAGUE]],
+	];
+	await using(async (s, dir) => {
+		work(s);
+		again(s, 'u1', 6, { message: redTyped, content: red });
+		s.act(s.readMemories().find((x) => x.content === red)!.id, 'correct', DRAWER);
+		again(s, 'u2', 0, { how: 'nothing', message: 'Always look into the Harbor drawer for the vault envelope first' });
+		said(s, 'u2', 0, DRAWER);
+		const m = model(() => none);
+		await more(s, dir, m);
+		assert.deepEqual(shown(m), [[DRAWER]], 'corrected: the correction is what they typed');
+	})();
+	for (const [what, act, expected] of cases) await using(async (s, dir) => {
+		work(s);
+		const two = what.startsWith('another'), id = 'user:u1:6', message = two ? `${CLEAR}\n${redTyped}` : CLEAR;
+		s.capture({ id, scope: '/p', kind: 'user', content: message, createdAt: ago(6) });
+		s.finishEvolution(s.beginEvolution(id)!, [DRAWER, ...(two ? [red] : [])].map((content) => ({ kind: 'preference', content })), 'model');
+		act(s);
+		again(s, 'u2', 3, { how: 'replaces', message: VAGUE });
+		const m = model(() => none);
+		await more(s, dir, m);
+		assert.deepEqual(shown(m), [expected], what);
+	})();
+});
+
+test('a line that is in stays as it is when the person says it again', async () => {
+	for (const how of ['new', 'replaces', 'nothing'] as const) await using(async (s, dir) => {
+		work(s);
+		again(s, 'u1', 6);
+		const m = model(whole);
+		await more(s, dir, m);
+		const line = s.readMemories().find(member)!;
+		// Whatever the check would say of it now.
+		m.check = () => none;
+		again(s, 'u2', 3, { how, message: VAGUE });
+		assert.equal(await more(s, dir, m), 0, how);
+		assert.deepEqual(s.readMemories().filter(member).map((x) => [x.id, x.content, x.profile!.basis]), [[line.id, DRAWER, 'explicit']], how);
+	})();
+});
+
+test('an inferred line that rests on a statement once settled as no rule is theirs when they say that again, and still one line', async () => { for (const older of [false, true]) await using(async (s, dir) => {
+	work(s);
+	again(s, 'u1', 30);
+	for (const [session, day] of [['b1', 20], ['b2', 12], ['b3', 5]] as const) said(s, session, day, `The vault envelope is kept in the blue Harbor drawer (${session}).`);
+	const line = 'Vault envelopes are kept in the blue Harbor drawer';
+	const m = model((c, _n, all) => c.statement === DRAWER ? { says: null, same: all.entries.find((e) => e.statement === line)?.id ?? null } : {}, group(line, /vault envelope/iu));
+	for (let run = 0; run < 2; run++) await more(s, dir, m);
+	assert.deepEqual(profile(s), [[line, 'inferred']], 'fixture');
+	// As 0.15.0 left it, which asked about no statement for itself: the line has read the record.
+	if (older) {
+		const state = parseHabitState(s.habitState())!, [found] = state.patterns.filter((p) => !p.own);
+		s.setHabitState({ ...state, patterns: [{ ...found!, check: { ...found!.check, heard: [s.readMemories().find((x) => x.content === DRAWER)!.id] } }] });
+	}
+	assert.equal(await more(s, dir, m), 0, 'fixture: settled');
+	again(s, 'u2', 1, { how: 'replaces' });
+	m.check = (c, _n, all) => ({ ...whole(c), same: all.entries.find((e) => e.statement === line && c.statement === DRAWER)?.id ?? null });
+	assert.ok(await more(s, dir, m) > 0);
+	assert.deepEqual(profile(s), [[line, 'explicit']]);
+	assert.equal(await more(s, dir, m), 0);
+})(); });
+
+test('a statement said again before a later one took its place is not asked about again', async () => {
+	for (const settled of [false, true]) await using(async (s, dir) => {
+		work(s);
+		again(s, 'u1', 9, { message: NPM, content: NPM });
+		again(s, 'u2', 7, { message: NPM, content: NPM, how: 'replaces' });
+		again(s, 'u3', 5, { message: PNPM, content: PNPM });
+		const m = model((c, call, all) => settled && c.statement === PNPM && call === 2 ? none : change(c, call, all));
+		await more(s, dir, m);
+		assert.deepEqual(profile(s), [[PNPM, 'explicit']], 'fixture: the later one took its place');
+		assert.deepEqual([await more(s, dir, m), profile(s)], [0, [[PNPM, 'explicit']]], settled ? 'settled a call before' : 'read together');
+	})();
+});
+
+test('a session found not to say a habit is read for it again once they said it there again', using(async (s, dir) => {
+	work(s);
+	const line = 'Vault envelopes are kept in the blue Harbor drawer';
+	said(s, 'b1', 30, 'The vault envelope is kept in the blue Harbor drawer (b1).');
+	again(s, 'u1', 20, { message: VAGUE });
+	said(s, 'b2', 12, 'The vault envelope is kept in the blue Harbor drawer (b2).');
+	const m = model((c) => c.statement === DRAWER ? none : { states: c.records.filter((r) => !r.message || r.message.includes(CLEAR)).map((r) => r.id) } as Answer, group(line, /vault envelope/iu));
+	await more(s, dir, m);
+	const check = () => patterns(s).find((p) => !p.own)!.check!;
+	assert.deepEqual([check().yes!.sort(), check().no], [['b1', 'b2'], ['u1']], 'fixture');
+	again(s, 'u1', 4, { how: 'replaces' });
+	said(s, 'b3', 3, 'The vault envelope is kept in the blue Harbor drawer (b3).');
+	work(s, 11, 7);
+	await more(s, dir, m);
+	assert.deepEqual([check().yes!.sort(), check().no], [['b1', 'b2', 'b3', 'u1'], []]);
+}));
+
+test('only the line forgotten, and its record still there: it comes back once they say the same again', async () => {
+	for (const how of ['new', 'replaces'] as const) for (const session of ['u1', 'u2']) await using(async (s, dir) => {
+		work(s);
+		again(s, 'u1', 30);
+		const line = 'Vault envelopes are kept in the blue Harbor drawer', m = model((c) => c.statement === DRAWER ? none : {}, group(line, /vault envelope/iu));
+		for (const [session, day] of [['b1', 20], ['b2', 12], ['b3', 5]] as const) said(s, session, day, `The vault envelope is kept in the blue Harbor drawer (${session}).`);
+		for (let run = 0; run < 2; run++) await more(s, dir, m);
+		assert.deepEqual(profile(s), [[line, 'inferred']], 'fixture');
+		s.act(s.readMemories().find(member)!.id, 'forget');
+		m.check = whole;
+		assert.deepEqual([await more(s, dir, m), profile(s)], [0, []], 'gone');
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		again(s, session, 0, { how, message: VAGUE });
+		await more(s, dir, m);
+		assert.deepEqual(profile(s).map(([, basis]) => basis), ['explicit'], how);
+		assert.deepEqual(shown(m).flat().filter((x) => !x.startsWith('(')), [VAGUE], `${how}, ${session}: on what they said since, not on what they had said before`);
+	})();
+});

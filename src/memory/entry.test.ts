@@ -655,8 +655,12 @@ test('a claimed replacement nothing can be shown for is not asked about: it wait
 	// A session that counts but has no words of its own to show is judged with nothing said.
 	const why: string[] = [], pattern = { key: 'n', owner: 'local', statement: 'x', cites: [] } as Pattern;
 	const asked = { pattern, id: 'habit:n', said: false, fixed: false, claims: ['old'], count: { said: new Map([['b3', '2026-01-01']]), basis: [] } } as unknown as Asked;
-	assert.equal(hopeless(asked, { rows: [], silent: ['b3'] }, (w) => why.push(w)), true);
+	assert.equal(hopeless(asked, { rows: [], silent: ['b3'] }, (w) => why.push(w), { byId: new Map(), notOwn: new Set() }), true);
 	assert.deepEqual([pattern.check!.claims, pattern.check!.no, why], [{ old: ['b3'] }, ['b3'], [HELD.kept]]);
+	// Nor is a record of theirs without a message to show, said again since (F45), still to be read for it.
+	const at = ago(3), again = { ...record('x', 'b3', 1), id: 'r', evidence: { basis: 'user_statement', method: 'model', sourceId: 'user:b3:9', at } } as DurableMemory, read = { key: 'n', owner: 'local', statement: 'x', cites: [] } as Pattern;
+	hopeless({ ...asked, pattern: read, claims: [], count: { ...asked.count, basis: ['r'] } } as Asked, { rows: [], silent: ['b3'] }, () => {}, { byId: new Map([['r', again]]), notOwn: new Set() });
+	assert.deepEqual(read.check!.heard, ['r', 'user:b3:9']);
 }));
 
 test('a session there was no room to show is not judged: it is still there to ask about', using(async (s) => {
@@ -794,7 +798,7 @@ function record(content: string, session: string, day: number, extra: Partial<Du
 }
 const reader = (standing: readonly DurableMemory[], of: Record<string, [string, number, DurableMemory][]> = {}, extra: Partial<Reader> = {}): Reader => ({
 	originals: (id) => of[id]?.map(([session, day, r]) => ({ session, day: DAY(day), record: r })) ?? standing.filter((m) => m.id === id).map((m) => ({ session: m.sourceEntryId.split(':')[1]!, day: m.createdAt.slice(0, 10), record: m })),
-	tookPlaceOf: () => [], source: () => undefined, quote: extra.source ?? (() => undefined), turnedDown: () => false, ...extra });
+	tookPlaceOf: () => [], source: () => undefined, quote: extra.source ?? (() => undefined), typedIn: () => undefined, turnedDown: () => false, ...extra });
 const testify = (statement: string, sessions: [string, number][], standing: DurableMemory[], read: Reader): Evidence =>
 	testimony(statement, new Map(sessions.map(([s, d]) => [s, DAY(d)])), standing, new Map(standing.map((m) => [m.id, m])), read);
 
@@ -883,6 +887,11 @@ test('the room is shared: at most forty records each, the first three always, th
 	assert.ok(cut.length <= 600 && cut.includes('Write the plan first. … Just this time.'), cut);
 	const own = rows.map((r, i) => i === 5 ? { ...r, own: 'x', message: 'Write the plan first, always.' } : r);
 	assert.ok([...entryInput([{ asked: a, evidence: { rows: own, silent: [] } }], []).candidates.get('c1')!.rows.values()].some((r) => r.own));
+	// With every session judged: theirs comes before the newest when they said it again since; what they typed another time does too (F45).
+	const at = (evidence: typeof own, heard: string[]) => { const x = asked('Write the plan first', many); x.pattern.check = { ...(heard.length ? { yes: rows.map((r) => r.session), heard } : {}) };
+		return [...entryInput([{ asked: x, evidence: { rows: evidence, silent: [] } }], []).candidates.get('c1')!.rows.values()].some((r) => r.session === 's5'); };
+	const again = own.map((r) => 'own' in r ? { ...r, by: 'user:s5:9' } : r), typed = own.map(({ session, day, text, ...r }) => ({ session, day, text, ...('message' in r ? { message: r.message } : {}) }));
+	assert.deepEqual([at(again, ['x']), at(again, ['x', 'user:s5:9']), at(typed as typeof own, []), at(rows, [])], [true, false, true, false]);
 });
 
 test('the reply is checked: a line it was not shown, a missing answer and no list are no answer; a quote must be in a message of a session that says it', () => {
