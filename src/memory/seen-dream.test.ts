@@ -207,6 +207,17 @@ test("what an undo took from a record does not come back with a later undo of so
 	}
 }));
 
+test("the session a corrected record comes from said the old text: what it counted for another record goes when that is undone", using(async (d) => {
+	const ALWAYS = `${NIGHTLY} always`;
+	d.say("a", PNPM, NIGHTLY);
+	d.store.act(d.record(NIGHTLY).id, "correct", ALWAYS);
+	d.say("b", PNPM);
+	await d.tidy();
+	assert.deepEqual([d.at(PNPM), d.at(ALWAYS)], ["gone: a b", "a b"]);
+	d.store.undo(d.event(/contained/u));
+	assert.deepEqual([d.at(PNPM), d.at(ALWAYS)], ["a b", ""]);
+}));
+
 test("an undo of an undo counts nothing the records were not said in", using(async (d) => {
 	d.say("a", CHECK); d.say("b", CHECKED);
 	await d.tidy((_id, rows) => [merge(rows, CHECKED)]);

@@ -2855,7 +2855,9 @@ export class MemoryStore {
 	 * one. Undoing anything else (a pin, a forget) leaves it where it was said until now. What the event holds may count
 	 * what an undo since took away: once one brought back any record that had gone for another, only its own source is sure. */
 	private seenBefore(event: Event): Map<string, SeenPair[]> {
-		const own = (m: DurableMemory, or: (session: string) => boolean) => seenOf(m).filter(([session]) => session === sessionOfSource(m.sourceEntryId) || or(session));
+		// A corrected record still names the source of its old text, which did not say this one.
+		const source = (m: DurableMemory) => (m.evidence?.basis === "manual_correction" ? undefined : sessionOfSource(m.sourceEntryId));
+		const own = (m: DurableMemory, or: (session: string) => boolean) => seenOf(m).filter(([session]) => session === source(m) || or(session));
 		const said = new Map<string, SeenPair[]>(), tidied = event.reason.startsWith("Dream ");
 		if (tidied) for (const { id, supersededBy } of event.after) {
 			const gone = new Set(seenOf(this.get(id)!).map(([session]) => session)), passed = new Set([id]);
