@@ -245,7 +245,7 @@ tick, and the tick does nothing else while learning work is pending.
    yields to learning after one call (the first real one did, when a compaction arrived a second
    after it started) used to wait a full day to resume. Each run's group and call budget and the
    shared spend ceilings stay the same ([#86](https://github.com/btnalit/pi-memory-evolution/issues/86)).
-   A run that ended before its work was done, as the session closed or was switched, as it gave way to learning, as the ceiling for the hour or the day
+   A run that ended before its work was done, as the session closed or was switched or Pi was killed, as it gave way to learning, as the ceiling for the hour or the day
    left it no call, or as you turned down what a question holds while it was asked, is not a completed one: the next is due an hour later, and point 5 does not hold it. What the one
    before had finished is not asked about again. When run after run ends so with nothing answered, as where every session is shorter than
    a call, the wait is 2, 4, 8 hours and so on, up to the usual time between runs. Nor is one whose last call reached no model (no network, a key or a quota gone, or [the host](embedding.md) held it back):

@@ -2177,8 +2177,16 @@ export class MemoryStore {
 	}
 	/** Whether a text is blocked where a record of `scope` would be written. */
 	textBlocked(scope: string, content: string): boolean { return this.isBlocked(scope, fingerprint(content)); }
+	/** It stands as cut off until it ends (`finishDreamRun`): when its process is killed nothing else says that it ran. */
 	startDreamRun(id: string, data: object, now = Date.now()): void {
-		this.transaction(() => this.db.prepare("INSERT INTO dream_runs(id,started_at,data) VALUES (?,?,?)").run(id, now, JSON.stringify(data)));
+		this.transaction(() => {
+			this.db.prepare("INSERT INTO dream_runs(id,started_at,data) VALUES (?,?,?)").run(id, now, JSON.stringify(data));
+			const was = this.dreamState();
+			this.setDreamState({ ...was, lastRunAt: new Date(now).toISOString(), cut: (was.cut ?? 0) + 1 });
+		});
+	}
+	private setDreamState(state: DreamState): void {
+		this.db.prepare("INSERT INTO metadata VALUES ('dream',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(state));
 	}
 	/** The newest event at selection time: the next run's "new material" counts from here. */
 	historyWatermark(): number { return Number(this.db.prepare("SELECT COALESCE(MAX(rowid),0) AS n FROM events").get()!.n); }
@@ -2197,10 +2205,9 @@ export class MemoryStore {
 	finishDreamRun(id: string, data: object, startedAt: string, watermark: number, waiting: number, now = Date.now(), how: { cut?: boolean; down?: boolean; answered?: boolean } = {}): boolean {
 		return this.transaction(() => {
 			if (!this.db.prepare("UPDATE dream_runs SET finished_at=?,data=? WHERE id=?").run(now, JSON.stringify(data), id).changes) return false;
-			const lease = this.leaseHolder();
-			if (lease && lease.owner !== id) return true;
-			const was = this.dreamState(), cut = ((!how.answered && was.cut) || 0) + 1, down = (was.down ?? 0) + 1;
-			this.db.prepare("INSERT INTO metadata VALUES ('dream',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({ lastRunAt: startedAt, watermark, waiting, ...(how.cut ? { cut } : {}), ...(how.down ? { down } : {}) }));
+			if (this.leaseHolder()?.owner !== id) return true;
+			const was = this.dreamState(); // `cut` counts this run already (`startDreamRun`)
+			this.setDreamState({ lastRunAt: startedAt, watermark, waiting, ...(how.cut ? { cut: how.answered ? 1 : was.cut ?? 1 } : {}), ...(how.down ? { down: (was.down ?? 0) + 1 } : {}) });
 			return true;
 		});
 	}

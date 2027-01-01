@@ -142,7 +142,7 @@ test('the second send waits for the next run when learning has work, the lease i
 		const report = await dream(s, f, { manual: false });
 		assert.deepEqual(f.asked.filter((x) => x.startsWith('habits')), ['habits primary'], what);
 		assert.equal(report.habits.unanswered, undefined, `${what}: the stand-in was not asked, so nothing is held against the models`);
-		assert.equal(s.dreamState().cut, what === 'another process dreams' ? undefined : 1, `${what}: it goes on an hour later`);
+		assert.equal(s.dreamState().cut, 1, `${what}: it goes on an hour later`);
 	});
 	// The same while the host thinks about the call: it is not sent, and the run goes on an hour later.
 	await using(async (s) => {
