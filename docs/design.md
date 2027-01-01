@@ -682,7 +682,8 @@ the two when they are shown both, and the other then stands beside the new value
   forget, a correction or a "wrong" puts every wording away, and the person who says it again in one of them has said it in all. This is done while it is learned, as it cannot be later: what the person forgot is never sent
   to a model, and by words alone one in three records that look like it is another matter.
 - **And every value it had.** Changed from npm to pnpm, then pnpm forgotten: a summary that still says npm does not bring that back either. The person says it again, or
-  undoes the change.
+  undoes the change. Said again counts from the moment they last said pnpm, not from the forget: what they typed in between and learning read only
+  after it was the last they said.
 - **A line turned down while its summary waited** is left out when the summary is read at last, and its draft goes with it, as no model will see
   that line to tell.
 

@@ -118,6 +118,24 @@ test('of two that only summaries say, the one said last stands', using((s) => {
 	assert.equal(find(s, SAID).supersededBy, find(s, OTHER).id);
 }));
 
+test('nor into one that the same reply puts out of use: what stood already would be gone with it', using((s) => {
+	const MIRROR = 'Packages come from the mirror in Lisbon';
+	say(s, 1, MIRROR);
+	s.act(find(s, MIRROR).id, 'forget');
+	learn(s, summary(2, DRAFT));
+	// The reply words the new draft as what the person turned down: it is not taken, nor is its draft then.
+	learn(s, summary(10, OTHER), [{ content: MIRROR, names: OTHER }], { [DRAFT]: OTHER });
+	assert.deepEqual(holds(s), [DRAFT]);
+	assert.equal(folded(find(s, DRAFT)), false);
+}));
+
+test('but into one that the same reply words anew: it goes along into that', using((s) => {
+	learn(s, summary(2, DRAFT));
+	learn(s, summary(10, OTHER), [{ content: SAID, names: OTHER }], { [DRAFT]: OTHER });
+	assert.deepEqual(holds(s), [SAID]);
+	assert.equal(folded(find(s, DRAFT)), true);
+}));
+
 test('a claim that replaces the draft goes before what the reply says of it, and two into each other leave one', using((s) => {
 	say(s, 1, SAID);
 	learn(s, summary(10, DRAFT), [{ content: 'Packages come from the mirror in Lisbon', names: DRAFT }], { [DRAFT]: SAID });
@@ -136,6 +154,47 @@ test('what the person turns down is gone with each value it had: an old conversa
 	s.undo(s.act(find(s, PNPM).id, 'forget'));
 	assert.deepEqual(holds(s), [PNPM], 'taken back, it holds again and the rest is what it was');
 }));
+
+test('the old value they typed again since is the last they said, though it is learned from only when what had taken its place is forgotten', async (t) => {
+	// With a number: without one, two values of a thing share all other words, and the one may go with the other (K35).
+	const A = 'The staging database listens on port 7443', A2 = 'Port 7443 is where the staging database listens', A3 = 'Connect to the staging database on port 7443', B = 'The staging database listens on port 7444', C = 'The staging database listens on port 7445';
+	const last: [string, number, string, ((s: MemoryStore) => void)?, string?][] = [
+		['typed since', 30, A3], ['typed before', 15, ''],
+		// As it would be, learned in time: what they said after it is what they forgot.
+		['and B said once more', 30, '', (s) => say(s, 35, B)], ['and C after that', 30, '', (s) => say(s, 35, C, B), C]];
+	for (const how of ['typed', 'put right', 'put right, in two wordings']) for (const [when, minute, left, then, goes = B] of last) await t.test(`${how}: ${when}`, using((s) => {
+		if (how.endsWith('wordings')) learn(s, summary(10, A2), [{ content: A, names: A2 }]); else say(s, 10, A);
+		tick(typed(20, ''));
+		if (how === 'typed') say(s, 20, B, A); else s.act(find(s, A).id, 'correct', B);
+		const waits = typed(minute, `From now on: ${A3}.`);
+		s.capture(waits);
+		then?.(s);
+		tick(typed(40, ''));
+		s.act(find(s, goes).id, 'forget');
+		assert.deepEqual(holds(s), []);
+		const run = s.beginEvolution(waits.id, true);
+		if (run) s.finishEvolution(run, [{ kind: 'preference', content: A3 }], 'model');
+		assert.deepEqual(holds(s), left ? [left] : []);
+	}));
+});
+
+test('nor does it come back so from a summary or from what a program typed, nor what was forgotten itself, in any wording of it', async (t) => {
+	const A = 'The staging database listens on port 7443', B = 'The staging database listens on port 7444', ZH = '预发布库的端口是 7444';
+	const waiting: [string, Source, string][] = [['a summary', summary(30, A), A], ['a program', typed(30, `From now on: ${A}.`, { automated: true }), A], ['the other wording', typed(30, `以后记住：${ZH}。`), ZH]];
+	for (const [what, waits, content] of waiting) await t.test(what, using((s) => {
+		say(s, 10, A); say(s, 20, B, A);
+		learn(s, summary(25, ZH), [], { [ZH]: B });
+		assert.deepEqual(holds(s), [B]);
+		tick(waits);
+		s.capture(waits, { earliest: () => Date.parse(at(29)) });
+		tick(typed(40, ''));
+		s.act(find(s, B).id, 'forget');
+		const run = s.beginEvolution(waits.id, true);
+		assert.equal(run?.source.content.includes(content) ?? false, false, 'nor is it sent');
+		if (run) s.finishEvolution(run, [{ kind: 'preference', content }], 'model');
+		assert.deepEqual(holds(s), []);
+	}));
+});
 
 test('a correction turns down what the record had been until then, not what the person says it is', using((s) => {
 	say(s, 1, SAID); say(s, 2, PNPM, SAID);
@@ -349,4 +408,13 @@ test('the reply: pairs of ids, and anything else under that key is set aside wit
 	const reply = (same: unknown) => parseMemoryOutput(JSON.stringify({ memories: [{ kind: 'fact', content: 'The office has two floors.' }], same }));
 	assert.deepEqual(reply({ a: 'b', c: 'd' }).same, [{ id: 'a', as: 'b' }, { id: 'c', as: 'd' }]);
 	for (const bad of [undefined, null, [], 'a', 3, { a: 1, ' ': 'b', c: ' ', d: null, e: 'x'.repeat(1000) }]) { const parsed = reply(bad); assert.deepEqual([parsed.same, parsed.claims.length], [[], 1], JSON.stringify(bad)); }
+});
+
+test('and where the reply puts one of them out of use for another value, the other goes with it', async (t) => {
+	const NOW = 'Packages are installed with pnpm now, no longer with npm';
+	for (const [named, draft, whole] of [[SAID, DRAFT, SAID], [DRAFT, SAID, DRAFT], [SAID, SAID, DRAFT], [DRAFT, DRAFT, SAID]] as const) await t.test(`${named}: ${draft}`, using((s) => {
+		learn(s, summary(1, SAID)); learn(s, summary(5, DRAFT));
+		learn(s, summary(20, NOW), [{ content: PNPM, names: named }], { [draft]: whole });
+		assert.deepEqual(holds(s), [NOW, PNPM].sort());
+	}));
 });

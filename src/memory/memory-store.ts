@@ -182,7 +182,8 @@ export interface EvolutionRun {
 }
 /** A record the person turned down (`MemoryStore.textsActedOn`). */
 interface TurnedDown { was: DurableMemory; at: number; row: number; event: string; read: boolean; undid?: string; /** They forgot everything. */ all?: boolean;
-	/** The record stands on, with another text. */ inPlace?: true; /** It went with another: only what says this itself is turned down (`Refused`). */ itself?: boolean }
+	/** The record stands on, with another text. */ inPlace?: true; /** It went with another: only what says this itself is turned down (`Refused`). */ itself?: boolean;
+	/** That says something else, and was last said then. */ since?: number }
 interface Event {
 	id: string;
 	at: string;
@@ -1523,14 +1524,18 @@ export class MemoryStore {
 		const filed: { into: string; seen: readonly SeenPair[] }[] = [];
 		if (!run.same) return filed;
 		const shown = new Map(run.candidates.map((m) => [m.id, m])), now = (id: string) => after.get(id) ?? this.get(id);
+		// What this source may not teach may be out of use by now: what is filed under it would be gone with it.
+		const stands = (id: string) => { let m = now(id); for (let hops = 0; m?.supersededBy && hops < 16; hops++) m = now(m.supersededBy); return !!m && active(m); };
 		const leadsTo = (from: string, id: string) => { for (let m = now(from), hops = 0; m?.supersededBy && hops < 16; m = now(m.supersededBy), hops++) if (m.supersededBy === id) return true; return false; };
 		for (const pair of pairs) {
 			let draft = shown.get(pair.id), whole = shown.get(pair.as);
 			if (!draft || !whole || draft === whole || firm(draft) || draft.notMine || whole.notMine || cannotBeSame(draft, whole)) continue;
-			// Of two that only summaries say, the one said last stands, or the thing would count as said earlier than it was.
-			if (!firm(whole) && draft.sourceEntryId !== run.source.id && this.saidAt(draft) > this.saidAt(whole)) [draft, whole] = [whole, draft];
+			// Of two that only summaries say, the one said last stands, or the thing would count as said earlier than it was. Where the reply put
+			// one of them out of use, for other words or another value, the other goes the same way.
+			const out = [draft, whole].map((m) => !active(now(m.id)!));
+			if (!firm(whole) && (out.includes(true) ? out[0] : draft.sourceEntryId !== run.source.id && this.saidAt(draft) > this.saidAt(whole))) [draft, whole] = [whole, draft];
 			const { id } = draft, as = whole.id, current = after.get(id) ?? draft;
-			if (!active(current) || leadsTo(as, id)) continue;
+			if (!active(current) || leadsTo(as, id) || !stands(as)) continue;
 			after.set(id, { ...current, status: "forgotten", updatedAt: run.source.createdAt, revision: draft.revision + 1, supersededBy: as, sameAs: as });
 			const counted = draft.kind !== "project_state" && whole.kind !== "project_state";
 			filed.push({ into: as, seen: counted ? seenOf(draft) : [] });
@@ -2704,7 +2709,13 @@ export class MemoryStore {
 		const had = ({ was, at }: TurnedDown, went: number) => went <= at && !(was.evidence?.basis === "manual_correction" && went <= Date.parse(was.evidence.at));
 		for (const act of acts) for (const { m, same } of under(act.was.id)) if ((!act.inPlace || (same && had(act, Date.parse(m.updatedAt)))) && !again(m, act.at)) {
 			const hash = fingerprint(m.content);
-			(gone.get(hash) ?? gone.set(hash, []).get(hash)!).push({ ...act, was: m, itself: true });
+			(gone.get(hash) ?? gone.set(hash, []).get(hash)!).push({ ...act, was: m, itself: true, ...(same && had(act, Date.parse(m.updatedAt)) ? {} : { since: this.saidAt(act.was) }) });
+		}
+		// So with what such a record had said before they put it right.
+		const putRight = acts.filter((g) => g.inPlace);
+		if (putRight.length) for (const act of acts) if (!act.inPlace) {
+			const ids = new Set([act.was.id, ...under(act.was.id).map(({ m }) => m.id)]);
+			for (const g of putRight) if (ids.has(g.was.id)) g.since = Math.max(g.since ?? 0, this.saidAt(act.was));
 		}
 		return gone;
 	}
@@ -2719,7 +2730,9 @@ export class MemoryStore {
 			const clear = clears.find((c) => c.scope === was.scope);
 			return clear ? [{ was, at: clear.at, row: clear.row, event: clear.id, read: true }] : [];
 		});
-		return [...this.textsActedOn().values(), went].flat().filter((g) => !g.was.habit && (this.sharedBlocks || g.was.scope === source.scope)
+		// To turn B down takes along the A that it had taken the place of (K43), but not an A they typed after they last said B: that is the last they said.
+		const typed = source.kind === "user" && !source.automated;
+		return [...this.textsActedOn().values(), went].flat().map((g) => typed && g.since !== undefined ? { ...g, at: g.since } : g).filter((g) => !g.was.habit && (this.sharedBlocks || g.was.scope === source.scope)
 			&& (g.at > since || (source.kind === "summary" && !g.all)) && (g.read || g.was.evidence?.basis === "manual_correction") && !this.ofDreaming(g.undid));
 	}
 	/** What the person says in a conversation of the things its summary speaks of that they had turned down, or that had gone
