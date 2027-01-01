@@ -21,8 +21,8 @@ import { criticalTokens, numerals, openWork, statesToken, statusTag, untagged } 
 /** Something the person turned down, as it was, and when. `itself`: only what says the thing itself goes (F46). `now`: what
  * stands in its place, where something does. `settled`: whether by a word they have settled on something else since (`settledOn`). */
 export interface Refused { was: DurableMemory; at: number; itself?: boolean; now?: DurableMemory; settled?: (word: string) => boolean }
-/** What the person typed, and when. */
-export interface Typed { text: string; at: number }
+/** What the person typed, and when. `kept`: in a message that is a source by itself, and learned from as such. */
+export interface Typed { text: string; at: number; kept?: boolean }
 /** What the person has put in use or said since: records that stand by an act or a statement of theirs, and the
  * messages themselves, learned from or not. `inUse`: every record in use, whatever it stands by. `learned`: every record
  * with its evidence from since, in use or not. */
@@ -119,7 +119,7 @@ export function sayingIt(records: readonly DurableMemory[]): (line: string) => D
 const isThat = (line: Read, o: Read): boolean => (o.numbers.length ? o.numbers.every((n) => states(line, n)) && saysOf(line, o) >= STILL_SAYS : containment(line.words, o.words) === 1) && !opposes(line.text, o.text);
 
 /** A sentence of the person's, and when. `settles`: it settles on something, for good or in passing. */
-interface Spoken { sentence: Read; at: number; settles: boolean }
+interface Spoken { sentence: Read; at: number; settles: boolean; kept?: boolean }
 const QUESTION = /[?？]\s*$|[吗呢么]\s*[。.]?\s*$/u;
 /** Of a long message, its start and its end are read: between them stands a log or a file more often than what the person says. */
 const MAX_SIDE = 1_000;
@@ -127,7 +127,7 @@ const ownWords = (text: string): string => { const own = withoutPasted(text); re
 /** The messages of a conversation are looked at several times while its summary comes in, and there may be hundreds. */
 const heard = new WeakMap<Typed, Spoken[]>();
 const sentencesOf = (said: readonly Typed[]): Spoken[] => said.flatMap((message) => heard.get(message) ?? heard.set(message, ownWords(message.text).split("\n").flatMap((line) => line.split(SENTENCE))
-	.filter((part) => !QUESTION.test(part)).map((part) => ({ sentence: read(part), at: message.at, settles: learningCue(part) || changeOfMind(part) !== undefined }))).get(message)!);
+	.filter((part) => !QUESTION.test(part)).map((part) => ({ sentence: read(part), at: message.at, kept: message.kept, settles: learningCue(part) || changeOfMind(part) !== undefined }))).get(message)!);
 /** Words of settling on something, which are not what was settled on. */
 const SETTLING = new Set(["let's", "go", "back", "switch", "switched", "move", "moved", "change", "changed", "use", "after", "all", "again", "now", "from", "on", "instead", "please", "actually", "ok", "stick", "stay", "no", "longer", "more", "mind",
 	"算了", "主意", "以后", "今后", "现在", "决定", "统一", "改用", "改成", "改到", "改回", "改为", "换成", "换到", "换回", "换用", "用回", "回到", "不用", "不要", "别再"]);
@@ -142,20 +142,28 @@ const choice = ({ sentence, settles }: Spoken, record: Read): string[] =>
 /** Whether what a sentence settles on is something else than a line says: it names a number or a file the line does not. */
 const elsewhere = (sentence: Read, line: Read): boolean => (sentence.numbers.length > 0 && !sentence.numbers.some((n) => states(line, n)))
 	|| (sentence.files.length > 0 && !sentence.files.some((a) => line.files.some((b) => sameFile(a, b))));
+/** Whether a text has a word, or another form of it. */
+const hasForm = (text: Read, word: string): boolean => text.words.has(word) || (word.length > 3 && [...text.words].some((w) => w.length > 3 && (w.startsWith(word) || word.startsWith(w))));
 /** Whether a line says all of a record, be it in other forms of its words. What it says more ("in the Atlas repository") is not
  * another choice then. */
-const saysAll = (line: Read, record: Read): boolean => [...record.words].every((w) => line.words.has(w)
-	|| (w.length > 3 && [...line.words].some((l) => l.length > 3 && (l.startsWith(w) || w.startsWith(l)))));
+const saysAll = (line: Read, record: Read): boolean => [...record.words].every((w) => hasForm(line, w));
+/** Whether a sentence may name another value of the thing a line has from a record: it lacks a word both of them have, and has one
+ * neither has ("the rack is called narwhal" does not say that it is called walrus). */
+const another = (sentence: Read, line: Read, record: Read): boolean => [...record.words].some((w) => !w.startsWith("concept:") && line.words.has(w) && !hasForm(sentence, w))
+	&& [...sentence.words].some((w) => !SETTLING.has(w) && !w.startsWith("concept:") && !hasForm(record, w) && !hasForm(line, w));
 /** Whether a sentence of the person's says what a line says, so that the line is theirs though it is close to a record they
  * turned down. It has most of that record, or every word of the line; a remark with its subject in it has not. Or it settles on
  * something: what a person settles on in passing names hardly more than the choice ("use pnpm now"), so it need only name what
- * sets the line apart from the record, or nothing but what the line says, and part of that is the record's. */
+ * sets the line apart from the record, or nothing but what the line says, and part of that is the record's. A message that is
+ * learned from by itself must not name another value: what it says is a record by then. */
 const tells = (spoken: Spoken, line: Read, record: Read): boolean => {
-	if (shareOf(spoken.sentence, record) >= (record.words.size > FEW ? STILL_SAYS : 1) || shareOf(spoken.sentence, line) === 1) return true;
+	if (shareOf(spoken.sentence, line) === 1) return true;
+	const other = spoken.kept && another(spoken.sentence, line, record);
+	if (!other && shareOf(spoken.sentence, record) >= (record.words.size > FEW ? STILL_SAYS : 1)) return true;
 	if (!spoken.settles || elsewhere(spoken.sentence, line)) return false;
 	if (!saysAll(line, record) && choice(spoken, record).some((w) => line.words.has(w))) return true;
 	const words = [...spoken.sentence.words].filter((w) => !SETTLING.has(w));
-	return words.some((w) => !w.startsWith("concept:") && (record.words.has(w) || record.aliases?.has(w))) && words.filter((w) => line.words.has(w) || record.aliases?.has(w)).length / words.length >= STILL_SAYS;
+	return !other && words.some((w) => !w.startsWith("concept:") && (record.words.has(w) || record.aliases?.has(w))) && words.filter((w) => line.words.has(w) || record.aliases?.has(w)).length / words.length >= STILL_SAYS;
 };
 /** Which of the things turned down or replaced the person has said again since, by what they typed. One with numbers they say
  * by a number, and one that something took the place of by saying it rather than that. `text`: what was written down of it. They

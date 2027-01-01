@@ -566,7 +566,8 @@ it was learned in goes on, and the model that summarizes it says the same in oth
    not ("switch to pnpm"), or hardly anything but what the line says ("back to npm"). Where a line says all of the record and more,
    the rest of it ("in the Atlas repository") is no such word, and a sentence with a number or a file the line has not settles on
    something else. A question does not count, nor does a remark that only has the subject in it, nor what stands in a code block or a quote
-   they pasted; of a long message the first and the last 1,000 characters are read. A line that something the person put in use since says at least as well: the text of
+   they pasted; of a long message the first and the last 1,000 characters are read. Nor does a message kept as a source that names
+   another value ("the rack is called narwhal", of one called walrus): it is learned from by itself. A line that something the person put in use since says at least as well: the text of
    their correction, what they brought back, or what they stated, learned already or not (in a message that is kept as a
    source; one that only mentions it is not). It must have the numbers of the record that the
    line has, and not say no to what the line asks for, or the other way round (`memory/halves.ts`, as in the entry check):

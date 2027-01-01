@@ -2486,7 +2486,7 @@ export class MemoryStore {
 			for (const m of parseEvent(row.data, row.id, row.scope).after) if (active(m)) kept.add(m.id);
 		const notTheirs = this.disownedSessions(), theirs = this.theirs();
 		const said = this.db.prepare("SELECT data FROM sources WHERE json_extract(data,'$.kind')='user' AND json_extract(data,'$.createdAt')>?").all(new Date(first).toISOString())
-			.map((row) => parseSource(row.data)).filter((s) => !s.automated && mine(s.scope) && !notTheirs.has(sessionOfSource(s.id) ?? "")).map((s) => ({ text: s.content, at: Date.parse(s.createdAt) }));
+			.map((row) => parseSource(row.data)).filter((s) => !s.automated && mine(s.scope) && !notTheirs.has(sessionOfSource(s.id) ?? "")).map((s): Typed => ({ text: s.content, at: Date.parse(s.createdAt), kept: true }));
 		const all = this.readMemories().filter((m) => !m.habit && mine(m.scope)), inUse = all.filter(active);
 		const learned = all.flatMap((m) => (!theirs(m) || !m.evidence || Date.parse(m.evidence.at) <= first ? [] : [{ was: m, at: Date.parse(m.evidence.at) }]));
 		return { said: [...said, ...told], inUse, learned, records: inUse.filter((m) => !m.notMine && (kept.has(m.id) || (m.evidence?.basis === "user_statement" && theirs(m) && Date.parse(m.updatedAt) >= first))) };

@@ -170,6 +170,17 @@ test('settling on something else in the same place does not bring it back, thoug
 	assert.deepEqual(inUse(), [LOGS, LINE]);
 }));
 
+test('what they forgot and then said otherwise is left out of a summary that still has the old value', using(({ s, say, sum, of, later, stored }) => {
+	const WALRUS = 'The Lisbon rack is called walrus.', NARWHAL = 'The Lisbon rack is called narwhal.';
+	say('user:a:1', WALRUS, [WALRUS]);
+	later(() => s.act(of(WALRUS)!.id, 'forget'));
+	say('user:b:1', `Remember: ${NARWHAL}`, [NARWHAL]);
+	for (const [id, earliest] of [['a', -Infinity], ['c', undefined]] as const) {
+		sum(`compact:${id}:9`, `- ${WALRUS}\n- Toner is out.`, undefined, undefined, earliest ? { earliest: () => earliest } : {});
+		assert.equal(stored(`compact:${id}:9`).content, '## Notes\n- Toner is out.', id);
+	}
+}));
+
 test('of two conversations the one that tells of the later time holds, however late either was summarized', using(({ s, sum, of, inUse }) => {
 	const start = Date.now(), at = (hours: number) => () => start + hours * HOUR;
 	sum('compact:a:1', PNPM, [PNPM], undefined, { earliest: at(-9), latest: at(-1) });

@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MemoryStore, type DurableMemory } from './memory-store.ts';
-import { saidAgain, saysNothing, settledOn, withoutRefused } from './refused.ts';
+import { saidAgain, saysNothing, settledOn, withoutRefused, type Typed } from './refused.ts';
 
 // F34, invariant I18: what the person forgot, corrected or undid is not learned again from a summary of the conversation
 // that still holds it, nor of a new one in which they did not say it again (F46). First the text alone, then what the store does with it; src/forgotten-summary.test.ts has the
@@ -13,7 +13,7 @@ import { saidAgain, saysNothing, settledOn, withoutRefused } from './refused.ts'
 const record = (r: string | { content: string; searchTerms: string[] }) => (typeof r === 'string' ? { content: r } : r) as DurableMemory;
 type Records = Parameters<typeof record>[0][];
 /** `text` without what says again one of `refused`, all turned down at 10. */
-const left = (refused: Records, text: string, { records = [], inUse = [], learned = [], said = [], itself, settled }: { records?: Records; inUse?: Records; learned?: Records; said?: { text: string; at: number }[]; itself?: boolean; settled?: (word: string) => boolean } = {}) =>
+const left = (refused: Records, text: string, { records = [], inUse = [], learned = [], said = [], itself, settled }: { records?: Records; inUse?: Records; learned?: Records; said?: Typed[]; itself?: boolean; settled?: (word: string) => boolean } = {}) =>
 	withoutRefused(refused.map((r) => ({ was: record(r), at: 10, ...(itself ? { itself } : {}), ...(settled ? { settled } : {}) })), () => ({ records: records.map(record), inUse: inUse.map(record), said, learned: learned.map((r) => ({ was: record(r), at: 11 })) }))(text);
 
 test('a line that says again what was turned down goes: reworded, in another language, or by its number alone', () => {
@@ -153,6 +153,18 @@ test('the words they settled on are looked for in what was written down of it, a
 	assert.deepEqual([on('改用 pnpm', '- Atlas 仓库改用 pnpm 装包'), on('改用 pnpm', '- 看了日志'), on('看看 pnpm', '- pnpm 的日志')], [['pnpm'], [], []]);
 	assert.deepEqual(on('以后 Nimbus 的日志放到 /var/log', '- Nimbus 用 npm 装包'), []);
 	assert.ok(on('以后 Nimbus 的日志放到 /var/log', '- Nimbus 的日志放到 /var/log').includes('nimbus'));
+});
+
+test('a message learned from by itself keeps no line with another value than it names', () => {
+	const WALRUS = 'The Lisbon rack is called walrus.', NPM = 'Install packages with npm in the Atlas repository.';
+	for (const itself of [true, false]) for (const [refused, line, text, keeps] of [
+		[WALRUS, WALRUS, 'The Lisbon rack is called narwhal.', false],
+		[WALRUS, WALRUS, 'Remember: The Lisbon rack is called narwhal.', false],
+		[WALRUS, WALRUS, 'Remember: the rack in Lisbon is called walrus after all.', true],
+		[NPM, NPM, 'Remember: the Atlas repository installs its packages with npm.', true],
+		[NPM, NPM, 'Remember: the Atlas repository installs its packages with pnpm.', false],
+		[NPM, 'Packages of Atlas are installed with pnpm.', 'From now on use pnpm.', true],
+	] as const) assert.equal(left([refused], line, { itself, said: [{ text, at: 11, kept: true }] }), keeps ? line : '', `${itself} ${text}`);
 });
 
 test('a line about another file is not about the one that was turned down', () => {
