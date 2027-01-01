@@ -34,8 +34,11 @@ for (const event of ['pull_request', 'push', 'workflow_dispatch', 'workflow_call
 assert.equal(ci.jobs.gate.name, 'Quality gate');
 assert.equal(ci.jobs.gate.if, 'always()');
 assert.deepEqual([...ci.jobs.gate.needs].sort(), ['build', 'checks', 'checks_npm_latest', 'integration', 'integration_min_host', 'orders', 'policy']);
-// The macOS lane only tells: outside the gate, its failure leaves the run green, and a release does not wait for it.
-assert.ok(ci.jobs.macos['continue-on-error'] === true && ci.jobs.macos.if === '${{ !inputs.ref }}', 'The macOS lane must not hold up a merge or a release');
+// macOS only tells. As a job of CI it marked a run on main as failed whenever GitHub had no machine for it.
+assert.ok(Object.values(ci.jobs).every(job => !/macos/u.test(String(job['runs-on']))), 'CI must not wait for a macOS machine');
+const macos = parse(read('.github/workflows/macos.yml'));
+assert.deepEqual(Object.keys(macos.on).sort(), ['schedule', 'workflow_dispatch'], 'The macOS checks must not hold up a push, a merge or a release');
+for (const command of ['npm run check', 'npm run test:pi']) assert.ok(macos.jobs.checks.steps.some(step => step.run === command), `The macOS checks must run ${command}`);
 // The documented minimum host must actually be the one exercised, not whatever npm run puts on PATH.
 const minHost = ci.jobs.integration_min_host;
 assert.match(String(minHost.env?.MIN_PI_HOST), /^\d+\.\d+\.\d+$/u, 'Minimum Pi host must be an exact version');

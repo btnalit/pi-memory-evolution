@@ -21,10 +21,12 @@ Use Conventional Commit PR titles, such as `fix: retain work evidence` or
   `src/` to `lib/` (`npm run compile`), the files a host gets when it imports the package by name; Pi itself loads the TypeScript source.
   It is a step of its own because every install and pack here runs with `--ignore-scripts`: a plain `npm pack` in a
   fresh checkout leaves `lib/` out.
-- macOS 26 with Node 24, **not required**: `npm run check` and the real-host tests. It is there to show what breaks
-  only on macOS. The gate does not ask for it, its failure leaves the run green, and release verification skips it,
-  so look at the job itself. When GitHub has no macOS machine for 15 minutes it cancels the job, and the run shows
-  as failed beside a green gate: run that job again, or leave it. Nothing runs on Windows.
+
+Nothing in `CI` runs on macOS or Windows. A workflow of its own, `macOS`, runs `npm run check` and the real-host tests
+on macOS 26 with Node 24 once a day on `main`, and on any branch when started by hand
+(`gh workflow run macos.yml --ref <branch>`). Nothing waits for it, so look at its last run before a release. It is not
+a job of `CI` because GitHub cancels a job it finds no macOS machine for within 15 minutes, and that would mark the
+whole run as failed beside a green gate. A cancelled run of `macOS` says nothing about the code; the next day's tries again.
 
 The final **Quality gate** fails if any prerequisite fails, is cancelled or is skipped.
 `main` requires a PR, an up-to-date successful gate and resolved conversations, with
