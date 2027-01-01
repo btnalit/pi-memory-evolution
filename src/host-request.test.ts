@@ -309,7 +309,7 @@ test('each model is asked about by itself, and a no is not taken to another', ()
 		await e.close();
 	}
 	const [source] = f.sources();
-	assert.deepEqual([source!.calls, source!.attempt, source!.call_models], [1, 1, '["main/m"]'], 'only the call that was made is counted');
+	assert.deepEqual([source!.calls, source!.attempt, source!.call_models], [0, 1, '["main/m"]'], 'only the call that was made is an attempt, and a refused key takes none of the source\'s own calls');
 }));
 
 test('the host is not asked about a call that could not go out, and not twice about one that could', () => using(async (f) => {

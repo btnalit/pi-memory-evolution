@@ -714,10 +714,12 @@ cooldowns never contaminate a source's retry_at. Generic runtime backoff is 1 mi
 immediately use an allowed other provider. Two recent transport failures pause a model.
 Defaults allow 4 reserved calls / 2 models / 300 seconds per source, one format correction,
 and 20 reservations/hour shared across providers and processes. A write refused on the store's own authority — pinned,
-cross-origin, or a record already newer than what a tool saw — pauses immediately, because the same
+cross-origin, or a record already newer than what a tool saw — ends a source's first go immediately, because the same
 evidence would be refused again. A model that breaks the output contract is not the same thing:
 it is reported as `invalid_output` carrying the rule it broke, and is corrected and retried.
-Three output failures or five generic failures also pause work.
+Three output failures or five generic failures also end it. From then on the source rests, one call after each rest
+([limits](recovery.md)): nothing waiting to be learned needs a person to start it again, except what only a person can put
+right: credentials, a broken settings file, a spending ceiling that no model's price can be held against, a damaged old ledger.
 Shutdown adds no failures, but an already reserved request may still cost money.
 `/memory evolve` overrides source delay/caps for one attempt, never shared ceilings.
 Completed/retired jobs are never forced to run again. A source resumed in another directory
@@ -726,8 +728,8 @@ retains its original provenance. While Pi is closed no polling occurs.
 Only allowlisted error codes are persisted, never exception strings, provider error bodies,
 model response text or credentials. Stage categories distinguish provider/unavailable,
 output limit, invalid output, write rejection, stale output, timeout and interrupted work.
-`unavailable` pauses a source and is reserved for causes waiting cannot fix: a failed legacy
-import, or a host without `registry.complete`. A session with no model selected is not one of
+`unavailable` is reserved for causes waiting cannot fix: a failed legacy
+import (tried again each time the store opens), or a host without `registry.complete`. A session with no model selected is not one of
 them — nothing is claimed or reserved, and the source stays pending until Pi has a model.
 Status reports retrying/paused counts and up to five failed-job details with next due times;
 normal structural validation is still separate from model/job health.

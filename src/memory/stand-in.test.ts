@@ -75,6 +75,7 @@ test('no answer from the selected model: one stand-in is asked, for the habits a
 		assert.equal(s.profileMembers().length, 1, `${code}: the habit is in the profile`);
 		assert.ok(report.failures.includes(`primary/model: habits ${code}`), 'which call failed is said');
 		assert.equal(report.habits.unanswered, undefined, 'it was answered');
+		assert.equal(s.dreamState().down, undefined, `${code}: the run reached a model`);
 	});
 });
 
@@ -141,6 +142,15 @@ test('the second send waits for the next run when learning has work, the lease i
 		const report = await dream(s, f, { manual: false });
 		assert.deepEqual(f.asked.filter((x) => x.startsWith('habits')), ['habits primary'], what);
 		assert.equal(report.habits.unanswered, undefined, `${what}: the stand-in was not asked, so nothing is held against the models`);
+		assert.equal(s.dreamState().cut, what === 'another process dreams' ? undefined : 1, `${what}: it goes on an hour later`);
+	});
+	// The same while the host thinks about the call: it is not sent, and the run goes on an hour later.
+	await using(async (s) => {
+		const f = fake(() => undefined);
+		const allow = async () => { const m = s.readMemories().find((m) => /number 2/u.test(m.content)); if (m?.status !== 'forgotten') s.act(m!.id, 'forget'); return true; };
+		await runDream(s, pi(), AbortSignal.timeout(5000), { policy: HABITS, manual: false, complete: f.complete as never, allow });
+		assert.ok(!f.asked.some((x) => x.startsWith('habits')), f.asked.join());
+		assert.equal(s.dreamState().cut, 1);
 	});
 	// A run the person asked for does not give way to learning.
 	await using(async (s) => {
@@ -279,6 +289,14 @@ test('the entry check that no model answers counts as one failure a run, however
 	const [pattern] = parseHabitState(s.habitState())!.patterns;
 	assert.equal(pattern!.check?.asks?.fails, 1);
 	assert.equal(s.profileMembers().length, 0);
+}));
+
+test('a closed way to the model is no failed check of the lines it was asked about', () => using(async (s) => {
+	const f = fake((kind) => { if (kind === 'entry') fails('auth'); });
+	await dream(s, f);
+	assert.deepEqual(f.asked.filter((x) => x.startsWith('entry')), ['entry primary', 'entry backup']);
+	assert.deepEqual(parseHabitState(s.habitState())!.patterns.map((p) => p.check?.asks?.fails), [undefined]);
+	assert.equal(s.dreamState().down, 1, 'and the run is made up for');
 }));
 
 test('habitsUnanswered: two automatic runs in a row; an answer ends the row, the person\'s own runs and runs that asked nothing do not count', () => {

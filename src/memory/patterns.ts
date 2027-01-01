@@ -155,16 +155,18 @@ export interface Check {
 	 * was judged on: none yet, or it waits to be asked. Such a claim changes nothing (convention 4). */
 	claims?: Record<string, string[]>;
 	/** It waits to be asked: `fails`, the calls in a row that gave no usable answer; `down`, the sessions it
-	 * had when it was set down after MAX_CHECK_FAILURES of them, until another one says it; `due`, a version settled
+	 * had when it was set down after MAX_CHECK_FAILURES of them, until another one says it or CHECK_REST_MS have passed since
+	 * `at`; `due`, a version settled
 	 * that it would have joined, had the check read it by then (F39); `votes`, how often a statement of the person's own
 	 * was found to lay down a rule, and how often not, until one of them is VOTES, and `over`, the other statements (keys)
 	 * that every answer finding a rule said it takes the place of (F43). */
-	asks?: { fails?: number; down?: string[]; due?: true; votes?: [yes: number, no: number]; over?: string[] };
+	asks?: { fails?: number; down?: string[]; at?: number; due?: true; votes?: [yes: number, no: number]; over?: string[] };
 }
 /** The same answers it takes to settle whether a statement of the person's own lays down a rule (F43). */
 export const VOTES = 2;
 /** Calls in a row without a usable answer after which a pattern is set down until it is said again. */
 export const MAX_CHECK_FAILURES = 3;
+export const CHECK_REST_MS = 7 * 86_400_000;
 /** Sessions kept in each list of a check; more than a pattern can cite (MAX_HABIT_CITES records) only when
  * records were said in many. The newest are kept. */
 const MAX_CHECK_LIST = 1024;
@@ -198,7 +200,7 @@ function readCheck(value: unknown): Check | undefined {
 	if (str(v.under, 64)) out.under = v.under;
 	const plain = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
 	if (plain(v.claims)) out.claims = Object.fromEntries(Object.entries(v.claims).filter((e): e is [string, string[]] => str(e[0], 64) && strs(e[1])));
-	if (plain(v.asks)) out.asks = { ...(Number.isSafeInteger(v.asks.fails) && v.asks.fails! > 0 ? { fails: v.asks.fails } : {}), ...(strs(v.asks.down) ? { down: v.asks.down } : {}), ...(v.asks.due === true ? { due: true as const } : {}),
+	if (plain(v.asks)) out.asks = { ...(Number.isSafeInteger(v.asks.fails) && v.asks.fails! > 0 ? { fails: v.asks.fails } : {}), ...(strs(v.asks.down) ? { down: v.asks.down, ...(Number.isSafeInteger(v.asks.at) ? { at: v.asks.at } : {}) } : {}), ...(v.asks.due === true ? { due: true as const } : {}),
 		...(Array.isArray(v.asks.votes) && v.asks.votes.length === 2 && v.asks.votes.every((n) => Number.isSafeInteger(n) && n >= 0 && n < VOTES) ? { votes: v.asks.votes } : {}), ...(strs(v.asks.over) ? { over: v.asks.over } : {}) };
 	return tidyCheck(out);
 }

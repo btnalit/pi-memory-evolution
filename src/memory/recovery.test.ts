@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { MemoryStore, type Source } from './memory-store.ts';
 import { Database } from './sqlite.ts';
-import { EVOLUTION_TIMEOUT_MS, LEASE_GRACE_MS, MAX_FAILURES, MAX_OUTPUT_FAILURES, retryAt } from './recovery.ts';
+import { EVOLUTION_TIMEOUT_MS, LEASE_GRACE_MS, MAX_FAILURES, MAX_OUTPUT_FAILURES, restUntil, retryAt, type FailureCode } from './recovery.ts';
 import { SCHEMA_VERSION } from './limits.ts';
 
 const source = (id = 's'): Source => ({ id, kind: 'summary', scope: '/old-origin', content: '## Critical Context\n- Database uses SQLite.', createdAt: '2026-09-01T00:00:00Z' });
@@ -16,26 +16,21 @@ function using(fn: (s: MemoryStore, db: Database, dir: string) => void) {
 }
 const job = (db: Database, id = 's') => db.prepare('SELECT * FROM sources WHERE id=?').get(id)!;
 
-test('automatic retries persist exact backoff and cannot bypass due time or failure cap', () => using((s, db, dir) => {
+test('automatic retries persist exact backoff, and go on for good, after a longer rest each time', () => using((s, db, dir) => {
  s.capture(source()); let now = Date.now();
- const delays = [60_000, 300_000, 900_000, 3_600_000];
- for (let failures = 1; failures <= MAX_FAILURES; failures++) {
+ const H = 3_600_000, delays = [60_000, 300_000, 900_000, H, 6 * H, 24 * H, 72 * H, 168 * H, 720 * H, 720 * H];
+ for (let failures = 1; failures <= delays.length; failures++) {
   const run = s.beginEvolution('s', 'auto', EVOLUTION_TIMEOUT_MS, now)!; assert.ok(run);
   s.failEvolution(run, 'timeout', now);
   assert.equal(job(db).failures, failures); assert.equal(job(db).last_error, 'timeout');
   const reopened = new MemoryStore(dir);
   try {
    assert.equal(reopened.pending(undefined, 'auto', now), undefined);
-   if (failures < MAX_FAILURES) {
-    const due = now + delays[failures - 1];
-    assert.equal(job(db).retry_at, due);
-    assert.equal(reopened.beginEvolution('s', 'auto', EVOLUTION_TIMEOUT_MS, due - 1), undefined);
-    assert.equal(reopened.pending(undefined, 'auto', due), 's'); now = due;
-   } else {
-    assert.equal(job(db).retry_at, 0);
-    assert.equal(reopened.pending(undefined, 'auto', now + 30 * 86400_000), undefined);
-    assert.match(reopened.status(), /paused=1/);
-   }
+   const due = now + delays[failures - 1];
+   assert.equal(job(db).retry_at, due);
+   assert.equal(reopened.beginEvolution('s', 'auto', EVOLUTION_TIMEOUT_MS, due - 1), undefined);
+   assert.equal(reopened.pending(undefined, 'auto', due), 's'); now = due;
+   if (failures >= MAX_FAILURES) assert.match(reopened.status(), /paused=1[^]*resting; nextRetry=/);
   } finally { reopened.close(); }
  }
  // Explicit one-off override is retained, not required for ordinary recovery.
@@ -108,10 +103,10 @@ test('failure diagnostics survive reopen, reject arbitrary text and validate num
 
 test('cancelling a manual override cannot silently unpause exhausted automatic work', () => using((s, db) => {
  s.capture(source());
- for (let i=0;i<5;i++) s.failEvolution(s.beginEvolution('s',true)!,'provider');
+ for (let i=0;i<5;i++) s.failEvolution(s.beginEvolution('s',true)!,'timeout');
  s.failEvolution(s.beginEvolution('s',true)!,'cancelled');
- assert.equal(job(db).state,'failed'); assert.equal(s.pending(undefined,'auto'),undefined);
- assert.equal(job(db).failures,5);
+ assert.equal(job(db).state,'failed'); assert.equal(s.pending(undefined,'auto'),undefined,'its rest goes on');
+ assert.equal(s.learningBusy(), false); assert.equal(job(db).failures,5);
 }));
 
 test('competing processes can claim a due failed source only once', async () => {
@@ -130,9 +125,13 @@ test('competing processes can claim a due failed source only once', async () => 
  }finally{if(dir)rmSync(dir,{recursive:true,force:true});}
 });
 
-test('retry policy is bounded even after manual failures beyond the automatic cap', () => {
- assert.equal(retryAt(1, 100), 60_100); assert.equal(retryAt(4, 100), 3_600_100);
- assert.equal(retryAt(5, 100), 0); assert.equal(retryAt(100, 100), 0);
+test('no failure is the last: how long a source rests goes by what went wrong', () => {
+ const H = 3_600_000, D = 24 * H, rests = (code: FailureCode, output = false) => Array.from({ length: 6 }, (_, i) => restUntil(code, 4 + i, output ? 3 + i : 0, 0) / H);
+ assert.equal(retryAt(1, 100), 60_100); assert.equal(retryAt(4, 100), 3_600_100); assert.equal(retryAt(100, 0), 30 * D);
+ assert.deepEqual(rests('timeout'), [1, 6, 24, 72, 168, 720]);
+ for (const code of ['auth', 'quota', 'rate_limit', 'provider'] as const) assert.deepEqual(rests(code), [1, 6, 24, 24, 24, 24], `${code}: nothing the source did, so a day after it works again at the latest`);
+ assert.deepEqual(rests('invalid_output', true), [24, 72, 168, 720, 720, 720], 'the same would be said again at once');
+ assert.deepEqual([1, 2, 3, 4, 9].map((n) => restUntil('safety', n, 0, 0) / H), [24, 72, 168, 720, 720]);
 });
 
 test('warning dedup is per source, error class and state, surviving reload and unrelated successes', () => using((s, db, dir) => {
@@ -155,15 +154,15 @@ test('warning dedup is per source, error class and state, surviving reload and u
  finally { reopened.close(); }
 }));
 
-test('repeated output-protocol failures pause a source before the generic failure cap', () => using((s, db) => {
+test('repeated output-protocol failures rest a source before the generic failure cap', () => using((s, db) => {
  const now = Date.now();
  s.capture(source());
  for (let i = 0; i < MAX_OUTPUT_FAILURES; i++) s.failEvolution(s.beginEvolution('s', true)!, 'invalid_output', now, { reason: 'json_syntax' });
  assert.equal(Number(job(db).output_failures), MAX_OUTPUT_FAILURES);
  assert.ok(Number(job(db).failures) < MAX_FAILURES, 'pausing must not require burning the full paid budget');
  assert.equal(s.pausedJobs(), 1);
- assert.equal(s.pending(undefined, 'auto'), undefined, 'a paused source is not retried automatically');
- assert.equal(Number(job(db).retry_at), 0);
+ assert.equal(s.pending(undefined, 'auto', now + 86_400_000 - 1), undefined, 'nothing is asked while it rests');
+ assert.equal(s.pending(undefined, 'auto', now + 86_400_000), 's', 'then it is, by itself');
  // The single correction attempt carries fixed validation feedback, never the failed output.
  const run = s.beginEvolution('s', true)!;
  assert.equal(run.outputFailures, MAX_OUTPUT_FAILURES);

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MemoryStore } from './memory-store.ts';
 import { Database } from './sqlite.ts';
+import { DEFAULT_POLICY } from './routing-policy.ts';
 
 const source = (id: string) => ({id,scope:'/fixture',kind:'user' as const,content:'Remember Atlas uses SQLite.',createdAt:new Date().toISOString()});
 test('different sources/providers in four processes share one atomic request slot', async () => {
@@ -27,6 +28,26 @@ test('different sources/providers in four processes share one atomic request slo
  } finally { if (dir) rmSync(dir,{recursive:true,force:true}); }
 });
 
+test('a source is not used up by calls that were called off, and the hour still counts them; from the fourth in a day on it rests before the next', () => {
+ const dir = mkdtempSync(join(tmpdir(),'pme-called-off-')), policy = { ...DEFAULT_POLICY, callsPerHour: 3, sourceCalls: 2 };
+ const s = new MemoryStore(dir, { policy });
+ try {
+  s.capture(source('s'));
+  let now = Date.now(), n = 0;
+  const hour = 3_600_000, off = () => { for (let run; (run = s.beginEvolution('s',false,undefined,now,'p/m')); n++) s.failEvolution(run,'cancelled',now += 90_000); return n; };
+  assert.deepEqual([off(), s.pausedJobs()], [3, 0], 'the ceiling for the hour holds it, not its own');
+  now += hour;
+  // Sessions shorter than the call would have it sent at every start.
+  for (const rest of [1, 2, 4, 6, 6]) { const was = n; assert.equal(off(), was + 1); now += rest * hour - 1; assert.equal(off(), was + 1, `${rest} h`); now += 1; }
+  assert.equal(s.pausedJobs(), 0);
+  now += 24 * hour; n = 0; assert.equal(off(), 3, 'a day without one: as at first');
+  now += hour;
+  for (let k = 0; k < 2; k++) { s.failEvolution(s.beginEvolution('s',false,undefined,now,'p/m')!,'timeout',now += 1000); now += 3_600_000; }
+  assert.equal(s.pausedJobs(), 1, 'two that failed use it up');
+  s.failEvolution(s.beginEvolution('s',true,undefined,now,'p/m')!,'cancelled',now += 1000);
+  assert.equal(s.pausedJobs(), 1, 'one the person asked for and broke off leaves it as it was');
+ } finally { s.close(); rmSync(dir,{recursive:true,force:true}); }
+});
 test('cancelling/reopening does not re-arm the single format correction', () => {
  let dir: string | undefined, s: MemoryStore | undefined;
  try {

@@ -10,17 +10,17 @@ import { legacyFiles } from './legacy-files.ts';
 import { clipBytes, fingerprint, redact, redactEvidence, REDACTION_VERSION } from "./privacy.ts";
 import { validSearchTerms } from "./search.ts";
 import { mergeQuotes, quotesOf, sourceEvidence, validEvidence, validFeedback, validQuotes, verifyQuote, mayReplace, FEEDBACK_VERDICTS, type Evidence, type MemoryFeedback, type FeedbackVerdict, type Quote } from "./quality.ts";
-import { EVOLUTION_TIMEOUT_MS, LEASE_GRACE_MS, MAX_FAILURES, MAX_OUTPUT_FAILURES, PAUSED_SQL, FAILURE_CODES, EvolutionError, retryAt, type FailureCode } from "./recovery.ts";
+import { EVOLUTION_TIMEOUT_MS, LEASE_GRACE_MS, MAX_FAILURES, MAX_OUTPUT_FAILURES, PAUSED_SQL, FAILURE_CODES, REFUSED, ROUTE_CODES, EvolutionError, restUntil, retryAt, type FailureCode } from "./recovery.ts";
 import { CommandError } from "./command-error.ts";
 import { isPathScope } from "./origin.ts";
 import { rejection, salvageable, type DroppedClaim, type RecordAliases, type RecordQuote } from './output.ts';
 import { modelLabel, OUTPUT_PROTOCOL_VERSION, parseDiagnostic, validDiagnostic, type Diagnostic, type DiagnosticReason } from './diagnostics.ts';
 import { SCHEMA_VERSION, SUPPORTED_SCHEMAS } from './limits.ts';
-import { budgetUntil, reserveCall, finishCall, takeNotice, noticeTaken, routeUntil, routeCode, estimatedCost, type CallOptions } from './processing-state.ts';
+import { answeredSince, budgetUntil, reserveCall, finishCall, takeNotice, noticeTaken, routeUntil, routeCode, estimatedCost, type CallOptions } from './processing-state.ts';
 import { emptyUntil, reliability, routeRecords, routeYields, seedFromHistory, unreliable, EMPTY_MIN_CHARS, ROUTE_STATS_HALF_LIFE_MS, type RouteRecord, type RouteYield } from './route-stats.ts';
 import { loadRoutingPolicy, type RoutingPolicy } from './routing-policy.ts';
 import { MAX_ANCESTORS, openWork, versionDrafts } from './versions.ts';
-import { CONFLICT_EXPIRY_MS, DREAM_REVERTED, disowned, type DreamContext } from './dream-select.ts';
+import { CONFLICT_EXPIRY_MS, DREAM_REVERTED, MAX_DREAM_ATTEMPTS, disowned, type DreamContext } from './dream-select.ts';
 import type { DreamEdit } from './originals.ts';
 import { MAX_KEPT, mergeSeen, seenOf, sessionOfSource, validHabit, validProfile, validSeen, withSeen, type Habit, type Profile, type SeenPair } from './seen.ts';
 import { awaiting, checkProfilePlan, groupHeader, member, onProbe, parseProfileState, probeAfter, probeOf, PROFILE_EVENT_KINDS, recoverClock, restoreStanding, standingOf, undoHeader, undoUnits, validHeader, wentOut, type ProbeOut, type ProfileEventKind, type ProfileHeader, type ProfilePlan, type ProfileState, type Clock } from './profile.ts';
@@ -34,9 +34,10 @@ import { addHostTotals, parseHostTotals, type HostTotals } from './host-counts.t
 import { copiesIn, KEPT_METADATA, KEPT_TABLES, Overtaken, parseEraseMark, type Erased, type EraseMark } from './erase.ts';
 
 export type RetryMode = boolean | 'auto' | 'fallback';
-const pausedSQL = (p: RoutingPolicy) => `(${PAUSED_SQL} OR calls>=${p.sourceCalls} OR call_ms>=${p.sourceTimeMs})`;
+/** A source whose first go is used up. It rests, and then gets one call at a time (`restUntil`). */
+const pausedSQL = (p: RoutingPolicy, calls = 'calls') => `(${PAUSED_SQL} OR ${calls}>=${p.sourceCalls} OR call_ms>=${p.sourceTimeMs})`;
 // Selection and claim both check source budgets; route/global waits never modify source retry_at.
-const automaticEligibility = (p: RoutingPolicy) => `((state='pending' OR state='failed') AND NOT ${pausedSQL(p)} AND retry_at<=?)`;
+const AUTOMATIC = "(state IN ('pending','failed') AND retry_at<=?)";
 
 /** An event that changed a memory. In-flight model results are measured against these only: a
  * capture with no local claims, feedback, a pin, or a reply that changed nothing all write an event
@@ -225,7 +226,7 @@ export interface StoreStatus {
 		running: number;
 		/** Failed, or its process ended in the middle: tried again by itself. */
 		failed: number;
-		/** Not tried again by itself: failed too often, or used up its calls or time. By the policy given. */
+		/** At rest: failed too often, or used up its calls or time, and tried again by itself after each rest. By the policy given. */
 		paused: number;
 		/** The time of the oldest source that is `waiting` or `failed`. It stays until that source is learned from,
 		 * so it shows learning that is stuck; sources also wait while no Pi runs. */
@@ -315,8 +316,11 @@ function standsUndone(id: string, undoneBy: (id: string) => string | undefined):
 }
 /** Dream results a host has not taken that are given again at a session's first prompt, the newest ones. */
 const UNTOLD_RUNS = 20;
+/** Calls of one source called off within a day after which it rests before the next. */
+const MAX_CALLED_OFF = 4;
 
-export interface DreamState { lastRunAt?: string; watermark: number; waiting: number }
+/** `cut`: how many runs in a row ended before their work was done, since one that had an answer. `down`: how many as no model could be reached. */
+export interface DreamState { lastRunAt?: string; watermark: number; waiting: number; cut?: number; down?: number }
 /** Content-addressed: the same claim of the same kind in the same origin is one record. */
 const claimId = (scope: string, kind: MemoryKind, content: string) => fingerprint(JSON.stringify([scope, kind, content]));
 
@@ -444,7 +448,8 @@ export class MemoryStore {
 			// Embedded, an automatic import that never ran or failed (a planted or malformed ledger) is set
 			// aside rather than run; assertLearningReady lets learning go on. The stored state is left as it
 			// is, so a standalone open of the same store still sees and reports it.
-			if (this.autoImport && this.importState().state === 'pending') {
+			if (this.autoImport && ['pending', 'failed'].includes(this.importState().state)) {
+				// One that failed is tried at every open: once the files are in order, nobody has to ask for it.
 				try { this.importLegacy(); } catch { /* Persisted failure blocks learning but leaves status/repair commands available. */ }
 			}
 			const erased = this.eraseMark();
@@ -1026,8 +1031,8 @@ export class MemoryStore {
 	}
 	pending(scope?: string, retry: RetryMode = false, now = Date.now()): string | undefined {
 		const row = this.db.prepare(`SELECT id FROM sources WHERE ${scope === undefined ? "" : "json_extract(data,'$.scope')=? AND"}
-			${retry === 'auto' ? automaticEligibility(this.policy) : `(state='pending' OR (state='running' AND lease<=?) ${retry ? "OR state='failed'" : ""})`}
-			ORDER BY ${retry === 'auto' ? 'last_checked ASC, retry_at ASC, rowid ASC' : 'rowid DESC'} LIMIT 1`)
+			${retry === 'auto' ? AUTOMATIC : `(state='pending' OR (state='running' AND lease<=?) ${retry ? "OR state='failed'" : ""})`}
+			ORDER BY ${retry === 'auto' ? `${pausedSQL(this.policy)} ASC, last_checked ASC, retry_at ASC, rowid ASC` : 'rowid DESC'} LIMIT 1`)
 			.get(...(scope === undefined ? [] : [scope]), now);
 		return row ? String(row.id) : undefined;
 	}
@@ -1137,9 +1142,10 @@ export class MemoryStore {
 		this.assertLearningReady();
 		return this.transaction(() => {
 			const eligibility = retry === true ? `(state='pending' OR (state='running' AND lease<=?) OR state='failed')`
-				: retry === 'fallback' ? `(state IN ('pending','failed') AND NOT ${pausedSQL(this.policy)} AND ? >= 0)` : automaticEligibility(this.policy);
-			const row = this.db.prepare(`SELECT * FROM sources WHERE id=? AND ${eligibility}`).get(id, now);
+				: retry === 'fallback' ? `(state IN ('pending','failed') AND NOT ${pausedSQL(this.policy)} AND ? >= 0)` : AUTOMATIC;
+			const row = this.db.prepare(`SELECT *,${pausedSQL(this.policy)} AS paused FROM sources WHERE id=? AND ${eligibility}`).get(id, now);
 			if (!row) return undefined;
+			const again = !!row.paused && retry !== true;
 			if (!ask) this.db.prepare('UPDATE sources SET last_checked=? WHERE id=?').run(now, id);
 			const priorModels = parseModels(row.call_models);
 			const correctOutput = Number(row.corrections) === 0 && Number(row.output_failures) === 1 && ['invalid_output','output_limit'].includes(String(row.last_error));
@@ -1164,6 +1170,8 @@ export class MemoryStore {
 			if (model !== undefined) {
 				if (retry !== true && !call?.selected && !priorModels.includes(model) && priorModels.length >= this.policy.sourceModels) return undefined;
 				if (retry !== true && routeUntil(this.db, model, provider, now) > now) return undefined;
+				// What the person says now is never kept waiting by what could not be learned before.
+				if (again && !this.halfFree(now)) return undefined;
 			}
 			// What the person turned down while it waited is not sent (F34). The stored source keeps it, as they may take
 			// that back before it is learned from. With nothing left to learn it ends here.
@@ -1186,7 +1194,7 @@ export class MemoryStore {
 			}
 			// A local model gets its own, longer ceiling: cut off at the cloud limit it would only be
 			// replaced by a cloud model (locality.ts).
-			timeoutMs = Math.min(timeoutMs, call?.local ? this.policy.localTimeoutMs : this.policy.timeoutMs, retry === true ? timeoutMs : Math.max(1, this.policy.sourceTimeMs - Number(row.call_ms)));
+			timeoutMs = Math.min(timeoutMs, call?.local ? this.policy.localTimeoutMs : this.policy.timeoutMs, retry === true || again ? timeoutMs : Math.max(1, this.policy.sourceTimeMs - Number(row.call_ms)));
 			this.db.prepare(`UPDATE sources SET state='running', attempt=attempt+1, lease=? WHERE id=?`).run(now + timeoutMs + LEASE_GRACE_MS, id);
 			if (source.id !== id) throw new Error("Invalid source identity");
 			const { memories, candidates, newer, unnamed, twice, drafts } = select();
@@ -1512,25 +1520,37 @@ export class MemoryStore {
 		if (!FAILURE_CODES.includes(code)) throw new Error("Invalid failure code");
 		if (!validDiagnostic(diagnostic)) throw new Error('Invalid memory diagnostics');
 		this.transaction(() => {
-			const job = this.db.prepare(`SELECT failures,output_failures,diagnostic,${pausedSQL(this.policy)} AS paused FROM sources WHERE id=? AND attempt=? AND state='running'`).get(run.source.id, run.attempt);
+			const job = this.db.prepare(`SELECT failures,output_failures,failed_at,last_error,diagnostic FROM sources WHERE id=? AND attempt=? AND state='running'`).get(run.source.id, run.attempt);
 			finishCall(this.db, run.source.id, run.attempt, !job || code === 'cancelled' ? 'cancelled' : 'failed', now, code, diagnostic);
 			if (!job) return; // A newer owner or manual suppression wins.
 			if (code === "cancelled") {
-				// Shutdown/reload cannot exhaust or silently reset either failure budget.
-				this.db.prepare("UPDATE sources SET state=?,lease=0,retry_at=? WHERE id=?")
-					.run(job.paused ? "failed" : "pending", now, run.source.id);
+				// Shutdown/reload cannot exhaust or silently reset either failure budget. `finishCall` gave back what the call took of the
+				// source's own ceilings. It is due as it was before the call.
+				// Called off time and again, the sessions here are shorter than the call: it is sent a few times a day then, not at every start.
+				const off = Number(this.db.prepare("SELECT COUNT(*) AS n FROM model_calls WHERE source_id=? AND outcome='cancelled'").get(run.source.id)!.n) - MAX_CALLED_OFF;
+				this.db.prepare(`UPDATE sources SET state=CASE WHEN ${pausedSQL(this.policy)} THEN 'failed' ELSE 'pending' END,lease=0,retry_at=MAX(retry_at,?) WHERE id=?`).run(off < 0 ? 0 : now + Math.min(6, 2 ** off) * 3_600_000, run.source.id);
 				return;
 			}
-			const failures = Number(job.failures) + 1;
+			// The way to the model was closed (no network, a key or a quota gone): that says nothing of this source, so it takes nothing of its
+			// own failures, calls or time, and is due again as soon as the way is tried again, whatever goes first. The rest of the route
+			// (`finishCall`) keeps the pace. If that way has answered somebody since this source last failed on it, it counts as its own.
+			const last = Number(job.failed_at ?? 0);
+			const own = !ROUTE_CODES.includes(code) || (last > 0 && answeredSince(this.db, run.source.id, run.attempt, code, last));
+			if (!own) this.db.prepare('UPDATE sources SET calls=MAX(0,calls-1),call_ms=MAX(0,call_ms-COALESCE((SELECT finished_at-at FROM model_calls WHERE source_id=sources.id AND attempt=?),0)) WHERE id=?').run(run.attempt, run.source.id);
+			const failures = Number(job.failures) + Number(own);
 			const outputFailures = Number(job.output_failures) + (['invalid_output', 'output_limit'].includes(code) ? 1 : 0);
-			const paused = failures >= MAX_FAILURES || outputFailures >= MAX_OUTPUT_FAILURES || ['write_rejected', 'unavailable', 'safety'].includes(code);
 			// Report one outcome, never a blend: a new reason must not inherit an older attempt's field path.
 			// An interrupted run supplies none, so the previous explanation is kept rather than blanked.
-			const details = Object.keys(diagnostic).length ? diagnostic : parseDiagnostic(job.diagnostic);
-			let due = paused ? 0 : ['auth','quota','rate_limit','context_limit','request'].includes(code) ? now : retryAt(failures, now);
+			// Once refused, it stays so until it is learned: what fails on the way later must not open it to a stand-in.
+			const refused = REFUSED.includes(String(job.last_error)) && !REFUSED.includes(code);
+			const reason = refused ? job.last_error as FailureCode : code;
+			const details = !refused && Object.keys(diagnostic).length ? diagnostic : parseDiagnostic(job.diagnostic);
+			this.db.prepare("UPDATE sources SET state='failed',lease=0,failures=?,output_failures=?,failed_at=?,last_error=?,diagnostic=? WHERE id=?")
+				.run(failures, outputFailures, now, reason, JSON.stringify(details), run.source.id);
+			const paused = !!this.db.prepare(`SELECT ${pausedSQL(this.policy)} AS paused FROM sources WHERE id=?`).get(run.source.id)!.paused;
+			let due = !own ? now + (code === 'provider' ? retryAt(1, 0) : 0) : paused ? restUntil(reason, failures, outputFailures, now) : ['auth','quota','rate_limit','context_limit','request'].includes(code) ? now : retryAt(failures, now);
 			if (jitter && due > now) due += Math.floor((due - now) * Math.random() * 0.2);
-			this.db.prepare("UPDATE sources SET state='failed',lease=0,failures=?,output_failures=?,retry_at=?,failed_at=?,last_error=?,diagnostic=? WHERE id=?")
-				.run(failures, outputFailures, due, now, code, JSON.stringify(details), run.source.id);
+			this.db.prepare('UPDATE sources SET retry_at=? WHERE id=?').run(due, run.source.id);
 		});
 	}
 	/** Crash recovery is local; an expired lease consumes a failure budget, not infinite restarts. */
@@ -1551,8 +1571,10 @@ export class MemoryStore {
 		const row = this.db.prepare(`SELECT last_error,diagnostic,${pausedSQL(this.policy)} AS paused FROM sources WHERE id=?`).get(id);
 		return JSON.stringify([id, row?.last_error, row ? parseDiagnostic(row.diagnostic).reason : '', !!row?.paused]);
 	}
-	pausedNoticeKey(): string {
-		return JSON.stringify(this.db.prepare(`SELECT id,last_error FROM sources WHERE state IN ('pending','failed') AND ${pausedSQL(this.policy)} ORDER BY id`).all());
+	/** The sources that rest after their first go: what the notice about them is marked for, one by one. One being tried again
+	 * just now is among them, or it would be told of by itself once that has failed. */
+	pausedKeys(): string[] {
+		return this.db.prepare(`SELECT id FROM sources WHERE state IN ('pending','failed','running') AND ${pausedSQL(this.policy, "calls-(state='running')")} ORDER BY id`).all().map((r) => `paused:${r.id}`);
 	}
 	/** Reports what a real claim would find, so status cannot disagree with the path that spends money. */
 	budgetStatus(model: string, now = Date.now(), call?: CallOptions): string {
@@ -1611,8 +1633,8 @@ export class MemoryStore {
 		const recentlyChanged = new Set<string>();
 		for (const row of this.db.prepare(`SELECT data FROM events WHERE json_extract(data,'$.at')>? AND ${CHANGED_EVENT_SQL}`).all(new Date(now - DREAM_SETTLE_MS).toISOString()))
 			for (const m of (JSON.parse(String(row.data)) as Event).after) recentlyChanged.add(m.id);
-		const seen = new Map<string, { revision: number; attempts: number }>();
-		for (const row of this.db.prepare("SELECT id,revision,attempts FROM dream_seen").all()) seen.set(String(row.id), { revision: Number(row.revision), attempts: Number(row.attempts) });
+		const seen = new Map<string, { revision: number; attempts: number; at: number }>();
+		for (const row of this.db.prepare("SELECT id,revision,attempts,at FROM dream_seen").all()) seen.set(String(row.id), { revision: Number(row.revision), attempts: Number(row.attempts), at: Number(row.at) });
 		const latest = new Map<string, { id: string; at: number }>();
 		for (const row of this.db.prepare("SELECT id,json_extract(data,'$.createdAt') AS at FROM sources WHERE id LIKE 'compact:%'").all()) {
 			const id = String(row.id), session = id.split(":")[1]!, at = Date.parse(String(row.at));
@@ -1642,7 +1664,7 @@ export class MemoryStore {
 	}
 	/** Learning has work now: a source waiting, running, or due for a retry. Dreaming yields to it. */
 	learningBusy(now = Date.now()): boolean {
-		return !!this.db.prepare("SELECT 1 FROM sources WHERE state IN ('pending','running') LIMIT 1").get() || this.pending(undefined, "auto", now) !== undefined;
+		return !!this.db.prepare("SELECT 1 FROM sources WHERE state='running' LIMIT 1").get() || this.pending(undefined, "auto", now) !== undefined;
 	}
 	private leaseHolder(): { owner: string; until: number } | undefined {
 		const row = this.db.prepare("SELECT value FROM metadata WHERE key='dream_lease'").get();
@@ -1671,7 +1693,7 @@ export class MemoryStore {
 	dreamState(): DreamState {
 		const row = this.db.prepare("SELECT value FROM metadata WHERE key='dream'").get();
 		const value = row ? JSON.parse(String(row.value)) as Partial<DreamState> : {};
-		return { lastRunAt: typeof value.lastRunAt === "string" ? value.lastRunAt : undefined, watermark: Number(value.watermark) || 0, waiting: Number(value.waiting) || 0 };
+		return { lastRunAt: typeof value.lastRunAt === "string" ? value.lastRunAt : undefined, watermark: Number(value.watermark) || 0, waiting: Number(value.waiting) || 0, ...(Number(value.cut) > 0 ? { cut: Number(value.cut) } : {}), ...(Number(value.down) > 0 ? { down: Number(value.down) } : {}) };
 	}
 	/** New material since the last run: distinct sessions captured, and memory changes recorded (dreaming's own excluded). */
 	dreamMaterial(state = this.dreamState()): { sessions: number; changes: number } {
@@ -1701,7 +1723,7 @@ export class MemoryStore {
 				const prior = this.db.prepare("SELECT revision,attempts FROM dream_seen WHERE id=?").get(id);
 				const same = !!prior && Number(prior.revision) === current.revision;
 				if (same && Number(prior!.attempts) === DREAM_REVERTED) continue; // the user's undo stands
-				const attempts = failed ? (same ? Number(prior!.attempts) : 0) + 1 : 0;
+				const attempts = failed ? Math.min(MAX_DREAM_ATTEMPTS, (same ? Number(prior!.attempts) : 0) + 1) : 0;
 				this.db.prepare("INSERT INTO dream_seen VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,attempts=excluded.attempts,at=excluded.at").run(id, current.revision, attempts, now);
 			}
 		});
@@ -1720,8 +1742,13 @@ export class MemoryStore {
 		if (routeUntil(this.db, model, modelLabel(call.provider), now) > now) return false;
 		if (budgetUntil(this.db, model, now, this.policy, estimatedCost(inputBytes, call)) > now) return false;
 		// Leave learning at least half the hourly reservations.
-		const recent = Number(this.db.prepare("SELECT COUNT(*) AS n FROM model_calls WHERE at>?").get(now - 3_600_000)!.n);
-		return recent < Math.floor(this.policy.callsPerHour / 2);
+		return this.halfFree(now);
+	}
+	/** Whether any model answered a call after this time. */
+	answeredSince(at: number): boolean { return !!this.db.prepare("SELECT 1 FROM model_calls WHERE outcome='done' AND finished_at>? LIMIT 1").get(at); }
+	/** Whether fewer than half the calls of the hour are used: dreaming, and learning that has failed before, leave the rest. */
+	halfFree(now = Date.now()): boolean {
+		return Number(this.db.prepare("SELECT COUNT(*) AS n FROM model_calls WHERE at>?").get(now - 3_600_000)!.n) < Math.max(1, Math.floor(this.policy.callsPerHour / 2));
 	}
 	/** Written whoever holds the lease: the call was made, and is counted. */
 	finishDreamCall(callId: string, outcome: "done" | "failed" | "cancelled", code: FailureCode | "" = "", diagnostic: Diagnostic = {}, now = Date.now()): void {
@@ -2149,12 +2176,13 @@ export class MemoryStore {
 	}
 	/** Closes a run's row. False, and nothing written, when the row is gone: the memory was erased while it ran.
 	 * Where the next run goes on from is not for a run that another process took the lease from. */
-	finishDreamRun(id: string, data: object, startedAt: string, watermark: number, waiting: number, now = Date.now()): boolean {
+	finishDreamRun(id: string, data: object, startedAt: string, watermark: number, waiting: number, now = Date.now(), how: { cut?: boolean; down?: boolean; answered?: boolean } = {}): boolean {
 		return this.transaction(() => {
 			if (!this.db.prepare("UPDATE dream_runs SET finished_at=?,data=? WHERE id=?").run(now, JSON.stringify(data), id).changes) return false;
 			const lease = this.leaseHolder();
 			if (lease && lease.owner !== id) return true;
-			this.db.prepare("INSERT INTO metadata VALUES ('dream',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({ lastRunAt: startedAt, watermark, waiting }));
+			const was = this.dreamState(), cut = ((!how.answered && was.cut) || 0) + 1, down = (was.down ?? 0) + 1;
+			this.db.prepare("INSERT INTO metadata VALUES ('dream',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({ lastRunAt: startedAt, watermark, waiting, ...(how.cut ? { cut } : {}), ...(how.down ? { down } : {}) }));
 			return true;
 		});
 	}
@@ -2222,15 +2250,32 @@ export class MemoryStore {
 		}
 		return { runId: id, undone, refused, skipped };
 	}
-	routeAvailable(model: string, provider: string, now = Date.now()): boolean {
-		return routeUntil(this.db, modelLabel(model), modelLabel(provider), now) <= now;
+	routeAvailable(model: string, provider: string, now = Date.now()): boolean { return this.routeUntil(model, provider, now) <= now; }
+	/** When this route may be asked again: now, unless it rests. */
+	routeUntil(model: string, provider: string, now = Date.now()): number {
+		return routeUntil(this.db, modelLabel(model), modelLabel(provider), now);
 	}
-	routingInfo(id: string): { models: string[]; calls: number; outputFailures: number; error: string; model?: string } {
-		const row = this.db.prepare('SELECT call_models,calls,output_failures,last_error,diagnostic FROM sources WHERE id=?').get(id);
+	routingInfo(id: string): { models: string[]; calls: number; outputFailures: number; error: string; model?: string; restedAt?: number; /** Its first go is used up (`pausedSQL`). */ resting?: boolean } {
+		const row = this.db.prepare(`SELECT call_models,calls,failures,failed_at,output_failures,last_error,diagnostic,${pausedSQL(this.policy)} AS paused FROM sources WHERE id=?`).get(id);
 		const last = this.db.prepare('SELECT model FROM model_calls WHERE source_id=? ORDER BY attempt DESC LIMIT 1').get(id);
-		return row ? { models: parseModels(row.call_models), calls: Number(row.calls), outputFailures: Number(row.output_failures), error: String(row.last_error), model: last ? String(last.model) : parseDiagnostic(row.diagnostic).model }
+		return row ? { models: parseModels(row.call_models), calls: Number(row.calls), outputFailures: Number(row.output_failures), error: String(row.last_error), resting: !!row.paused,
+			restedAt: restUntil(String(row.last_error) as FailureCode, Number(row.failures), Number(row.output_failures), Number(row.failed_at)), model: last ? String(last.model) : parseDiagnostic(row.diagnostic).model }
 			: { models: [], calls: 0, outputFailures: 0, error: '' };
 	}
+	/** Puts a source off: no model may be asked about it before then. */
+	rest(id: string, until: number): void { this.transaction(() => { this.db.prepare("UPDATE sources SET retry_at=MAX(retry_at,?) WHERE id=? AND state IN ('pending','failed')").run(until, id); }); }
+	/** The model the person has selected. Once it is another, what the last one could not learn from does not wait for the end of a long
+	 * rest: the new one tries it, each source once a day at the most, however often they go back and forth. */
+	selected(model: string): void {
+		if (this.model === model || !this.pausedJobs()) return;
+		this.transaction(() => {
+			const was = this.db.prepare("SELECT value FROM metadata WHERE key='learning_model'").get()?.value;
+			if (was !== model) this.db.prepare("INSERT INTO metadata VALUES ('learning_model',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(model);
+			if (was !== undefined && was !== model) this.db.prepare(`UPDATE sources SET retry_at=MIN(retry_at,MAX(?,failed_at+86400000)) WHERE state='failed' AND ${pausedSQL(this.policy)}`).run(Date.now());
+		});
+		this.model = model;
+	}
+	private model?: string;
 	checked(id: string): void { this.transaction(() => { this.db.prepare('UPDATE sources SET last_checked=? WHERE id=?').run(Date.now(), id); }); }
 	routingStatus(now = Date.now()): string {
 		const totals = this.db.prepare('SELECT COUNT(*) AS n,SUM(COALESCE(charged_usd,reserved_usd,0)) AS usd,SUM(charged_usd IS NULL AND reserved_usd IS NULL) AS unknown FROM model_calls WHERE at>?').get(now - 86_400_000)!;
@@ -2254,12 +2299,11 @@ export class MemoryStore {
 		const details = rows.map((r) => {
 			const code = FAILURE_CODES.includes(r.last_error as FailureCode) ? r.last_error : "unknown";
 			const failedAt = r.failed_at ? new Date(Number(r.failed_at)).toISOString() : "unknown (legacy)";
-			const next = r.paused ? "paused; inspect diagnostics, /memory evolve <source-id> for one extra attempt"
-				: `nextRetry=${r.retry_at ? new Date(Number(r.retry_at)).toISOString() : "due now"}`;
+			const next = `${r.paused ? "resting; " : ""}nextRetry=${Number(r.retry_at) > Date.now() ? new Date(Number(r.retry_at)).toISOString() : "due now"}`;
 			return `${clipBytes(redact(String(r.id)), 160)}: ${code}; attempts=${r.attempt}; failures=${r.failures}/${MAX_FAILURES}; outputFailures=${r.output_failures}/${MAX_OUTPUT_FAILURES}; calls=${r.calls}/${this.policy.sourceCalls}; requestMs=${r.call_ms}/${this.policy.sourceTimeMs}; failedAt=${failedAt}; ${next}\n  diagnostics=${JSON.stringify(parseDiagnostic(r.diagnostic))}`;
 		});
 		const deferred = this.db.prepare("SELECT COUNT(*) AS n,MIN(retry_at) AS next FROM sources WHERE state='pending' AND retry_at>?").get(Date.now())!;
-		return [`Automatic recovery: retrying=${count - paused}, paused=${paused} (failure limit ${MAX_FAILURES}; output limit ${MAX_OUTPUT_FAILURES}; non-retryable errors pause immediately)`,
+		return [`Automatic recovery: retrying=${count - paused}, paused=${paused} (after ${MAX_FAILURES} failures, ${MAX_OUTPUT_FAILURES} unusable replies or a refusal: one call after each rest, longer every time)`,
 			...(Number(deferred.n) ? [`Source-backoff waiting=${deferred.n}; nextEligible=${new Date(Number(deferred.next)).toISOString()}`] : []), ...details,
 			...(count > 5 ? [`${count - 5} more failed sources.`] : [])].join("\n");
 	}
