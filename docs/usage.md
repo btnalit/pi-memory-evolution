@@ -172,7 +172,10 @@ rename the tool to hide the conflict; an old installation would still run its ho
   step at hand, something to try, a question, a plan, or what somebody else says or does changes nothing. The model judges that, and it can be wrong: for now only, say so (`just this once`, `这次先用 pnpm`).
   A change you did not mean goes back with `/memory undo`, or by saying what is right. The line of your profile that the old rule
   made gives way to the new one at the next dreaming.
-  A change worded in a way this does not recognise still needs a cue (`remember`, `以后`). Where you have laid down many rules (well over
+  A change worded in a way this does not recognise is made later, when the conversation is compacted or ends: where its summary tells of
+  the change, your own message is looked up and learned from. For that, what you typed there is kept with the summary until it is learned from:
+  secrets taken out, 8 KB at most, and sent to no model but for the message looked up. That takes a summary that mentions it and a request or two more; a cue
+  (`remember`, `以后`) is surer. Where you have laid down many rules (well over
   20 in one project), say what it is about as well: `use npm to install packages` rather than `switch to npm`.
 - Work requests (commit/push/fix/test/review, etc.) can update existing project states
   from linked tool results. Important commit/push/test results are retained ahead of
@@ -722,7 +725,8 @@ summary of it repeating a record adds nothing. Nothing is deleted and no record 
 with `/memory notmine <id>`). `--undo` takes the mark back, and the next dreaming run reads every
 record again so nothing said there is missed. `/memory status` shows how many sessions are marked.
 
-Undo reverses claim changes only when the affected records have not changed since;
+Undo reverses claim changes only when the affected records have not changed since (what was changed and
+undone again has not: go back one step after another, the newest first);
 it is not a database rollback, and jobs are not reopened. Text the undone event brought in,
 or brought back from forgotten, is kept from being learned again until you say it again, and text the event itself
 suppressed (a forget, a correction, the losing side of a settled conflict) stays suppressed as long. A record

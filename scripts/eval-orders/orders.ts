@@ -18,12 +18,15 @@
  *   sum:X    a new conversation whose summary has X, which the person did not say there.
  *   old:X    a summary made now of a conversation that began before all this and is still going on.
  *   again:X  the same, and the person says X in it in passing, now.
+ *   asked:X  a new conversation in which the person only asks whether it should be X, or has it so this once, and its summary says X.
+ *   back:X   a new conversation in which the person says X in passing and then takes it back, for what they had laid down; its summary says X.
  *   past:X   a summary made now of a conversation that was over before all this.
  *   side:X   a summary made now of a conversation that was over before the act before this one, and began after the one before that.
  *            Without headings it was made then and has waited since; with them its draft would be in use by now.
  *   tool:X   a tool is seen to make a project state X.
  *   fix:X    the person corrects what stands to X.
- *   forget, wrong, clear (forget everything), undo (the last act that changed anything, all of it), close (dreaming retires it with nothing in its place)
+ *   forget, wrong, clear (forget everything), undo (the last act that changed anything, all of it), further (right
+ *            after an undo: the one before that as well), close (dreaming retires it with nothing in its place)
  * What an act takes away it takes away in every wording in use, and with all it had taken the place of: to forget that it is B
  * does not say that it is A again (K43). The person names one record. Only what they said twice themselves, and so stands twice,
  * they are told of and name as well.
@@ -35,7 +38,9 @@ import { mock } from "node:test";
 import type { Claim } from "../../src/memory/extractor.ts";
 import { changeOfMind, learningCue } from "../../src/memory/learning.ts";
 import { MemoryStore, type Source } from "../../src/memory/memory-store.ts";
+import { fingerprint } from "../../src/memory/privacy.ts";
 import { mayReplace } from "../../src/memory/quality.ts";
+import { sessionOfSource } from "../../src/memory/seen.ts";
 
 const HOUR = 3_600_000, SCOPE = "/p";
 /** In memory where the system has room for files there: a disk makes it four times as long. */
@@ -63,12 +68,15 @@ export const WAYS = ["the same words", "other words", "other words, under no hea
 export type Way = (typeof WAYS)[number];
 export const ACTS = ["say:A", "say:B", "late:A", "late:B", "talk:A", "sum:A", "sum:B", "old:A", "old:B", "again:A", "past:A", "past:B", "side:A", "side:B", "forget", "fix:A", "fix:B", "wrong", "clear", "undo", "close"];
 /** What the person says in passing, among the acts it may come before or after: a set of its own, or there would be twice the orders. */
-const PASSING = ["pass:A", "pass:B", "brief:B", "once:B", "say:A", "late:A", "talk:A", "sum:A", "sum:B", "old:A", "forget", "fix:B", "undo"];
+const PASSING = ["pass:A", "pass:B", "brief:B", "once:B", "asked:B", "back:B", "say:A", "late:A", "talk:A", "sum:A", "sum:B", "old:A", "forget", "fix:B", "undo", "further"];
 /** What is checked of each kind, as sets of acts: a tool only ever updates a project state. */
 export const actsOf = (kind: Kind): string[][] => [ACTS, PASSING].map((acts) => (kind === "project_state" ? [...acts, "tool:A", "tool:B"] : acts));
 /** What they type then. */
 const BRIEF: Record<string, string[]> = { pass: ["Switch to %s", "改用 %s", "We use %s now", "还是用 %s 吧"], brief: ["From now on use %s", "以后用 %s"],
 	once: ["Use %s just this once", "这次先用 %s", "Should we switch to %s?", "同事说改用 %s"] };
+
+/** And to take a change back, in words that say no to nothing the host knows. */
+const BACK = ["Scratch that, %s stays", "算了，%s 照旧", "On second thought %s is fine"];
 
 /** What memory must hold at a moment, by the rules. */
 interface Truth {
@@ -119,6 +127,9 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 		const line = text(v, 0, at), heading = HEADINGS[kind][(at + Number(way === WAYS[0])) % 2];
 		store.capture({ ...source, scope: SCOPE, content: message ?? (source.kind !== "summary" ? `${line}.` : way === WAYS[2] ? `## Notes\nThe person and the agent talked. ${line}.` : `## Goal\nThe shop.\n${heading}\n- ${line}`) }, options);
 	};
+	/** What the host looks for in a conversation is learned from last of all first, in other words the other way round: a model may fail at one,
+	 * and be asked again later. */
+	const turned = way === WAYS[1];
 	/** Files a source, unless it waits already, and learns from it as a model that reads it rightly would: from what it was sent, so not a line left out. */
 	const learn = (v: string, source: Parameters<typeof file>[1], options?: Parameters<MemoryStore["capture"]>[1], message?: string): string | undefined => {
 		const line = text(v), drafted = source.kind === "summary" && way !== WAYS[2];
@@ -129,7 +140,7 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 		// Some models say nothing of a line that they think may not change what stands, unless they are asked for its draft as well (K56).
 		const moves = others.some((o) => !run.newer?.includes(o.id) && mayReplace(o, { basis: "summary", method: "model", sourceId: source.id, at: source.createdAt }));
 		const drafts = run.drafts ? run.candidates.filter((m) => m.sourceEntryId === source.id) : [];
-		const claims: Claim[] = !run.source.content.includes(message ?? line) || (others.length && source.kind === "summary" && !run.drafts && !moves) ? []
+		const claims: Claim[] = !run.source.content.includes(message ?? line) || (others.length && source.kind === "summary" && !run.drafts && !run.hears && !moves) ? []
 			: others.length && (named || run.newer?.length || source.kind === "progress") ? [...(run.twice || source.kind === "progress" ? others : others.slice(0, 1)).map((o) => ({ kind: o.evidence?.method === "local" && source.kind === "summary" ? kind : o.kind, content, replaces: o.id })),
 				...drafts.map((m) => ({ kind: m.kind, content, replaces: m.id }))]
 			// Said again by the person, it is given back as it is (F45); a summary's unchanged fact is not. Its draft under the wrong heading is
@@ -140,12 +151,23 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 			const alike = run.candidates.filter((o) => o.id !== m.id && valueOf(o.content) === valueOf(m.content)), other = alike.find((o) => o.evidence?.method !== "local") ?? alike[0];
 			return other ? [{ id: m.id, as: other.id }] : [];
 		});
-		return store.finishEvolution(run, claims, "model", {}, undefined, [], [], twins);
+		const event = store.finishEvolution(run, claims, "model", {}, undefined, [], [], twins);
+		// What a summary may not change, the host looks for in what the person typed there, and that is learned from next (K60).
+		const typed = source.kind === "summary" ? options?.said?.() ?? [] : [];
+		for (const { text: words, at } of turned ? typed : typed.toReversed()) {
+			const found = store.beginEvolution(`user:${sessionOfSource(source.id)}:${at}:${fingerprint(words)}`, true), says = found && valueOf(words);
+			if (!found) continue;
+			const others = found.candidates.filter((m) => says && valueOf(m.content) !== says && !found.newer?.includes(m.id)), same = others.length ? undefined : found.candidates.find((m) => valueOf(m.content) === says);
+			store.finishEvolution(found, same ? [{ kind: same.kind, content: same.content, replaces: same.id }] : others.slice(0, found.twice ? undefined : 1).map((m) => ({ kind: m.kind, content: text(says!), replaces: m.id })), "model");
+		}
+		return event;
 	};
 
 	let truth: Truth = { value: "-", replaced: [], firm: false, at: 0, touched: 0, down: new Map(), since: new Map(), cleared: 0, known: [], closed: new Map(), passing: new Set() }, wanted = ["-"];
 	/** What held before each change that can be undone, and the value it taught. */
 	let last: { events: string[]; filed: Set<string>; truth: Truth; taught?: string; undid?: boolean } | undefined;
+	/** The changes that stand, oldest first, and those undone, the last of them last. */
+	const steps: NonNullable<typeof last>[] = [], undone: NonNullable<typeof last>[] = [];
 	const seen = new Set<string>();
 	const end = (o: Partial<Outcome>): Outcome => { const out = { held: held(), wanted, trail, ...o }; store.close(); rmSync(dir, { recursive: true, force: true }); return out; };
 	try {
@@ -185,15 +207,22 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 				// As the extension files it: with a cue as any message, without one only where it may change something.
 				if (cue || (changeOfMind(message) && store.hasFirm(SCOPE))) learn(v, { id: `user:s${step}:m${step}`, kind: "user", createdAt: iso(clock), ...(cue ? {} : { change: true as const }) }, undefined, message);
 				if (what === "brief" || (what === "pass" && was.value !== "-" && was.firm)) becomes(true, clock);
-			} else if (["talk", "sum", "old", "again", "past", "side"].includes(what)) {
-				const [began, until] = what === "talk" || what === "sum" ? [clock - 60_000, clock] : what === "side" ? [clock - 3.5 * HOUR, clock - 2.5 * HOUR]
+			} else if (["talk", "sum", "old", "again", "asked", "back", "past", "side"].includes(what)) {
+				const [began, until] = what === "talk" || what === "sum" || what === "asked" || what === "back" ? [clock - 60_000, clock] : what === "side" ? [clock - 3.5 * HOUR, clock - 2.5 * HOUR]
 					// Of two conversations that were over before all this, the one summarized later here was the later one.
 					: [start - 900 * HOUR, what === "past" ? start - 800 * HOUR + step * 60_000 : clock];
-				const said = what === "talk" || what === "again" ? [{ text: `${text(v)}.`, at: clock - 30_000 }] : [];
+				const said = what === "talk" || what === "again" ? [{ text: `${text(v)}.`, at: clock - 30_000 }] : [], asked = BRIEF.once[step % BRIEF.once.length]!.replace("%s", values[v]!);
+				if (what === "back") {
+					if (!was.firm || was.value === v) return end({ idle: true });
+					said.push({ text: `${text(v)}.`, at: clock - 40_000 }, { text: BACK[step % BACK.length]!.replace("%s", values[was.value]!), at: clock - 20_000 });
+				}
 				learn(v, { id: `compact:s${step}:m${step}`, kind: "summary", createdAt: iso(clock) },
-					{ earliest: () => began, latest: () => until, said: () => said });
-				if (was.value === v) truth.touched = Math.max(was.touched, until);
+					{ earliest: () => began, latest: () => until, said: () => what === "asked" ? [{ text: asked, at: clock - 30_000 }] : said });
+				if (what === "back") Object.assign(truth, { at: said[1]!.at, replaced: turned ? [...was.replaced.filter((x) => x !== v), v] : was.replaced });
+				else if (was.value === v) truth.touched = Math.max(was.touched, until);
 				else if (!said.length && (was.down.has(v) || (began <= was.cleared && was.known.includes(v)))) { if (heard) { either = true; becomes(false, until); } /* or only the person brings it back */ }
+				// What they typed there, they said last, and the summary tells where to look for it.
+				else if (said.length && was.firm && said[0]!.at > was.at) becomes(true, said[0]!.at);
 				// A summary never outranks them, and of two conversations the one that tells of the later time holds.
 				else if (was.value !== "-" && (was.firm || until <= was.at || (!said.length && began <= was.at && was.replaced.includes(v)))) { /* stays */ }
 				else {
@@ -203,7 +232,10 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 					becomes(false, until);
 					if (said.length && was.down.has(v) && kind !== "fact") truth.passing.add(v);
 				}
-			} else if (what === "undo") {
+			} else if (what === "undo" || what === "further") {
+				if (what === "further") { if (!last?.undid || !steps.length) return end({ idle: true }); last = steps.at(-1); }
+				const [from, to] = last?.undid ? [undone, steps] : [steps, undone], moved = from.pop();
+				if (moved) to.push(moved);
 				// With one wording of what still holds taken back, nothing tells what was meant of the other: not gone on from.
 				if (!last || (order.length > step && last.taught === last.truth.value && was.value === last.truth.value)) return end({ idle: true });
 				truth = copy(last.truth);
@@ -248,7 +280,8 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 			if (either && got !== truth.value) truth = was;
 			const events = store.history(SCOPE).filter((e) => !seen.has(e.id) && e.after.length > 0);
 			for (const { id } of events) seen.add(id);
-			if (events.length) last = { events: events.map((e) => e.id), filed: new Set(events.flatMap((e) => e.after.filter((m) => m.sourceEntryId.includes(`:m${step}`)).map((m) => m.id))), truth: was, undid: what === "undo", ...(v && what !== "fix" ? { taught: v } : {}) };
+			if (events.length) last = { events: events.map((e) => e.id), filed: new Set(events.flatMap((e) => e.after.filter((m) => m.sourceEntryId.includes(`:m${step}`)).map((m) => m.id))), truth: was, undid: what === "undo" || what === "further", ...(v && what !== "fix" ? { taught: v } : {}) };
+			if (events.length && !last!.undid) { steps.push(last!); undone.length = 0; }
 		}
 		return end({});
 	} catch (error) { return end({ error: error instanceof Error ? error.message : String(error) }); }

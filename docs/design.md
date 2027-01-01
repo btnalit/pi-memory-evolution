@@ -644,11 +644,25 @@ conversation it changed nothing, as a summary may not replace what the person la
   both stand. Being shown so confirms none of them, and a remark in passing confirms nothing that it does not say again. Only its request has the paragraph `IN PASSING`; a message that names a record by itself is shown no others for this.
 - **What may come of it.** It replaces a record, by the rights of any message the person typed, or nothing. A claim that names no
   record is left out. Learned late, after a forget or an undo, it goes by the same rules as the rest (above).
+- **What the sieve missed.** The summary of the conversation tells of most of it. It may not change such a record either, but it tells where to
+  look. So while one stands, what the person typed there and when is kept with a summary (metadata `typed:<its id>`: redacted, 8 KB at most, a long message only
+  by its first or last paragraph where that changes something), until it is learned from. That goes to no model, and as it is no part of the source, not through an older release either. The request has the paragraph
+  `THEIR CHANGES`, which asks for such a claim though it will not be taken, and the host then looks for what they typed since they last said the
+  old thing: a sentence that is no question, no command to run, not for this once and not what others say, with a word of the new one. Only
+  if there is none, one with a word of the line it was read from, which may tell of other things too, and failing that one with a word of the old
+  one. Who says no to the new one means the old one: that message is left out, and so is all they typed before it. Two messages at most for a
+  change, and the last one typed after those that names the old one or the new, as they may have taken it back in words the host does not know
+  ("scratch that, npm stays"); six for a summary (`hear`). Each is filed as a remark in passing at the time it was typed (`about`: the records to
+  show with it), the last first, and then all of the above holds: the model judges the sentence by itself, and it may replace, or nothing. Where
+  it says the old one again, those before it are not asked about. A message that was learned from already and taught nothing is asked about once
+  more this way, as it may not have been shown that record; one that taught something is not, as the person may have undone that since.
 
 In trials on two models with the paragraph as it is now, 68 of 76 changes said in passing were made and none of 90 other sentences changed
 anything; of changes said outright that do not name the old rule 34 of 36 were made, and none of 40 new rules took the place of another. What
 was missed stayed as it was. Of 39 hints that were changes one model made 32 and the other all, and of 82 ordinary sentences that name such a
-record neither changed anything. Of 40 changes in wordings the sieve was not written by, 24 were let through: the rest need a cue. Small samples. With well over 20 rules of the person's in one origin, "switch to npm" that names nothing may
+record neither changed anything. Of 40 changes in wordings the sieve was not written by, 24 were let through: the rest need a cue, or come
+by the summary. Of 16 in wordings the sieve lets none of through but two, both models told of 15 from the summary, and of none of 10 that only touch on
+such a record; from the message itself one model then made 13 of 15 and the other all, and none of 7 others. Small samples. With well over 20 rules of the person's in one origin, "switch to npm" that names nothing may
 still miss the one it means, as that is not among the 24; naming the matter ("install packages with npm") puts it first.
 
 ### One thing on record twice
