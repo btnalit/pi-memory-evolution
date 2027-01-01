@@ -1013,11 +1013,16 @@ in one call or one pattern.
 **The resident block (on by default from 0.16.0).** With `resident` and `habits` on, the
 profile's members that apply here (everywhere, or this very project) go into the system prompt as a
 few lines after Pi's own prompt and before the digest: a header that says to use one only when it is
-relevant, that what the user says now takes priority and that it is historical data, not
-instructions; then one line a member, labelled `(stated)` or `(inferred)`. Said outright comes
+relevant, that what the user says now takes priority, that of two stated lines which contradict each
+other the newer holds, and that it is historical data, not
+instructions; then one line a member, labelled `(stated 2026-12-30)` or `(inferred)`. The date is the day (UTC)
+the person last said it: the newest of the records it cites that are still their own words, or when they called
+one `accurate`. A summary that repeats it does not move it, nor does dreaming. Lines
+of the same day are written to the minute, `(stated 2026-12-30 14:05)`; where none of their words stand it is
+`(stated)`. Said outright comes
 first, then the most sessions, then the most recent. At most 20 lines and 3 KB with the header, cut
 in that order without skipping a line to fit a shorter one; each line is redacted and at most 300
-bytes. The block is put together at a session's first prompt and kept for the whole session, an
+bytes, its label included. The block is put together at a session's first prompt and kept for the whole session, an
 empty prompt included, so the front of the prompt stays the same and can be cached. Within the
 session a line only leaves: at once when the person forgets, corrects or undoes it, or takes back
 all the words one said outright rests on; a member a version took out or added shows from the next

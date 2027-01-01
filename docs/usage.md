@@ -437,8 +437,10 @@ project paths.
 ## The lines in front of every session
 
 From 0.16.0 the habits that apply where you work are put into the system prompt of every session, as a
-few lines labelled `(stated)` or `(inferred)` under the heading `# Pi Memory: habits`, which tells the
-agent to use one only when it is relevant and that what you say now comes first. Until 0.15 they were only
+few lines labelled `(stated 2026-12-30)` or `(inferred)` under the heading `# Pi Memory: habits`, which tells the
+agent to use one only when it is relevant and that what you say now comes first. The date is the day (UTC) you last said
+it, with the time where two lines are of the same day: should two of them contradict each other, the agent goes by the
+newer. Said again in a session, it has its new date from the next one on. Until 0.15 they were only
 found when a prompt was about them.
 
 **It is on before it is proven.** Of the checks written for it, two were not met. The echo test with a real
