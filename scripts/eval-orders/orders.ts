@@ -12,6 +12,8 @@
  * The acts, with X one of the values A, B, C:
  *   say:X    the person types X.
  *   late:X   they typed X before the act before this one; it has waited since, and is learned from only now.
+ *   pass:X   they type "Switch to X" or the like (K34): nothing marks it as lasting, and it names nothing of the matter.
+ *   brief:X  the same with a cue, "From now on use X".       once:X  "Use X just this once", a question, what somebody else says.
  *   talk:X   a new conversation in which the person says X in passing; only its summary is learned from.
  *   sum:X    a new conversation whose summary has X, which the person did not say there.
  *   old:X    a summary made now of a conversation that began before all this and is still going on.
@@ -30,6 +32,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mock } from "node:test";
 import type { Claim } from "../../src/memory/extractor.ts";
+import { changeOfMind, learningCue } from "../../src/memory/learning.ts";
 import { MemoryStore, type Source } from "../../src/memory/memory-store.ts";
 
 const HOUR = 3_600_000, SCOPE = "/p";
@@ -57,8 +60,13 @@ const HEADINGS: Record<Kind, [string, string]> = { preference: ["## Constraints 
 export const WAYS = ["the same words", "other words", "other words, under no heading"] as const;
 export type Way = (typeof WAYS)[number];
 export const ACTS = ["say:A", "say:B", "late:A", "late:B", "talk:A", "sum:A", "sum:B", "old:A", "old:B", "again:A", "past:A", "past:B", "side:A", "side:B", "forget", "fix:A", "fix:B", "wrong", "clear", "undo", "close"];
-/** What is checked of each kind: a tool only ever updates a project state. */
-export const actsOf = (kind: Kind): string[] => (kind === "project_state" ? [...ACTS, "tool:A", "tool:B"] : ACTS);
+/** What the person says in passing, among the acts it may come before or after: a set of its own, or there would be twice the orders. */
+const PASSING = ["pass:A", "pass:B", "brief:B", "once:B", "say:A", "late:A", "talk:A", "sum:A", "sum:B", "old:A", "forget", "fix:B", "undo"];
+/** What is checked of each kind, as sets of acts: a tool only ever updates a project state. */
+export const actsOf = (kind: Kind): string[][] => [ACTS, PASSING].map((acts) => (kind === "project_state" ? [...acts, "tool:A", "tool:B"] : acts));
+/** What they type then. */
+const BRIEF: Record<string, string[]> = { pass: ["Switch to %s", "改用 %s", "We use %s now", "还是用 %s 吧"], brief: ["From now on use %s", "以后用 %s"],
+	once: ["Use %s just this once", "这次先用 %s", "Should we switch to %s?", "同事说改用 %s"] };
 
 /** What memory must hold at a moment, by the rules. */
 interface Truth {
@@ -103,18 +111,18 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 	/** The sources that wait to be learned from since the act before, and whether something was turned down by then. */
 	const waits = new Set<string>();
 	let downThen = false;
-	const file = (v: string, source: Pick<Source, "id" | "kind" | "createdAt"> & { targets?: string[] }, options?: Parameters<MemoryStore["capture"]>[1], at = step) => {
+	const file = (v: string, source: Pick<Source, "id" | "kind" | "createdAt"> & { targets?: string[]; change?: true }, options?: Parameters<MemoryStore["capture"]>[1], at = step, message?: string) => {
 		const line = text(v, 0, at), heading = HEADINGS[kind][(at + Number(way === WAYS[0])) % 2];
-		store.capture({ ...source, scope: SCOPE, content: source.kind !== "summary" ? `${line}.` : way === WAYS[2] ? `## Notes\nThe person and the agent talked. ${line}.` : `## Goal\nThe shop.\n${heading}\n- ${line}` }, options);
+		store.capture({ ...source, scope: SCOPE, content: message ?? (source.kind !== "summary" ? `${line}.` : way === WAYS[2] ? `## Notes\nThe person and the agent talked. ${line}.` : `## Goal\nThe shop.\n${heading}\n- ${line}`) }, options);
 	};
 	/** Files a source, unless it waits already, and learns from it as a model that reads it rightly would: from what it was sent, so not a line left out. */
-	const learn = (v: string, source: Parameters<typeof file>[1], options?: Parameters<MemoryStore["capture"]>[1]): string | undefined => {
+	const learn = (v: string, source: Parameters<typeof file>[1], options?: Parameters<MemoryStore["capture"]>[1], message?: string): string | undefined => {
 		const line = text(v), drafted = source.kind === "summary" && way !== WAYS[2];
-		if (!waits.delete(source.id)) file(v, source, options);
+		if (!waits.delete(source.id)) file(v, source, options, step, message);
 		const run = store.beginEvolution(source.id, true);
 		if (!run) return undefined;
 		const alike = run.candidates.filter((m) => valueOf(m.content) === v), same = alike.find((m) => m.kind !== kind) ?? alike[0], others = run.candidates.filter((m) => valueOf(m.content) !== v), content = text(v, drafted ? 4 : 0);
-		const claims: Claim[] = !run.source.content.includes(line) ? []
+		const claims: Claim[] = !run.source.content.includes(message ?? line) ? []
 			: others.length && (named || run.newer?.length || source.kind === "progress") ? others.map((o) => ({ kind: o.evidence?.method === "local" && source.kind === "summary" ? kind : o.kind, content, replaces: o.id }))
 			// Said again by the person, it is given back as it is (F45); a summary's unchanged fact is not.
 			: same ? (source.kind === "user" ? [{ kind: same.kind, content: same.content, replaces: same.id }] : drafted && same.kind !== kind && same.evidence?.method === "local" ? [{ kind, content, replaces: same.id }] : []) : [{ kind, content }];
@@ -158,6 +166,11 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 				// What only a summary says gives way to what the person typed, however early.
 				if (at > (was.down.get(v) ?? 0) && at > was.cleared && (at > was.at || !was.firm)) { either = what === "late" && (besideOne(at) || was.passing.size > 0); becomes(true, at); }
 				else if (heard) { either = true; becomes(true, at); }
+			} else if (BRIEF[what]) {
+				const message = BRIEF[what][way === WAYS[0] ? 0 : step % BRIEF[what].length]!.replace("%s", values[v]!), cue = learningCue(message);
+				// As the extension files it: with a cue as any message, without one only where it may change something.
+				if (cue || (changeOfMind(message) && store.hasFirm(SCOPE))) learn(v, { id: `user:s${step}:m${step}`, kind: "user", createdAt: iso(clock), ...(cue ? {} : { change: true as const }) }, undefined, message);
+				if (what === "brief" || (what === "pass" && was.value !== "-" && was.firm)) becomes(true, clock);
 			} else if (["talk", "sum", "old", "again", "past", "side"].includes(what)) {
 				const [began, until] = what === "talk" || what === "sum" ? [clock - 60_000, clock] : what === "side" ? [clock - 3.5 * HOUR, clock - 2.5 * HOUR]
 					// Of two conversations that were over before all this, the one summarized later here was the later one.
@@ -228,20 +241,20 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 const copy = (t: Truth): Truth => ({ ...t, replaced: [...t.replaced], down: new Map(t.down), closed: new Map(t.closed), passing: new Set(t.passing) });
 
 export interface Sweep { kind: Kind; orders: number; wrong: { order: string[]; ends: Outcome[] }[] }
-/** Plays every order of `acts` up to `depth` steps in each way. One that ends wrong is not gone on from. */
-export function sweep(kind: Kind, depth: number, acts: readonly string[] = actsOf(kind), named = true): Sweep {
+/** Plays every order of the acts in each of `sets` up to `depth` steps in each way. One that ends wrong is not gone on from. */
+export function sweep(kind: Kind, depth: number, sets: readonly (readonly string[])[] = actsOf(kind), named = true): Sweep {
 	const result: Sweep = { kind, orders: 0, wrong: [] };
-	const from = (order: string[]) => {
+	const from = (order: string[], acts: readonly string[]) => {
 		for (const act of acts) {
 			const next = [...order, act], ends: Outcome[] = [];
 			for (const way of WAYS) { ends.push(play(next, { kind, way, named })); if (ends.at(-1)!.idle) break; }
 			if (ends.at(-1)!.idle) continue;
 			result.orders++;
 			if (!ends.every(right)) result.wrong.push({ order: next, ends });
-			else if (next.length < depth) from(next);
+			else if (next.length < depth) from(next, acts);
 		}
 	};
-	from([]);
+	for (const acts of sets) from([], acts);
 	return result;
 }
 export const describe = ({ order, ends }: Sweep["wrong"][number]): string => `${order.join(", ")}\n${ends

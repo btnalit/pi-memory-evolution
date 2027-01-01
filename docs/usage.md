@@ -160,6 +160,16 @@ rename the tool to hide the conflict; an old installation would still run its ho
   by a question asking for feedback. This is bounded intent recognition, not universal
   understanding. Quotes, ordinary recall questions and one-off commands are not requirements.
   Assistant/tool text never becomes a user memory instruction.
+- **Saying in passing that something has changed changes it too**, with no cue: `Switch to pnpm`, `Let's go back to npm`,
+  `改用 pnpm`, `端口现在是 7444`. What you laid down yourself no summary may change, so until now such a remark left the old rule
+  standing. It is learned from at once, as your own words, and can only change a record that is there, never add one. Where
+  nothing stands that only you can change (what you said or corrected, or a tool saw), no request is made, and a summary
+  brings the change as before. An order to change the thing itself (`change the staging port to 7444`) counts as well, when it
+  has a word of such a record. An instruction for the step at hand, something to try, a question, a plan, or what somebody else
+  says or does changes nothing. The model judges that, and it can be wrong: for now only, say so (`just this once`, `这次先用 pnpm`).
+  A change you did not mean goes back with `/memory undo`, or by saying what is right.
+  A change worded in a way this does not recognise still needs a cue (`remember`, `以后`). Where you have laid down many rules (well over
+  20 in one project), say what it is about as well: `use npm to install packages` rather than `switch to npm`.
 - Work requests (commit/push/fix/test/review, etc.) can update existing project states
   from linked tool results. Important commit/push/test results are retained ahead of
   late routine inspection, not simply the last 8 tools. Normal completion and interrupted

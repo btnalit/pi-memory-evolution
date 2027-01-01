@@ -24,7 +24,8 @@ or automatic changes to project files, system configuration, skills or extension
    shutdown. When no run kept the user's message (a run that throws reports only its failure),
    the prompt recorded at `before_agent_start` stands in for it. Then
    capture explicit cues and natural user requirements/preferences,
-   distinguishing recall questions from new statements. For work with linked operation
+   distinguishing recall questions from new statements, and remarks that
+   [something has changed](#a-change-said-in-passing). For work with linked operation
    results, capture a bounded `progress` source, including operations completed before an
    interrupted final response. Mixed statements/work use separate serialized sources;
    assistant/tool text never becomes a user preference. Text another extension sent, and every
@@ -437,7 +438,7 @@ cutting to a small cap would drop the record that most needed superseding, and b
 would stay active forever. IDF weighting is worse rather than better, for the same reason.
 
 The set shown is the set that may be named: **a source cannot replace a record it never mentions**,
-because it is never offered one. Nor is it offered a record it could not replace anyway: pinned
+because it is never offered one, but for [a message of the person's](#a-change-said-in-passing). Nor is it offered a record it could not replace anyway: pinned
 records are withheld too, and from a tool's observation records already newer than it, since the payload carries no
 `updatedAt` and naming one discarded the whole reply. A message or a summary that is learned from late is shown what was said
 after it, marked `"newer": true`, and the prompt then has one paragraph more: only the model can tell that the two are about
@@ -609,6 +610,27 @@ what was said now (`MemoryStore.again`):
   summary says was said by the newest message it tells of (`until`), not when it was written. These three, and fingerprints of the
   words by which the person settled on something else there (`settled`), are kept with the source and never sent to a model.
 - **A tool** brings back a project state by replacing the one that stands. It sees what is so now.
+
+### A change said in passing
+
+"Switch to pnpm" has no word that marks it as lasting, and names nothing of the record it changes. Left to the summary of the
+conversation it changed nothing, as a summary may not replace what the person laid down. So:
+
+- **Which messages.** `changeOfMind` in `memory/learning.ts` looks for words of changing, and for no sign of a question, a trial, a
+  plan or of somebody else. That is a coarse sieve to save calls, and it rather lets too much through: whether the remark lasts, and what it
+  is about, the model judges. Such a message is kept as a source (`change`) only where a record stands that no summary may change
+  (`hasFirm`). An order ("change the port to 7444") must have a word of such a record as well, or every "change the button to blue" would cost a call.
+- **What the model is shown.** With such a message, and with one that has a cue and names no record at all ("from now on use pnpm"), up
+  to 24 other records of the origin: first those that have any word in common with it, then those no summary may change, then rules before
+  facts and work under way last. Too few shown, or in another order, and the one it changes may be missing: then the old rule and the new one
+  both stand. Being shown so confirms none of them, and a remark in passing confirms nothing that it does not say again. Only its request has the paragraph `IN PASSING`; one of a message that names a record by itself is as it was.
+- **What may come of it.** It replaces a record, by the rights of any message the person typed, or nothing. A claim that names no
+  record is left out. Learned late, after a forget or an undo, it goes by the same rules as the rest (above).
+
+In trials on two models with the paragraph as it is now, 68 of 76 changes said in passing were made and none of 90 other sentences changed
+anything; of changes said outright that do not name the old rule 34 of 36 were made, and none of 40 new rules took the place of another. What
+was missed stayed as it was. A small sample. With well over 20 rules of the person's in one origin, "switch to npm" that names nothing may
+still miss the one it means, as that is not among the 24; naming the matter ("install packages with npm") puts it first.
 
 `scripts/eval-orders` holds this against every order of what a person and their conversations can do about one thing, in the same words
 and in others, in summaries with Pi's headings and without, for records and for the lines of the profile (`npm run test:orders`).

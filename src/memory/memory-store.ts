@@ -122,9 +122,12 @@ export interface Source {
 	again?: string[];
 	/** And the words in it (fingerprints) by which the person settles there on something else than what they had turned down. */
 	settled?: string[];
+	/** On a message the person typed with nothing that marks it as lasting: they say that something is otherwise now
+	 * (`changeOfMind`). It may change a record, never add one (K34). */
+	change?: true;
 }
-/** A source as a model is sent it: without the times and texts the host keeps to tell old from new (F46). */
-export const asSent = (source: Source): Source => ({ ...source, from: undefined, until: undefined, again: undefined, settled: undefined });
+/** A source as a model is sent it: without what only the host reads (F46, K34). */
+export const asSent = (source: Source): Source => ({ ...source, from: undefined, until: undefined, again: undefined, settled: undefined, change: undefined });
 /** The person's own turns kept with one summary, at most (F17 convention 7). */
 export const MAX_TURN_BYTES = 8192;
 /** The turns as kept: redacted, empty ones dropped, the newest that fit MAX_TURN_BYTES in their order
@@ -154,6 +157,8 @@ export interface EvolutionRun {
 	candidates: DurableMemory[];
 	/** Those of them said after all the source tells of (F46): a claim about the same thing is out of date. */
 	newer?: string[];
+	/** Those the source does not mention: shown so that it can tell which it changes, and confirmed by nothing it says. */
+	unnamed?: string[];
 	outputFailures: number;
 	previousError: FailureCode | '';
 	previousDiagnostic: Diagnostic;
@@ -252,6 +257,12 @@ export function nothingUndone(skipped: ProfileUndo["skipped"]): string {
 }
 export type MemoryAction = "correct" | "forget" | "pin" | "unpin" | "conflict" | "resolve" | "adopt";
 export const MEMORY_KINDS = new Set<MemoryKind>(["fact", "preference", "decision", "project_state"]);
+/** What no summary may change: the person said or settled it, or a tool saw the state. */
+const firm = (m: DurableMemory): boolean => !mayReplace(m, { basis: "summary", method: "model", sourceId: m.sourceEntryId, at: m.updatedAt });
+/** Room for the paragraph a request has about a remark made in passing (`IN_PASSING_PROMPT`), beside the room every call has. */
+const CHANGE_PROMPT_BYTES = 900;
+/** How many records are shown with a message that names none of them. */
+const MAX_UNNAMED = 24;
 const active = (m: DurableMemory) => m.status !== "forgotten" && m.status !== "conflicted";
 /** A Pi session id as `sessionOfSource` reads it out of a source id. */
 const validSession = (session: unknown): session is string => typeof session === "string" && !!session && session.length <= 512 && !/[\u0000-\u001f:]/u.test(session);
@@ -1004,6 +1015,12 @@ export class MemoryStore {
 			.get(...(scope === undefined ? [] : [scope]), now);
 		return row ? String(row.id) : undefined;
 	}
+	/** Whether something stands here that no summary may change, so that only the person's own passing remark can (K34);
+	 * with `naming`, whether that text has a word of one. */
+	hasFirm(scope: string, naming?: string): boolean {
+		const words = naming === undefined ? undefined : features(naming);
+		return this.readMemories(scope).some((m) => active(m) && !m.habit && firm(m) && (!words || mentions(words, m.content, m.searchTerms) > 0));
+	}
 	/** The single definition of what a source may reason about locally and what it may be shown.
 	 * The reservation estimate and the run itself must call this same function: an estimate cheaper
 	 * than the payload it authorizes is how a call gets admitted that the provider then refuses.
@@ -1030,7 +1047,7 @@ export class MemoryStore {
 	 * and a newer record is never confirmed by older evidence. They stay in `memories`, so a
 	 * restatement of their content is still deduplicated rather than added beside them. So does a record
 	 * the host keeps out of learning requests (`learnable`). */
-	private selectCandidates(source: Source, learnable?: Learnable): { memories: DurableMemory[]; candidates: DurableMemory[]; newer: string[] } {
+	private selectCandidates(source: Source, learnable?: Learnable): { memories: DurableMemory[]; candidates: DurableMemory[]; newer: string[]; unnamed: string[] } {
 		const targets = source.kind === "progress" ? this.resolveTargets(source) : undefined;
 		// A habit dreaming found is not learning's to edit: it is counted from other records, and stands or
 		// goes by their count (patterns.ts). A source that changes the habit changes those records.
@@ -1047,10 +1064,19 @@ export class MemoryStore {
 		const nameable = (m: DurableMemory) => m.layer !== "pinned" && (source.kind !== "progress" || Date.parse(m.updatedAt) <= Date.parse(source.createdAt));
 		const candidates = (vocabulary === undefined ? scoped
 			: scoped.filter((m) => mentions(vocabulary, m.content, m.searchTerms) >= RELATED_CONTAINMENT)).filter((m) => nameable(m) && (!learnable || learnable(m))).slice(0, MAX_CANDIDATES);
-		const recent = scoped.slice(0, MAX_CANDIDATES);
-		const known = new Set(recent.map((m) => m.id));
-		// Older shown records follow the recency window in age order, so this stays recency-ordered.
-		return { memories: [...recent, ...candidates.filter((m) => !known.has(m.id))], candidates, newer: source.kind === "progress" ? [] : candidates.filter((m) => this.saidSince(source, m)).map((m) => m.id) };
+		// "Use pnpm from now on" names nothing of what it changes: with a message of theirs that says so, or that names no record
+		// at all, the model is shown what is known here and tells what it is about (K34, K45). First what has words in common with the
+		// message. That does not go against "containment must never rank": above the bar the closest is mostly a repetition, and these
+		// are all below it, where the one the message is about has a word or two of it and the others none. Then what the person laid
+		// down, and rules before facts.
+		const rule = (m: DurableMemory) => Number(m.kind === "preference" || m.kind === "decision") - Number(m.kind === "project_state");
+		const unnamed = !this.typedByThem(source) || (!source.change && candidates.length) ? [] : scoped.filter((m) => nameable(m) && !candidates.includes(m) && (!learnable || learnable(m)))
+			.map((m) => ({ m, near: mentions(vocabulary!, m.content, m.searchTerms) }))
+			.sort((a,b) => b.near-a.near || Number(firm(b.m))-Number(firm(a.m)) || rule(b.m)-rule(a.m))
+			.slice(0, Math.min(MAX_UNNAMED, MAX_CANDIDATES - candidates.length)).map(({ m }) => m);
+		candidates.push(...unnamed);
+		// The recency window, and the older records shown after it: recency-ordered like `scoped`.
+		return { memories: scoped.filter((m, i) => i < MAX_CANDIDATES || candidates.includes(m)), candidates, newer: source.kind === "progress" ? [] : candidates.filter((m) => this.saidSince(source, m)).map((m) => m.id), unnamed: unnamed.map((m) => m.id) };
 	}
 
 	/** A progress source's nominated records, each followed through `supersededBy` to the record that
@@ -1089,7 +1115,7 @@ export class MemoryStore {
 			// computed at most once per attempt and only once a route is actually available - except for a
 			// progress source, whose selection decides whether a call is needed at all. The estimate and
 			// the run must see the same set anyway — a cheaper estimate authorizes a larger payload.
-			let selected: { memories: DurableMemory[]; candidates: DurableMemory[]; newer: string[] } | undefined;
+			let selected: { memories: DurableMemory[]; candidates: DurableMemory[]; newer: string[]; unnamed: string[] } | undefined;
 			const select = () => (selected ??= this.selectCandidates(source, learnable));
 			// A progress source only updates records it nominated and may name. When none is left - each
 			// forgotten, retired with no successor, or followed to one newer than the observation - no
@@ -1114,7 +1140,7 @@ export class MemoryStore {
 				return undefined;
 			}
 			if (model !== undefined) {
-				const bytes = Buffer.byteLength(JSON.stringify(asSent(source))) + select().candidates
+				const bytes = Buffer.byteLength(JSON.stringify(asSent(source))) + (source.change ? CHANGE_PROMPT_BYTES : 0) + select().candidates
 					.reduce((sum,m) => sum + Buffer.byteLength(JSON.stringify(m)), 0);
 				// The output estimate includes the room evolution reserves for each record this reply is
 				// asked to give aliases, counted on the untrimmed list, so it can only overstate.
@@ -1129,10 +1155,10 @@ export class MemoryStore {
 			timeoutMs = Math.min(timeoutMs, call?.local ? this.policy.localTimeoutMs : this.policy.timeoutMs, retry === true ? timeoutMs : Math.max(1, this.policy.sourceTimeMs - Number(row.call_ms)));
 			this.db.prepare(`UPDATE sources SET state='running', attempt=attempt+1, lease=? WHERE id=?`).run(now + timeoutMs + LEASE_GRACE_MS, id);
 			if (source.id !== id) throw new Error("Invalid source identity");
-			const { memories, candidates, newer } = select();
+			const { memories, candidates, newer, unnamed } = select();
 			// The stored diagnostic explains the last completed outcome. Claiming an attempt must not erase it:
 			// a cancelled or interrupted run would otherwise leave a paused source with no recorded reason.
-			return { source, attempt: Number(row.attempt) + 1, generation: this.generation(source.scope), memories, candidates, ...(newer.length ? { newer } : {}), timeoutMs, correctOutput,
+			return { source, attempt: Number(row.attempt) + 1, generation: this.generation(source.scope), memories, candidates, ...(newer.length ? { newer } : {}), ...(unnamed.length ? { unnamed } : {}), timeoutMs, correctOutput,
 				outputFailures: Number(row.output_failures), previousDiagnostic: parseDiagnostic(row.diagnostic),
 				previousError: FAILURE_CODES.includes(row.last_error as FailureCode) ? row.last_error as FailureCode : '' };
 		});
@@ -1220,7 +1246,7 @@ export class MemoryStore {
 				&& (m.sourceEntryId === run.source.id || (session !== undefined && sessionOfSource(m.sourceEntryId) === session)));
 			for (const [position, claim] of claims.entries()) {
 				const index = salvage.indices[position] ?? position;
-				if (run.source.kind === "progress" && !claim.replaces) { ignored++; continue; }
+				if ((run.source.kind === "progress" || run.source.change) && !claim.replaces) { ignored++; continue; }
 				if (!validSearchTerms(claim.searchTerms)) { drop('invalid_aliases', index, 'searchTerms'); continue; }
 				if (claim.replaces) {
 					const old = run.candidates.find((m) => m.id === claim.replaces);
@@ -1367,7 +1393,7 @@ export class MemoryStore {
 				&& mentions(features(`${own.content} ${(own.searchTerms ?? []).join(" ")}`), shown.content, shown.searchTerms) >= RELATED_CONTAINMENT
 				&& containment(features(own.content), features(shown.content)) < 1);
 			if (run.source.kind !== "progress") for (const shown of run.candidates)
-				if (shown.kind !== "project_state" && (reaffirmed.has(shown.id) || (!targets.has(shown.id) && !spokeFor(shown)))) confirmed.add(shown.id);
+				if (shown.kind !== "project_state" && (reaffirmed.has(shown.id) || (!run.source.change && !run.unnamed?.includes(shown.id) && !targets.has(shown.id) && !spokeFor(shown)))) confirmed.add(shown.id);
 			dropped.sort((a, b) => a.index - b.index);
 			const back = new Map<string, readonly SeenPair[]>();
 			// Judged over the claims the source could have taken: set-aside additions are neither kept nor broken.
@@ -3132,7 +3158,7 @@ function isSource(value: unknown): value is Source {
 		&& ["summary", "user", "progress"].includes(s.kind) && typeof s.content === "string"
 		&& (s.kind === "progress" ? (Array.isArray(s.targets) && s.targets.length > 0 && s.targets.length <= 8
 			&& s.targets.every((id) => typeof id === "string" && !!id.trim()) && new Set(s.targets).size === s.targets.length) : s.targets === undefined)
-		&& (s.automated === undefined || s.automated === true)
+		&& (s.automated === undefined || s.automated === true) && (s.change === undefined || (s.change === true && s.kind === "user"))
 		&& (s.turns === undefined || (s.kind === "summary" && Array.isArray(s.turns) && s.turns.length > 0
 			&& s.turns.every((t) => typeof t === "string" && !!t.trim()) && Buffer.byteLength(s.turns.join("\n")) <= MAX_TURN_BYTES))
 		&& [s.from, s.until].every((t) => t === undefined || (s.kind === "summary" && typeof t === "string" && Number.isFinite(Date.parse(t))))

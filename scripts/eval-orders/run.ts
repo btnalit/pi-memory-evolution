@@ -21,7 +21,7 @@ if (given.order) {
 } else if (given.kind) {
 	startClock();
 	const depth = Number(given.depth), acts = given.acts ? list(given.acts) : undefined;
-	const { orders, wrong } = given.kind === "profile" ? await sweepProfile(depth, acts) : sweep(given.kind as Kind, depth, acts, !given.unnamed);
+	const { orders, wrong } = given.kind === "profile" ? await sweepProfile(depth, acts) : sweep(given.kind as Kind, depth, acts && [acts], !given.unnamed);
 	console.log(`${given.kind}: ${orders} orders up to ${given.depth} steps, ${wrong.length} end wrong`);
 	for (const one of wrong.slice(0, 20)) console.log(typeof one === "string" ? one : describe(one));
 	process.exitCode = wrong.length || !orders ? 1 : 0;

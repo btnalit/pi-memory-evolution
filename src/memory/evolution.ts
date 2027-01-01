@@ -39,6 +39,10 @@ SAID AGAIN: This source is a message the user typed. When it states a preference
 const NEWER_PROMPT = `
 NEWER: This source is older than the records in input.existing that carry newer: true. A claim about the same subject as one of them is out of date: give it with replaces set to that id, whatever it says, and the host leaves it out. Never give it as a claim of its own.`;
 
+/** Added only for a message that says in passing that something is otherwise now (`Source.change`, K34). */
+const IN_PASSING_PROMPT = `
+IN PASSING: Nothing in this message marks it as lasting. Return a claim only when the user, as their own choice, says in it that something a record in input.existing states is otherwise from now on, or tells you to change that very thing ("move releases to Monday"): replaces is that record's id, and the claim is that record as it stands now, with what they did not change kept. Return {"memories":[]} for an instruction for the step at hand, which changes no rule: an edit in one place, another branch to look at, something to do again or to stop doing now ("no more builds, this takes too long", "skip the diagram, just tell me"). The same for a trial or an exception, a question, a plan still open, what somebody else says or does, and whenever it is not clear which record is meant. Never add a record.`;
+
 /** Strict: any broken claim rejects the reply. The store's salvage applies only inside `evolve`. */
 export function parseClaims(text: string): Claim[] {
 	const parsed = parseMemoryOutput(text);
@@ -119,7 +123,7 @@ export async function evolve(store: MemoryStore, sourceId: string, ctx: Extensio
 			// The shown records to give aliases (aliasRequests): left out when there are none.
 			aliasesFor: undefined as string[] | undefined,
 		};
-		const prompt = PROMPT + (run.source.turns?.length ? QUOTE_PROMPT : "") + (run.candidates.length && store.typedByThem(run.source) ? SAID_AGAIN_PROMPT : "") + (run.newer?.length ? NEWER_PROMPT : "");
+		const prompt = PROMPT + (run.source.turns?.length ? QUOTE_PROMPT : "") + (run.candidates.length && store.typedByThem(run.source) ? SAID_AGAIN_PROMPT : "") + (run.newer?.length ? NEWER_PROMPT : "") + (run.source.change ? IN_PASSING_PROMPT : "");
 		const ask = () => { const ids = aliasRequests({ source: run.source, candidates: run.candidates.slice(0, payload.existing.length), aliasLimit: run.aliasLimit }); payload.aliasesFor = ids.length ? ids : undefined; };
 		ask();
 		// Conservative token estimate (limits.ts: one per CJK character, at most three bytes per token
