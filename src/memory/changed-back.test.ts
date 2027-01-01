@@ -299,6 +299,53 @@ test('forget everything: an old conversation does not bring back what had been r
 	assert.deepEqual(inUse(), [AGAIN]);
 }));
 
+test('held back for two records, it takes the place of both or stays where it is', using(({ s, inUse, later }) => {
+	const [one, two, now] = ['Staging runs branch main', 'The staging server follows branch main', 'Staging runs branch release'].map((state) => `[in_progress] ${state}`) as [string, string, string];
+	const reply = (source: Partial<Source> & { id: string }, ...claims: (string | undefined)[][]) => later(() => {
+		s.capture({ scope: '/p', kind: 'user', content: `Remember: ${one}. ${two}. ${now}.`, createdAt: new Date().toISOString(), ...source });
+		s.finishEvolution(s.beginEvolution(source.id, true)!, claims.map(([content, old]): Claim => ({ kind: 'project_state', content: content!, ...(old ? { replaces: s.readMemories().find((m) => m.content === old)!.id } : {}) })), 'model');
+	});
+	reply({ id: 'user:a:1' }, [one], [two]);
+	reply({ id: 'compact:b:1', kind: 'summary' }, [now, one], [now, two]);
+	const ids = s.readMemories().filter((m) => m.status !== 'conflicted').map((m) => m.id), tool = { kind: 'progress' as const, targets: ids };
+	// Learning notes only the first of them: with both, as a store may have it from what dreaming moved.
+	const held = s.readMemories().find((m) => m.content === now)!, own = s as unknown as { db: { prepare(q: string): { run(...a: string[]): void } }; cache: Map<unknown, unknown> };
+	own.db.prepare('UPDATE memories SET data=? WHERE id=?').run(JSON.stringify({ ...held, conflictsWith: ids }), held.id); own.cache.clear();
+	assert.deepEqual([inUse(), held.status, ids.length], [[one, two].sort(), 'conflicted', 2], 'fixture');
+	reply({ id: 'progress:c:1', ...tool }, [now, one]);
+	assert.deepEqual(inUse(), [one, two].sort());
+	reply({ id: 'progress:c:2', ...tool }, [now, one], [now, two]);
+	assert.deepEqual(inUse(), [now]);
+}));
+
+test('what they said after they forgot everything is not what they forgot: a conversation from before may name it', using(({ say, sum, inUse, later, s, stored }) => {
+	const began = Date.now();
+	say('user:a:1', NPM, [NPM]);
+	later(() => s.forgetAll('/p'));
+	const day = 'Releases go out on Tuesdays.', text = `${day} The office has two floors.`;
+	say('user:b:1', day, [day]);
+	sum('compact:a:1', text, [], undefined, { earliest: () => began });
+	assert.equal(stored('compact:a:1').content, `## Notes\n${text}`);
+	assert.deepEqual(inUse(), [day]);
+	// Nor when that came from a session that is not theirs: it was not there to be forgotten.
+	later(() => s.disownSessions(['b']));
+	sum('compact:a:2', text, [], undefined, { earliest: () => began });
+	assert.equal(stored('compact:a:2').content, `## Notes\n${text}`);
+}));
+
+test('said once for the record it is out of date beside, and once by itself: neither is filed', using(({ s, say, inUse, of }) => {
+	const old = 'The Atlas repository gets its packages by npm.';
+	say('user:b:1', PNPM, [PNPM]);
+	const from: Source = { id: 'user:a:1', scope: '/p', kind: 'user', content: `Remember: ${NPM}`, createdAt: new Date(Date.parse('2026-06-01T07:00:00Z')).toISOString() };
+	for (const named of [0, 1]) {
+		s.capture({ ...from, id: `user:a:${named}` });
+		const run = s.beginEvolution(`user:a:${named}`, true)!, claims: Claim[] = [{ kind: 'preference', content: old, replaces: of(PNPM)!.id }, { kind: 'preference', content: old }];
+		assert.deepEqual(run.newer, [of(PNPM)!.id]);
+		s.finishEvolution(run, named ? claims : claims.reverse(), 'model');
+		assert.deepEqual(inUse(), [PNPM]);
+	}
+}));
+
 test('set aside because a summary may not change what they typed, it stands once they say it', using(({ s, say, sum, of, inUse }) => {
 	say('user:a:1', NPM, [NPM]);
 	sum('compact:b:1', PNPM, [PNPM], of(NPM));

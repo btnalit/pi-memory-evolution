@@ -24,7 +24,7 @@ import { CONFLICT_EXPIRY_MS, DREAM_REVERTED, disowned, type DreamContext } from 
 import type { DreamEdit } from './originals.ts';
 import { MAX_KEPT, mergeSeen, seenOf, sessionOfSource, validHabit, validProfile, validSeen, withSeen, type Habit, type Profile, type SeenPair } from './seen.ts';
 import { awaiting, checkProfilePlan, groupHeader, member, onProbe, parseProfileState, probeAfter, probeOf, PROFILE_EVENT_KINDS, recoverClock, restoreStanding, standingOf, undoHeader, undoUnits, validHeader, wentOut, type ProbeOut, type ProfileEventKind, type ProfileHeader, type ProfilePlan, type ProfileState, type Clock } from './profile.ts';
-import { habitId, HABIT_KINDS, ownerOf, parseHabitState, sessionDays } from './patterns.ts';
+import { habitId, ownerOf, parseHabitState, sessionDays } from './patterns.ts';
 import { mergeNotice, NOTICE_LINES, parseNoticeMarks, saysSomething, TURNED_DOWN_VERSIONS, type NoticeClock, type NoticeEvent, type NoticeMarks } from './profile-notice.ts';
 import { dayBook, type SourceDay } from './data-days.ts';
 import { appliesHere } from './resident.ts';
@@ -1091,14 +1091,14 @@ export class MemoryStore {
 		const beside = (found: DurableMemory[], most = MAX_CANDIDATES) => { for (const m of found) if (unnamed.length < most && candidates.length < MAX_CANDIDATES) { candidates.push(m); unnamed.push(m); } };
 		// Nor does a summary always name what it changes ("Releases were moved to Thursdays"): with each line it filed as a draft
 		// goes what is closest to that line (K53).
-		if (source.kind === "summary") for (const line of scoped.filter((m) => m.sourceEntryId === source.id && m.evidence?.method === "local")) {
+		if (source.kind === "summary") for (const line of scoped.filter((m) => m.sourceEntryId === source.id)) {
 			const words = features(line.content);
-			beside(others().filter((m) => m.sourceEntryId !== source.id).map((m) => ({ m, near: mentions(words, m.content, m.searchTerms) })).filter(({ near }) => near > 0)
+			beside(others().map((m) => ({ m, near: mentions(words, m.content, m.searchTerms) })).filter(({ near }) => near > 0)
 				.sort((a,b) => b.near-a.near).slice(0, MAX_CLOSEST).map(({ m }) => m), MAX_BESIDE);
 		}
 		// One thing may be on record twice, as it was said and as a summary's draft in other words, and only one of the two be named:
 		// left out, the other would stand beside the change (K48).
-		if (source.kind !== "progress") for (const m of others()) if (candidates.some((c) => twins(c, m))) beside([m]);
+		for (const m of others()) if (candidates.some((c) => twins(c, m))) beside([m]);
 		const twice = source.kind !== "progress" && candidates.some((a, i) => candidates.slice(i + 1).some((b) => twins(a, b)));
 		// The recency window, and the older records shown after it: recency-ordered like `scoped`.
 		return { memories: scoped.filter((m, i) => i < MAX_CANDIDATES || candidates.includes(m)), candidates, newer: source.kind === "progress" ? [] : candidates.filter((m) => this.saidSince(source, m)).map((m) => m.id), unnamed: unnamed.map((m) => m.id), twice };
@@ -1248,8 +1248,14 @@ export class MemoryStore {
 			};
 			// Only what the person typed is them saying it (F45): a program's message is no statement of theirs.
 			const typed = this.typedByThem(run.source);
-			const same = (m: DurableMemory, claim: Claim) => fingerprint(m.content) === fingerprint(claim.content)
-				&& (m.kind === claim.kind || (typed && HABIT_KINDS.has(m.kind) && HABIT_KINDS.has(claim.kind)));
+			// What they say again word for word is said again whatever kind the reply gives it (K55), and the record keeps its kind. Only a
+			// draft has its kind from a heading: it is filed anew under the one the reply gives.
+			const guessed = (m: DurableMemory) => m.evidence?.basis === "summary" && m.evidence.method === "local";
+			const same = (m: DurableMemory, claim: Claim) => fingerprint(m.content) === fingerprint(claim.content) && (m.kind === claim.kind || (typed && !guessed(m)));
+			if (typed) claims = claims.map((claim) => {
+				const draft = claim.replaces ? undefined : run.candidates.find((m) => guessed(m) && fingerprint(m.content) === fingerprint(claim.content));
+				return draft && !claims.some((c) => c.replaces === draft.id) ? { ...claim, replaces: draft.id } : claim;
+			});
 			/** The record goes by this source from now on; its kind stays. */
 			const goesBy = (m: DurableMemory) => {
 				if ((typed || run.source.kind === "progress") && mayReplace(m, incoming)) after.set(m.id, { ...after.get(m.id) ?? m, sourceEntryId: run.source.id,
@@ -1274,6 +1280,7 @@ export class MemoryStore {
 			// whatever kind it is of (K54), and the one of the record itself, not of a draft, goes first: that kind is right.
 			const filed = new Map<string, string>(), drafted = (claim: Claim) => replaced.get(fingerprint(claim.content))?.length! > 1
 				&& run.candidates.find((m) => m.id === claim.replaces)?.evidence?.method === "local";
+			const changed = (m: DurableMemory) => claims.some((c) => c.replaces === m.id && fingerprint(c.content) !== fingerprint(m.content));
 			for (const [position, claim] of [...claims.entries()].sort(([, a], [, b]) => Number(drafted(a)) - Number(drafted(b)))) {
 				const index = salvage.indices[position] ?? position;
 				if ((run.source.kind === "progress" || run.source.change) && !claim.replaces) { ignored++; continue; }
@@ -1295,7 +1302,7 @@ export class MemoryStore {
 						: run.source.kind === "progress" && Date.parse(old.updatedAt) > Date.parse(run.source.createdAt) ? 'newer_replaces' : undefined;
 					if (refusal) throw new EvolutionError('write_rejected', { ...diagnostic, reason: refusal, field: at(index, 'replaces') });
 					const stands = filed.get(fingerprint(claim.content));
-					if (stands && stands !== old.id && !same(old, claim) && mayReplace(old, incoming)) {
+					if (stands && stands !== old.id && mayReplace(old, incoming)) {
 						targets.add(old.id);
 						if (!quoted.has(stands)) quoteOn(after.get(stands), claim.quote);
 						if (fingerprint(old.content) !== fingerprint(claim.content)) this.suppress(old);
@@ -1306,9 +1313,12 @@ export class MemoryStore {
 					// bullet under its heading ("Constraints & Preferences" holds progress notes too), and a
 					// summary pass reading the same kind of evidence may correct that guess. Summary evidence
 					// ranks every kind alike, so the change moves no authority - only the aging policy of the kind.
-					// A preference the person types again as a decision, or the other way round, is the same rule said again.
+					// So may the person, by typing the same words again (K55).
 					const reclassify = claim.kind !== old.kind && !same(old, claim);
-					if (reclassify && !(run.source.kind === "summary" && old.evidence?.basis === "summary" && old.evidence.method === "local" && mayReplace(old, incoming))) {
+					// Reclassified word for word: the text is not superseded, only filed anew, so it is neither
+					// blocked nor taken for a duplicate of the record it replaces.
+					const refiled = reclassify && fingerprint(old.content) === fingerprint(claim.content);
+					if (reclassify && !((run.source.kind === "summary" || (typed && refiled)) && guessed(old) && mayReplace(old, incoming))) {
 						drop('replaces_kind', index, 'kind'); continue;
 					}
 					targets.add(old.id);
@@ -1324,16 +1334,14 @@ export class MemoryStore {
 					}
 					const holds = against.get(fingerprint(claim.content));
 					if ((holds && mayReplace(old, incoming)) || refused(claim.content)) { outdated++; untaken.push({ claim, by: holds ?? old }); continue; }
-					// Reclassified word for word: the text is not superseded, only filed anew, so it is neither
-					// blocked nor taken for a duplicate of the record it replaces.
-					const refiled = reclassify && fingerprint(old.content) === fingerprint(claim.content);
-					// So is the draft of this very line, when its heading made it another kind of thing than the record it changes.
+					// The draft of this very line is filed anew as well, when its heading made it another kind of thing than the record it changes.
 					const draft = drafts.find((m) => m.id !== old.id && m.kind !== claim.kind && fingerprint(m.content) === fingerprint(claim.content));
 					const next = this.claim(run.source, claim, "model", refiled ? old.id : draft?.id, replaced.get(fingerprint(claim.content)));
 					// Local extraction may already have added the replacement from this source.
-					const existing = run.memories.find((m) => m.id !== old.id && m.kind === claim.kind && fingerprint(m.content) === fingerprint(claim.content));
+					const said = run.memories.filter((m) => m.id !== old.id && fingerprint(m.content) === fingerprint(claim.content)), existing = said.find((m) => m.kind === claim.kind)
+						?? said.find((m) => !changed(m));
 					if ((!next && !existing) || (existing && !active(after.get(existing.id) ?? existing))) { untaken.push({ claim, by: old }); continue; }
-					if (existing && claims.some((c) => c.replaces === existing.id && !same(existing, c))) broke('cyclic_replaces', index, 'replaces');
+					if (existing && changed(existing)) broke('cyclic_replaces', index, 'replaces');
 					if (!mayReplace(old, incoming)) {
 						// Quarantine only this source's weaker variant; preserve stronger evidence.
 						const weaker = next ?? (existing?.sourceEntryId === run.source.id ? existing : undefined);

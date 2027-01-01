@@ -7,13 +7,14 @@ import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { evolve } from './evolution.ts';
 import type { Claim } from './extractor.ts';
 import { MemoryStore, type DurableMemory, type Learnable, type Source } from './memory-store.ts';
+import { fingerprint } from './privacy.ts';
 
 // K48, K53, K54: one thing may be on record twice, as it was said and as a summary's draft in other words. A change has to
 // reach both, or the old thing stands beside the new one. What may be the same is shown to the model; only the model tells.
 const SAID = 'The Atlas repository installs packages with npm', DRAFT = 'npm is what installs packages in the Atlas repository', NOW = 'The Atlas repository installs packages with pnpm';
 const at = (minute: number) => new Date(Date.parse('2026-05-01T10:00:00.000Z') + minute * 60_000).toISOString();
-const using = (fn: (s: MemoryStore) => void | Promise<void>) => async () => {
-	const dir = mkdtempSync(join(tmpdir(), 'pme-twice-')), s = new MemoryStore(dir);
+const using = (fn: (s: MemoryStore) => void | Promise<void>, options?: ConstructorParameters<typeof MemoryStore>[1]) => async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'pme-twice-')), s = new MemoryStore(dir, options);
 	try { await fn(s); } finally { s.close(); rmSync(dir, { recursive: true, force: true }); }
 };
 const typed = (session: string, minute: number, content: string): Source => ({ id: `user:${session}:${minute}`, scope: '/p', kind: 'user', content, createdAt: at(minute) });
@@ -86,6 +87,63 @@ test('a summary that changes it changes both as well, and what it says now is no
 	assert.equal(find(s, NOW)!.evidence!.basis, 'user_statement');
 }));
 
+test('two that no heading filed are not shown for being alike: a model has read both', using((s) => {
+	learn(s, typed('a', 1, `Remember: ${SAID}.`), [preference(SAID)]);
+	learn(s, typed('a', 2, `Remember: ${DRAFT}.`), [preference(DRAFT)]);
+	assert.deepEqual(learn(s, typed('b', 10, `From now on ${NOW}.`)).run.twice, undefined);
+}));
+
+test('the draft is in the other language, where only the aliases of the record tell: either one brings the other', using((s) => {
+	const draft = '仓库装包都用装包工具 npm';
+	learn(s, typed('a', 1, `Remember: ${SAID}.`), [{ ...preference(SAID), searchTerms: ['装包工具', '仓库装包', 'npm'] }]);
+	learn(s, summary('a', 2, 'Key Decisions', draft));
+	for (const [minute, message, first] of [[10, 'From now on the Atlas repository installs packages with pnpm', SAID], [11, '以后仓库装包都用装包工具 pnpm，不用 npm', draft]] as const) {
+		const { run } = learn(s, typed('b', minute, message));
+		assert.deepEqual([names(run)[0], names(run).length, run.twice], [first, 2, true], message);
+	}
+}));
+
+test('one that stands already as what is said now takes the place of the other, and is not rejected with it', using((s) => {
+	learn(s, summary('a', 1, 'Constraints & Preferences', SAID));
+	learn(s, summary('a', 2, 'Key Decisions', NOW));
+	learn(s, summary('b', 10, 'Critical Context', `${NOW}, as agreed`), [{ kind: 'decision', content: NOW, names: SAID }, { kind: 'preference', content: NOW, names: NOW }]);
+	assert.deepEqual(holds(s).filter((line) => line.includes('npm') && !line.includes('agreed')), [`preference: ${NOW}`]);
+}));
+
+test('where a text is rejected in every origin, the one that gave way is and the one that took its place is not', using((s) => {
+	learn(s, summary('a', 1, 'Constraints & Preferences', SAID));
+	learn(s, summary('a', 2, 'Key Decisions', DRAFT));
+	learn(s, summary('b', 10, 'Critical Context', NOW), [{ kind: 'preference', content: NOW, names: SAID }, { kind: 'decision', content: NOW, names: DRAFT }, { kind: 'preference', content: NOW, names: NOW }]);
+	assert.equal(holds(s).length, 1);
+	for (const line of [SAID, DRAFT, NOW]) s.capture({ ...summary('c', 20, 'Critical Context', line), id: `compact:${line.length}:1`, scope: 'member-42' });
+	assert.deepEqual(s.readMemories('member-42').map((m) => m.content), [NOW]);
+}, { legacyImport: false, sharedBlocks: true }));
+
+test('a store from before may have the same words twice: the second goes, and the words stay free to be learned', using((s) => {
+	learn(s, typed('a', 1, `Remember: ${NOW}.`), [preference(NOW)]);
+	learn(s, summary('a', 3, 'Constraints & Preferences', DRAFT));
+	const id = 'x'.repeat(24), db = (s as unknown as { db: { prepare(q: string): { run(...a: string[]): void; get(h: string): { n: number } } } }).db;
+	db.prepare('INSERT INTO memories(id,scope,hash,data) VALUES (?,?,?,?)').run(id, '/p', fingerprint(NOW), JSON.stringify({ ...find(s, DRAFT)!, id, kind: 'decision', content: NOW }));
+	s.capture(typed('b', 10, `From now on ${NOW}.`));
+	const run = s.beginEvolution('user:b:10')!;
+	s.finishEvolution(run, [find(s, DRAFT)!.id, id].map((replaces) => ({ ...preference(NOW), replaces })), 'model');
+	assert.deepEqual(holds(s), [`preference: ${NOW}`]);
+	assert.equal(db.prepare('SELECT count(*) AS n FROM blocked WHERE hash=?').get(fingerprint(NOW)).n, 0);
+}));
+
+test("the person's own words, given with the second of the two claims, count for the one record; the first has its own", async () => {
+	const first = 'we are on pnpm now', second = 'pnpm it is from here';
+	for (const quote of [undefined, first]) await using((s) => {
+		learn(s, summary('a', 1, 'Constraints & Preferences', SAID));
+		learn(s, summary('a', 2, 'Key Decisions', DRAFT));
+		const from = summary('b', 10, 'Critical Context', NOW);
+		s.traceResident('b', [{ habit: 'h', pattern: 'k' }]);
+		s.capture(from, { turns: [first, second] });
+		learn(s, from, [{ kind: 'decision', content: NOW, names: DRAFT, ...(quote ? { quote } : {}) }, { ...preference(NOW, SAID), quote: second }]);
+		assert.deepEqual(s.readMemories('/p').find((m) => m.content === NOW && m.status !== 'forgotten')!.quotes?.map(({ text }) => text), [quote ?? second]);
+	})();
+});
+
 test('another repository is another thing: left alone unless the reply names it', using((s) => {
 	const other = 'npm is what installs packages in the Nimbus repository';
 	twice(s, 'Constraints & Preferences');
@@ -111,6 +169,20 @@ test('with each line a summary filed goes what is closest to it, three to a line
 	assert.equal(many.run.unnamed!.length, 12);
 }));
 
+test('no more is shown than in any request; a tool is shown what it was nominated for and is told nothing of this', using((s) => {
+	for (let i = 0; i < 34; i++) learn(s, typed('a', 1 + i, `Remember: lamp${i} hangs here.`), [{ kind: 'fact', content: `lamp${i} hangs here` }]);
+	learn(s, typed('a', 40, 'Remember: Releases go out on Mondays after the tests have passed.'), [{ kind: 'decision', content: 'Releases go out on Mondays after the tests have passed' }]);
+	s.capture({ ...summary('b', 60, 'x'), content: `## Key Decisions\n- Releases were moved to Thursdays\n\n${Array.from({ length: 34 }, (_, i) => `lamp${i} hangs here`).join(', ')}` });
+	assert.equal(s.beginEvolution('compact:b:60')!.candidates.length, 32);
+	const states = ['[in_progress] The release of Atlas waits for the tests', '[in_progress] The release of Atlas is waiting for the tests to pass'];
+	learn(s, summary('c', 70, 'Progress\n### In Progress', ...states.map((state) => state.slice(14))));
+	const ids = s.readMemories('/p').filter((m) => m.kind === 'project_state').map((m) => m.id);
+	assert.equal(ids.length, 2, 'fixture');
+	s.capture({ id: 'progress:c:1', scope: '/p', kind: 'progress', content: 'The release of Atlas went out.', createdAt: at(80), targets: ids });
+	const seen = s.beginEvolution('progress:c:1')!;
+	assert.deepEqual([seen.candidates.length, seen.twice, seen.unnamed], [2, undefined, undefined]);
+}));
+
 test('the request has the paragraph only then, and the call is taken to cost that much more', using(async (s) => {
 	const host = { model: { provider: 'fake', id: 'model' } } as unknown as ExtensionContext;
 	const ask = async (from: Source) => {
@@ -123,6 +195,7 @@ test('the request has the paragraph only then, and the call is taken to cost tha
 		return (s as unknown as { db: { prepare(q: string): { get(id: string): { usd: number } } } }).db.prepare('SELECT reserved_usd AS usd FROM model_calls WHERE source_id=?').get(from.id).usd; };
 	learn(s, typed('a', 1, `Remember: ${SAID}.`), [preference(SAID)]);
 	const once = await ask(typed('b', 10, `From now on ${NOW}.`)), cost = spent(typed('c', 11, `From now on ${NOW}.`));
+	assert.equal(Math.round((spent(typed('c', -1, `From now on ${NOW}.`)) - cost) * 1e6), 300, 'learned late, it has the paragraph on what is newer');
 	learn(s, summary('a', 2, 'Constraints & Preferences', DRAFT));
 	const both = await ask(typed('b', 12, `From now on ${NOW}.`)), costs = spent(typed('c', 13, `From now on ${NOW}.`));
 	assert.ok(both.startsWith(once));

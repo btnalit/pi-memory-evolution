@@ -603,6 +603,8 @@ what was said now (`MemoryStore.again`):
 - **The person types it.** It stands, unless what has taken its place was said later than this message. Their message may
   have waited, as its learning failed at the time: what is learned meanwhile from other sources does not cancel it. A forget or a
   correction takes the sentences that repeat the text out of it, and cancels it when it says nothing else.
+  A record in use that it repeats word for word is theirs from then on, whether the reply names it or not and whatever kind the reply gives.
+  The record keeps its kind; a draft, which has its kind from a heading, is filed anew under the one of the reply.
 - **A summary** brings back only what its reply puts in the place of the record that stands there now, by the usual rank of
   evidence, and only when its conversation is sure to tell of a later time: it began after that record was said
   (`from`), or is the one that record is from, or the person says it there themselves (`again`). In other words, such a claim is
