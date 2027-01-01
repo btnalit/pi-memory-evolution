@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
@@ -33,7 +33,7 @@ const holds = (s: MemoryStore) => s.readMemories('/p').filter((m) => ['confirmed
 const preference = (content: string, names?: string) => ({ kind: 'preference' as const, content, ...(names ? { names } : {}) });
 
 test('a remark in passing is learned from only where it may change something no summary can, and a plain instruction needs a word of it', async () => {
-	const dir = mkdtempSync(join(tmpdir(), 'pme-passing-')), stateDir = join(dir, 'state'), hooks = new Map<string, any>(), inputs: string[] = [];
+	const dir = realpathSync(mkdtempSync(join(tmpdir(), 'pme-passing-'))), stateDir = join(dir, 'state'), hooks = new Map<string, any>(), inputs: string[] = [];
 	const pi = { on: (e: string, h: any) => hooks.set(e, h), registerTool() {}, registerCommand() {} } as unknown as ExtensionAPI;
 	const ctx = { cwd: dir, hasUI: true, mode: 'tui', model: { provider: 'test', id: 'active' }, sessionManager: { getSessionId: () => 'a' }, ui: { notify() {} } } as unknown as ExtensionContext;
 	await memoryEvolution(pi, { stateDir, env: {}, tty: { stdin: true, stdout: true }, complete: async (_c, _p, input) => { inputs.push(input); return { model: 'test/active', text: '{"memories":[]}' }; } });
