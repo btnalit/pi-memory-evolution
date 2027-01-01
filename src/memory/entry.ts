@@ -161,8 +161,9 @@ export function testimony(statement: string, sessions: ReadonlyMap<string, strin
 		silent: [...sessions.keys()].filter((s) => !best.has(s)) };
 }
 
-/** A line in the profile, as the check is shown it. */
-export interface EntryLine { key: string; statement: string; applies: Applies; last?: string }
+/** A line in the profile, as the check is shown it. `gave`, which it is not shown: the person's own statements that learning put in the
+ * place of a record the line rests on (`splitReplaced`). */
+export interface EntryLine { key: string; statement: string; applies: Applies; last?: string; gave?: string[] }
 /** What was sent of one candidate. `silent`: its sessions with nothing to show for it. `unshown`: the person's own
  * records there was no room for: neither judged nor counted as heard, as with every other session left out. */
 interface Sent { asked: Asked; rows: Map<string, Testimony>; silent: string[]; unshown: string[] }
@@ -309,22 +310,26 @@ function judge(v: Record<string, unknown> | undefined, asked: Asked, rows: Map<s
 	}
 	const sessions = (list: unknown[]) => new Set(list.map((label) => rows.get(String(label))?.session).filter((s): s is string => !!s));
 	const states = sessions(v.states), part = sessions(v.part);
+	const listed = (Array.isArray(v.replaces) ? v.replaces : [v.replaces]).filter((x): x is string => typeof x === "string"), named = listed.filter((x) => call.entries.has(x));
+	// A rule the person laid down and then changed, in whatever words ("switch to pnpm"), is a rule still (K59): learning put what they
+	// typed in the place of what the line rests on, and the reply says that it takes the line's place.
+	const changed = byVote(asked) ? [...rows.values()].find((r) => r.own && r.message && named.some((x) => { const line = call.entries.get(x)!; return !!line.gave?.includes(r.own!) && r.day >= (line.last ?? ""); })) : undefined;
+	if (changed) states.add(changed.session);
 	for (const session of states) part.delete(session);
 	const ref = (x: unknown): string | undefined | null => x === null || x === undefined || x === "" ? undefined
 		: typeof x === "string" && (call.entries.has(x) || earlier.includes(x)) ? x : null;
 	const same = ref(v.same), instance = ref(v.instance);
 	if (same === null || instance === null) return "names a line it was not shown";
-	const listed = (Array.isArray(v.replaces) ? v.replaces : [v.replaces]).filter((x): x is string => typeof x === "string"), named = listed.filter((x) => call.entries.has(x));
 	// A line said again after everything that says the new one was not given up for it, whatever the reply reads.
 	const latest = [...rows.values()].filter((r) => states.has(r.session)).map((r) => r.day).sort().at(-1);
 	const replaces = named.filter((x) => latest !== undefined && latest >= (call.entries.get(x)!.last ?? ""));
 	const quote = typeof v.says === "string" && v.says.trim() ? v.says.trim() : undefined;
 	const found = quote ? [...rows.values()].filter((r) => r.message && states.has(r.session) && quotedIn(quote, [r.message])) : [];
-	const from = found.find((r) => aboutLine(quote!, r.message!, statement));
+	const quoting = found.find((r) => aboutLine(quote!, r.message!, statement)), from = quoting ?? changed;
 	// Neither yes nor no: it takes the statement for a rule, on words that do not show it.
 	if (quote && !from && byVote(asked)) return found.length ? BESIDE : UNFOUND;
 	const over = !from || !byVote(asked) ? [] : listed.filter((x) => { const other = call.candidates.get(x)?.asked; return other && byVote(other) && overlap(other.count.applies, asked.count.applies); });
-	return { statement, states, part, ...(from ? { says: { session: from.session, text: quote! } } : {}), ...(same ? { same } : {}), ...(instance ? { instance } : {}),
+	return { statement, states, part, ...(from ? { says: { session: from.session, text: quoting ? quote! : closest(from.message!, statement, TEXT_CHARS) } } : {}), ...(same ? { same } : {}), ...(instance ? { instance } : {}),
 		replaces: [...new Set(replaces)], ...(over.length ? { over } : {}), ...(replaces.length < named.length ? { earlier: true as const } : {}), ...(quote && !from ? { [found.length ? "beside" : "unfound"]: true as const } : {}) };
 }
 
@@ -385,7 +390,8 @@ export function entryCall(store: Read, asked: readonly Asked[], c: Counting, asi
 		// One an earlier call of this run settled comes in once the run plans again: what says the same is told so already.
 		const settled = !p.state && p.check?.says && isCandidate(p, c.byId) ? { statement: p.statement, applies: appliesOf(standingOf(p, c).map((r) => r.scope)) } : undefined;
 		const line = entry ?? settled, last = line && [...daysOf(p, c, true).values()].sort().at(-1);
-		return line ? [{ key: p.key, ...line, ...(last ? { last } : {}) }] : [];
+		const gave = (p.holds ?? []).flatMap((id) => follow(id, c.byId).now?.id ?? []);
+		return line ? [{ key: p.key, ...line, ...(last ? { last } : {}), ...(gave.length ? { gave } : {}) }] : [];
 	});
 	const call = entryInput(evidence, lines);
 	return call.candidates.size ? { ...call, quoted } : undefined;
