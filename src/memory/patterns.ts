@@ -59,6 +59,15 @@ const STATED: ReadonlySet<string> = new Set(["user_statement", "manual_correctio
 /** A record that is, or was until the person took it back, their own words or their correction. */
 export const stated = (m: DurableMemory): boolean => STATED.has(m.evidence?.basis ?? "");
 export const ownWords = (m: DurableMemory): boolean => !!m.notMine || stated(m);
+/** What tells whether the check has read the last thing the person said of a record of their own words (F45): the message
+ * it goes by once they said it again in the same words; before that, or when that message is in a session that is not
+ * theirs, the record. */
+export const latest = (id: string, { byId, notOwn }: { byId: ReadonlyMap<string, DurableMemory>; notOwn: ReadonlySet<string> }): string => {
+	const m = byId.get(id), e = m?.evidence;
+	return e?.basis === "user_statement" && e.at !== m!.createdAt && ownSession(sessionOfSource(e.sourceId) ?? "", notOwn) ? e.sourceId : id;
+};
+/** What `Check.heard` keeps once these records were read: each, and that message, so that one after it is read too. */
+export const heardOf = (ids: readonly string[], store: Parameters<typeof latest>[1]): string[] => ids.flatMap((id) => [id, latest(id, store)]);
 /** What a pattern is about (T5 convention 6). Only the first four may join the profile; `other` is
  * anything else, such as a fact about the person or the project. */
 export type Category = "workstyle" | "tools" | "format" | "process" | "other";
@@ -135,8 +144,8 @@ export interface Check {
 	part?: string[];
 	/** The sessions that do not say it: they never count for this pattern again (I17). */
 	no?: string[];
-	/** The records of the person's own words the check was shown: one it has not seen is asked about, also in a
-	 * session already judged by its summary. */
+	/** The records of the person's own words the check was shown, and the messages those went by then (`heardOf`): one it
+	 * has not seen, or that was said again since, is asked about, also in a session already judged by its summary. */
 	heard?: string[];
 	/** The person's words that lay it down as a rule, found in their own message, and the session of it. */
 	says?: { session: string; text: string };
@@ -527,26 +536,29 @@ export function splitReplaced(state: HabitState, byId: ReadonlyMap<string, Durab
 	}
 }
 
+/** Which of these statements the person turned down with a line, and from when (`turnedDownFrom`): one the line was cited
+ * for, or one that says it too (`sayingIt`). */
+export function turnedDownWith(state: HabitState, statements: readonly DurableMemory[]): [DurableMemory, string | undefined][] {
+	const off = state.patterns.filter((q) => q.state === "dismissed"), byId = new Map(statements.map((m) => [m.id, m])), saying = off.length ? sayingIt([...statements]) : () => [];
+	return off.flatMap((q) => [...q.cites.map((id) => byId.get(id)), ...saying(q.statement)]
+		.flatMap((m): [DurableMemory, string | undefined][] => m && ownerOf(m.scope) === q.owner ? [[m, turnedDownFrom(q)]] : []));
+}
 /** Every statement of the person's own that stands is asked about for itself (F43): the host makes a pattern of it,
  * worded as the record, whatever the habit call made of it, as the same record was left out, called a one-off or put
  * under another line from one run to the next. `records`: what habits are found in, as they stand now.
  *
  * One that has not come in is always what its record is: when that one is gone or reads otherwise, it goes too, and is
  * made anew of what stands. None is made of a record an entry already speaks for, said outright or read by the check;
- * nor of one said, or made by their correction, before the person turned down the line it was cited for, or a line it
- * says too (`sayingIt`); nor of one that a line rested on when another took its place. */
+ * nor of one said, or made by their correction, before the person turned down a line with it (`turnedDownWith`); nor of
+ * one that a line rested on when another took its place. */
 export function carryStated(state: HabitState, records: readonly DurableMemory[], byId: ReadonlyMap<string, DurableMemory>, notOwn: ReadonlySet<string>, book: DayBook): void {
 	const open = new Map(records.filter((m) => stated(m) && m.content.length <= MAX_CLAIM_CHARS).map((m) => [m.id, m]));
-	const off = state.patterns.filter((q) => q.state === "dismissed"), saying = off.length ? sayingIt([...open.values()]) : () => [];
-	for (const q of off) {
-		const from = turnedDownFrom(q);
-		for (const m of [...q.cites.map((id) => open.get(id)), ...saying(q.statement)])
-			if (m && ownerOf(m.scope) === q.owner && !(from && Date.parse(m.evidence!.at) >= Date.parse(from) && saidSince(m, saidIn(m, notOwn), from, book))) open.delete(m.id);
-	}
+	for (const [m, from] of turnedDownWith(state, [...open.values()]))
+		if (!(from && Date.parse(m.evidence!.at) >= Date.parse(from) && saidSince(m, saidIn(m, notOwn), from, book))) open.delete(m.id);
 	for (const m of byId.values()) if (m.habit && m.supersededBy && byId.get(m.supersededBy)?.habit) for (const id of m.habit.cites) open.delete(id);
 	state.patterns = state.patterns.filter((p) => !isCandidate(p, byId) || (p.cites.every((id) => open.has(id)) && p.cites.some((id) => open.get(id)!.content === p.statement)));
 	const spoken = new Set(state.patterns.flatMap((p) => isCandidate(p, byId) || (inProfile(p, byId) && byId.get(habitId(p.owner, p.key))!.profile!.basis === "explicit") ? p.cites
-		: inProfile(p, byId) ? p.cites.filter((id) => p.check?.heard?.includes(id)) : []));
+		: inProfile(p, byId) ? p.cites.filter((id) => p.check?.heard?.includes(latest(id, { byId, notOwn }))) : []));
 	for (const m of open.values()) if (!spoken.has(m.id)) state.patterns.push({ key: newKey(), owner: ownerOf(m.scope), own: true, statement: m.content, cites: [m.id] });
 }
 
