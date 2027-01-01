@@ -556,7 +556,8 @@ test('line 4 end to end with a stand-in that groups by the truth: the shipped se
 		says(1, [one('装依赖用 yarn')]);
 		const misread = score(dir).noiseMisread;
 		assert.deepEqual(misread.byKind['反复出现但不是习惯'], { of: 3, reported: 2, withoutOpposites: 1 }, 'each noise once, however often it is reported; not what was said not to last');
-		assert.deepEqual(misread.list.map((x) => x.statements.map((y) => [y.statement, y.maybeOpposite ?? false])), [[['临时依赖常用 yarn 安装', false], ['装依赖用 yarn', false]], [['平时不用 vim', true]]]);
+		// Which reply comes first goes by their files' names, and those by what was asked, project paths and all.
+		assert.deepEqual(misread.list.map((x) => x.statements.map((y) => [y.statement, y.maybeOpposite ?? false]).sort()), [[['临时依赖常用 yarn 安装', false], ['装依赖用 yarn', false]], [['平时不用 vim', true]]]);
 	} finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

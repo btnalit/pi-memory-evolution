@@ -181,6 +181,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run check
       - run: npm run test:pi
+        if: ${{ !cancelled() }}
 
   build:
     name: Package artifact
