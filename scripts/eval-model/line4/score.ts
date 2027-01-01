@@ -81,7 +81,7 @@ export function score(dir: string, from = 0, only: readonly string[] = PERSONAS.
 			records = store.readMemories();
 			for (const project of p.persona.projects) {
 				const scope = join(ROOT, id, project), rows = residentRows({ records, scope, notOwn: store.notOwnSessions(), disowned: store.disownedSessions() });
-				const all = records.filter((m) => member(m) && !awaiting(m) && (m.profile!.applies === "global" || m.profile!.applies === scope)).map(residentLine).filter((x): x is string => !!x);
+				const all = records.filter((m) => member(m) && !awaiting(m) && (m.profile!.applies === "global" || m.profile!.applies === scope)).map((m) => residentLine(m)).filter((x): x is string => !!x);
 				blocks.push({ persona: id, project, lines: rows.length, cut: all.length - rows.length, bytes: all.length ? Buffer.byteLength(RESIDENT_HEADER) + all.reduce((n, x) => n + Buffer.byteLength(`${x}\n`), 0) : 0 });
 			}
 		} finally { store.close(); }

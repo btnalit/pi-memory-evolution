@@ -624,10 +624,11 @@ test('an inferred habit goes into the block at the version after the person says
 		s.capture({ id: 'user:u1:9', scope: '/p', kind: 'user', content: 'Always use pnpm for installs. (said in u1)', createdAt: ago(0) });
 		s.finishEvolution(s.beginEvolution('user:u1:9')!, [{ kind: 'preference', content: 'Always use pnpm for installs.' }], 'model');
 		await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
-		assert.deepEqual(inBlock(), ['- Always use pnpm for installs. (stated)', `- ${CHECK.statement} (inferred)`]);
+		const pnpm = `- Always use pnpm for installs. (stated ${ago(0).slice(0, 10)})`;
+		assert.deepEqual(inBlock(), [pnpm, `- ${CHECK.statement} (inferred)`]);
 		// Forgotten: out at once.
 		s.act(check().id, 'forget');
-		assert.deepEqual(inBlock(), ['- Always use pnpm for installs. (stated)']);
+		assert.deepEqual(inBlock(), [pnpm]);
 	} finally { mock.timers.reset(); }
 }));
 

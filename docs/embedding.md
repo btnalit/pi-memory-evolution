@@ -322,6 +322,11 @@ only once they have said it again since it joined the profile, in a session of a
 counts it ([the rule](dreaming.md#phase-3--habits)). A host that had `resident` on before 0.16.0 sees the inferred
 lines that have not been said again leave the block when it upgrades, and come back once they are.
 
+A line said outright ends with the day the person last said it, `(stated 2026-12-30)` in UTC, or with the time as well where
+another one is of the same day, and the header says that of two which contradict each other the newer holds. Up to 0.16.1 it was
+`(stated)`, under a header without that sentence. Take `text` as it is: a host that takes the block out of what
+it stored itself has to know both wordings. Memory does, where the block comes back to it in a person's message.
+
 The block needs all three settings of `policy.dream`: `habits` and `resident` turn it on, and
 `enabled` lets dreaming build the profile it shows. With any other setting `onResident` is still
 called, with `text` undefined. A host that gives `onDigest` and no `onResident` has no block at all, whatever

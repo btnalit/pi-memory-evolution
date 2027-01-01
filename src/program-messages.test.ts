@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
@@ -14,6 +14,8 @@ import { MAX_PROGRAM_MESSAGES, messageKey, parseProgramMessages, withProgramMess
 const RULE = 'Always use npm to install packages in the Atlas repository.';
 const BRIEF = `Fix the footer of the Atlas site. ${RULE}`;
 const SUMMARY = `## Constraints & Preferences\n- ${RULE}\n## Progress\n- The footer is fixed.`;
+/** Under its real path, as the product files it: on macOS `/tmp` is a link. */
+const PROJECT = realpathSync('/tmp');
 const TERMINAL = { mode: 'tui', hasUI: true, tty: { stdin: true, stdout: true } }, SCRIPT = { mode: 'print', hasUI: false, tty: { stdin: false, stdout: false } };
 
 /** A conversation as Pi keeps it in a session file; the processes that read it come and go. */
@@ -30,7 +32,7 @@ async function pi(conversation: Conversation, stateDir: string, setup: typeof TE
 	delete (globalThis as Record<symbol, unknown>)[Symbol.for('pi-memory-evolution.person')];
 	const hooks = new Map<string, any>();
 	const model = { provider: 'p', id: 'main', input: ['text'], contextWindow: 128000, maxTokens: 4096, api: 'openai-completions' };
-	const ctx = { cwd: '/tmp', hasUI: setup.hasUI, mode: setup.mode, ui: { notify() {} }, isIdle: () => true, model, modelRegistry: { getAvailable: () => [model] },
+	const ctx = { cwd: PROJECT, hasUI: setup.hasUI, mode: setup.mode, ui: { notify() {} }, isIdle: () => true, model, modelRegistry: { getAvailable: () => [model] },
 		sessionManager: { getSessionId: () => conversation.id, getSessionFile: () => conversation.saved ? `/sessions/${conversation.id}.jsonl` : undefined, getBranch: () => conversation.branch } } as unknown as ExtensionContext;
 	await memoryEvolution({ on: (e: string, h: any) => hooks.set(e, h), registerTool() {}, registerCommand() {} } as unknown as ExtensionAPI, { stateDir, env: {}, tty: setup.tty, pollMs: 10, idlePollMs: 5,
 		complete: async (_c, _p, input) => ({ model: 'p/main', text: JSON.stringify({ memories: (JSON.parse(input).source.content.match(/- Always [^\n]+/gu) ?? []).map((line: string) => ({ kind: 'preference', content: line.slice(2) })) }) }) });
@@ -74,7 +76,7 @@ function using(fn: (stateDir: string) => Promise<void>) {
 /** The person laid the rule down once, and forgot it: now only they can bring it back. */
 async function forgotten(stateDir: string) {
 	open(stateDir, (s) => {
-		s.capture({ id: 'user:before:1:x', scope: '/tmp', kind: 'user', content: RULE, createdAt: new Date(Date.now() - 60_000).toISOString() });
+		s.capture({ id: 'user:before:1:x', scope: PROJECT, kind: 'user', content: RULE, createdAt: new Date(Date.now() - 60_000).toISOString() });
 		s.finishEvolution(s.beginEvolution('user:before:1:x')!, [{ kind: 'preference', content: RULE }], 'p/main');
 		s.act(s.readMemories()[0]!.id, 'forget');
 	});
