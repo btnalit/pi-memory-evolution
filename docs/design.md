@@ -438,7 +438,8 @@ cutting to a small cap would drop the record that most needed superseding, and b
 would stay active forever. IDF weighting is worse rather than better, for the same reason.
 
 The set shown is the set that may be named: **a source cannot replace a record it never mentions**,
-because it is never offered one, but for [a message of the person's](#a-change-said-in-passing). Nor is it offered a record it could not replace anyway: pinned
+because it is never offered one, but for [a message of the person's](#a-change-said-in-passing) and
+[what may say the same as a record it is shown, or as a line of its own](#one-thing-on-record-twice). Nor is it offered a record it could not replace anyway: pinned
 records are withheld too, and from a tool's observation records already newer than it, since the payload carries no
 `updatedAt` and naming one discarded the whole reply. A message or a summary that is learned from late is shown what was said
 after it, marked `"newer": true`, and the prompt then has one paragraph more: only the model can tell that the two are about
@@ -623,7 +624,7 @@ conversation it changed nothing, as a summary may not replace what the person la
 - **What the model is shown.** With such a message, and with one that has a cue and names no record at all ("from now on use pnpm"), up
   to 24 other records of the origin: first those that have any word in common with it, then those no summary may change, then rules before
   facts and work under way last. Too few shown, or in another order, and the one it changes may be missing: then the old rule and the new one
-  both stand. Being shown so confirms none of them, and a remark in passing confirms nothing that it does not say again. Only its request has the paragraph `IN PASSING`; one of a message that names a record by itself is as it was.
+  both stand. Being shown so confirms none of them, and a remark in passing confirms nothing that it does not say again. Only its request has the paragraph `IN PASSING`; a message that names a record by itself is shown no others for this.
 - **What may come of it.** It replaces a record, by the rights of any message the person typed, or nothing. A claim that names no
   record is left out. Learned late, after a forget or an undo, it goes by the same rules as the rest (above).
 
@@ -632,7 +633,26 @@ anything; of changes said outright that do not name the old rule 34 of 36 were m
 was missed stayed as it was. A small sample. With well over 20 rules of the person's in one origin, "switch to npm" that names nothing may
 still miss the one it means, as that is not among the 24; naming the matter ("install packages with npm") puts it first.
 
-`scripts/eval-orders` holds this against every order of what a person and their conversations can do about one thing, in the same words
+### One thing on record twice
+
+A line of a summary is filed as a draft before a model reads it, in the words of the summary. So "use npm in Atlas", said by the person, may
+stand beside "npm is what installs packages in the Atlas repository" until dreaming merges the two. Some models change only one of
+the two when they are shown both, and the other then stands beside the new value. So:
+
+- **Both are shown.** With each record shown goes a draft that may say the same thing, or the record such a draft may be of (`twins`, by the
+  measure of `draftsOf` in `memory/refused.ts`, either way round). Where two such are shown, the request has the paragraph `TWICE`: return the claim
+  once for each of them. Whether they really say the same, the model tells. Words do not tell two repositories or two servers
+  apart, so the host never puts one away by itself because it is like the other.
+- **Both give way**, whatever their kinds. The record itself is replaced first and keeps its kind; the draft, which has its kind from a
+  heading, then gives way to the same new record.
+- **A summary is shown what its lines may change.** "Releases were moved to Thursdays" has too few words of "Releases go out on Mondays" to
+  name it. With each line filed as a draft go the 3 records closest to it, 12 at most for a summary.
+- None of these is confirmed by being shown. A tool's observation is shown the records it was nominated for, and nothing else.
+
+In trials on two models the one that had changed only one of two in all of 16 messages changed both in all 16 with the paragraph, and in 12 of 12
+summaries; no record on another repository or server was touched. A small sample.
+
+`scripts/eval-orders` holds all this against every order of what a person and their conversations can do about one thing, in the same words
 and in others, in summaries with Pi's headings and without, for records and for the lines of the profile (`npm run test:orders`).
 
 ## Persistence and lifecycle

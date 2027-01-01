@@ -248,19 +248,21 @@ test('a call that asks no record for aliases reserves exactly the claims, as bef
 
 test('the spend estimate counts alias room only for a model sent no ceiling, and only for the records asked',()=>aliasScenario(async(store,dir)=>{
 	const cost={input:1,output:2,cacheRead:1,cacheWrite:1};
-	const seen:{call?:CallOptions;source:any;candidates:any[]}[]=[];
+	const seen:{call?:CallOptions;source:any;candidates:any[];twice?:true}[]=[];
 	const begin=store.beginEvolution.bind(store);
-	(store as unknown as {beginEvolution:unknown}).beginEvolution=(...args:Parameters<typeof begin>)=>{const run=begin(...args);if(run)seen.push({call:args[5],source:run.source,candidates:[...run.candidates]});return run;};
+	(store as unknown as {beginEvolution:unknown}).beginEvolution=(...args:Parameters<typeof begin>)=>{const run=begin(...args);if(run)seen.push({call:args[5],source:run.source,candidates:[...run.candidates],twice:run.twice});return run;};
 	const reserved=()=>{const db=new DatabaseSync(join(dir,'memory.sqlite'),{readOnly:true});
 		try{return Number((db.prepare("SELECT reserved_usd FROM model_calls WHERE source_id='s2' ORDER BY attempt DESC LIMIT 1").get() as any).reserved_usd);}finally{db.close();}};
 	for(const [maxTokens,aliasTokens] of [[undefined,ALIAS_ENTRY_TOKENS],[64000,0]] as const){
 		await sent(store,'s2',tight(400000,maxTokens,cost));
-		const {call,source,candidates}=seen.at(-1)!;
+		const {call,source,candidates,twice}=seen.at(-1)!;
+		assert.equal(twice,true,'fixture: the older draft and one of these may say the same');
 		assert.equal(call?.outputTokens,maxTokens??MAX_OUTPUT_TOKENS);
 		assert.equal(call?.aliasTokens,aliasTokens,'room per alias only when no ceiling bounds the reply');
 		const asked=aliasRequests({source,candidates}).length;
 		assert.equal(asked,MAX_ALIAS_RECORDS,'fixture: the full count is asked');
-		const bytes=Buffer.byteLength(JSON.stringify(source))+candidates.reduce((sum,m)=>sum+Buffer.byteLength(JSON.stringify(m)),0);
+		// With the paragraph on that (K48).
+		const bytes=Buffer.byteLength(JSON.stringify(source))+500+candidates.reduce((sum,m)=>sum+Buffer.byteLength(JSON.stringify(m)),0);
 		assert.ok(Math.abs(reserved()-estimatedCost(bytes,call,asked)!)<1e-12,'the recorded estimate is the one with the alias room');
 		assert.ok(Math.abs(estimatedCost(bytes,call,asked)!-estimatedCost(bytes,call)!-asked*aliasTokens*cost.output/1e6)<1e-12);
 	}

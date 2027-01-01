@@ -159,6 +159,8 @@ export interface EvolutionRun {
 	newer?: string[];
 	/** Those the source does not mention: shown so that it can tell which it changes, and confirmed by nothing it says. */
 	unnamed?: string[];
+	/** Two of them may say the same thing, so a change has to reach both (K48). */
+	twice?: true;
 	outputFailures: number;
 	previousError: FailureCode | '';
 	previousDiagnostic: Diagnostic;
@@ -259,10 +261,17 @@ export type MemoryAction = "correct" | "forget" | "pin" | "unpin" | "conflict" |
 export const MEMORY_KINDS = new Set<MemoryKind>(["fact", "preference", "decision", "project_state"]);
 /** What no summary may change: the person said or settled it, or a tool saw the state. */
 const firm = (m: DurableMemory): boolean => !mayReplace(m, { basis: "summary", method: "model", sourceId: m.sourceEntryId, at: m.updatedAt });
-/** Room for the paragraph a request has about a remark made in passing (`IN_PASSING_PROMPT`), beside the room every call has. */
-const CHANGE_PROMPT_BYTES = 900;
+/** Room for the paragraphs only some requests have (`NEWER_PROMPT`, `TWICE_PROMPT`, `IN_PASSING_PROMPT`), beside the room every call has. */
+const NEWER_PROMPT_BYTES = 300, TWICE_PROMPT_BYTES = 500, CHANGE_PROMPT_BYTES = 900;
 /** How many records are shown with a message that names none of them. */
 const MAX_UNNAMED = 24;
+/** With each line of a summary that was filed as a draft: how many of the records closest to it are shown though the summary does
+ * not name them, and how many such in all (K53). */
+const MAX_CLOSEST = 3, MAX_BESIDE = 12;
+/** Whether two records, one of them a draft filed by a heading, may say the same thing in other words (K48). */
+const twins = (a: DurableMemory, b: DurableMemory): boolean => [a, b].some((m) => m.evidence?.method === "local") && (draftsOf(a, [b]).length > 0 || draftsOf(b, [a]).length > 0);
+/** What of the store a source is learned from with. */
+type Shown = { memories: DurableMemory[] } & Required<Pick<EvolutionRun, "candidates" | "newer" | "unnamed">> & { twice: boolean };
 const active = (m: DurableMemory) => m.status !== "forgotten" && m.status !== "conflicted";
 /** A Pi session id as `sessionOfSource` reads it out of a source id. */
 const validSession = (session: unknown): session is string => typeof session === "string" && !!session && session.length <= 512 && !/[\u0000-\u001f:]/u.test(session);
@@ -1047,7 +1056,7 @@ export class MemoryStore {
 	 * and a newer record is never confirmed by older evidence. They stay in `memories`, so a
 	 * restatement of their content is still deduplicated rather than added beside them. So does a record
 	 * the host keeps out of learning requests (`learnable`). */
-	private selectCandidates(source: Source, learnable?: Learnable): { memories: DurableMemory[]; candidates: DurableMemory[]; newer: string[]; unnamed: string[] } {
+	private selectCandidates(source: Source, learnable?: Learnable): Shown {
 		const targets = source.kind === "progress" ? this.resolveTargets(source) : undefined;
 		// A habit dreaming found is not learning's to edit: it is counted from other records, and stands or
 		// goes by their count (patterns.ts). A source that changes the habit changes those records.
@@ -1061,22 +1070,34 @@ export class MemoryStore {
 		const vocabulary = source.kind === "progress" ? undefined : features(source.content);
 		// One said after all a source tells of is shown to it, marked `newer`: what the source says of the same thing is out of date
 		// then, and only the model can tell that it is the same thing (F46).
-		const nameable = (m: DurableMemory) => m.layer !== "pinned" && (source.kind !== "progress" || Date.parse(m.updatedAt) <= Date.parse(source.createdAt));
+		const nameable = (m: DurableMemory) => m.layer !== "pinned" && (source.kind !== "progress" || Date.parse(m.updatedAt) <= Date.parse(source.createdAt)) && (!learnable || learnable(m));
 		const candidates = (vocabulary === undefined ? scoped
-			: scoped.filter((m) => mentions(vocabulary, m.content, m.searchTerms) >= RELATED_CONTAINMENT)).filter((m) => nameable(m) && (!learnable || learnable(m))).slice(0, MAX_CANDIDATES);
+			: scoped.filter((m) => mentions(vocabulary, m.content, m.searchTerms) >= RELATED_CONTAINMENT)).filter(nameable).slice(0, MAX_CANDIDATES);
+		const others = () => scoped.filter((m) => !candidates.includes(m) && nameable(m));
 		// "Use pnpm from now on" names nothing of what it changes: with a message of theirs that says so, or that names no record
 		// at all, the model is shown what is known here and tells what it is about (K34, K45). First what has words in common with the
 		// message. That does not go against "containment must never rank": above the bar the closest is mostly a repetition, and these
 		// are all below it, where the one the message is about has a word or two of it and the others none. Then what the person laid
 		// down, and rules before facts.
 		const rule = (m: DurableMemory) => Number(m.kind === "preference" || m.kind === "decision") - Number(m.kind === "project_state");
-		const unnamed = !this.typedByThem(source) || (!source.change && candidates.length) ? [] : scoped.filter((m) => nameable(m) && !candidates.includes(m) && (!learnable || learnable(m)))
-			.map((m) => ({ m, near: mentions(vocabulary!, m.content, m.searchTerms) }))
+		const unnamed = !this.typedByThem(source) || (!source.change && candidates.length) ? [] : others().map((m) => ({ m, near: mentions(vocabulary!, m.content, m.searchTerms) }))
 			.sort((a,b) => b.near-a.near || Number(firm(b.m))-Number(firm(a.m)) || rule(b.m)-rule(a.m))
 			.slice(0, Math.min(MAX_UNNAMED, MAX_CANDIDATES - candidates.length)).map(({ m }) => m);
 		candidates.push(...unnamed);
+		const beside = (found: DurableMemory[], most = MAX_CANDIDATES) => { for (const m of found) if (unnamed.length < most && candidates.length < MAX_CANDIDATES) { candidates.push(m); unnamed.push(m); } };
+		// Nor does a summary always name what it changes ("Releases were moved to Thursdays"): with each line it filed as a draft
+		// goes what is closest to that line (K53).
+		if (source.kind === "summary") for (const line of scoped.filter((m) => m.sourceEntryId === source.id && m.evidence?.method === "local")) {
+			const words = features(line.content);
+			beside(others().filter((m) => m.sourceEntryId !== source.id).map((m) => ({ m, near: mentions(words, m.content, m.searchTerms) })).filter(({ near }) => near > 0)
+				.sort((a,b) => b.near-a.near).slice(0, MAX_CLOSEST).map(({ m }) => m), MAX_BESIDE);
+		}
+		// One thing may be on record twice, as it was said and as a summary's draft in other words, and only one of the two be named:
+		// left out, the other would stand beside the change (K48).
+		if (source.kind !== "progress") for (const m of others()) if (candidates.some((c) => twins(c, m))) beside([m]);
+		const twice = source.kind !== "progress" && candidates.some((a, i) => candidates.slice(i + 1).some((b) => twins(a, b)));
 		// The recency window, and the older records shown after it: recency-ordered like `scoped`.
-		return { memories: scoped.filter((m, i) => i < MAX_CANDIDATES || candidates.includes(m)), candidates, newer: source.kind === "progress" ? [] : candidates.filter((m) => this.saidSince(source, m)).map((m) => m.id), unnamed: unnamed.map((m) => m.id) };
+		return { memories: scoped.filter((m, i) => i < MAX_CANDIDATES || candidates.includes(m)), candidates, newer: source.kind === "progress" ? [] : candidates.filter((m) => this.saidSince(source, m)).map((m) => m.id), unnamed: unnamed.map((m) => m.id), twice };
 	}
 
 	/** A progress source's nominated records, each followed through `supersededBy` to the record that
@@ -1115,7 +1136,7 @@ export class MemoryStore {
 			// computed at most once per attempt and only once a route is actually available - except for a
 			// progress source, whose selection decides whether a call is needed at all. The estimate and
 			// the run must see the same set anyway — a cheaper estimate authorizes a larger payload.
-			let selected: { memories: DurableMemory[]; candidates: DurableMemory[]; newer: string[]; unnamed: string[] } | undefined;
+			let selected: Shown | undefined;
 			const select = () => (selected ??= this.selectCandidates(source, learnable));
 			// A progress source only updates records it nominated and may name. When none is left - each
 			// forgotten, retired with no successor, or followed to one newer than the observation - no
@@ -1140,7 +1161,8 @@ export class MemoryStore {
 				return undefined;
 			}
 			if (model !== undefined) {
-				const bytes = Buffer.byteLength(JSON.stringify(asSent(source))) + (source.change ? CHANGE_PROMPT_BYTES : 0) + select().candidates
+				const bytes = Buffer.byteLength(JSON.stringify(asSent(source))) + (source.change ? CHANGE_PROMPT_BYTES : 0)
+					+ (select().newer.length ? NEWER_PROMPT_BYTES : 0) + (select().twice ? TWICE_PROMPT_BYTES : 0) + select().candidates
 					.reduce((sum,m) => sum + Buffer.byteLength(JSON.stringify(m)), 0);
 				// The output estimate includes the room evolution reserves for each record this reply is
 				// asked to give aliases, counted on the untrimmed list, so it can only overstate.
@@ -1155,10 +1177,10 @@ export class MemoryStore {
 			timeoutMs = Math.min(timeoutMs, call?.local ? this.policy.localTimeoutMs : this.policy.timeoutMs, retry === true ? timeoutMs : Math.max(1, this.policy.sourceTimeMs - Number(row.call_ms)));
 			this.db.prepare(`UPDATE sources SET state='running', attempt=attempt+1, lease=? WHERE id=?`).run(now + timeoutMs + LEASE_GRACE_MS, id);
 			if (source.id !== id) throw new Error("Invalid source identity");
-			const { memories, candidates, newer, unnamed } = select();
+			const { memories, candidates, newer, unnamed, twice } = select();
 			// The stored diagnostic explains the last completed outcome. Claiming an attempt must not erase it:
 			// a cancelled or interrupted run would otherwise leave a paused source with no recorded reason.
-			return { source, attempt: Number(row.attempt) + 1, generation: this.generation(source.scope), memories, candidates, ...(newer.length ? { newer } : {}), ...(unnamed.length ? { unnamed } : {}), timeoutMs, correctOutput,
+			return { source, attempt: Number(row.attempt) + 1, generation: this.generation(source.scope), memories, candidates, ...(newer.length ? { newer } : {}), ...(unnamed.length ? { unnamed } : {}), ...(twice ? { twice } : {}), timeoutMs, correctOutput,
 				outputFailures: Number(row.output_failures), previousDiagnostic: parseDiagnostic(row.diagnostic),
 				previousError: FAILURE_CODES.includes(row.last_error as FailureCode) ? row.last_error as FailureCode : '' };
 		});
@@ -1244,7 +1266,11 @@ export class MemoryStore {
 			const session = sessionOfSource(run.source.id);
 			const drafts = run.source.kind !== "summary" ? [] : run.memories.filter((m) => m.evidence?.method === "local" && active(m) && m.layer !== "pinned" && mayReplace(m, incoming)
 				&& (m.sourceEntryId === run.source.id || (session !== undefined && sessionOfSource(m.sourceEntryId) === session)));
-			for (const [position, claim] of claims.entries()) {
+			// One thing on record twice is changed by the same claim given once for each (K48). The second finds the first filed already,
+			// whatever kind it is of (K54), and the one of the record itself, not of a draft, goes first: that kind is right.
+			const filed = new Map<string, string>(), drafted = (claim: Claim) => replaced.get(fingerprint(claim.content))?.length! > 1
+				&& run.candidates.find((m) => m.id === claim.replaces)?.evidence?.method === "local";
+			for (const [position, claim] of [...claims.entries()].sort(([, a], [, b]) => Number(drafted(a)) - Number(drafted(b)))) {
 				const index = salvage.indices[position] ?? position;
 				if ((run.source.kind === "progress" || run.source.change) && !claim.replaces) { ignored++; continue; }
 				if (!validSearchTerms(claim.searchTerms)) { drop('invalid_aliases', index, 'searchTerms'); continue; }
@@ -1264,6 +1290,13 @@ export class MemoryStore {
 						: old.layer === "pinned" ? 'pinned_replaces'
 						: run.source.kind === "progress" && Date.parse(old.updatedAt) > Date.parse(run.source.createdAt) ? 'newer_replaces' : undefined;
 					if (refusal) throw new EvolutionError('write_rejected', { ...diagnostic, reason: refusal, field: at(index, 'replaces') });
+					const stands = filed.get(fingerprint(claim.content));
+					if (stands && stands !== old.id && !same(old, claim) && mayReplace(old, incoming)) {
+						targets.add(old.id);
+						if (!quoted.has(stands)) quoteOn(after.get(stands), claim.quote);
+						if (fingerprint(old.content) !== fingerprint(claim.content)) this.suppress(old);
+						after.set(old.id, { ...old, status: "forgotten", updatedAt: run.source.createdAt, revision: old.revision + 1, supersededBy: stands }); continue;
+					}
 					// A replacement keeps its record's kind, so it cannot carry a claim into a kind its evidence
 					// ranks higher. The exception is a kind no evidence chose: local extraction files a summary
 					// bullet under its heading ("Constraints & Preferences" holds progress notes too), and a
@@ -1309,6 +1342,7 @@ export class MemoryStore {
 						weakerConflicts++; untaken.push({ claim, by: old }); continue;
 					}
 					if (!refiled) this.suppress(old);
+					filed.set(fingerprint(claim.content), (next ?? existing)!.id);
 					after.set(old.id, { ...old, status: "forgotten", updatedAt: run.source.createdAt, revision: old.revision + 1, supersededBy: (next ?? existing)!.id });
 					if (draft && next) after.set(draft.id, { ...draft, status: "forgotten", revision: draft.revision + 1, supersededBy: next.id });
 					quoteOn(next ?? existing, claim.quote);

@@ -144,7 +144,7 @@ source to mention being left standing beside it. The second means *not disputed 
 that mentioned it* — never *verified* — so it feeds the clock and nothing else, and it is not
 counted for `project_state`, whose states go stale silently, nor for `progress` sources, whose
 candidates are host-nominated rather than measured. The same goes for records that are only
-[shown beside a message](design.md#a-change-said-in-passing) which names none of them. Nor is it counted when the source could not
+[shown beside a message](design.md#a-change-said-in-passing) or [a summary](design.md#one-thing-on-record-twice) which does not name them. Nor is it counted when the source could not
 have retired the record (`mayReplace`, so a summary beside something the user stated) and wrote a
 record of its own, of the same kind, that mentions the shown record but leaves out some of what it
 says: a summary that recorded a new port left the stated port standing because it had to, and

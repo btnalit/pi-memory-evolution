@@ -123,7 +123,7 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 		if (!run) return undefined;
 		const alike = run.candidates.filter((m) => valueOf(m.content) === v), same = alike.find((m) => m.kind !== kind) ?? alike[0], others = run.candidates.filter((m) => valueOf(m.content) !== v), content = text(v, drafted ? 4 : 0);
 		const claims: Claim[] = !run.source.content.includes(message ?? line) ? []
-			: others.length && (named || run.newer?.length || source.kind === "progress") ? others.map((o) => ({ kind: o.evidence?.method === "local" && source.kind === "summary" ? kind : o.kind, content, replaces: o.id }))
+			: others.length && (named || run.newer?.length || source.kind === "progress") ? (run.twice || source.kind === "progress" ? others : others.slice(0, 1)).map((o) => ({ kind: o.evidence?.method === "local" && source.kind === "summary" ? kind : o.kind, content, replaces: o.id }))
 			// Said again by the person, it is given back as it is (F45); a summary's unchanged fact is not.
 			: same ? (source.kind === "user" ? [{ kind: same.kind, content: same.content, replaces: same.id }] : drafted && same.kind !== kind && same.evidence?.method === "local" ? [{ kind, content, replaces: same.id }] : []) : [{ kind, content }];
 		return store.finishEvolution(run, claims, "model");

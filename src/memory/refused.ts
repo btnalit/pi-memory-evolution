@@ -61,8 +61,10 @@ const read = (content: string, open?: boolean): Read => {
 	for (const date of tokens) if (DATE.test(date)) for (const piece of date.split("-")) words.delete(piece);
 	return { text: numerals(content.toLowerCase()), words, numbers, own: numbers.filter((n) => OWN_NUMBER.test(n)), files: named.filter((t) => t.includes("/")), open };
 };
-const readRecord = (m: Pick<DurableMemory, "content" | "searchTerms">): Read =>
-	({ ...read(untagged(m.content), stillOpen(statusTag(m.content))), ...(m.searchTerms?.length ? { terms: m.searchTerms, aliases: wordsOf(m.searchTerms.join(" ")) } : {}) });
+/** Each record is held against many others, and is never changed in place. */
+const reads = new WeakMap<object, Read>();
+const readRecord = (m: Pick<DurableMemory, "content" | "searchTerms">): Read => reads.get(m) ?? reads.set(m,
+	{ ...read(untagged(m.content), stillOpen(statusTag(m.content))), ...(m.searchTerms?.length ? { terms: m.searchTerms, aliases: wordsOf(m.searchTerms.join(" ")) } : {}) }).get(m)!;
 
 const states = (line: Read, number: string): boolean => line.numbers.length > 0 && line.text.includes(number) && statesToken(line.text, number);
 const sameFile = (a: string, b: string): boolean => a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
