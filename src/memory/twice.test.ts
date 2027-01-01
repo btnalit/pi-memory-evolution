@@ -87,10 +87,22 @@ test('a summary that changes it changes both as well, and what it says now is no
 	assert.equal(find(s, NOW)!.evidence!.basis, 'user_statement');
 }));
 
-test('two that no heading filed are not shown for being alike: a model has read both', using((s) => {
+test('the person may have said it twice themselves, in words nobody took for the same: what they say now may change both, and no summary is asked to (K69)', using((s) => {
 	learn(s, typed('a', 1, `Remember: ${SAID}.`), [preference(SAID)]);
 	learn(s, typed('a', 2, `Remember: ${DRAFT}.`), [preference(DRAFT)]);
-	assert.deepEqual(learn(s, typed('b', 10, `From now on ${NOW}.`)).run.twice, undefined);
+	s.capture(summary('a', 5, 'x', NOW));
+	assert.equal(s.beginEvolution('compact:a:5')!.twice, undefined);
+	const { run } = learn(s, typed('b', 10, `From now on ${NOW}.`), [preference(NOW, SAID), preference(NOW, DRAFT)]);
+	assert.equal(run.twice, true);
+	assert.deepEqual(holds(s), [`preference: ${NOW}`]);
+}));
+
+test('a rule in the plural and one in the singular are close enough to be shown with each other', using((s) => {
+	const [one, other] = ['Releases go out on Mondays', 'We ship every Monday'];
+	learn(s, typed('a', 1, `Remember: ${one}.`), [preference(one)]);
+	learn(s, typed('a', 2, `Remember: ${other}.`), [preference(other)]);
+	const { run } = learn(s, typed('b', 10, 'From now on releases go out on Thursdays.'));
+	assert.deepEqual([names(run).sort(), run.twice], [[one, other].sort(), true]);
 }));
 
 test('the draft is in the other language, where only the aliases of the record tell: either one brings the other', using((s) => {
@@ -152,19 +164,19 @@ test('another repository is another thing: left alone unless the reply names it'
 	assert.deepEqual(holds(s), [`preference: ${NOW}`, `preference: ${other}`].sort());
 }));
 
-test('in words of its own or in the other language it shares a name or an alias with the record at most, and goes along all the same (K58)', () => {
+test('in words of its own or in the other language it shares a name or an alias with the record at most, and goes along all the same (K58)', async () => {
 	for (const [kind, said, searchTerms, draft, message, change] of [
 		['fact', 'Backups of the Juniper server run at 02:30', ['备份', 'backup time'], 'Juniper is backed up every night at 02:30', 'From now on the Juniper backups run at 03:15.', undefined],
 		['decision', 'Releases go out on Mondays', ['发版日', '周一发版'], '每周一发版', '以后周四发版。', undefined],
 		['preference', 'Write commit messages in English', ['提交信息', '英文提交'], 'Commits are written in English', '提交信息改用中文', true],
-	] as const) for (const both of [true, false]) using((s) => {
+	] as const) for (const both of [true, false]) await using((s) => {
 		learn(s, typed('a', 1, `Remember: ${said}.`), [{ kind, content: said, searchTerms: [...searchTerms] }]);
 		if (both) learn(s, summary('a', 2, 'Key Decisions', draft));
 		learn(s, typed('a', 3, 'Remember: The office has two floors.'), [{ kind: 'fact', content: 'The office has two floors' }]);
 		s.capture({ ...typed('b', 10, message), ...(change ? { change } : {}) });
 		const run = s.beginEvolution('user:b:10')!;
 		assert.deepEqual([said, draft].filter((text) => !names(run).includes(text)), both ? [] : [draft], message);
-		assert.equal(run.twice, both || undefined, 'the paragraph is there when one of them was filed by a heading');
+		assert.equal(run.twice, both || change, 'the paragraph is there when one of them was filed by a heading, or the message names none and two of theirs are shown');
 	})();
 });
 
@@ -285,11 +297,13 @@ test('the paragraph on drafts is in the request of a summary that has some besid
 	};
 	const alone = await ask(summary('a', 1, 'Key Decisions', NOW)), beside = await ask(summary('b', 2, 'Key Decisions', 'Releases go out on Tuesdays', 'The Atlas repository keeps its packages with pnpm in one place'));
 	assert.ok(beside.startsWith(alone));
-	assert.match(beside.slice(alone.length), /^\nDRAFTS: [^\n]+$/u);
-	assert.ok(Buffer.byteLength(beside.slice(alone.length)) <= 600);
+	const [drafts, same] = beside.slice(alone.length + 1).split('\n');
+	assert.match(drafts!, /^DRAFTS: /u);
+	assert.match(same!, /^SAME THING: /u);
+	assert.ok(Buffer.byteLength(drafts!) <= 950 && Buffer.byteLength(same!) <= 700);
 	// A conversation from before what stands now: most lines that may not be learned come from there.
 	learn(s, typed('a', 9, `Remember: ${SAID}.`), [preference(SAID)]);
-	assert.match(await ask(summary('b', 4, 'Key Decisions', NOW.replace('pnpm', 'yarn'))), /\nNEWER: [^\n]+\nTWICE: [^\n]+\nDRAFTS: [^\n]+$/u);
+	assert.match(await ask(summary('b', 4, 'Key Decisions', NOW.replace('pnpm', 'yarn'))), /\nNEWER: [^\n]+\nTWICE: [^\n]+\nDRAFTS: [^\n]+\nSAME THING: [^\n]+$/u);
 	// Prose files no draft, and a message none at all.
 	for (const from of [{ ...summary('c', 3, 'x'), content: `The person and the agent talked. ${NOW}.` }, typed('c', 4, `Remember: ${NOW}.`)]) assert.ok(!(await ask(from)).includes('DRAFTS'));
 }));

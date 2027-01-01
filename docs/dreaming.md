@@ -245,7 +245,7 @@ tick, and the tick does nothing else while learning work is pending.
    yields to learning after one call (the first real one did, when a compaction arrived a second
    after it started) used to wait a full day to resume. Each run's group and call budget and the
    shared spend ceilings stay the same ([#86](https://github.com/btnalit/pi-memory-evolution/issues/86)).
-   A run that ended before its work was done, as the session closed or was switched, as it gave way to learning, as the ceiling for the hour or the day
+   A run that ended before its work was done, as the session closed or was switched or Pi was killed, as it gave way to learning, as the ceiling for the hour or the day
    left it no call, or as you turned down what a question holds while it was asked, is not a completed one: the next is due an hour later, and point 5 does not hold it. What the one
    before had finished is not asked about again. When run after run ends so with nothing answered, as where every session is shorter than
    a call, the wait is 2, 4, 8 hours and so on, up to the usual time between runs. Nor is one whose last call reached no model (no network, a key or a quota gone, or [the host](embedding.md) held it back):
@@ -1025,7 +1025,8 @@ in that order without skipping a line to fit a shorter one; each line is redacte
 bytes, its label included. The block is put together at a session's first prompt and kept for the whole session, an
 empty prompt included, so the front of the prompt stays the same and can be cached. Within the
 session a line only leaves: at once when the person forgets, corrects or undoes it, or takes back
-all the words one said outright rests on; a member a version took out or added shows from the next
+all the words one said outright rests on, or the last of the records an inferred one was found in. Such a line is not in the
+digest either, nor found by recall. A member a version took out or added shows from the next
 session. Turning `habits` or `resident` off empties the block from the next prompt for the rest of
 the session; turning it on waits for the next session.
 

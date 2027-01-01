@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
@@ -554,6 +554,27 @@ test('a record no model answered about is asked about once a week, however often
 	for (let week = 0; week < 12; week++) s.markDreamSeen([m!.id], true, now + week * 7 * day);
 	const { attempts, at } = s.dreamContext().seen.get(m!.id)!;
 	assert.deepEqual([attempts, at], [2, now + 77 * day]);
+}));
+
+// Nothing ends a run whose process is killed. What its store holds at that moment is all the next session has to go by.
+test('a run whose process is killed counts as cut off: the next goes on 1, 2, 4 hours later, not at once', using(async (s, dir) => {
+	seed(dir, atlas());
+	const killed = mkdtempSync(join(tmpdir(), 'pme-killed-')), hour = 3_600_000;
+	try {
+		let from = s, n = 0;
+		for (const wait of [1, 2, 4]) {
+			const at = join(killed, String(++n));
+			let calls = 0;
+			await runDream(from, host, AbortSignal.timeout(5000), { policy: DEFAULT_DREAM_POLICY, complete: async (...a) => { if (!calls++) cpSync(from.stateDir, at, { recursive: true }); return replying(() => [])(...a); } });
+			assert.ok(calls); assert.equal(from.dreamState().cut, undefined, 'the one that ended is not');
+			if (from !== s) from.close();
+			from = new MemoryStore(at);
+			const { lastRunAt, cut, waiting, watermark } = from.dreamState(), due = (h: number) => dreamDue(from, DEFAULT_DREAM_POLICY, Date.parse(lastRunAt!) + h * hour).due;
+			assert.deepEqual([cut, waiting, watermark, due(wait - 0.1), due(wait)], [n, 0, 0, false, true]);
+			const db = openDatabase(join(at, 'memory.sqlite')); try { db.exec("DELETE FROM metadata WHERE key='dream_lease'; DELETE FROM model_calls"); } finally { db.close(); }
+		}
+		from.close();
+	} finally { rmSync(killed, { recursive: true, force: true }); }
 }));
 
 // Offline, or with a key that ran out, just when a run was due: that was the day's run too, and after it came the wait for new sessions.

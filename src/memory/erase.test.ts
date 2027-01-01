@@ -14,6 +14,7 @@ import { KEPT_METADATA, KEPT_TABLES, Overtaken } from './erase.ts';
 import { CommandError } from './command-error.ts';
 import { fingerprint } from './privacy.ts';
 import { BUSY_TIMEOUT_MS } from './limits.ts';
+import { featuresOf } from './search.ts';
 import { openDatabase, type Database } from './sqlite.ts';
 import { passEntries } from '../../scripts/eval-profile/passed.ts';
 import type { CompleteMemory } from '../adapter/pi-api.ts';
@@ -127,7 +128,10 @@ test('the store goes on as a new one: what is said again is learned, dreamed on,
 	lived(s); await dream(s, model());
 	const forgotten = s.readMemories().find((m) => m.status === 'provisional')!;
 	s.act(forgotten.id, 'forget');
+	const kept = featuresOf(forgotten.content);
+	assert.equal(featuresOf(forgotten.content), kept, 'fixture: kept at hand');
 	const mark = Date.parse(s.erase().at), now = new Date(mark).toISOString();
+	assert.notEqual(featuresOf(forgotten.content), kept, 'no longer');
 	// Forgotten before, and blocked: said after, it is learned like anything else.
 	s.capture({ id: 'compact:new:1', scope: '/p', kind: 'summary', content: `## Constraints & Preferences\n- ${forgotten.content}`, createdAt: now });
 	assert.deepEqual(s.readMemories().map((m) => [m.content, m.status]), [[forgotten.content, 'provisional']]);
@@ -313,25 +317,29 @@ test('a dream leaves nothing behind wherever it stands when the memory is erased
 	assert.deepEqual([...seen].sort(), ['0 call(s)', '1 call(s)', '2 call(s)', '3 call(s)'], 'stopped before, between and after its model calls');
 });
 
-test('a dream whose lease another process took ends at its next write; what it cost is counted, where the next goes on from is not its to say', using(async (s, dir) => {
+test('a dream whose lease another process took ends at its next write; what it cost is counted, where the next goes on from is not its to say, whether that one goes on or has ended', async () => { for (const ended of [false, true]) await using(async (s, dir) => {
 	const other = new MemoryStore(dir);
 	try {
 		lived(s);
 		const complete = model();
-		let first = true;
+		let first = true, theirs: object | undefined;
 		const report = await dream(s, async (...args) => {
-			if (first) { first = false; inner(other).prepare("UPDATE metadata SET value=json_set(value,'$.until',0) WHERE key='dream_lease'").run(); assert.ok(other.dreamLease('other-run')); }
+			if (first) {
+				first = false; inner(other).prepare("UPDATE metadata SET value=json_set(value,'$.until',0) WHERE key='dream_lease'").run(); assert.ok(other.dreamLease('other-run')); other.startDreamRun('other-run', {}, Date.now() + 1000);
+				if (ended) { other.finishDreamRun('other-run', {}, new Date().toISOString(), 1, 2); other.dreamLease('other-run', Date.now(), true); }
+				theirs = other.dreamState();
+			}
 			return complete(...args);
 		});
 		assert.equal(complete.calls, 1);
 		assert.deepEqual([report.skipped, report.merged, report.hygiene.duplicates, report.failures], [undefined, 0, 1, ['ended early, another Pi process took over']]);
-		assert.equal(s.dreamState().lastRunAt, undefined);
-		const [run] = s.dreamRuns(1);
+		assert.deepEqual(s.dreamState(), theirs);
+		const run = s.dreamRuns(2)[1];
 		assert.deepEqual([run!.id, run!.finishedAt > 0, run!.data.events], [report.runId, true, 1], 'its own row is closed, with what it did');
 		assert.equal(all(s, "SELECT outcome,charged_usd FROM model_calls")[0]!.outcome, 'done');
-		assert.equal(other.dreamLease('a-third'), false, 'the other run still has the lease');
+		assert.equal(other.dreamLease('a-third'), ended, 'the other run still has the lease');
 	} finally { other.close(); }
-}));
+})(); });
 
 test('wherever a dream loses its lease it ends there, and says that and nothing else', async () => {
 	let writes = Infinity;

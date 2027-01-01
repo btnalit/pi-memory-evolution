@@ -256,7 +256,7 @@ export function versionDrafts(source: Source, scoped: readonly DurableMemory[], 
 	const eligible = (m: DurableMemory) => m.scope === source.scope && m.kind === "project_state" && heuristicDraft(m)
 		&& m.layer === "durable" && !m.feedback && ancestors.has(m.sourceEntryId) && Date.parse(m.updatedAt) <= Date.parse(at);
 	const anchor = (m: DurableMemory): DurableMemory => {
-		const { supersededBy: _previous, ...rest } = m;
+		const { supersededBy: _previous, sameAs: _same, ...rest } = m;
 		return { ...rest, status: "provisional", sourceEntryId: source.id, updatedAt: at, revision: m.revision + 1,
 			evidence: { basis: "summary", method: "local", sourceId: source.id, at } };
 	};

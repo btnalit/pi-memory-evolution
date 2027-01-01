@@ -41,12 +41,17 @@ NEWER: This source is older than the records in input.existing that carry newer:
 
 /** Added only where two of the records shown may say the same thing, one of them a draft filed by its heading (K48). */
 const TWICE_PROMPT = `
-TWICE: One thing may be on record more than once in input.existing, in other words or another language. When this source changes it, change every record that states the old thing: return the claim once for each of them, with the same content, and replaces set to that record's id. A record about another subject is not one of them, however alike its words: another repository, server, file type or kind of text.`;
+TWICE: One thing may be on record more than once in input.existing, in other words or another language. When this source changes it, change every record that states the old thing: return the claim once for each of them, with the same content, and replaces set to that record's id. A record about another subject is not one of them, however alike its words: another repository, server, file type or kind of text. What such a record states besides that, and still holds, is a claim of its own.`;
 
 /** Added only where a summary is shown drafts of its own lines beside other records: some models say nothing of a line that they
  * think may not change what stands, and its draft would stay (K56). */
 const DRAFTS_PROMPT = `
-DRAFTS: The records in input.existing whose evidence.sourceId is this source's own id were filed from its lines before you read it. When such a line says something else than another record in input.existing about the same subject, return the claim twice, with the same content: once with replaces set to the other record's id, and once with replaces set to the draft's id. Do so too when the other record is newer or stronger evidence: leaving the claim out would leave the draft standing beside it, and the host decides which of the two holds.`;
+DRAFTS: The records in input.existing whose evidence.sourceId is this source's own id were filed from its lines before you read it. When such a line says otherwise than another record in input.existing about the same subject, return the claim twice, with the same content: once with replaces set to the other record's id, and once with replaces set to the draft's id. Do so too when the other record is newer or stronger evidence: leaving the claim out would leave the draft standing beside it, and the host decides which of the two holds. That claim says only what is otherwise; whatever else the line states is one more claim, without replaces. Beside a record "Deploys run on Fridays" the draft "Deploys run on Tuesdays, from the build server" gives "Deploys run on Tuesdays" twice and "Deploys run from the build server" once. A draft that says the same as the other record and only adds to it is left as it is.`;
+
+/** Added only where a summary is shown a draft beside another record: the draft was filed by its heading, and may say what that one says
+ * in other words (K68). Left beside it, it would outlast whatever the person does to that one. */
+const SAME_PROMPT = `
+SAME THING: A record in input.existing whose evidence is {"basis":"summary","method":"local"} was filed by its heading before anything was held against it, so another record there may state the very same thing already, in other words or another language. Give each such draft in one more optional key, same, an object from its id to the id of that other record: {"memories":[],"same":{"<draft id>":"<other id>"}}. Only when the other says all that the draft says, so that the draft could go without loss. Not when it is about another subject (another repository, server, file type, job or kind of text), states another value, or says anything more. Name no draft there that you replace.`;
 
 /** Added only for a message that says in passing that something is otherwise now (`Source.change`, K34). */
 const IN_PASSING_PROMPT = `
@@ -132,7 +137,7 @@ export async function evolve(store: MemoryStore, sourceId: string, ctx: Extensio
 			// The shown records to give aliases (aliasRequests): left out when there are none.
 			aliasesFor: undefined as string[] | undefined,
 		};
-		const prompt = PROMPT + (run.source.turns?.length ? QUOTE_PROMPT : "") + (run.candidates.length && store.typedByThem(run.source) ? SAID_AGAIN_PROMPT : "") + (run.newer?.length ? NEWER_PROMPT : "") + (run.twice ? TWICE_PROMPT : "") + (run.drafts ? DRAFTS_PROMPT : "") + (run.source.change ? IN_PASSING_PROMPT : "");
+		const prompt = PROMPT + (run.source.turns?.length ? QUOTE_PROMPT : "") + (run.candidates.length && store.typedByThem(run.source) ? SAID_AGAIN_PROMPT : "") + (run.newer?.length ? NEWER_PROMPT : "") + (run.twice ? TWICE_PROMPT : "") + (run.drafts ? DRAFTS_PROMPT : "") + (run.same ? SAME_PROMPT : "") + (run.source.change ? IN_PASSING_PROMPT : "");
 		const ask = () => { const ids = aliasRequests({ source: run.source, candidates: run.candidates.slice(0, payload.existing.length), aliasLimit: run.aliasLimit }); payload.aliasesFor = ids.length ? ids : undefined; };
 		ask();
 		// Conservative token estimate (limits.ts: one per CJK character, at most three bytes per token
@@ -167,7 +172,7 @@ export async function evolve(store: MemoryStore, sourceId: string, ctx: Extensio
 		const parsed = parseMemoryOutput(result.text);
 		diagnostic = { ...diagnostic, ...parsed.diagnostic };
 		stage = "write_rejected";
-		store.finishEvolution(run, parsed.claims, result.model, diagnostic, { indices: parsed.indices, dropped: parsed.dropped, total: parsed.total }, parsed.aliases, parsed.quotes);
+		store.finishEvolution(run, parsed.claims, result.model, diagnostic, { indices: parsed.indices, dropped: parsed.dropped, total: parsed.total }, parsed.aliases, parsed.quotes, parsed.same);
 		return true;
 	} catch (error) {
 		const code = failureCode(error, signal);

@@ -38,7 +38,7 @@ import { HostTally } from './memory/host-counts.ts';
 import { checkHostScope, promptNormalizer, type NormalizePrompt } from './host-prompt.ts';
 import { changedSomething, dreamDue, habitsUnanswered, runDream, summarize, type DreamReport } from './memory/dream.ts';
 import { active, planHygiene, selectGroups } from './memory/dream-select.ts';
-import { blockOn, residentDropped, residentRows, residentText, withoutBlock, type ResidentRow } from './memory/resident.ts';
+import { blockOn, residentDropped, residentRows, residentText, takenBack, withoutBlock, type ResidentRow } from './memory/resident.ts';
 import { noticeChanges, noticeText, residentNoticeText, type HostNoticeChange } from './memory/profile-notice.ts';
 import { awaiting, member, onProbe } from './memory/profile.ts';
 
@@ -506,13 +506,19 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		const kept = new Set([...frozen.values()].filter((m) => active(m) && hostKeeps("learningFilter", () => keep(m), ctx)).map((m) => m.id));
 		return (m) => isDeepStrictEqual(frozen.get(m.id), m) ? kept.has(m.id) : undefined;
 	};
+	/** Without the habits of which the person has taken back all that said them, which stay on record until dreaming has been by (K11). */
+	const stillSaidOf = (memories: DurableMemory[]): DurableMemory[] => {
+		if (!memories.some((m) => m.habit)) return memories;
+		const byId = new Map(memories.map((m) => [m.id, m])), store = getStore(), notOwn = store.notOwnSessions(), disowned = store.disownedSessions();
+		return memories.filter((m) => !m.habit || !takenBack(m, (id) => byId.get(id), notOwn, disowned));
+	};
 	/** Every record, and the ones the agent may see for one use: all of them, unless the host filters. */
 	const visible = (use: "digest" | "recall", ctx: ExtensionContext): { all: DurableMemory[]; shown: DurableMemory[] } => {
 		const keep = dependencies.filter;
-		if (!keep) { const all = getStore().readMemories(); return { all, shown: all }; }
+		if (!keep) { const all = stillSaidOf(getStore().readMemories()); return { all, shown: all }; }
 		// Frozen copies of the very records the agent would be shown (one database version): the filter
 		// decides, and cannot change what the agent is then shown. They are reused until the next write.
-		const { memories: all, frozen } = getStore().snapshot();
+		const { memories, frozen } = getStore().snapshot(), all = stillSaidOf(memories);
 		// Forgotten and conflicted records are never shown; the filter does not see them (a forgotten
 		// text stays out of the host's hands), and they stay in for recall's own barriers.
 		const shown = all.filter((m) => m.status === "forgotten" || m.status === "conflicted" || hostKeeps("filter", () => keep(frozen.get(m.id)!, use), ctx));

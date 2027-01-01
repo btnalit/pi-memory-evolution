@@ -168,6 +168,7 @@ current code, and holds the sessions each record counts against what was really 
 ```bash
 npm run test:orders                                          # three acts, on three kinds of records and the profile; two to three minutes
 npm run test:orders -- --kind fact --order "say:A, say:B, say:A"
+npm run test:orders -- --depth 4 --acts say:A,late:A,pass:B,talk:A,sum:A,sum:B,undo,forget   # before a release, and with other sets of acts
 ```
 
 What a person says, says in passing, changes, forgets, corrects and undoes about one thing, and what is learned late or from a summary, in

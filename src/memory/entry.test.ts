@@ -560,6 +560,18 @@ test('learning put a new statement in the place of the one an entry rests on: th
 	assert.equal(f.asked.length, 4, 'twice for each statement');
 }));
 
+test('a draft that went into a record as another wording of it is no value it took the place of: the record speaks for its session (K68)', using(async (s) => {
+	work(s, 96, 7);
+	const rule = stated(s, 'u1', 30, '以后每次装依赖都用 pnpm。', 'Use pnpm for every install.');
+	s.capture(said('s2', 20, 'Each install is done with pnpm, whatever it is used for'));
+	const run = s.beginEvolution('compact:s2:20', true)!, draft = run.candidates.find((m) => m.id !== rule.id)!;
+	s.finishEvolution(run, [], 'model', {}, undefined, [], [], [{ id: draft.id, as: rule.id }]);
+	assert.equal(s.readMemories().find((m) => m.id === draft.id)!.sameAs, rule.id, 'fixture');
+	const f = fake([{ ...PNPM, statement: 'Use pnpm for every install' }], () => ({ says: '以后每次装依赖都用 pnpm' }));
+	await dream(s, f);
+	assert.deepEqual(f.asked[0]!.candidates[0]!.records.map((r) => r.text), ['Use pnpm for every install.', 'Use pnpm for every install.'], 'two sessions, one thing');
+}));
+
 test('what the person changed in passing takes the line\'s place: a rule they laid down is a rule still, in the words they changed it with (K59)', async () => {
 	for (const [name, gave, answers, held, passing = 'switch to npm, and see if the tests pass'] of [
 		['the check finds no rule in it, and names the line', true, [{ states: [], replaces: ['e1'] }], 'npm'],

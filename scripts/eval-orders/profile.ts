@@ -90,8 +90,9 @@ export async function playProfile(order: readonly string[], { same, named, each,
 			last = undefined;
 			store.capture({ id, scope: "/p", kind: "user", content: message, createdAt: iso(clock), change: true });
 			const run = store.beginEvolution(id, true)!, on = run.candidates.filter((m) => valueOf(m.content) !== "?");
-			const old = on.find((m) => valueOf(m.content) !== v) ?? on[0];
-			store.finishEvolution(run, old ? [{ kind: old.kind, content: valueOf(old.content) === v ? old.content : text(v), replaces: old.id }] : [], "model");
+			// Told that one thing may stand there twice, a model names each record that says it (K48).
+			const old = on.filter((m) => valueOf(m.content) !== v).slice(0, run.twice ? undefined : 1), changed = old.length ? old : on.slice(0, 1);
+			store.finishEvolution(run, changed.map((m) => ({ kind: m.kind, content: old.length ? text(v) : m.content, replaces: m.id })), "model");
 			// The words lay nothing down by themselves: of a line they turned down it may make one again, or not, and where there was
 			// no line yet, one that finds no rule in them makes none.
 			truth = { ...was, at: clock, lines: was.lines.includes("-") ? [...was.lines, v] : [v, ...(strict && !lines().length ? ["-"] : [])] };
@@ -117,8 +118,10 @@ export async function playProfile(order: readonly string[], { same, named, each,
 }
 
 export interface ProfileSweep { orders: number; wrong: string[] }
-export async function sweepProfile(depth: number, acts: readonly string[] = PROFILE_ACTS): Promise<ProfileSweep> {
+export async function sweepProfile(depth: number, asked: readonly string[] = PROFILE_ACTS): Promise<ProfileSweep> {
 	const result: ProfileSweep = { orders: 0, wrong: [] };
+	// Asked for along with the records, which have acts that this has none of.
+	const named = (act: string) => act.split(":")[0]!, acts = asked.filter((act) => PROFILE_ACTS.some((one) => named(one) === named(act)));
 	const from = async (order: string[]): Promise<void> => {
 		for (const act of acts) {
 			const next = [...order, act];

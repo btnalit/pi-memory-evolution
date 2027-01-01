@@ -1,5 +1,5 @@
 import { openDatabase, type Database } from "./sqlite.ts";
-import { containment, features, mentions } from "./search.ts";
+import { containment, features, featuresOf, foldPlural, forgetFeatures, mentions } from "./search.ts";
 import { BUSY_TIMEOUT_MS, MAX_ALIAS_RECORDS, MAX_CANDIDATES, MAX_CLAIMS, RELATED_CONTAINMENT } from "./limits.ts";
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -13,7 +13,7 @@ import { mergeQuotes, quotesOf, sourceEvidence, validEvidence, validFeedback, va
 import { EVOLUTION_TIMEOUT_MS, LEASE_GRACE_MS, MAX_FAILURES, MAX_OUTPUT_FAILURES, PAUSED_SQL, FAILURE_CODES, REFUSED, ROUTE_CODES, EvolutionError, restUntil, retryAt, type FailureCode } from "./recovery.ts";
 import { CommandError } from "./command-error.ts";
 import { isPathScope } from "./origin.ts";
-import { rejection, salvageable, type DroppedClaim, type RecordAliases, type RecordQuote } from './output.ts';
+import { rejection, salvageable, type DroppedClaim, type RecordAliases, type RecordQuote, type SameThing } from './output.ts';
 import { modelLabel, OUTPUT_PROTOCOL_VERSION, parseDiagnostic, validDiagnostic, type Diagnostic, type DiagnosticReason } from './diagnostics.ts';
 import { SCHEMA_VERSION, SUPPORTED_SCHEMAS } from './limits.ts';
 import { answeredSince, budgetUntil, reserveCall, finishCall, takeNotice, noticeTaken, routeUntil, routeCode, estimatedCost, type CallOptions } from './processing-state.ts';
@@ -22,14 +22,14 @@ import { loadRoutingPolicy, type RoutingPolicy } from './routing-policy.ts';
 import { MAX_ANCESTORS, openWork, versionDrafts } from './versions.ts';
 import { CONFLICT_EXPIRY_MS, DREAM_REVERTED, MAX_DREAM_ATTEMPTS, disowned, type DreamContext } from './dream-select.ts';
 import type { DreamEdit } from './originals.ts';
-import { MAX_KEPT, mergeSeen, seenOf, sessionOfSource, validHabit, validProfile, validSeen, withSeen, type Habit, type Profile, type SeenPair } from './seen.ts';
+import { folded, MAX_KEPT, mergeSeen, seenOf, sessionOfSource, validHabit, validProfile, validSeen, withSeen, type Habit, type Profile, type SeenPair } from './seen.ts';
 import { awaiting, checkProfilePlan, groupHeader, member, onProbe, parseProfileState, probeAfter, probeOf, PROFILE_EVENT_KINDS, recoverClock, restoreStanding, standingOf, undoHeader, undoUnits, validHeader, wentOut, type ProbeOut, type ProfileEventKind, type ProfileHeader, type ProfilePlan, type ProfileState, type Clock } from './profile.ts';
 import { habitId, ownerOf, parseHabitState, sessionDays } from './patterns.ts';
 import { mergeNotice, NOTICE_LINES, parseNoticeMarks, saysSomething, TURNED_DOWN_VERSIONS, type NoticeClock, type NoticeEvent, type NoticeMarks } from './profile-notice.ts';
 import { CJK } from './halves.ts';
 import { dayBook, type SourceDay } from './data-days.ts';
 import { appliesHere } from './resident.ts';
-import { draftsOf, saidAgain, saysNothing, settledOn, stillSaid, withoutRefused, type Refused, type Since, type Typed } from './refused.ts';
+import { cannotBeSame, draftsOf, onlyPasted, sameWords, saidAgain, saysNoMore, saysNothing, settledOn, stillSaid, withoutRefused, type Refused, type Since, type Typed } from './refused.ts';
 import { addHostTotals, parseHostTotals, type HostTotals } from './host-counts.ts';
 import { parseProgramMessages, programMessagesText, withProgramMessage, type ProgramMessages } from './program-messages.ts';
 import { copiesIn, KEPT_METADATA, KEPT_TABLES, Overtaken, parseEraseMark, type Erased, type EraseMark } from './erase.ts';
@@ -73,6 +73,9 @@ export interface DurableMemory {
 	 * summary's state). A progress update nominated for the retired record follows it there. Older
 	 * releases ignore the field and carry it through their edits. */
 	supersededBy?: string;
+	/** With `supersededBy`, and the same id: that record says the very same thing, so this one is another wording of it and gave way to
+	 * no other value (K68, `folded` in seen.ts). Older releases ignore the field and carry it through their edits. */
+	sameAs?: string;
 	/** On a record dreaming merged others into: the records it absorbed (most recent eight). */
 	mergedFrom?: string[];
 	/** On a conflicted record: the records it was found to contradict, when known (at most eight). A
@@ -166,6 +169,8 @@ export interface EvolutionRun {
 	twice?: true;
 	/** Drafts of this summary's own lines are among them, beside other records: what may not be learned has to put its draft away (K56). */
 	drafts?: true;
+	/** A draft filed by its heading is among them, and may say what another says already (K68). */
+	same?: true;
 	outputFailures: number;
 	previousError: FailureCode | '';
 	previousDiagnostic: Diagnostic;
@@ -176,7 +181,9 @@ export interface EvolutionRun {
 	aliasLimit?: number;
 }
 /** A record the person turned down (`MemoryStore.textsActedOn`). */
-interface TurnedDown { was: DurableMemory; at: number; row: number; event: string; read: boolean; undid?: string; /** They forgot everything. */ all?: boolean }
+interface TurnedDown { was: DurableMemory; at: number; row: number; event: string; read: boolean; undid?: string; /** They forgot everything. */ all?: boolean;
+	/** The record stands on, with another text. */ inPlace?: true; /** It went with another: only what says this itself is turned down (`Refused`). */ itself?: boolean;
+	/** That says something else, and was last said then. */ since?: number }
 interface Event {
 	id: string;
 	at: string;
@@ -266,8 +273,10 @@ export type MemoryAction = "correct" | "forget" | "pin" | "unpin" | "conflict" |
 export const MEMORY_KINDS = new Set<MemoryKind>(["fact", "preference", "decision", "project_state"]);
 /** What no summary may change: the person said or settled it, or a tool saw the state. */
 const firm = (m: DurableMemory): boolean => !mayReplace(m, { basis: "summary", method: "model", sourceId: m.sourceEntryId, at: m.updatedAt });
-/** Room for the paragraphs only some requests have (`NEWER_PROMPT`, `TWICE_PROMPT`, `DRAFTS_PROMPT`, `IN_PASSING_PROMPT`), beside the room every call has. */
-const NEWER_PROMPT_BYTES = 300, TWICE_PROMPT_BYTES = 500, DRAFTS_PROMPT_BYTES = 600, CHANGE_PROMPT_BYTES = 900;
+/** Room for the paragraphs only some requests have (`NEWER_PROMPT`, `TWICE_PROMPT`, `DRAFTS_PROMPT`, `SAME_PROMPT`, `IN_PASSING_PROMPT`), beside the room every call has. */
+const NEWER_PROMPT_BYTES = 300, TWICE_PROMPT_BYTES = 500, DRAFTS_PROMPT_BYTES = 950, SAME_PROMPT_BYTES = 700, CHANGE_PROMPT_BYTES = 900;
+/** Of what gave way to a record: how much is looked at when that is turned down, or said again. */
+const MAX_WENT = 24;
 /** How many records are shown with a message that names none of them. */
 const MAX_UNNAMED = 24;
 /** With each line of a summary that was filed as a draft: how many of the records closest to it are shown though the summary does
@@ -276,7 +285,7 @@ const MAX_CLOSEST = 3, MAX_BESIDE = 12;
 /** Filed by a summary's heading as it stood there: no model has held it against what else is on record. */
 const filedByHeading = (m: DurableMemory): boolean => m.evidence?.method === "local";
 /** What of the store a source is learned from with. */
-type Shown = { memories: DurableMemory[] } & Required<Pick<EvolutionRun, "candidates" | "newer" | "unnamed">> & { twice: boolean; drafts: boolean };
+type Shown = { memories: DurableMemory[] } & Required<Pick<EvolutionRun, "candidates" | "newer" | "unnamed">> & { twice: boolean; drafts: boolean; same: boolean };
 const active = (m: DurableMemory) => m.status !== "forgotten" && m.status !== "conflicted";
 /** A Pi session id as `sessionOfSource` reads it out of a source id. */
 const validSession = (session: unknown): session is string => typeof session === "string" && !!session && session.length <= 512 && !/[\u0000-\u001f:]/u.test(session);
@@ -607,6 +616,7 @@ export class MemoryStore {
 			});
 		} catch { throw new CommandError("The memory could not be erased; nothing was deleted. Try again"); }
 		finally { this.db.exec(`PRAGMA secure_delete=${secure ? 'ON' : 'OFF'}`); }
+		forgetFeatures();
 		return { ...done, scrubbed: this.scrub(id), files: copiesIn(this.stateDir) };
 	}
 	/** The second half of the erase `id`: the file rewritten without its free pages, and the log emptied into it.
@@ -718,7 +728,7 @@ export class MemoryStore {
 		if (source.automated || !session || !Number.isFinite(stamp) || this.disownedSessions().has(session)) return;
 		let touched = false;
 		for (const [id, content] of repeats) {
-			const memory = this.get(id);
+			const memory = this.wholeOf(this.get(id));
 			if (!memory || !active(memory) || memory.habit || memory.kind === "project_state" || disowned(memory)) continue;
 			if (this.isBlocked(memory.scope, fingerprint(content))) continue;
 			if (memory.evidence?.basis === "manual_correction" && fingerprint(memory.content) !== fingerprint(content)) continue;
@@ -729,22 +739,22 @@ export class MemoryStore {
 				next = { ...next, reinforcedAt: new Date(stamp).toISOString() };
 			if (next === memory) continue;
 			if (!isMemory(next)) throw new Error("Invalid memory update");
-			this.db.prepare("UPDATE memories SET data=? WHERE id=?").run(JSON.stringify(next), id);
+			this.db.prepare("UPDATE memories SET data=? WHERE id=?").run(JSON.stringify(next), memory.id);
 			touched = true;
 		}
 		if (touched) this.cache.clear();
 	}
 	/** Dreaming retired a record into `id`, which says the same: the sessions it was said in now count for the
 	 * record that stands. No event, like `restate`; an undo of the retirement takes them back (`seenBefore`). */
-	addSeen(id: string, pairs: readonly SeenPair[]): void {
-		this.transaction(() => {
-			const memory = this.get(id);
-			if (!memory || !active(memory) || memory.habit || !pairs.length) return;
-			const next = withSeen(memory, mergeSeen(seenOf(memory), pairs));
-			if (JSON.stringify(next) === JSON.stringify(memory)) return;
-			if (!isMemory(next)) throw new Error("Invalid memory update");
-			this.db.prepare("UPDATE memories SET data=? WHERE id=?").run(JSON.stringify(next), id);
-		});
+	addSeen(id: string, pairs: readonly SeenPair[]): void { this.transaction(() => this.seenToo(id, pairs)); }
+	private seenToo(id: string, pairs: readonly SeenPair[]): void {
+		const memory = this.get(id);
+		if (!memory || !active(memory) || memory.habit || !pairs.length) return;
+		const next = withSeen(memory, mergeSeen(seenOf(memory), pairs));
+		if (JSON.stringify(next) === JSON.stringify(memory)) return;
+		if (!isMemory(next)) throw new Error("Invalid memory update");
+		this.db.prepare("UPDATE memories SET data=? WHERE id=?").run(JSON.stringify(next), id);
+		this.cache.clear();
 	}
 	/** `restored`: where a record that an undo writes back was said (`seenBefore`); any other is said where it was until now. */
 	private record(actor: string, reason: string, after: DurableMemory[], scope: string, profile?: { kind: ProfileEventKind; profile: ProfileHeader; undoes?: string },
@@ -879,9 +889,8 @@ export class MemoryStore {
 			// Blocked, and nothing tells why: a ledger of old forgot it (`blockLegacyForgets`).
 			if (!held.length && !this.textsActedOn().has(hash)) return undefined;
 			// With nothing in its place, and not turned down, dreaming closed it: a conversation from before that still has it. Not so
-			// one that was only held back for what is gone now, or whose place was taken by what the person turned down.
-			const open = (m: DurableMemory) => m.status === "conflicted" || this.beganAfter(source, m)
-				|| !!m.supersededBy && !!this.textsActedOn().get(fingerprint(this.lastOf(m.supersededBy)?.content ?? ""))?.some((g) => !g.all && g.was.scope === m.scope);
+			// one that was only held back for what is gone now.
+			const open = (m: DurableMemory) => m.status === "conflicted" || this.beganAfter(source, m);
 			// One that was only put aside never stood, so what holds against it did not take its place (K44).
 			const aside = held.every((m) => m.status === "conflicted");
 			if (source.kind === "summary" && !source.again?.includes(hash) && !aside && !(instead.length ? instead.every((m) => this.tellsOfLater(source, m)) : held.every(open))) return undefined;
@@ -909,6 +918,28 @@ export class MemoryStore {
 		let by = this.get(id);
 		for (let hops = 0; by && !active(by) && by.supersededBy && hops < 16; hops++) by = this.get(by.supersededBy);
 		return by;
+	}
+	/** What gave way to a record, directly or through others, at most MAX_WENT of it: the other wordings of it first, then the newest.
+	 * `same`: that says what the record itself says. So does the draft of a line that gave way to what learning made of that line. */
+	private wentInto(scope?: string): (id: string) => { m: DurableMemory; same: boolean }[] {
+		const into = new Map<string, DurableMemory[]>();
+		for (const m of this.readMemories(scope)) if (m.supersededBy && !m.habit && !active(m)) (into.get(m.supersededBy) ?? into.set(m.supersededBy, []).get(m.supersededBy)!).push(m);
+		return (id) => {
+			const all: { m: DurableMemory; same: boolean }[] = [], ids = new Map([[id, true]]);
+			for (const [by, same] of ids) {
+				const source = into.has(by) ? this.get(by)?.sourceEntryId : undefined;
+				for (const m of into.get(by) ?? []) if (!ids.has(m.id)) {
+					const one = { m, same: same && (folded(m) || (filedByHeading(m) && m.sourceEntryId === source)) };
+					ids.set(m.id, one.same); all.push(one);
+				}
+			}
+			return all.sort((a, b) => Number(b.same) - Number(a.same) || Date.parse(b.m.updatedAt) - Date.parse(a.m.updatedAt)).slice(0, MAX_WENT);
+		};
+	}
+	/** The record that says what a wording said that went for it (`folded`), or the record itself. */
+	private wholeOf(m: DurableMemory | undefined): DurableMemory | undefined {
+		for (let hops = 0; m && folded(m) && hops < 16; hops++) m = this.get(m.supersededBy!) ?? { ...m, sameAs: undefined };
+		return m;
 	}
 	/** When what a record holds was last said, or held right by the person; not when dreaming last worded it. What a
 	 * summary told was said by the newest thing it tells of, however long after that it was written. */
@@ -939,10 +970,7 @@ export class MemoryStore {
 	 * `again` tells. */
 	private saysWhatWent(source: Source, item: Claim, named: DurableMemory): boolean {
 		if (source.kind !== "summary" || this.tellsOfLater(source, named)) return false;
-		const went: DurableMemory[] = [], ids = new Set([named.id]), replaced = this.readMemories(named.scope).filter((m) => m.supersededBy && !m.habit);
-		for (const id of ids) for (const m of replaced) if (m.supersededBy === id && !ids.has(m.id)) { ids.add(m.id); went.push(m); }
-		// The draft of a line gives way to the record learning makes of that line, which says the same: that did not go.
-		const old = went.filter((m) => !source.again?.includes(fingerprint(m.content)) && this.get(m.supersededBy!)?.sourceEntryId !== m.sourceEntryId);
+		const old = this.wentInto(named.scope)(named.id).filter(({ m, same }) => !same && !source.again?.includes(fingerprint(m.content))).map(({ m }) => m);
 		return old.length > 0 && stillSaid(old, [{ ...named, id: "", content: item.content, searchTerms: item.searchTerms }], named).length > 0;
 	}
 	/** When the person forgot everything in an origin after a time, where that stands. */
@@ -1083,9 +1111,7 @@ export class MemoryStore {
 		// past the 32 most recent, so in any scope with more than 32 records an older one could never
 		// be shown again, and therefore never superseded — only accumulated alongside.
 		const vocabulary = source.kind === "progress" ? undefined : features(source.content);
-		// Every record is held against the source and against each line it filed: its own words are taken apart once.
-		const apart = new Map<string, Set<string>>(), wordsOf = (text: string) => apart.get(text) ?? apart.set(text, features(text)).get(text)!;
-		const nearness = (words: Set<string>, m: DurableMemory) => mentions(words, m.content, m.searchTerms, wordsOf);
+		const nearness = (words: ReadonlySet<string>, m: DurableMemory) => mentions(words, m.content, m.searchTerms, featuresOf);
 		// One said after all a source tells of is shown to it, marked `newer`: what the source says of the same thing is out of date
 		// then, and only the model can tell that it is the same thing (F46).
 		const nameable = (m: DurableMemory) => m.layer !== "pinned" && (source.kind !== "progress" || Date.parse(m.updatedAt) <= Date.parse(source.createdAt)) && (!learnable || learnable(m));
@@ -1104,20 +1130,26 @@ export class MemoryStore {
 		candidates.push(...unnamed);
 		const beside = (found: DurableMemory[], most: number) => { for (const m of found) if (unnamed.length < most && candidates.length < MAX_CANDIDATES) { candidates.push(m); unnamed.push(m); } };
 		const earlier = () => candidates.filter((m) => m.sourceEntryId !== source.id);
-		const closest = (words: Set<string>, among: DurableMemory[]) => among.map((m) => ({ m, near: nearness(words, m) })).filter(({ near }) => near > 0)
+		// "Releases go out on Mondays" and "We ship every Monday" have one word in common, and that in two forms (K69).
+		const plain = new Map<string, Set<string>>(), plainOf = (text: string) => plain.get(text) ?? plain.set(text, new Set([...featuresOf(text)].map(foldPlural))).get(text)!;
+		const closest = (words: ReadonlySet<string>, among: DurableMemory[]) => among.map((m) => ({ m, near: mentions(words, m.content, m.searchTerms, plainOf) })).filter(({ near }) => near > 0)
 			.sort((a,b) => b.near-a.near).slice(0, MAX_CLOSEST).map(({ m }) => m);
 		// Nor does a summary always name what it changes ("Releases were moved to Thursdays"): with each line it filed as a draft
 		// goes what is closest to that line (K53).
-		if (source.kind === "summary") for (const line of scoped.filter((m) => m.sourceEntryId === source.id)) beside(closest(wordsOf(line.content), others()), MAX_BESIDE);
-		// One thing may be on record twice, as it was said and as a summary's draft, and only one of the two be named: left out, the
-		// other would stand beside the change (K48). In words of its own, or in another language, it shares no more than a name or an
-		// alias with the one named: so the drafts closest to each record shown go along, and the model tells (K58).
-		const rest = others(), allWords = ({ content, searchTerms = [] }: DurableMemory) => new Set([content, ...searchTerms].flatMap((text) => [...wordsOf(text)]));
-		beside([...new Set(earlier().flatMap((c) => closest(allWords(c), rest.filter((m) => filedByHeading(m) || filedByHeading(c)))))], unnamed.length + MAX_BESIDE);
+		if (source.kind === "summary") for (const line of scoped.filter((m) => m.sourceEntryId === source.id)) beside(closest(plainOf(line.content), others()), MAX_BESIDE);
+		// One thing may be on record twice, as it was said and as a summary or the model that read it put it, or said twice, and only one
+		// of the two be named: left out, the other would stand beside the change (K48, K69). In words of its own, or in another language, it
+		// shares no more than a name or an alias with the one named: so what is closest to each record shown goes along, and the model tells (K58).
+		const rest = others(), allWords = ({ content, searchTerms = [] }: DurableMemory) => new Set([content, ...searchTerms].flatMap((text) => [...plainOf(text)]));
+		const near = earlier(), named = new Map(near.map((c) => [c, allWords(c)])), theirs = this.typedByThem(source);
+		// Of what the person said only they can change anything.
+		const loose = theirs ? rest : rest.filter((m) => !firm(m));
+		beside([...new Set(near.flatMap((c) => closest(named.get(c)!, firm(c) ? loose : rest)))], unnamed.length + MAX_BESIDE);
 		const before = earlier();
-		const twice = source.kind !== "progress" && before.length > 1 && before.some(filedByHeading);
+		const twice = source.kind !== "progress" && before.length > 1 && (theirs || !before.every(firm));
 		// The recency window, and the older records shown after it: recency-ordered like `scoped`.
-		return { memories: scoped.filter((m, i) => i < MAX_CANDIDATES || candidates.includes(m)), candidates, newer: source.kind === "progress" ? [] : candidates.filter((m) => this.saidSince(source, m)).map((m) => m.id), unnamed: unnamed.map((m) => m.id), twice, drafts: before.length > 0 && before.length < candidates.length };
+		const same = source.kind === "summary" && before.length > 0 && candidates.length > 1 && candidates.some(filedByHeading);
+		return { memories: scoped.filter((m, i) => i < MAX_CANDIDATES || candidates.includes(m)), candidates, same, newer: source.kind === "progress" ? [] : candidates.filter((m) => this.saidSince(source, m)).map((m) => m.id), unnamed: unnamed.map((m) => m.id), twice, drafts: before.length > 0 && before.length < candidates.length };
 	}
 
 	/** A progress source's nominated records, each followed through `supersededBy` to the record that
@@ -1135,8 +1167,8 @@ export class MemoryStore {
 	beginEvolution(id: string, retry: RetryMode = false, timeoutMs = EVOLUTION_TIMEOUT_MS, now = Date.now(), model?: string, call?: CallOptions, learnable?: Learnable): EvolutionRun | undefined {
 		return this.claimSource(id, retry, timeoutMs, now, model, call, learnable) as EvolutionRun | undefined;
 	}
-	/** Whether `beginEvolution` would claim the source for a call to this model now. A yes changes nothing in the
-	 * store; a source that needs no call ends here, as it does there. */
+	/** Whether `beginEvolution` would claim the source for a call to this model now. A yes counts no call and
+	 * claims nothing; a source that needs no call ends here, as it does there, and what its drafts may not say any more goes (`leaveOutWaiting`). */
 	evolutionReady(id: string, retry: RetryMode, model: string, call: CallOptions, learnable?: Learnable, now = Date.now()): boolean {
 		return this.claimSource(id, retry, EVOLUTION_TIMEOUT_MS, now, model, call, learnable, true) === "ready";
 	}
@@ -1179,13 +1211,13 @@ export class MemoryStore {
 			// What the person turned down while it waited is not sent (F34). The stored source keeps it, as they may take
 			// that back before it is learned from. With nothing left to learn it ends here.
 			// So is what was said before they forgot everything.
-			if (source.kind !== "progress" && (this.clearsSince(Date.parse(source.createdAt)).some(({ scope }) => scope === source.scope) || this.leaveOutRefused(source) === "nothing")) {
+			if (source.kind !== "progress" && (this.clearsSince(Date.parse(source.createdAt)).some(({ scope }) => scope === source.scope) || this.leaveOutWaiting(source) === "nothing")) {
 				this.db.prepare("UPDATE sources SET state='done',lease=0 WHERE id=?").run(id);
 				return undefined;
 			}
 			if (model !== undefined) {
 				const bytes = Buffer.byteLength(JSON.stringify(asSent(source))) + (source.change ? CHANGE_PROMPT_BYTES : 0)
-					+ (select().newer.length ? NEWER_PROMPT_BYTES : 0) + (select().twice ? TWICE_PROMPT_BYTES : 0) + (select().drafts ? DRAFTS_PROMPT_BYTES : 0) + select().candidates
+					+ (select().newer.length ? NEWER_PROMPT_BYTES : 0) + (select().twice ? TWICE_PROMPT_BYTES : 0) + (select().drafts ? DRAFTS_PROMPT_BYTES : 0) + (select().same ? SAME_PROMPT_BYTES : 0) + select().candidates
 					.reduce((sum,m) => sum + Buffer.byteLength(JSON.stringify(m)), 0);
 				// The output estimate includes the room evolution reserves for each record this reply is
 				// asked to give aliases, counted on the untrimmed list, so it can only overstate.
@@ -1200,17 +1232,17 @@ export class MemoryStore {
 			timeoutMs = Math.min(timeoutMs, call?.local ? this.policy.localTimeoutMs : this.policy.timeoutMs, retry === true || again ? timeoutMs : Math.max(1, this.policy.sourceTimeMs - Number(row.call_ms)));
 			this.db.prepare(`UPDATE sources SET state='running', attempt=attempt+1, lease=? WHERE id=?`).run(now + timeoutMs + LEASE_GRACE_MS, id);
 			if (source.id !== id) throw new Error("Invalid source identity");
-			const { memories, candidates, newer, unnamed, twice, drafts } = select();
+			const { memories, candidates, newer, unnamed, twice, drafts, same } = select();
 			// The stored diagnostic explains the last completed outcome. Claiming an attempt must not erase it:
 			// a cancelled or interrupted run would otherwise leave a paused source with no recorded reason.
-			return { source, attempt: Number(row.attempt) + 1, generation: this.generation(source.scope), memories, candidates, ...(newer.length ? { newer } : {}), ...(unnamed.length ? { unnamed } : {}), ...(twice ? { twice } : {}), ...(drafts ? { drafts } : {}), timeoutMs, correctOutput,
+			return { source, attempt: Number(row.attempt) + 1, generation: this.generation(source.scope), memories, candidates, ...(newer.length ? { newer } : {}), ...(unnamed.length ? { unnamed } : {}), ...(twice ? { twice } : {}), ...(drafts ? { drafts } : {}), ...(same ? { same } : {}), timeoutMs, correctOutput,
 				outputFailures: Number(row.output_failures), previousDiagnostic: parseDiagnostic(row.diagnostic),
 				previousError: FAILURE_CODES.includes(row.last_error as FailureCode) ? row.last_error as FailureCode : '' };
 		});
 	}
 	finishEvolution(run: EvolutionRun, claims: Claim[], model: string, diagnostic: Diagnostic = {},
 		salvage: { indices: number[]; dropped: DroppedClaim[]; total: number } = { indices: claims.map((_, i) => i), dropped: [], total: claims.length },
-		aliases: readonly RecordAliases[] = [], quotes: readonly RecordQuote[] = []): string {
+		aliases: readonly RecordAliases[] = [], quotes: readonly RecordQuote[] = [], sameThing: readonly SameThing[] = []): string {
 		if (!validDiagnostic(diagnostic)) throw new Error('Invalid memory diagnostics');
 		return this.transaction(() => {
 			const job = this.db.prepare("SELECT state,attempt FROM sources WHERE id=?").get(run.source.id);
@@ -1429,6 +1461,7 @@ export class MemoryStore {
 				else aliasesSetAside++;
 			}
 			if (aliasesSetAside) diagnostic = { ...diagnostic, ignoredAliases: (diagnostic.ignoredAliases ?? 0) + aliasesSetAside };
+			const wordings = this.fold(run, sameThing, after, confirmed);
 			// Shown, measured to be mentioned by this source, and either left standing or explicitly
 			// replaced by identical content: the model saw the record beside fresh evidence about the same
 			// terms and did not contradict it. That is "not disputed by evidence that mentioned it", not
@@ -1465,9 +1498,10 @@ export class MemoryStore {
 			// Judged over the claims the source could have taken: set-aside additions are neither kept nor broken.
 			const considered = salvage.total - ignored - outdated;
 			if (!salvageable(considered, dropped.length)) throw rejection(diagnostic, dropped[0]);
-			const event = this.record("model", `${model}: ${run.source.id}${kept.found || kept.missed ? `; quotes kept=${kept.found}, not found=${kept.missed}` : ""}${weakerConflicts ? `; weaker replacements withheld=${weakerConflicts}` : ""}${dropped.length ? `; invalid claims dropped=${dropped.length} (${dropped[0].reason})` : ""}${ignored ? `; additions set aside=${ignored} (a progress source only updates its nominated records)` : ""}${outdated ? `; out of date=${outdated}` : ""}`, this.standAgain(run.source, [...after.values()], back), run.source.scope, undefined, back);
+			const event = this.record("model", `${model}: ${run.source.id}${kept.found || kept.missed ? `; quotes kept=${kept.found}, not found=${kept.missed}` : ""}${weakerConflicts ? `; weaker replacements withheld=${weakerConflicts}` : ""}${dropped.length ? `; invalid claims dropped=${dropped.length} (${dropped[0].reason})` : ""}${ignored ? `; additions set aside=${ignored} (a progress source only updates its nominated records)` : ""}${outdated ? `; out of date=${outdated}` : ""}${wordings.length ? `; said already=${wordings.length}` : ""}`, this.standAgain(run.source, [...after.values()], back), run.source.scope, undefined, back);
 			// After `record`, so a record this batch also changed is confirmed on top of that change.
 			this.reinforce(confirmed, run.source.createdAt);
+			for (const { into, seen } of wordings) this.seenToo(into, seen);
 			this.db.prepare("UPDATE sources SET state='done',lease=0,failures=0,output_failures=0,retry_at=0,failed_at=0,last_error='',diagnostic=? WHERE id=?")
 				.run(JSON.stringify(diagnostic), run.source.id);
 			// A reply with no claims at all, to a source long enough to hold some, is a receipt that the
@@ -1482,6 +1516,42 @@ export class MemoryStore {
 				considered ? 1 - dropped.length / considered : ignored || empty ? null : 1, counted ? !empty : undefined);
 			return event;
 		});
+	}
+	/** Files a draft that says what another record shown with it says already under that one, as one more wording of it (K68): whatever the
+	 * person then does to that record is done to the thing, however it was worded. The model tells that it is the same; here only what
+	 * cannot be is left out. Nothing is blocked: an undo of this learning brings the draft back, and so does the person, by saying it. */
+	private fold(run: EvolutionRun, pairs: readonly SameThing[], after: Map<string, DurableMemory>, confirmed: Set<string>): { into: string; seen: readonly SeenPair[] }[] {
+		const filed: { into: string; seen: readonly SeenPair[] }[] = [];
+		if (!run.same) return filed;
+		const shown = new Map(run.candidates.map((m) => [m.id, m])), now = (id: string) => after.get(id) ?? this.get(id);
+		// What this source may not teach may be out of use by now: what is filed under it would be gone with it.
+		const stands = (id: string) => { let m = now(id); for (let hops = 0; m?.supersededBy && hops < 16; hops++) m = now(m.supersededBy); return !!m && active(m); };
+		const leadsTo = (from: string, id: string) => { for (let m = now(from), hops = 0; m?.supersededBy && hops < 16; m = now(m.supersededBy), hops++) if (m.supersededBy === id) return true; return false; };
+		const left = (id: string): string => { const m = now(id); return m && folded(m) ? left(m.supersededBy!) : id; }; // no circle: `leadsTo`
+		for (const pair of pairs) {
+			let draft = shown.get(pair.id), whole = shown.get(pair.as);
+			if (!draft || !whole || draft === whole || draft.notMine || whole.notMine || cannotBeSame(draft, whole)) continue;
+			// Where the reply put one of them out of use, for other words or another value, the other goes the same way. One said after this source
+			// does not: it holds, and what the reply says instead gives way to it, without counting as the same, which nobody said of it.
+			const [gone, other] = [draft, whole].map((m) => !active(now(m.id)!)), stays = gone ? whole : draft;
+			if ((gone || other) && run.newer?.includes(stays.id)) {
+				const said = now(now((gone ? draft : whole).id)!.supersededBy ?? "");
+				if (said?.sourceEntryId === run.source.id) after.set(said.id, { ...said, status: "forgotten", updatedAt: run.source.createdAt, revision: said.revision + 1, supersededBy: left(stays.id) });
+				continue;
+			}
+			if (firm(draft)) continue;
+			// Of two that only summaries say, the one said last stands, or the thing would count as said earlier than it was.
+			if (!firm(whole) && (gone || other ? gone : draft.sourceEntryId !== run.source.id && this.saidAt(draft) > this.saidAt(whole))) [draft, whole] = [whole, draft];
+			const { id } = draft, as = whole.id, current = after.get(id) ?? draft;
+			if (!active(current) || leadsTo(as, id) || !stands(as)) continue;
+			after.set(id, { ...current, status: "forgotten", updatedAt: run.source.createdAt, revision: draft.revision + 1, supersededBy: as, sameAs: as });
+			const counted = draft.kind !== "project_state" && whole.kind !== "project_state";
+			filed.push({ into: as, seen: counted ? seenOf(draft) : [] });
+			if (counted && draft.sourceEntryId === run.source.id) confirmed.add(as);
+		}
+		// Where that one was filed under another in turn, it counts for the one that is left.
+		for (const one of filed) { if (confirmed.has(one.into)) confirmed.add(left(one.into)); one.into = left(one.into); }
+		return filed;
 	}
 	/** The texts these changes bring back (`again`) are no longer rejected by any record, nor blocked. `back`: filled with where
 	 * each was said, which is this source alone. */
@@ -2177,8 +2247,16 @@ export class MemoryStore {
 	}
 	/** Whether a text is blocked where a record of `scope` would be written. */
 	textBlocked(scope: string, content: string): boolean { return this.isBlocked(scope, fingerprint(content)); }
+	/** It stands as cut off until it ends (`finishDreamRun`): when its process is killed nothing else says that it ran. */
 	startDreamRun(id: string, data: object, now = Date.now()): void {
-		this.transaction(() => this.db.prepare("INSERT INTO dream_runs(id,started_at,data) VALUES (?,?,?)").run(id, now, JSON.stringify(data)));
+		this.transaction(() => {
+			this.db.prepare("INSERT INTO dream_runs(id,started_at,data) VALUES (?,?,?)").run(id, now, JSON.stringify(data));
+			const was = this.dreamState();
+			this.setDreamState({ ...was, lastRunAt: new Date(now).toISOString(), cut: (was.cut ?? 0) + 1 });
+		});
+	}
+	private setDreamState(state: DreamState): void {
+		this.db.prepare("INSERT INTO metadata VALUES ('dream',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(state));
 	}
 	/** The newest event at selection time: the next run's "new material" counts from here. */
 	historyWatermark(): number { return Number(this.db.prepare("SELECT COALESCE(MAX(rowid),0) AS n FROM events").get()!.n); }
@@ -2197,10 +2275,9 @@ export class MemoryStore {
 	finishDreamRun(id: string, data: object, startedAt: string, watermark: number, waiting: number, now = Date.now(), how: { cut?: boolean; down?: boolean; answered?: boolean } = {}): boolean {
 		return this.transaction(() => {
 			if (!this.db.prepare("UPDATE dream_runs SET finished_at=?,data=? WHERE id=?").run(now, JSON.stringify(data), id).changes) return false;
-			const lease = this.leaseHolder();
-			if (lease && lease.owner !== id) return true;
-			const was = this.dreamState(), cut = ((!how.answered && was.cut) || 0) + 1, down = (was.down ?? 0) + 1;
-			this.db.prepare("INSERT INTO metadata VALUES ('dream',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({ lastRunAt: startedAt, watermark, waiting, ...(how.cut ? { cut } : {}), ...(how.down ? { down } : {}) }));
+			if (this.leaseHolder()?.owner !== id) return true;
+			const was = this.dreamState(); // `cut` counts this run already (`startDreamRun`)
+			this.setDreamState({ lastRunAt: startedAt, watermark, waiting, ...(how.cut ? { cut: how.answered ? 1 : was.cut ?? 1 } : {}), ...(how.down ? { down: (was.down ?? 0) + 1 } : {}) });
 			return true;
 		});
 	}
@@ -2347,8 +2424,7 @@ export class MemoryStore {
 			if (verdict === "incorrect") {
 				// Marked wrong, not set against another record: any earlier partner list no longer applies.
 				this.block(old); next.status = "conflicted"; delete next.conflictsWith;
-				for (const duplicate of this.readMemories(old.scope)) if (duplicate.id !== id && active(duplicate)
-					&& fingerprint(duplicate.content) === fingerprint(old.content)) {
+				for (const duplicate of this.readMemories(old.scope)) if (duplicate.id !== id && active(duplicate) && this.goesWith(duplicate, old)) {
 					this.block(duplicate);
 					const { conflictsWith: _stale, ...rest } = duplicate;
 					changes.push({ ...rest, status: "conflicted", feedback: { ...duplicate.feedback, accuracy: signal }, revision: duplicate.revision + 1 });
@@ -2363,9 +2439,16 @@ export class MemoryStore {
 		const acts = eventIds.flatMap((id) => { const row = this.db.prepare("SELECT scope,data FROM events WHERE id=?").get(id); return row ? [parseEvent(row.data, id, row.scope)] : []; });
 		// What they took away: not a record that only lost its partner in a conflict.
 		const was = acts.flatMap((e) => e.before.filter((m, i): m is DurableMemory => !!m && (e.after[i]!.status === "forgotten" || e.after[i]!.content !== m.content)));
-		const own = new Set(was.map((m) => m.id));
+		const own = new Set(was.map((m) => m.id)), under = this.wentInto();
+		was.push(...was.flatMap((m) => under(m.id).filter((u) => u.same).map((u) => u.m)));
 		const now = acts.find((e) => e.reason === "correct")?.after.find((m) => m.status === "confirmed" && m.evidence?.basis === "manual_correction");
 		return stillSaid(was, [...new Set(was.map((m) => m.scope))].flatMap((scope) => this.readMemories(scope)).filter((m) => active(m) && !m.habit && !own.has(m.id)), now);
+	}
+	/** Whether a record goes with one the person turns down: whoever said it, it has the same words again, or no other words than these
+	 * (K68). What says it in others is shown to the person (`stillSaid`) and left alone: one in three that look like it is another matter,
+	 * and no model may be asked, as it would have to be sent what was just forgotten. */
+	private goesWith(m: DurableMemory, old: DurableMemory): boolean {
+		return fingerprint(m.content) === fingerprint(old.content) || (active(m) && !m.habit && !old.habit && m.layer !== "pinned" && !m.notMine && sameWords(m, old));
 	}
 	act(id: string, type: MemoryAction, value?: string): string {
 		return this.transaction(() => this.acted(id, type, value));
@@ -2390,7 +2473,8 @@ export class MemoryStore {
 			this.block(old);
 			next.suppressedHashes = [...new Set([...(old.suppressedHashes ?? []), fingerprint(old.content)])];
 			for (const duplicate of this.readMemories(old.scope)) {
-				if (duplicate.id !== id && duplicate.scope === old.scope && fingerprint(duplicate.content) === fingerprint(old.content)) {
+				if (duplicate.id !== id && duplicate.scope === old.scope && this.goesWith(duplicate, old)) {
+					if (fingerprint(duplicate.content) !== fingerprint(old.content)) this.block(duplicate);
 					const { conflictsWith: _twin, ...rest } = duplicate;
 					changes.push({ ...rest, status: "forgotten", updatedAt: at, revision: duplicate.revision + 1 });
 				}
@@ -2612,7 +2696,7 @@ export class MemoryStore {
 				const replaced = event.reason === "forget" && !!was?.supersededBy && !(undone ??= this.undoneIn())(event.id);
 				if (was && (was.status !== "forgotten" || replaced) && (m.status === "forgotten" || m.content !== was.content || (live(was) && !live(m)))) {
 					const hash = fingerprint(was.content), read = !live(m) || (typed(m) && !typed(was));
-					(gone.get(hash) ?? gone.set(hash, []).get(hash)!).push({ was, at: Date.parse(event.at), row: Number(row.n), event: event.id, read, ...(all ? { all } : {}), ...(undoing ? { undid: undoing } : {}) });
+					(gone.get(hash) ?? gone.set(hash, []).get(hash)!).push({ was, at: Date.parse(event.at), row: Number(row.n), event: event.id, read, ...(all ? { all } : {}), ...(live(m) ? { inPlace: true as const } : {}), ...(undoing ? { undid: undoing } : {}) });
 				}
 				if (live(m)) gone.delete(fingerprint(m.content));
 				// One that was only on record is back there, and what they did to it before still holds.
@@ -2621,8 +2705,24 @@ export class MemoryStore {
 		}
 		// One learned again from evidence later than that is not turned down any more (F46): only the person brings one back. Not
 		// by what an undo brought back, which keeps its evidence, nor by words they said are not theirs.
-		if (gone.size) for (const m of this.readMemories().filter(this.theirs())) {
-			if (!m.habit && m.evidence) keep(fingerprint(m.content), (g) => g.was.scope !== m.scope || g.at >= Date.parse(m.evidence!.at));
+		const learnt = new Map<string, number>(), text = (m: DurableMemory) => `${m.scope}\n${fingerprint(m.content)}`;
+		if (gone.size) for (const m of this.readMemories().filter(this.theirs())) if (!m.habit && m.evidence) learnt.set(text(m), Math.max(learnt.get(text(m)) ?? 0, Date.parse(m.evidence.at)));
+		const again = (was: DurableMemory, at: number) => at < (learnt.get(text(was)) ?? 0);
+		for (const hash of [...gone.keys()]) keep(hash, (g) => !again(g.was, g.at));
+		// With a thing goes every wording of it (K68), and what it had taken the place of: to forget that it is B does not say that it
+		// is A again (K43). Where they put it right, or took that back, only the wordings the text that went had by then.
+		const acts = [...gone.values()].flat().filter((g) => !g.all && !g.was.habit);
+		const under = acts.length ? this.wentInto() : () => [];
+		const had = ({ was, at }: TurnedDown, went: number) => went <= at && !(was.evidence?.basis === "manual_correction" && went <= Date.parse(was.evidence.at));
+		for (const act of acts) for (const { m, same } of under(act.was.id)) if ((!act.inPlace || (same && had(act, Date.parse(m.updatedAt)))) && !again(m, act.at)) {
+			const hash = fingerprint(m.content);
+			(gone.get(hash) ?? gone.set(hash, []).get(hash)!).push({ ...act, was: m, itself: true, ...(same && had(act, Date.parse(m.updatedAt)) ? {} : { since: this.saidAt(act.was) }) });
+		}
+		// So with what such a record had said before they put it right.
+		const putRight = acts.filter((g) => g.inPlace);
+		if (putRight.length) for (const act of acts) if (!act.inPlace) {
+			const ids = new Set([act.was.id, ...under(act.was.id).map(({ m }) => m.id)]);
+			for (const g of putRight) if (ids.has(g.was.id)) g.since = Math.max(g.since ?? 0, this.saidAt(act.was));
 		}
 		return gone;
 	}
@@ -2637,22 +2737,32 @@ export class MemoryStore {
 			const clear = clears.find((c) => c.scope === was.scope);
 			return clear ? [{ was, at: clear.at, row: clear.row, event: clear.id, read: true }] : [];
 		});
-		return [...this.textsActedOn().values(), went].flat().filter((g) => !g.was.habit && (this.sharedBlocks || g.was.scope === source.scope)
+		// To turn B down takes along the A that it had taken the place of (K43), but not an A they typed after they last said B: that is the last they said.
+		const typed = source.kind === "user" && !source.automated;
+		return [...this.textsActedOn().values(), went].flat().map((g) => typed && g.since !== undefined ? { ...g, at: g.since } : g).filter((g) => !g.was.habit && (this.sharedBlocks || g.was.scope === source.scope)
 			&& (g.at > since || (source.kind === "summary" && !g.all)) && (g.read || g.was.evidence?.basis === "manual_correction") && !this.ofDreaming(g.undid));
 	}
 	/** What the person says in a conversation of the things its summary speaks of that they had turned down, or that had gone
 	 * otherwise (F46): the texts they say again, and the words by which they settle on something else than one they turned down.
 	 * Learning happens later, when what they typed there is no longer at hand. */
 	private saidAgainIn(source: Source, said: () => readonly Typed[]): Pick<Source, "again" | "settled"> {
-		const words = features(source.content), refused = this.refusedOf(source);
-		const gone = [...refused, ...this.readMemories(source.scope).filter((m) => !active(m) && !m.habit)
-			.flatMap((was): Refused[] => { const instead = this.insteadOf(was); return instead.length ? instead.map((now) => ({ was, now, at: this.saidAt(now) })) : [{ was, at: this.saidAt(was) }]; })]
-			.filter(({ was }) => mentions(words, was.content, was.searchTerms) >= RELATED_CONTAINMENT);
+		const refused = this.refusedOf(source), gone = this.goneNear(source, refused);
 		const told = gone.length ? saidAgain(gone, said(), source.content) : [], settled = refused.length ? settledOn(refused, said(), source.content).map(fingerprint) : [];
 		// Said again and then turned down once more, it stays turned down.
 		const still = new Set(gone.filter((g) => !told.includes(g)).map((g) => fingerprint(g.was.content)));
-		const again = [...new Set(told.map((g) => fingerprint(g.was.content)))].filter((hash) => !still.has(hash));
+		// Who says it in one wording says it in all of them.
+		const wordings = told.length ? this.wentInto(source.scope) : () => [];
+		const again = [...new Set(told.filter((g) => !still.has(fingerprint(g.was.content))).flatMap(({ was }) => { const top = this.wholeOf(was)!; return [was, top, ...wordings(top.id).filter((w) => w.same).map((w) => w.m)]; })
+			.map((m) => fingerprint(m.content)))];
 		return { ...(again.length ? { again } : {}), ...(settled.length ? { settled } : {}) };
+	}
+	/** Of what they turned down, and of all that has gone otherwise, what a source speaks of, in any of its wordings. */
+	private goneNear(source: Source, refused: readonly Refused[]): Refused[] {
+		const words = features(source.content), whole = (m: DurableMemory) => this.wholeOf(m)!, other = this.readMemories(source.scope).filter((m) => !active(m) && !m.habit && !(folded(m) && active(whole(m))));
+		const spoken = new Set([...refused.map(({ was }) => was), ...other].filter((was) => mentions(words, was.content, was.searchTerms, featuresOf) >= RELATED_CONTAINMENT).map((was) => whole(was).id));
+		const near = (was: DurableMemory) => spoken.has(whole(was).id);
+		return [...refused.filter(({ was }) => near(was)), ...other.filter(near)
+			.flatMap((was): Refused[] => { const instead = this.insteadOf(was); return instead.length ? instead.map((now) => ({ was, now, at: this.saidAt(now) })) : [{ was, at: this.saidAt(was) }]; })];
 	}
 	/** Whether what a record goes by was the person's: not marked as not theirs, itself or the session it was said in. */
 	private theirs(): (m: DurableMemory) => boolean {
@@ -2661,10 +2771,10 @@ export class MemoryStore {
 	}
 	/** What stands against leaving those out: what the person put in use or said since (`told`: in the conversation itself),
 	 * and what was learned since. */
-	private sinceRefused(source: Source, refused: readonly TurnedDown[], told: readonly Typed[] = []): Since {
+	private sinceRefused(source: Source, refused: readonly (Refused & { row?: number })[], told: readonly Typed[] = []): Since {
 		const mine = (scope: string) => this.sharedBlocks || scope === source.scope;
 		const first = Math.min(...refused.map((g) => g.at)), kept = new Set<string>();
-		for (const row of this.db.prepare("SELECT id,scope,data FROM events WHERE json_extract(data,'$.actor')='manual' AND rowid>=?").iterate(Math.min(...refused.map((g) => g.row))))
+		for (const row of this.db.prepare("SELECT id,scope,data FROM events WHERE json_extract(data,'$.actor')='manual' AND rowid>=?").iterate(Math.min(Number.MAX_SAFE_INTEGER, ...refused.flatMap((g) => g.row ?? []))))
 			for (const m of parseEvent(row.data, row.id, row.scope).after) if (active(m)) kept.add(m.id);
 		const notTheirs = this.disownedSessions(), theirs = this.theirs();
 		const said = this.db.prepare("SELECT data FROM sources WHERE json_extract(data,'$.kind')='user' AND json_extract(data,'$.createdAt')>?").all(new Date(first).toISOString())
@@ -2679,10 +2789,11 @@ export class MemoryStore {
 	 * only what they turned down since is looked at. */
 	private leaveOutRefused(source: Source, said?: () => readonly Typed[]): "some" | "nothing" | undefined {
 		const written = Date.parse(source.createdAt), from = source.from === undefined || !said ? written : Date.parse(source.from);
-		const refused = this.refusedOf(source, from).filter((g) => said || g.at > written);
+		// What they said again there is theirs, in whichever of its wordings they said it and the summary has it (`again`).
+		const refused = this.refusedOf(source, from).filter((g) => said ? !source.again?.includes(fingerprint(g.was.content)) : g.at > written);
 		if (!refused.length) return undefined;
 		// One said before the conversation began may well have its subject spoken of here, and so may a message of the person's.
-		const cut = withoutRefused(refused.map((g) => ({ ...g, itself: g.at <= from || source.kind === "user" })), () => this.sinceRefused(source, refused, said?.()));
+		const cut = withoutRefused(refused.map((g) => ({ ...g, itself: g.itself || g.at <= from || source.kind === "user" })), () => this.sinceRefused(source, refused, said?.()));
 		// The first line of a session's tail is ours: it tells the model what a tail is.
 		const own = source.id.startsWith("tail:") ? source.content.indexOf("\n") + 1 : 0, text = source.content.slice(own), left = cut(text);
 		const turns = source.turns?.map(cut).filter((t) => t.trim());
@@ -2691,14 +2802,28 @@ export class MemoryStore {
 		if (turns?.length) source.turns = turns; else delete source.turns;
 		return saysNothing(left) ? "nothing" : "some";
 	}
+	/** The same for a source that waited. The draft of a line that is left out goes too where it still says what was turned down: no model
+	 * will read that line, so none would ever tell that it is the same thing. */
+	private leaveOutWaiting(source: Source): "some" | "nothing" | undefined {
+		const whole = source.content, left = this.leaveOutRefused(source);
+		if (!left || source.kind !== "summary") return left;
+		const filed = (text: string) => new Set(extractStructuredMemories(text, Infinity).map((claim) => claimId(source.scope, claim.kind, redact(claim.content).trim())));
+		const all = filed(whole), still = filed(source.content), drafts = this.readMemories(source.scope).filter((m) => m.sourceEntryId === source.id && active(m) && filedByHeading(m) && m.layer !== "pinned" && !m.feedback?.accuracy && all.has(m.id) && !still.has(m.id));
+		const refused = drafts.length ? this.refusedOf(source, Date.parse(source.createdAt)).map((g) => g.was) : [];
+		const gone = drafts.filter((m) => refused.some((was) => !cannotBeSame(was, m) && saysNoMore(m, was) && stillSaid([was], [m]).length > 0));
+		if (gone.length) this.record("local", `Turned down since ${source.id}`, gone.map(({ conflictsWith: _stale, ...m }) => ({ ...m, status: "forgotten", updatedAt: new Date().toISOString(), revision: m.revision + 1 })), source.scope);
+		return left;
+	}
 	/** The same for what learning makes of a source (F46): a claim may be in the words of the record again where the source
 	 * was in another language, or said it in quite other words. */
 	private refusing(source: Source): (content: string) => boolean {
 		// What they turned down and said again there (`again`) it may teach, unless they turned it down once more since; and so it
 		// may what they settled on there instead, which shares most words with that.
-		const before = (g: TurnedDown) => g.at <= Date.parse(source.createdAt), settled = (word: string) => !!source.settled?.includes(fingerprint(word));
-		const refused = this.refusedOf(source).filter((g) => !before(g) || !source.again?.includes(fingerprint(g.was.content)))
+		const before = (g: { at: number }) => g.at <= Date.parse(source.createdAt), settled = (word: string) => !!source.settled?.includes(fingerprint(word));
+		const refused: Refused[] = this.refusedOf(source).filter((g) => !before(g) || !source.again?.includes(fingerprint(g.was.content)))
 			.map((g) => ({ ...g, itself: true, ...(before(g) && source.settled ? { settled } : {}) }));
+		// What they type stands again, but not what they only pasted into it (K75).
+		if (source.kind === "user") refused.push(...onlyPasted(() => this.goneNear(source, this.refusedOf(source, 0)).filter(before), { text: source.content, at: Date.parse(source.createdAt) }).map((g) => ({ ...g, itself: true })));
 		if (!refused.length) return () => false;
 		const cut = withoutRefused(refused, () => this.sinceRefused(source, refused));
 		return (content) => cut(content) !== content;
@@ -3041,7 +3166,7 @@ export class MemoryStore {
 		const source = (m: DurableMemory) => (m.evidence?.basis === "manual_correction" ? undefined : sessionOfSource(m.sourceEntryId));
 		const own = (m: DurableMemory, or: (session: string) => boolean) => seenOf(m).filter(([session]) => session === source(m) || or(session));
 		const said = new Map<string, SeenPair[]>(), tidied = event.reason.startsWith("Dream ");
-		if (tidied) for (const { id, supersededBy } of event.after) {
+		for (const { id, supersededBy } of event.after.filter((m) => tidied || folded(m))) {
 			const gone = new Set(seenOf(this.get(id)!).map(([session]) => session)), passed = new Set([id]);
 			for (let by = supersededBy; by !== undefined && !passed.has(by);) {
 				passed.add(by);
@@ -3318,6 +3443,7 @@ function isMemory(value: unknown): value is DurableMemory {
 		&& Number.isFinite(Date.parse(m.createdAt)) && Number.isFinite(Date.parse(m.updatedAt))
 		&& (m.reinforcedAt === undefined || (typeof m.reinforcedAt === "string" && Number.isFinite(Date.parse(m.reinforcedAt))))
 		&& (m.supersededBy === undefined || (typeof m.supersededBy === "string" && !!m.supersededBy && m.supersededBy.length <= 512 && m.supersededBy !== m.id))
+		&& (m.sameAs === undefined || (typeof m.sameAs === "string" && !!m.sameAs && m.sameAs.length <= 512))
 		&& (m.mergedFrom === undefined || (Array.isArray(m.mergedFrom) && m.mergedFrom.length <= 8 && m.mergedFrom.every((id) => typeof id === "string" && !!id && id.length <= 512)))
 		&& (m.conflictsWith === undefined || (Array.isArray(m.conflictsWith) && m.conflictsWith.length <= 8 && m.conflictsWith.every((id) => typeof id === "string" && !!id && id.length <= 512 && id !== m.id)))
 		&& validSeen(m.seen) && validHabit(m.habit)

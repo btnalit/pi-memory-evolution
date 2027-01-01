@@ -35,6 +35,9 @@ export function mergeSeen(a: readonly SeenPair[], b: readonly SeenPair[], limit 
 	return sorted.length <= limit ? sorted : [sorted[0]!, ...sorted.slice(sorted.length - limit + 1)];
 }
 
+/** Whether a record went because the one that stands says the very same thing in other words (`DurableMemory.sameAs`): it gave way to
+ * no other value. */
+export const folded = (m: Pick<DurableMemory, "status" | "supersededBy" | "sameAs">): boolean => m.status === "forgotten" && m.sameAs !== undefined && m.sameAs === m.supersededBy;
 /** A record that went because another says the same, and that one. */
 export interface Gone { id: string; by: string }
 /** What each record gets of those that went for it: where they were said. The one a record went for may have gone in turn,

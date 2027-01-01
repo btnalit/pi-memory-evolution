@@ -7,7 +7,7 @@ import { extractStructuredMemories } from "./extractor.ts";
 import { active, disowned } from "./dream-select.ts";
 import { ungrounded } from "./dream-contract.ts";
 import { quotedIn } from "./quality.ts";
-import { sessionOfSource } from "./seen.ts";
+import { folded, sessionOfSource } from "./seen.ts";
 import { CJK, SMALL, halvesOf, saysNoTo } from "./halves.ts";
 import { appliesOf, GLOBAL, type Applies, type DayBook } from "./data-days.ts";
 import { enough, fold, follow, habitId, HABIT_KINDS, heardOf, isCandidate, latest, CHECK_REST_MS, MAX_CHECK_FAILURES, ownerOf, sessionDays, stated, tidyCheck, turnedDownFrom, turnedDownWith, VOTES, wholly, type Check, type HabitState, type Pattern } from "./patterns.ts";
@@ -349,10 +349,10 @@ function evidenceOf(store: Read, asked: readonly Asked[], c: Counting): { eviden
 	const standing = (p: Pattern) => standingOf(p, c);
 	const cited = new Map(asked.flatMap((a) => standing(a.pattern)).map((m) => [m.id, m]));
 	const edits = [...store.dreamEdits(lineage(cited.keys(), c.byId.values()))], originals = originalsOf([...cited.values()], edits, c.byId);
-	// What dreaming retired was not replaced by learning.
+	// What dreaming retired was not replaced by learning, nor what only said the same in other words.
 	const tidied = new Set(edits.flatMap((e) => e.after.filter((m) => !active(m)).map((m) => m.id)));
 	const older = new Map<string, DurableMemory[]>();
-	for (const m of c.byId.values()) if (m.supersededBy && !tidied.has(m.id)) (older.get(m.supersededBy) ?? older.set(m.supersededBy, []).get(m.supersededBy)!).push(m);
+	for (const m of c.byId.values()) if (m.supersededBy && !tidied.has(m.id) && !folded(m)) (older.get(m.supersededBy) ?? older.set(m.supersededBy, []).get(m.supersededBy)!).push(m);
 	const turnedDown = store.textsTurnedDown(), quotable = store.quotable(), sources = new Map<string, string | undefined>(), quoted = new Set<string>();
 	const source = (id: string) => { if (!sources.has(id)) sources.set(id, store.sourceContent(id)?.content); return sources.get(id); };
 	const typed = store.typedIn();

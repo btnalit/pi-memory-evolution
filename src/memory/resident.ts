@@ -68,11 +68,22 @@ export const appliesHere = (m: DurableMemory, scope: string): boolean =>
 const ownBasis = (m: DurableMemory, get: Lookup): DurableMemory[] =>
 	(m.habit?.cites ?? []).map(get).filter((r): r is DurableMemory => !!r && ownWords(r));
 
+/** Where a record went: itself, or the one at the end of the line of those that took its place. */
+const endOf = (id: string, get: Lookup): DurableMemory | undefined => {
+	let m = get(id);
+	for (let hops = 0; m && !inUse(m) && m.supersededBy && hops < 16; hops++) m = get(m.supersededBy);
+	return m;
+};
+const inUse = (m: DurableMemory): boolean => m.status !== "forgotten" && m.status !== "conflicted";
 /** A habit said outright whose words the person has all taken back since they last kept it with an undo
  * (`heldAt`): forgot, corrected, said were not theirs, or disowned the sessions of (T5 conventions 4
- * and 12). One that cites none of their words is not taken back; dreaming looks at it next run. */
+ * and 12). One that cites none of their words is not taken back; dreaming looks at it next run. Nor is any other habit as long as
+ * one of the records it was found in stands, or what took that one's place; with none left nothing says it any more (K11). */
 export function takenBack(m: DurableMemory, get: Lookup, notOwn: ReadonlySet<string>, disowned: ReadonlyMap<string, string>): boolean {
-	if (m.profile?.basis !== "explicit") return false;
+	if (m.profile?.basis !== "explicit") {
+		const rests = (m.habit?.cites ?? []).map((id) => endOf(id, get));
+		return rests.length > 0 && rests.every((r) => r && !inUse(r)) && !(m.profile?.heldAt && m.profile.heldAt >= rests.map((r) => r!.updatedAt).sort().at(-1)!);
+	}
 	const basis = ownBasis(m, get);
 	if (!basis.length || !basis.every((r) => turnedDown(r, notOwn))) return false;
 	const act = basis.map((r) => turnedDownAt(r, disowned)).sort().at(-1)!;
@@ -101,8 +112,8 @@ export function residentLine(m: DurableMemory, on?: string): string | undefined 
 }
 
 /** The lines a session starts with: the members that apply here, less the inferred ones the person has not said
- * again since they joined (`awaiting`), those being probed and those said outright that they have since taken
- * back; said outright first, then the most sessions, then the most recent (`habit.lastAt`), then by id
+ * again since they joined (`awaiting`), those being probed and those they have since taken back (`takenBack`);
+ * said outright first, then the most sessions, then the most recent (`habit.lastAt`), then by id
  * (convention 1); cut in that order at `RESIDENT_LINES` lines or `RESIDENT_BYTES` bytes, whichever comes
  * first, never skipping one to fit a shorter (convention 4). One said outright carries the day the person last said it
  * (UTC, as everywhere here), so that of two that contradict each other the newer can be told (K6); to the minute where
@@ -136,7 +147,7 @@ export function residentRows(input: ResidentInput): ResidentRow[] {
 
 /** The lines the person has turned down since the block was put together (convention 3): a record they
  * changed since (`touched`: forget, correct, undoing its version) that is no longer a member or no longer
- * applies here; or, said outright, whose words they have all taken back. A line dreaming took out between
+ * applies here; or one they have taken back all of. A line dreaming took out between
  * versions stays until the next session. */
 export function residentDropped(rows: readonly ResidentRow[], get: Lookup, touched: ReadonlySet<string>, scope: string,
 	notOwn: ReadonlySet<string>, disowned: ReadonlyMap<string, string>): Set<string> {
@@ -144,7 +155,7 @@ export function residentDropped(rows: readonly ResidentRow[], get: Lookup, touch
 	for (const row of rows) {
 		const m = get(row.id);
 		if (touched.has(row.id) && (!m || !member(m) || !appliesHere(m, scope))) dropped.add(row.id);
-		else if (row.stated && m && takenBack(m, get, notOwn, disowned)) dropped.add(row.id);
+		else if (m && takenBack(m, get, notOwn, disowned)) dropped.add(row.id);
 	}
 	return dropped;
 }

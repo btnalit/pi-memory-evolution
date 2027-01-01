@@ -24,8 +24,9 @@
  *   tool:X   a tool is seen to make a project state X.
  *   fix:X    the person corrects what stands to X.
  *   forget, wrong, clear (forget everything), undo (the last act that changed anything, all of it), close (dreaming retires it with nothing in its place)
- * What an act takes away it takes away in every wording in use: a summary's draft may stand beside a record that says the same,
- * and the person is told so after a forget.
+ * What an act takes away it takes away in every wording in use, and with all it had taken the place of: to forget that it is B
+ * does not say that it is A again (K43). The person names one record. Only what they said twice themselves, and so stands twice,
+ * they are told of and name as well.
  */
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -77,6 +78,8 @@ interface Truth {
 	touched: number;
 	/** What the person turned down, and when. */
 	down: Map<string, number>;
+	/** When that was last said which one of these went with, as what it had taken the place of: typed after that, it was the last they said. */
+	since: Map<string, number>;
 	/** When they forgot everything, and what was known by then. */
 	cleared: number; known: string[];
 	/** What dreaming put away with nothing left in its place, or went with everything, and when. */
@@ -129,12 +132,18 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 		const claims: Claim[] = !run.source.content.includes(message ?? line) || (others.length && source.kind === "summary" && !run.drafts && !moves) ? []
 			: others.length && (named || run.newer?.length || source.kind === "progress") ? [...(run.twice || source.kind === "progress" ? others : others.slice(0, 1)).map((o) => ({ kind: o.evidence?.method === "local" && source.kind === "summary" ? kind : o.kind, content, replaces: o.id })),
 				...drafts.map((m) => ({ kind: m.kind, content, replaces: m.id }))]
-			// Said again by the person, it is given back as it is (F45); a summary's unchanged fact is not.
-			: same ? (source.kind === "user" ? [{ kind: same.kind, content: same.content, replaces: same.id }] : drafted && same.kind !== kind && same.evidence?.method === "local" ? [{ kind, content, replaces: same.id }] : []) : [{ kind, content }];
-		return store.finishEvolution(run, claims, "model");
+			// Said again by the person, it is given back as it is (F45); a summary's unchanged fact is not. Its draft under the wrong heading is
+			// filed anew only where no other record says it: otherwise a model tells that it is the same thing, as below (11 of 11, two models).
+			: same ? (source.kind === "user" ? [{ kind: same.kind, content: same.content, replaces: same.id }] : drafted && same.kind !== kind && same.evidence?.method === "local" && !(run.same && alike.some((m) => m.evidence?.method !== "local")) ? [{ kind, content, replaces: same.id }] : []) : [{ kind, content }];
+		// Asked for it, a model tells which drafts say what another record says (K68).
+		const twins = !run.same ? [] : run.candidates.filter((m) => m.evidence?.method === "local" && !claims.some((c) => c.replaces === m.id && c.content !== m.content)).flatMap((m) => {
+			const alike = run.candidates.filter((o) => o.id !== m.id && valueOf(o.content) === valueOf(m.content)), other = alike.find((o) => o.evidence?.method !== "local") ?? alike[0];
+			return other ? [{ id: m.id, as: other.id }] : [];
+		});
+		return store.finishEvolution(run, claims, "model", {}, undefined, [], [], twins);
 	};
 
-	let truth: Truth = { value: "-", replaced: [], firm: false, at: 0, touched: 0, down: new Map(), cleared: 0, known: [], closed: new Map(), passing: new Set() }, wanted = ["-"];
+	let truth: Truth = { value: "-", replaced: [], firm: false, at: 0, touched: 0, down: new Map(), since: new Map(), cleared: 0, known: [], closed: new Map(), passing: new Set() }, wanted = ["-"];
 	/** What held before each change that can be undone, and the value it taught. */
 	let last: { events: string[]; filed: Set<string>; truth: Truth; taught?: string; undid?: boolean } | undefined;
 	const seen = new Set<string>();
@@ -149,7 +158,7 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 			}
 			step++; tick();
 			const [what, v] = act.split(":") as [string, string], was = truth, all = inUse().sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)), [standing, ...others] = all;
-			const alike = others.filter((m) => valueOf(m.content) === valueOf(standing!.content));
+			const alike = others.filter((m) => valueOf(m.content) === valueOf(standing!.content) && m.evidence?.basis !== "summary");
 			/** Both what the rules give and what held before are right: nothing in the words tells which was meant. */
 			let either = false;
 			/** A message that waits was typed after they turned this value down, and says it again; or another one, and then only a number tells the two apart. */
@@ -158,7 +167,7 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 			const becomes = (firm: boolean, at: number) => {
 				if (was.value !== v) truth.replaced = was.value === "-" ? [] : [...was.replaced.filter((x) => x !== v), was.value];
 				Object.assign(truth, { value: v, firm: firm || (was.value === v && was.firm), at, touched: 0 });
-				truth.down.delete(v); truth.closed.delete(v); truth.passing.delete(v);
+				truth.down.delete(v); truth.since.delete(v); truth.closed.delete(v); truth.passing.delete(v);
 			};
 			/** Nothing holds any more. */
 			const goes = () => { Object.assign(truth, { value: "-", replaced: [], firm: false, at: 0, touched: 0 }); };
@@ -169,7 +178,7 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 				const at = what === "say" ? clock : clock - 2.5 * HOUR;
 				learn(v, { id: `user:s${step}:m${step}`, kind: "user", createdAt: iso(at) });
 				// What only a summary says gives way to what the person typed, however early.
-				if (at > (was.down.get(v) ?? 0) && at > was.cleared && (at > was.at || !was.firm)) { either = what === "late" && (besideOne(at) || was.passing.size > 0); becomes(true, at); }
+				if (at > (was.down.has(v) ? was.since.get(v) ?? was.down.get(v)! : 0) && at > was.cleared && (at > was.at || !was.firm)) { either = what === "late" && (besideOne(at) || was.passing.size > 0); becomes(true, at); }
 				else if (heard) { either = true; becomes(true, at); }
 			} else if (BRIEF[what]) {
 				const message = BRIEF[what][way === WAYS[0] ? 0 : step % BRIEF[what].length]!.replace("%s", values[v]!), cue = learningCue(message);
@@ -199,13 +208,14 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 				if (!last || (order.length > step && last.taught === last.truth.value && was.value === last.truth.value)) return end({ idle: true });
 				truth = copy(last.truth);
 				// Newest first. Part of it may be refused, as a record changed since, and the person is told: what is left of it is theirs to
-				// forget then, the draft of a line that was put away since, or when it was an undo that they undo, what does not hold.
+				// forget then: the draft of a line that was put away since, or when it was an undo that they undo, what does not hold. Not a
+				// draft that says what holds again: to forget that is to forget the thing.
 				for (const event of last.events) try { store.undo(event); } catch {
-					for (const m of inUse()) if (last.filed.has(m.id) || (last.undid && valueOf(m.content) !== truth.value)) store.act(m.id, "forget");
+					for (const m of inUse()) if (valueOf(m.content) !== truth.value && (last.filed.has(m.id) || last.undid)) store.act(m.id, "forget");
 					// What holds again does so in one wording, and stays turned down in the other.
 					if (last.undid && kind !== "fact" && truth.value !== "-") truth.passing.add(truth.value);
 				}
-				for (const gone of [was.value, last.taught]) if (gone && gone !== "-" && gone !== truth.value) truth.down.set(gone, clock);
+				for (const gone of [was.value, last.taught]) if (gone && gone !== "-" && gone !== truth.value) { truth.down.set(gone, clock); truth.since.delete(gone); }
 				truth.down.delete(truth.value);
 			} else if (!standing) return end({ idle: true });
 			else if (what === "tool") {
@@ -221,12 +231,12 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 				goes(); Object.assign(truth, { cleared: clock, known: [...new Set(store.readMemories().map((m) => valueOf(m.content)))], closed: new Map() });
 			} else if (what === "forget" || what === "wrong") {
 				for (const m of [standing, ...alike]) if (what === "forget") store.act(m.id, "forget"); else store.feedback(m.id, "incorrect");
-				goes(); truth.down.set(was.value, clock);
+				goes(); for (const gone of [was.value, ...was.replaced]) { truth.down.set(gone, clock); if (gone === was.value) truth.since.delete(gone); else truth.since.set(gone, was.at); }
 			} else if (what === "fix") {
 				if (valueOf(standing.content) === v) return end({ idle: true });
 				store.act(standing.id, "correct", text(v));
 				if (alike.length) store.forgetEach(alike.map((m) => m.id));
-				truth.down.set(was.value, clock); truth.down.delete(v); truth.closed.delete(v);
+				truth.down.set(was.value, clock); truth.since.delete(was.value); truth.down.delete(v); truth.since.delete(v); truth.closed.delete(v);
 				Object.assign(truth, { value: v, firm: true, at: clock, touched: 0 });
 			} else throw new Error(`Unknown act ${act}`);
 
@@ -243,7 +253,7 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 		return end({});
 	} catch (error) { return end({ error: error instanceof Error ? error.message : String(error) }); }
 }
-const copy = (t: Truth): Truth => ({ ...t, replaced: [...t.replaced], down: new Map(t.down), closed: new Map(t.closed), passing: new Set(t.passing) });
+const copy = (t: Truth): Truth => ({ ...t, replaced: [...t.replaced], down: new Map(t.down), since: new Map(t.since), closed: new Map(t.closed), passing: new Set(t.passing) });
 
 export interface Sweep { kind: Kind; orders: number; wrong: { order: string[]; ends: Outcome[] }[] }
 /** Plays every order of the acts in each of `sets` up to `depth` steps in each way. One that ends wrong is not gone on from. */

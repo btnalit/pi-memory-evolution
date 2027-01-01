@@ -29,6 +29,10 @@ test('longer orders that used to end wrong', (t) => {
 	for (const order of ['sum:B, say:A, undo, late:A', 'talk:A, again:B, talk:A, again:B', 'sum:B, sum:B, again:A, old:B', 'side:A, past:A, again:B, talk:A, again:B', 'say:A, forget, talk:B']) endsRight(order, ['preference', 'fact', 'project_state']);
 	// What had been replaced goes with everything, and an undo brings back what was only on record as it was. A corrected record is not what its message said.
 	for (const order of ['old:A, say:B, clear, old:A', 'say:A, close, say:B, clear, old:A', 'sum:C, side:A, clear, undo, old:A', 'say:A, fix:B, old:B, forget, late:A']) endsRight(order, ['preference', 'fact', 'project_state']);
+	// They had said A again before they forgot B, and it is learned from only then: A is what they said last, whichever way it had given way to B.
+	for (const order of ['sum:A, fix:B, forget, late:A', 'say:A, fix:B, forget, late:A', 'say:A, say:B, forget, late:A', 'talk:A, say:B, forget, late:A']) endsRight(order, ['preference', 'fact', 'project_state']);
+	// Undone, and undone again, and another conversation has it in other words; three that have it, and it is forgotten once.
+	for (const order of ['talk:A, undo, undo, talk:A', 'talk:A, talk:A, talk:A, forget', 'talk:A, sum:B, sum:B, forget', 'pass:B, talk:A, past:A, forget', 'talk:A, past:A, past:B']) endsRight(order, ['preference', 'fact', 'project_state']);
 	endsRight('sum:A, wrong, sum:B, clear, undo, sum:A', ['fact']);
 	const [facts, states] = (['fact', 'project_state'] as const).map((kind) => actsOf(kind).map((acts) => acts.filter((act) => act.startsWith('tool'))));
 	assert.deepEqual([facts, states], [[[], []], [['tool:A', 'tool:B'], ['tool:A', 'tool:B']]]);

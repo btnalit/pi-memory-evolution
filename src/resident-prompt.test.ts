@@ -187,6 +187,27 @@ test('it is not said where no line is shown, nor by a host, and neither marks it
 	} finally { await f.close(); }
 });
 
+test('once the person has forgotten all that a habit was found in, it is in no prompt, before the next dream as well, with the block or without (K11)', async () => {
+	for (const policy of [undefined, { resident: false }]) {
+		const f = await load(policy);
+		try {
+			const text = 'Should I run the full check before opening a pull request?', has = async () => (await f.prompt(text))?.includes(CHECK.statement) ?? false;
+			assert.equal(await has(), true, `fixture ${JSON.stringify(policy)}`);
+			const cites = await f.store((s) => s.readMemories().find((m) => m.id === f.habit)!.habit!.cites);
+			for (const [n, id] of cites.entries()) {
+				assert.equal(await has(), true, `${n} of ${cites.length} forgotten`);
+				await f.run(`forget ${id}`);
+			}
+			assert.equal(await has(), false);
+			f.newSession('s-next');
+			assert.equal(await has(), false, 'nor in a new session');
+			const last = await f.store((s) => s.history()[0]!.id);
+			await f.run(`undo ${last}`);
+			assert.equal(await has(), true, 'taken back, it may be recalled again');
+		} finally { await f.close(); }
+	}
+});
+
 test('turned off, with habits off, or by a host\'s own default: the system prompt gains nothing', async () => {
 	for (const [policy, options] of [[{ resident: false }], [{ habits: false }], [{ habits: false, resident: true }], [undefined, { policy: { dream: { habits: true } } }]] as [Partial<typeof DEFAULT_DREAM_POLICY> | undefined, Partial<MemoryEvolutionDependencies>?][]) {
 		const f = await load(policy, options);
