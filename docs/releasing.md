@@ -21,6 +21,9 @@ Use Conventional Commit PR titles, such as `fix: retain work evidence` or
   `src/` to `lib/` (`npm run compile`), the files a host gets when it imports the package by name; Pi itself loads the TypeScript source.
   It is a step of its own because every install and pack here runs with `--ignore-scripts`: a plain `npm pack` in a
   fresh checkout leaves `lib/` out.
+- macOS 26 with Node 24, **not required**: `npm run check` and the real-host tests. It is there to show what breaks
+  only on macOS. The gate does not ask for it, its failure leaves the run green, and release verification skips it,
+  so look at the job itself. Nothing runs on Windows.
 
 The final **Quality gate** fails if any prerequisite fails, is cancelled or is skipped.
 `main` requires a PR, an up-to-date successful gate and resolved conversations, with

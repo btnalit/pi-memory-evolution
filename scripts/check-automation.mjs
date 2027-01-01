@@ -34,6 +34,8 @@ for (const event of ['pull_request', 'push', 'workflow_dispatch', 'workflow_call
 assert.equal(ci.jobs.gate.name, 'Quality gate');
 assert.equal(ci.jobs.gate.if, 'always()');
 assert.deepEqual([...ci.jobs.gate.needs].sort(), ['build', 'checks', 'checks_npm_latest', 'integration', 'integration_min_host', 'orders', 'policy']);
+// The macOS lane only tells: outside the gate, its failure leaves the run green, and a release does not wait for it.
+assert.ok(ci.jobs.macos['continue-on-error'] === true && ci.jobs.macos.if === '${{ !inputs.ref }}', 'The macOS lane must not hold up a merge or a release');
 // The documented minimum host must actually be the one exercised, not whatever npm run puts on PATH.
 const minHost = ci.jobs.integration_min_host;
 assert.match(String(minHost.env?.MIN_PI_HOST), /^\d+\.\d+\.\d+$/u, 'Minimum Pi host must be an exact version');
