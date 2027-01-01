@@ -1,7 +1,8 @@
 // A store this release wrote, opened and edited by the last published release, then read back here.
 // Phase 3 adds record fields (`seen`, `habit`, `profile`), metadata (`dream_habits`, F20's `check` in it, `disowned_sessions`,
 // `profile_state`), event fields (`kind`, `profile`, `undoes` on a `profile_undo`), F17's `quotes` on a record, `turns` on a
-// source and the `resident_shown` table, F43's `own` and `votes` in `dream_habits`, F45's message ids in its `heard`, and keeps #120's `notMine`; an older release must
+// source and the `resident_shown` table, F43's `own` and `votes` in `dream_habits`, F45's message ids in its `heard`,
+// F46's `from`, `until`, `again` and `settled` on a source, and keeps #120's `notMine`; an older release must
 // neither refuse the store nor drop what it does not know. A store that was erased (metadata `erased`, `host_counts`) opens there too.
 // Downloads the old release from the npm registry (`npm pack`), so it needs the network; run it in CI.
 import assert from 'node:assert/strict';
@@ -67,7 +68,9 @@ try {
 		const run9 = s.beginEvolution('compact:s9:2');
 		s.finishEvolution(run9, [], 'model', {}, undefined, [], run9.candidates.filter((m) => m.sourceEntryId === 'compact:s9:2').map((m) => ({ id: m.id, text: 'squash the fixups before merging' })));
 		s.traceResident('s8', [{ habit: 'h', pattern: 'k' }]);
-		s.capture(said('s8', 1, 'Keep each commit to one change (s8).'), { turns: ['keep each commit to one change, again'] });
+		// What the host knows of the conversation it tells of (F46). The two lists take a forget first; here they are put in.
+		s.capture(said('s8', 1, 'Keep each commit to one change (s8).'), { turns: ['keep each commit to one change, again'], earliest: () => Date.parse(day(2)), latest: () => Date.parse(day(1.5)) });
+		s.db.prepare("UPDATE sources SET data=json_set(data,'$.again',json_array('0a'),'$.settled',json_array('0b')) WHERE id='compact:s8:1'").run();
 		// F43: two rules the person laid down; the check answers about one of them, about the other only once.
 		for (const [session, rule] of Object.entries(RULES)) {
 			s.capture({ id: `user:${session}:5`, scope: '/p', kind: 'user', content: rule, createdAt: day(5) });
@@ -136,6 +139,7 @@ try {
 		// It reads a source that keeps the person's turns (and would learn from it), here put back unlearned.
 		const oldRun = old.beginEvolution('compact:s8:1');
 		assert.deepEqual(oldRun.source.turns, ['keep each commit to one change, again'], `${OLD} reads a source that keeps the person's turns`);
+		assert.ok(oldRun.source.from < oldRun.source.until && oldRun.source.until < oldRun.source.createdAt, `${OLD} reads one with the times of its conversation`);
 		old.failEvolution(oldRun, 'cancelled');
 		old.act(ids.plain, 'correct', 'Run the full test suite before a PR.');
 		// It corrects a record that carries the person's words: it does not know them, and carries them through.
@@ -174,7 +178,10 @@ try {
 		assert.ok(recall(() => s.readMemories(), 'squash fixups before merging').selected.some((m) => m.id === ids.corrected), 'and recall finds it');
 		s.act(ids.corrected, 'pin');
 		assert.equal(s.readMemories().find((m) => m.id === ids.corrected).quotes, undefined, 'the next write here drops the quotes');
-		assert.deepEqual(s.beginEvolution('compact:s8:1').source.turns, ['keep each commit to one change, again'], 'and the turns of a source not learned yet');
+		const { turns, from, until, again, settled } = s.beginEvolution('compact:s8:1').source;
+		assert.deepEqual(turns, ['keep each commit to one change, again'], 'and the turns of a source not learned yet');
+		assert.ok(from < until, 'and its times');
+		assert.deepEqual([again, settled], [['0a'], ['0b']], 'and what they said again there');
 		s.act(ids.habit, 'forget');
 		assert.ok(byId.get(ids.brief).notMine, 'the notmine stamp survives');
 		assert.deepEqual([...s.disownedSessions().keys()], ['bot'], 'the marked sessions survive');
@@ -211,7 +218,7 @@ try {
 		const { counts, droppedHeaders } = s.health().host;
 		assert.deepEqual([counts.onDigestTimeout?.n, droppedHeaders.reserved], [2, ['cookie']], "and so is what went wrong with the host's callbacks");
 	} finally { s.close(); }
-	console.log(`PASS: a store with seen, habit, profile, notMine, quotes, turns, resident_shown, dream_habits, disowned_sessions, profile_state and profile events survives ${OLD} reading and editing it, and opens there once erased.`);
+	console.log(`PASS: a store with seen, habit, profile, notMine, quotes, turns, the times of a conversation, resident_shown, dream_habits, disowned_sessions, profile_state and profile events survives ${OLD} reading and editing it, and opens there once erased.`);
 } finally {
 	rmSync(dir, { recursive: true, force: true });
 }

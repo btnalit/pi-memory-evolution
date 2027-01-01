@@ -157,13 +157,14 @@ reply of nothing but additions completes the source with no change, and the rout
 it neither way. Rejecting such replies cost a correction, then other models, then the source — five
 calls on one in 0.6.0 — to end where setting them aside ends: nothing written. A
 **refusal on the store's own authority** — a pinned record (`pinned_replaces`), another origin's
-record (`origin_replaces`), a record already newer than the source (`newer_replaces`), or model
+record (`origin_replaces`), a record already newer than what a tool saw (`newer_replaces`), or model
 output that still redacts to a placeholder — is not correctable: the same evidence is refused
 however often it is offered, so it stays `write_rejected` and stops the source rather than burning
 the budget, and `/memory status` shows the reason. The first three are withheld from the model
-before it is asked — what is shown is what may be named — so a source captured before a newer one
-in the same scope but processed after it is simply not offered the record the newer one rewrote;
-the refusal remains as defence in depth. The last is a deliberate refusal to retry rather than an
+before it is asked — what is shown is what may be named — so a tool's observation processed after
+a newer one in the same scope is simply not offered the record the newer one rewrote;
+the refusal remains as defence in depth. A message or a summary is offered such a record, marked `newer`: a claim
+that names it is out of date and is dropped without an error ([design](design.md)). The last is a deliberate refusal to retry rather than an
 inability: a correction would resend the same unredacted source to another call and, because
 `invalid_output` permits cross-provider fallback, to another vendor. One exposure and a stop is
 the cheaper outcome.

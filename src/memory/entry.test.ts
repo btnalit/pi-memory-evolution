@@ -8,7 +8,7 @@ import { MemoryStore, type DurableMemory, type Source } from './memory-store.ts'
 import { DEFAULT_DREAM_POLICY } from './dream-policy.ts';
 import { openDatabase } from './sqlite.ts';
 import { runDream, summarize } from './dream.ts';
-import { aboutLine, askNow, departs, ENTRY_PROMPT, entryInput, failed, HELD, hopeless, judgeEntries, MAX_CHECK_SESSIONS, testimony, type EntryLine, type Evidence, type Reader } from './entry.ts';
+import { aboutLine, askNow, departs, ENTRY_PROMPT, entryCall, entryInput, failed, HELD, hopeless, judgeEntries, MAX_CHECK_SESSIONS, testimony, type EntryLine, type Evidence, type Reader } from './entry.ts';
 import { countPattern, habitId, HABIT_PROMPT, KEPT_WORDING, MAX_CHECK_FAILURES, parseHabitState, type Pattern } from './patterns.ts';
 import { member, type Asked } from './profile.ts';
 import { dayBook, GLOBAL } from './data-days.ts';
@@ -819,6 +819,25 @@ test('a record the person corrected speaks with what they typed, not with the me
 	assert.deepEqual(found.rows.map((r) => [r.text, r.message, r.own]), [[fixed.content, fixed.content, fixed.id]]);
 });
 
+test('within a session the record with the person\'s own words speaks before a summary\'s that is closer to the wording', () => {
+	const line = 'Run the tests before every push', theirs = record('Tests run before a push', 'a', 1, { sourceEntryId: 'user:a:1', evidence: { basis: 'user_statement', method: 'model', sourceId: 'user:a:1', at: `${DAY(1)}T10:00:00.000Z` } }), summed = record(line, 'a', 2);
+	for (const standing of [[theirs, summed], [summed, theirs]])
+		assert.deepEqual(testify(line, [['a', 1]], standing, reader(standing, {}, { source: () => 'Always run the tests before a push.' })).rows.map((r) => [r.own, r.message]), [[theirs.id, 'Always run the tests before a push.']]);
+});
+
+test('a statement the person turned down with two lines is read from the later time on', () => {
+	const rule = 'Ship on Tuesday', at = (day: number) => `${DAY(day)}T10:00:00.000Z`;
+	const m = record(rule, 'a', 1, { createdAt: at(1), sourceEntryId: 'user:b:9', evidence: { basis: 'user_statement', method: 'model', sourceId: 'user:b:9', at: at(9) }, seen: [['a', DAY(1)], ['b', DAY(9)]] });
+	const messages = [{ id: 'user:a:1', at: at(1), content: 'Ship on Tuesday, always.' }, { id: 'user:a:5', at: at(5), content: 'Ship on Tuesday as well.' }];
+	const store = { dreamEdits: () => [], textsTurnedDown: () => new Set<string>(), quotable: () => () => true, sourceContent: (id: string) => ({ content: messages.find((x) => x.id === id)?.content ?? 'Ship on Tuesday, I said.' }),
+		typedIn: () => (session: string) => messages.filter((x) => x.id.startsWith(`user:${session}:`)) } as unknown as Parameters<typeof entryCall>[0];
+	const off = (day: number): Pattern => ({ key: `k${n++}`, owner: 'local', statement: 'Ship early in the week', cites: [m.id], state: 'dismissed', dismissedAt: at(day) });
+	const shown = (...days: number[]) => { const p = asked(rule, [m], {}, { own: true }); const c = { state: { patterns: [...days.map(off), p.pattern] } as never, byId: new Map([[m.id, m]]), notOwn: new Set<string>(), book };
+		return [...[...entryCall(store, [p], c, () => {})!.candidates.values()][0]!.rows.values()].map((r) => r.message); };
+	const last = 'Ship on Tuesday, I said.';
+	assert.deepEqual([shown(3), shown(3, 7), shown(7, 3)], [['Ship on Tuesday as well.', last], [undefined, last], [undefined, last]]);
+});
+
 test('what a record said before the person corrected it, merged by dreaming or not, is nobody\'s any more', () => {
 	const a = record('Run the tests before a merge', 'a', 1), b = record('Run the tests before a push', 'b', 2, { seen: [['b', DAY(2)]] });
 	const merged = { ...a, content: 'Run the tests before a merge and a push', seen: [['a', DAY(1)], ['b', DAY(2)]] as [string, string][] };
@@ -885,6 +904,10 @@ test('the room is shared: at most forty records each, the first three always, th
 	const long = `${'We looked at the parser again today. '.repeat(20)}\nWrite the plan first.\nJust this time.\n${'The lexer can wait until Monday. '.repeat(20)}`;
 	const cut = [...entryInput([{ asked: a, evidence: { rows: [{ ...rows[0]!, own: 'x', message: long }], silent: [] } }], []).input.matchAll(/"message":"([^"]*)"/gu)][0]![1]!;
 	assert.ok(cut.length <= 600 && cut.includes('Write the plan first. … Just this time.'), cut);
+	// Nor does a line that was cut short leave room for another (F47).
+	const lines = Array.from({ length: 12 }, (_, i) => `Write the plan first for part ${i}, ${'and mind the parser, the lexer and the printer '.repeat(6)}`).join('\n');
+	const filled = [...entryInput([{ asked: a, evidence: { rows: [{ ...rows[0]!, own: 'x', message: lines }], silent: [] } }], []).input.matchAll(/"message":"([^"]*)"/gu)][0]![1]!;
+	assert.ok(filled.length > 500 && filled.length <= 600, `${filled.length}`);
 	const own = rows.map((r, i) => i === 5 ? { ...r, own: 'x', message: 'Write the plan first, always.' } : r);
 	assert.ok([...entryInput([{ asked: a, evidence: { rows: own, silent: [] } }], []).candidates.get('c1')!.rows.values()].some((r) => r.own));
 	// With every session judged: theirs comes before the newest when they said it again since; what they typed another time does too (F45).
@@ -1153,8 +1176,8 @@ test('a line of the profile the person forgot or corrected comes back when they 
 		['reworded by a correction, which a later session says', async (s, h) => { const typed = 'Vault envelopes always live in the blue Harbor drawer'; s.act(h.line().id, 'correct', typed); h.say('Toner comes from Lumen', 'Remember: toner comes from Lumen.'); s.capture(said('m', 0, typed)); await h.later(1); assert.ok(entries(s).some((m) => m.content === typed), 'as they typed it'); }, true],
 		['forgotten, only summaries say it, in five sessions', async (s, h) => { s.act(h.line().id, 'forget'); await h.later(1);
 			for (let i = 0; i < 5; i++) { s.capture(said(`m${i}`, 0, `The vault envelope is kept in the blue Harbor drawer (${i}).`)); await h.later(4); } }, false],
-		// The same words are not learned again once forgotten, whoever says them; taking the forget back is the way then (docs/usage.md).
-		['forgotten, laid down again word for word', async (s, h) => { const { id, content } = h.line(); s.act(id, 'forget'); await h.later(1); h.say(content, `I was wrong. From now on: ${content}.`); await h.later(2); }, false],
+		// The same words count as well as others (F46).
+		['forgotten, laid down again word for word', async (s, h) => { const { id, content } = h.line(); s.act(id, 'forget'); await h.later(1); h.say(content, `I was wrong. From now on: ${content}.`); await h.later(2); }, true],
 	];
 	for (const [what, steps, back] of cases) await using(async (s) => {
 		let now = Date.now();

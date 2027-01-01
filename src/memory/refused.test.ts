@@ -4,17 +4,17 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MemoryStore, type DurableMemory } from './memory-store.ts';
-import { saysNothing, withoutRefused } from './refused.ts';
+import { draftsOf, saidAgain, saysNothing, settledOn, withoutRefused, type Typed } from './refused.ts';
 
 // F34, invariant I18: what the person forgot, corrected or undid is not learned again from a summary of the conversation
-// that still holds it. First the text alone, then what the store does with it; src/forgotten-summary.test.ts has the
+// that still holds it, nor of a new one in which they did not say it again (F46). First the text alone, then what the store does with it; src/forgotten-summary.test.ts has the
 // same through the whole extension.
 
 const record = (r: string | { content: string; searchTerms: string[] }) => (typeof r === 'string' ? { content: r } : r) as DurableMemory;
 type Records = Parameters<typeof record>[0][];
 /** `text` without what says again one of `refused`, all turned down at 10. */
-const left = (refused: Records, text: string, { records = [], said = [] }: { records?: Records; said?: { text: string; at: number }[] } = {}) =>
-	withoutRefused(refused.map((r) => ({ was: record(r), at: 10 })), () => ({ records: records.map(record), said }))(text);
+const left = (refused: Records, text: string, { records = [], inUse = [], learned = [], said = [], itself, settled }: { records?: Records; inUse?: Records; learned?: Records; said?: Typed[]; itself?: boolean; settled?: (word: string) => boolean } = {}) =>
+	withoutRefused(refused.map((r) => ({ was: record(r), at: 10, ...(itself ? { itself } : {}), ...(settled ? { settled } : {}) })), () => ({ records: records.map(record), inUse: inUse.map(record), said, learned: learned.map((r) => ({ was: record(r), at: 11 })) }))(text);
 
 test('a line that says again what was turned down goes: reworded, in another language, or by its number alone', () => {
 	const PORT = 'Database port is 7444.', MYSQL = 'The project database is MySQL.', POSTGRES = 'The project database is Postgres.', NPM = 'Use npm to install dependencies.';
@@ -103,6 +103,123 @@ test('what the person said again themselves stays, from then on and as far as th
 	assert.equal(left(['The database port is 7444.'], '- Database port is 7444', { said: [{ text: 'The database port moved.', at: 11 }] }), '', 'without the number');
 });
 
+test('from a conversation that began after, only what says the thing itself goes, unless they said it there, something in use is closer, or it was learned again since', () => {
+	const PORT = 'The staging database listens on port 7444.', NPM = 'Use npm to install the packages of Atlas.', itself = true;
+	for (const [refused, line, goes] of [[PORT, 'The staging database on port 7444 was restarted', true], [PORT, 'The staging database runs Postgres', false], [PORT, 'The staging database listens on port 7445', false], [PORT, 'Port 7444 is taken', false],
+		[NPM, 'Atlas installs its packages with npm', true], [NPM, 'Atlas installs are slow', false], [NPM, 'Never use npm to install the packages of Atlas', true]] as const)
+		assert.equal(left([refused], `- ${line}`, { itself }), goes ? '' : `- ${line}`, line);
+	const line = '- Packages of Atlas are installed with npm';
+	assert.equal(left([NPM], line, { itself, said: [{ text: "Let's go back to npm for the packages.", at: 11 }] }), line);
+	assert.equal(left([NPM], line, { itself, said: [{ text: "Let's go back to npm for the packages.", at: 9 }] }), '');
+	const LAPTOPS = 'Use npm to install the packages of Atlas on laptops and servers.', nightly = '- Packages of Atlas are installed with npm in the nightly build';
+	assert.equal(left([LAPTOPS], nightly, { itself }), '');
+	assert.equal(left([LAPTOPS], nightly, { itself, inUse: ['The nightly build installs the packages of Atlas with npm.'] }), nightly);
+	assert.equal(left([LAPTOPS], nightly, { itself, inUse: ['Use yarn to install the packages of Atlas on laptops and servers.'] }), '', 'in use all along, and no closer');
+	// Where only a name tells two values apart, a record learned since is that one only with every word of it.
+	assert.equal(left([NPM], line, { itself, learned: ['Use npm to install all the packages of the Atlas repository.'] }), line);
+	assert.equal(left([NPM], line, { itself, learned: ['Use pnpm to install the packages of Atlas.'] }), '');
+	assert.equal(left([PORT], '- Staging database port: 7444', { itself, learned: ['On port 7444 the staging database accepts connections.'] }), '- Staging database port: 7444');
+});
+
+test('a line is theirs when they settled on it, in however few words; not by a remark with its subject in it, a question, or a step at hand', () => {
+	const HOST = 'The staging database runs on host alpha', SHORT = 'Install packages with npm', NPM = 'Install packages with npm in the Atlas repository', npm = '- Packages of the Atlas repository are installed with npm', pnpm = '- Install packages with pnpm in the Atlas repository';
+	const PORT = 'The staging database listens on port 7443', port = '- Port 7443 is where the staging database listens', ZH = '提交信息用中文写';
+	for (const [refused, line, text, stays] of [
+		[NPM, npm, '还是用 npm 吧', true], [NPM, npm, "let's go back to npm", true], [NPM, npm, 'We install packages with npm in this repository', true],
+		[NPM, npm, 'npm install 报错了', false], [NPM, npm, '看看 Atlas repository 的日志', false], [NPM, npm, 'Atlas repository 的测试改到 CI 里跑', false], [NPM, npm, '现在 Atlas repository 用什么装 packages？', false], [NPM, npm, '这次先用 npm 装一下', false], [NPM, npm, '改用 pnpm', false],
+		// With an errand in the same sentence, which says nothing of what was settled on.
+		[NPM, npm, '改回 npm，然后跑一下测试，看看日志', true], [NPM, pnpm, '改用 pnpm，把锁文件改成新的', true], [NPM, pnpm, '改回 npm，然后跑一下测试', false],
+		[NPM, pnpm, '改用 pnpm', true], [NPM, pnpm, "we're on pnpm now, in CI too", true], [NPM, pnpm, '看看 Atlas repository 的日志', false],
+		[PORT, port, '端口还是 7443', true], [PORT, port, '7443 端口被占了', false], [PORT, port, 'staging database 连不上', false],
+		[HOST, '- The staging database runs on host alpha behind the VPN', '以后都走 VPN', false], [HOST, '- The staging database runs on host alpha behind the VPN', 'we moved back to alpha', true],
+		[NPM, '- Packages of Atlas are installed with npm, the logs are kept', '以后 logs 都放到 /var/log', false],
+		// The line itself, word for word, however little it has of the record.
+		['The staging server of the shop runs on branch release', "- The shop's staging server has branch main", "The shop's staging server has branch main.", true],
+		// What the line says beyond the record (the repository here) is not the choice, and another file or number is another thing.
+		[SHORT, npm, '以后 Atlas 的日志放到 /var/log', false], [SHORT, npm, "let's move the Atlas repository to GitLab", false], [SHORT, npm, 'Atlas 还是用 npm', true], [SHORT, '- In the Atlas repository packages are installed with pnpm', 'switch Atlas to pnpm', true],
+		// Few words: all but one are no more than its subject.
+		[ZH, '- 写提交信息用中文', '改回中文', true], [ZH, '- 写提交信息用中文', '提交信息写短一点', false],
+	] as const) for (const itself of [true, false]) assert.equal(left([refused], line, { itself, said: [{ text, at: 11 }] }), stays ? line : '', `${refused} / ${line} / ${text}`);
+});
+
+test('a word they settled on lets a line through that is close to what they turned down, unless it says all of that, or its number', () => {
+	const settled = (word: string) => word === 'replica' || word === 'pnpm', kept = (refused: string, line: string) => left([refused], line, { itself: true, settled }) === line;
+	assert.equal(kept('Install packages with npm in the Atlas repository', 'Install packages with pnpm in the Atlas repository'), true);
+	assert.equal(kept('Install packages with npm in the Atlas repository', 'Install packages with yarn in the Atlas repository'), false);
+	assert.equal(kept('Install packages with npm', 'Install packages with npm, not pnpm'), false);
+	assert.equal(kept('The staging database listens on port 7443', 'The replica of the staging database has port 7443'), false);
+});
+
+test('the words they settled on are looked for in what was written down of it, and not where that lacks the file or number they named', () => {
+	const on = (text: string, written: string) => settledOn([{ was: record('Install packages with npm in the Atlas repository'), at: 10 }], [{ text, at: 11 }], written);
+	assert.deepEqual([on('改用 pnpm', '- Atlas 仓库改用 pnpm 装包'), on('改用 pnpm', '- 看了日志'), on('看看 pnpm', '- pnpm 的日志')], [['pnpm'], [], []]);
+	assert.deepEqual(on('以后 Nimbus 的日志放到 /var/log', '- Nimbus 用 npm 装包'), []);
+	assert.ok(on('以后 Nimbus 的日志放到 /var/log', '- Nimbus 的日志放到 /var/log').includes('nimbus'));
+});
+
+test('a message learned from by itself keeps no line with another value than it names', () => {
+	const WALRUS = 'The Lisbon rack is called walrus.', NPM = 'Install packages with npm in the Atlas repository.';
+	for (const itself of [true, false]) for (const [refused, line, text, keeps] of [
+		[WALRUS, WALRUS, 'The Lisbon rack is called narwhal.', false],
+		[WALRUS, WALRUS, 'Remember: The Lisbon rack is called narwhal.', false],
+		[WALRUS, WALRUS, 'Remember: the rack in Lisbon is called walrus after all.', true],
+		[NPM, NPM, 'Remember: the Atlas repository installs its packages with npm.', true],
+		[NPM, NPM, 'Remember: the Atlas repository installs its packages with pnpm.', false],
+		[NPM, 'Packages of Atlas are installed with pnpm.', 'From now on use pnpm.', true],
+	] as const) assert.equal(left([refused], line, { itself, said: [{ text, at: 11, kept: true }] }), keeps ? line : '', `${itself} ${text}`);
+});
+
+test('the draft of a line is known from the claim made of it: in other words the closest one, in another language by its aliases or the names both have', () => {
+	const of = (claim: Parameters<typeof record>[0], ...drafts: string[]) => draftsOf(record(claim), drafts.map(record)).map((m) => m.content);
+	const NPM = 'The Atlas repository gets its packages with npm', TESTS = 'Run the tests of the Atlas repository before each commit', ZH = 'Atlas 仓库用 npm 装包', ZH_TESTS = '提交前先跑测试';
+	assert.deepEqual(of(NPM, TESTS, 'Install packages with npm in the Atlas repository'), ['Install packages with npm in the Atlas repository']);
+	assert.deepEqual(of(NPM, TESTS, 'Install packages with pnpm in the Atlas repository', NPM), [NPM]);
+	assert.deepEqual(of(NPM, TESTS), []);
+	// The heading made one line two drafts once, a fact and a preference: both say all of it.
+	assert.deepEqual(of('Packages come with npm', 'Packages come with npm', 'Packages come with npm, always'), ['Packages come with npm', 'Packages come with npm, always']);
+	// The draft has a part of it: the claim took in what stands around the line.
+	for (const short of ['Atlas packages: npm', 'Use npm', '用 npm']) assert.deepEqual(of('Since the move to the new rack the Atlas repository gets its packages with npm and keeps a lockfile', TESTS, short), [short]);
+	assert.deepEqual(of('The staging database listens on port 7443', 'The staging database listens on port 7444'), []);
+	assert.deepEqual(of('[done] Move the Atlas repository to npm', '[In Progress] Move the Atlas repository to npm'), []);
+	assert.deepEqual(of('Use npm in the Atlas repository', 'Do not use npm in the Atlas repository'), []);
+	assert.deepEqual(of({ content: NPM, searchTerms: ['npm', '包管理器', 'Atlas 仓库', '装包工具'] }, ZH_TESTS, ZH), [ZH]);
+	assert.deepEqual(of(NPM, ZH_TESTS, ZH), [ZH]);
+	const LONG = '包管理器不换，锁文件跟着依赖一起提交，发布流程还没定，周五再看日志';
+	assert.deepEqual(of({ content: NPM, searchTerms: ['包管理器', '发布流程'] }, LONG), [LONG]);
+	assert.deepEqual(of({ content: NPM, searchTerms: ['lockfile policy', 'release notes'] }, 'The lockfile policy and the release notes'), [], 'in the same language its words tell');
+	for (const other of ['Atlas 的 npm 缓存放在 /data 下面', 'Atlas 的日志放在 /var/log 下面']) assert.deepEqual(of(NPM, other), [], other);
+});
+
+test('a line about another file is not about the one that was turned down', () => {
+	const EDIT = 'The user asked to change the retry limit in src/net/client.ts';
+	assert.equal(left([EDIT], '- The user asked to change the retry limit in src/net/server.ts\n- The user asked to change the retry limit in client.ts'), '- The user asked to change the retry limit in src/net/server.ts');
+	assert.equal(left([EDIT], '- The user asked to change the retry limit in net/client.ts'), '', 'the same file, named from nearer by');
+});
+
+test('whether the person said it again: later than they turned it down, by its number if it has one, and rather than what stands in its place', () => {
+	const again = (was: string, text: string, { at = 11, now }: { at?: number; now?: string } = {}) => saidAgain([{ was: record(was), at: 10, ...(now ? { now: record(now) } : {}) }], [{ text: `Hello. ${text}`, at }]).length === 1;
+	const NPM = 'Use npm to install the packages of Atlas.', PNPM = 'Use pnpm to install the packages of Atlas.', PORT = 'The staging database listens on port 7444.';
+	assert.equal(again(NPM, 'Install the packages of Atlas with npm again.'), true);
+	assert.equal(again(NPM, 'Install the packages of Atlas with npm again.', { at: 10 }), false);
+	assert.equal(again(NPM, 'Never use npm to install the packages of Atlas.'), false);
+	assert.equal(again(PORT, 'The staging database moved to port 7445.'), false);
+	assert.equal(again(PORT, 'Restart the staging database.'), false);
+	assert.equal(again(PORT, 'The staging database is back on port 7444.'), true);
+	assert.equal(again(NPM, 'Install the packages of Atlas with npm again.', { now: PNPM }), true);
+	assert.equal(again(NPM, 'Install the packages of Atlas with pnpm.', { now: PNPM }), false, 'it says what stands');
+	assert.equal(again(NPM, "Let's go back to npm."), true, 'in passing');
+	assert.equal(again(NPM, "Let's go back to npm.", { now: PNPM }), true);
+	assert.equal(again(NPM, "Let's go back to pnpm.", { now: PNPM }), false);
+	assert.equal(again(NPM, 'npm install fails.'), false);
+	// What they paste is not what they say; of a long message its start and its end are read.
+	const SAID = 'Install the packages of Atlas with npm again.', log = 'GET /items 200\n'.repeat(200);
+	assert.deepEqual([`The README has:\n\`\`\`\n${SAID}\n\`\`\`\nWhy?`, `They wrote:\n> ${SAID}`, `\`\`\`\n${log}\`\`\`\n${SAID}`, `${log}${SAID}`, `${SAID}\n${log}`, `${log}${SAID}\n${log}`].map((text) => again(NPM, text)),
+		[false, false, true, true, true, false]);
+	// A line written down of it may name more than the record does, and they too.
+	const SHORT = 'Install packages with npm', line = 'Packages of the Atlas repository are installed with npm', told = (text: string, lines = line) => saidAgain([{ was: record(SHORT), at: 10 }], [{ text, at: 11 }], lines).length === 1;
+	assert.deepEqual([told('Atlas 还是用 npm'), told('Atlas 还是用 npm', ''), told('以后 Atlas 的日志放到 /var/log'), told('Atlas 改用 pnpm', 'In the Atlas repository packages are installed with pnpm')], [true, false, false, false]);
+});
+
 test('saying no to it keeps no line that asks for it, and the other way round', () => {
 	for (const [refused, since, old, now] of [
 		['Always install packages with yarn.', 'From now on never use yarn to install packages.', 'Packages are installed with yarn', 'Never use yarn to install packages'],
@@ -129,7 +246,7 @@ interface Hand {
 	/** A message of the person's; `learned` is what the model answers, nothing said means it waits. */
 	say: (id: string, content: string, learned?: string[]) => void;
 	/** A summary of the conversation, as it is stored. */
-	sum: (id: string, content: string, options?: { began?: number; ancestors?: string[]; turns?: string[]; scope?: string }) => { content: string; turns?: string[]; state: string };
+	sum: (id: string, content: string, options?: { began?: number; ancestors?: string[]; turns?: string[]; scope?: string; said?: string }) => { content: string; turns?: string[]; state: string };
 	/** What goes to the learning model for a source, if anything does. */
 	sent: (id: string) => { content: string; turns?: string[] } | undefined;
 	act: (match: RegExp, type: 'forget' | 'correct', value?: string) => string;
@@ -150,8 +267,8 @@ const using = (fn: (h: Hand) => void) => (t: TestContext) => {
 			assert.ok(later(() => s.capture({ id, scope: '/p', kind: 'user', content, createdAt: new Date().toISOString() })));
 			if (learned) s.finishEvolution(s.beginEvolution(id)!, learned.map((text) => ({ kind: 'fact' as const, content: text })), 'model');
 		},
-		sum: (id, content, { began = start, ancestors, turns, scope = '/p' } = {}) => {
-			assert.ok(later(() => s.capture({ id, scope, kind: 'summary', content, createdAt: new Date().toISOString() }, { earliest: () => began, ...(ancestors ? { ancestors } : {}), ...(turns ? { turns } : {}) })));
+		sum: (id, content, { began = start, ancestors, turns, scope = '/p', said } = {}) => {
+			assert.ok(later(() => s.capture({ id, scope, kind: 'summary', content, createdAt: new Date().toISOString() }, { earliest: () => began, ...(said ? { said: () => [{ text: said, at: Date.now() }] } : {}), ...(ancestors ? { ancestors } : {}), ...(turns ? { turns } : {}) })));
 			const row = (s as unknown as { db: { prepare(q: string): { get(id: string): Record<string, unknown> } } }).db.prepare('SELECT data,state FROM sources WHERE id=?').get(id);
 			return { ...JSON.parse(String(row.data)), state: row.state };
 		},
@@ -170,15 +287,22 @@ const using = (fn: (h: Hand) => void) => (t: TestContext) => {
 const RACK = 'The Lisbon rack is called walrus.', AGAIN = '## Critical Context\n- The rack in Lisbon is named walrus', KEPT = '- Deploys go out on Tuesdays';
 const TEXT = `${AGAIN}\n${KEPT}`, REST = `## Critical Context\n${KEPT}`;
 
-test('a summary is filed without it once the person forgot or corrected it, unless its conversation began after that', using((h) => {
+test('a summary is filed without it once the person forgot or corrected it, one of a conversation that began after that too, unless they say it there', using((h) => {
+	h.say('user:s1:m', RACK, [RACK]);
+	h.undo(h.act(/is called walrus/u, 'forget'));
+	h.act(/is called walrus/u, 'forget');
+	assert.equal(h.sum('compact:s2:1', TEXT, { began: Date.now() }).content, REST, 'a new conversation in which they did not say it');
+	assert.equal(h.sum('compact:s2:2', TEXT, { began: Date.now(), said: 'Our Lisbon rack is called walrus, I think.' }).content, TEXT, 'who says it in a new conversation says it anew');
+	assert.equal(h.live(/named walrus/u), 1, 'and it is drafted from there');
+}));
+
+test('of the conversation that had it before they forgot it, the summary is filed without it', using((h) => {
 	assert.equal(h.sum('compact:s0:1', TEXT).content, TEXT, 'nothing turned down');
 	h.say('user:s1:m', RACK, [RACK]);
 	h.undo(h.act(/is called walrus/u, 'forget'));
 	assert.equal(h.sum('compact:s1:1', TEXT).content, TEXT, 'the forget was taken back');
 	h.act(/is called walrus/u, 'forget');
 	assert.equal(h.sum('compact:s1:2', TEXT).content, REST);
-	assert.equal(h.sum('compact:s2:1', TEXT, { began: Date.now() }).content, TEXT, 'who says it in a new conversation says it anew');
-	assert.equal(h.live(/named walrus/u), 1, 'and it is drafted from there');
 	assert.equal(h.sum('compact:s3:1', TEXT, { scope: '/q' }).content, TEXT, 'no more than a block, it does not reach another directory');
 }));
 
@@ -202,7 +326,7 @@ test('a summary already waiting goes to the model without it; the store keeps it
 	assert.equal(h.sent('compact:s1:2')!.content, TEXT);
 }));
 
-test("the person's own messages are never cut, and what they said since keeps its line, learned from or not", using((h) => {
+test("the person's own messages are not cut of what they turned down before, and what they said since keeps its line, learned from or not", using((h) => {
 	h.say('user:s1:m1', RACK, [RACK]);
 	h.act(/is called walrus/u, 'forget');
 	const message = 'Hold on, keep that one. Our rack in Lisbon is called walrus. And order toner.';

@@ -149,8 +149,14 @@ test('nothing from before comes in again, whoever still has it in hand', using((
 	assert.equal(s.capture(source('user:s:6', at + 5), { earliest: () => Infinity }), true);
 }));
 
-test('without an erase a source is not asked how old it is', using((s) => {
-	assert.equal(s.capture(summary('s1', 400, 'Use port 8443.'), { earliest: () => { throw new Error('asked'); } }), true);
+test('without an erase only a summary is asked how old it is', using((s) => {
+	const at = new Date().toISOString();
+	assert.equal(s.capture({ id: 'user:s1:1', scope: '/p', kind: 'user', content: 'Use port 8443.', createdAt: at }, { earliest: () => { throw new Error('asked'); } }), true);
+	// Kept with it: what it tells is measured against what the person said since (F46). Unknown is the oldest there is.
+	for (const [id, earliest, from] of [['s2', Date.parse(at) - 5, new Date(Date.parse(at) - 5).toISOString()], ['s3', -Infinity, new Date(0).toISOString()], ['s4', NaN, new Date(0).toISOString()], ['s5', Infinity, at]] as const) {
+		assert.equal(s.capture({ ...summary(id, 0, 'Use port 8443.'), createdAt: at }, { earliest: () => earliest }), true);
+		assert.equal((JSON.parse(String(all(s, "SELECT data FROM sources ORDER BY rowid DESC LIMIT 1")[0]!.data)) as Source).from, from, id);
+	}
 	assert.equal(s.eraseMark(), undefined);
 }));
 

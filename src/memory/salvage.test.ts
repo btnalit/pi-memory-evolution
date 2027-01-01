@@ -94,7 +94,9 @@ test('mistakes about which record is meant stay fatal however large the reply', 
 test('a record whose accuracy a user confirmed keeps its kind even when the heuristic filed it', () => using(async (store) => {
 	const old: DurableMemory = preference(store);
 	store.feedback(old.id, 'accurate');
-	await evolve(store, 's1', host, AbortSignal.timeout(1000), reply([{ kind: 'project_state', content: old.content, replaces: old.id }, ...additions(3)]), true);
+	// A summary written after that: to one from before it the record is newer, and nothing it says of it counts (F46).
+	store.capture({ id: 's2', scope: '/project', kind: 'summary', content: SUMMARY, createdAt: at(1000) });
+	await evolve(store, 's2', host, AbortSignal.timeout(1000), reply([{ kind: 'project_state', content: old.content, replaces: old.id }, ...additions(3)]), true);
 	assert.deepEqual(store.readMemories().filter((m) => m.content === old.content).map((m) => [m.kind, m.status]), [['preference', 'provisional']]);
 	assert.match(lastReason(store), /dropped=1 \(replaces_kind\)/u);
 }));

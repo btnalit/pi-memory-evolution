@@ -122,6 +122,48 @@ test('a dropped open item a later version restates again is revived, unless the 
 	assert.equal(find(s, 'signing key').status, 'forgotten', 'what the user forgot stays forgotten');
 }));
 
+test('work that is open again in a later summary of the session is open, and no longer done; not when the user forgot it between', async () => {
+	const MOVE = 'Migrate the billing worker to queue v2', open = `## Progress\n### In Progress\n- [ ] ${MOVE}`, done = `## Progress\n### Done\n- [x] ${MOVE}`;
+	const inUse = (s: MemoryStore) => s.readMemories().filter((m) => m.status === 'provisional').map((m) => statusTag(m.content));
+	await using((s) => {
+		const trail = [[A, open], [B, done], [C, open], ['compact:s1:d', done]].map(([id, content], i, all) => { summary(s, id!, 30 * i, content!, all.slice(0, i).map(([before]) => before!)); return inUse(s); });
+		assert.deepEqual(trail, [['pending'], ['done'], ['pending'], ['done']]);
+		assert.equal(s.readMemories().length, 2);
+	})();
+	await using((s) => {
+		summary(s, A, 0, open);
+		summary(s, B, 30, done, [A]);
+		s.act(s.readMemories().find((m) => m.status === 'provisional')!.id, 'forget');
+		summary(s, C, 60, open, [A, B]);
+		assert.deepEqual(inUse(s), []);
+	})();
+	// What they forgot is the open one, though it was done by then; and a summary that lists both says it is done.
+	await using((s) => {
+		summary(s, A, 0, open);
+		const was = s.readMemories()[0]!.id;
+		summary(s, B, 30, done, [A]);
+		s.act(was, 'forget');
+		summary(s, C, 60, open, [A, B]);
+		assert.ok(!inUse(s).includes('pending'));
+	})();
+	// Said again in passing there, it is for learning to bring back: what is blocked is no draft of the summary's own.
+	await using((s) => {
+		summary(s, A, 0, open);
+		const was = s.readMemories()[0]!.id, at = new Date(Date.now() + 60_000);
+		summary(s, B, 30, done, [A]);
+		s.act(was, 'forget');
+		s.capture({ id: C, scope: '/p', kind: 'summary', content: open, createdAt: at.toISOString() }, { ancestors: [A, B], said: () => [{ text: `${MOVE}, that is still open.`, at: at.getTime() - 1000 }] });
+		assert.ok(s.beginEvolution(C, true)?.source.content.includes(MOVE), 'fixture');
+		assert.ok(!inUse(s).includes('pending'));
+	})();
+	await using((s) => {
+		summary(s, A, 0, open);
+		summary(s, B, 30, done, [A]);
+		summary(s, C, 60, `${open}\n### Done\n- [x] ${MOVE}`, [A, B]);
+		assert.deepEqual(inUse(s), ['done']);
+	})();
+});
+
 test('a progress update nominated for a retired state follows it to its successor', using(async (s) => {
 	summary(s, A, 0, FIRST);
 	const target = find(s, 'waiting on CI'), gone = find(s, 'Borealis deploy');

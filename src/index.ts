@@ -19,7 +19,7 @@ import { buildRuntimeDigest, type DigestLine, type EvidenceWords } from "./injec
 import { recall } from "./memory/recall-tool.ts";
 import { inactiveBranch } from "./adapter/branch.ts";
 import { ownWordsTail, sessionTail, type OwnWords } from "./adapter/session-tail.ts";
-import { earliest, learningTime, reachesBack, type LearnFrom } from "./adapter/learn-from.ts";
+import { earliest, learningTime, newestSummarized, reachesBack, type LearnFrom } from "./adapter/learn-from.ts";
 import { evolveRouted, routeCandidates, modelKey } from './memory/scheduler.ts';
 import { HeldBack } from './memory/evolution.ts';
 import { localityOf } from "./memory/locality.ts";
@@ -1036,7 +1036,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	const fileOwnWords = (ctx: ExtensionContext, start: number, compaction?: string): string | undefined => {
 		const words = ownWords(ctx, start);
 		const tail = ownWordsTail(ctx, () => getStore().tailAnchors(), words, start, compaction);
-		return tail && getStore().capture({ ...tail, scope: scopeOf(ctx), kind: "summary", ...(automated(ctx) ? { automated: true as const } : {}) }, { shown: shownTo(ctx), turns: words.map((w) => w.text), earliest: () => start }) ? tail.id : undefined;
+		return tail && getStore().capture({ ...tail, scope: scopeOf(ctx), kind: "summary", ...(automated(ctx) ? { automated: true as const } : {}) }, { shown: shownTo(ctx), turns: words.map((w) => w.text), said: () => words, earliest: () => start }) ? tail.id : undefined;
 	};
 	const learnFromTurn = (ctx: ExtensionContext, collected: readonly TurnMessage[], prompt?: { text: string; at: number }) => {
 		const start = learningStart(ctx);
@@ -1215,7 +1215,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			if (typeof manager.getBranch === "function")
 				ancestors = manager.getBranch().filter((e) => e.type === "compaction" && e.id !== entry.id).map((e) => `compact:${session}:${e.id}`);
 		} catch { ancestors = undefined; }
-		if (getStore().capture({ id, scope: scopeOf(ctx), kind: "summary", content: entry.summary, createdAt: entry.timestamp, ...(automated(ctx) ? { automated: true as const } : {}) }, { ancestors, shown: shownTo(ctx), turns: personTurns(ctx), earliest: () => earliest(ctx) })) {
+		if (getStore().capture({ id, scope: scopeOf(ctx), kind: "summary", content: entry.summary, createdAt: entry.timestamp, ...(automated(ctx) ? { automated: true as const } : {}) }, { ancestors, shown: shownTo(ctx), turns: personTurns(ctx), said: () => ownWords(ctx), earliest: () => earliest(ctx), latest: () => newestSummarized(ctx, entry) })) {
 			probeAfterCapture(ctx);
 			void enqueue(id, ctx);
 		}
@@ -1321,7 +1321,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			const start = learningStart(ctx), own = start !== undefined && start !== false && reachesBack(ctx, start);
 			if (own) fileOwnWords(ctx, start);
 			const tail = own || start === false ? undefined : sessionTail(ctx, () => getStore().tailAnchors(), normalize);
-			if (tail) getStore().capture({ ...tail, scope: scopeOf(ctx), kind: "summary", ...(automated(ctx) ? { automated: true as const } : {}) }, { shown: shownTo(ctx), turns: personTurns(ctx), earliest: () => earliest(ctx) });
+			if (tail) getStore().capture({ ...tail, scope: scopeOf(ctx), kind: "summary", ...(automated(ctx) ? { automated: true as const } : {}) }, { shown: shownTo(ctx), turns: personTurns(ctx), said: () => ownWords(ctx), earliest: () => earliest(ctx) });
 		} catch { /* shutdown proceeds */ }
 		currentDigest?.abort();
 		lifetime.abort();

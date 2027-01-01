@@ -244,7 +244,8 @@ export interface Versioning { changes: DurableMemory[]; superseded: number; carr
  *   is not the current state.
  * - Not restated and done, or under an undecided heading: kept. It is history; dreaming condenses it.
  * - An earlier version's draft this summary restates word for word, which a previous version had
- *   retired without a successor, is revived - unless the user forgot it (its content is blocked).
+ *   retired without a successor, is revived - unless the user forgot it (its content is blocked). So is one
+ *   retired for another version's draft that this summary no longer states: work done, and open again (F46).
  */
 export function versionDrafts(source: Source, scoped: readonly DurableMemory[], current: readonly DurableMemory[],
 	restatedIds: ReadonlySet<string>, ancestors: ReadonlySet<string>, blocked: (m: DurableMemory) => boolean,
@@ -259,8 +260,12 @@ export function versionDrafts(source: Source, scoped: readonly DurableMemory[], 
 		return { ...rest, status: "provisional", sourceEntryId: source.id, updatedAt: at, revision: m.revision + 1,
 			evidence: { basis: "summary", method: "local", sourceId: source.id, at } };
 	};
+	// A draft of this session that another of its versions had replaced, and that this one states again word for word: the work
+	// is back where it was (F46).
+	const back = (m: DurableMemory) => m.status === "forgotten" && !!m.supersededBy && restatedIds.has(m.id) && eligible(m) && !blocked(m)
+		&& scoped.some((by) => by.id === m.supersededBy && eligible(by) && !restatedIds.has(by.id));
 	// What the current version states: this capture's new drafts and the records it restated.
-	const successors = [...current, ...scoped.filter((m) => restatedIds.has(m.id) && m.status === "provisional")]
+	const successors = [...current, ...scoped.filter((m) => restatedIds.has(m.id) && (m.status === "provisional" || back(m)))]
 		.filter((m) => m.kind === "project_state" && m.scope === source.scope)
 		.map((m) => ({ id: m.id, subject: subject(m.content), content: m.content }));
 	// Every state the new version lists, including those past the local extraction cap, which have no
@@ -269,7 +274,7 @@ export function versionDrafts(source: Source, scoped: readonly DurableMemory[], 
 	for (const m of scoped) {
 		if (!eligible(m)) continue;
 		if (restatedIds.has(m.id)) {
-			if (m.status === "provisional" || (m.status === "forgotten" && !m.supersededBy && !blocked(m))) { changes.push(anchor(m)); carried++; }
+			if (m.status === "provisional" || back(m) || (m.status === "forgotten" && !m.supersededBy && !blocked(m))) { changes.push(anchor(m)); carried++; }
 			continue;
 		}
 		if (m.status !== "provisional") continue;
