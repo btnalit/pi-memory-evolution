@@ -24,7 +24,8 @@ or automatic changes to project files, system configuration, skills or extension
    shutdown. When no run kept the user's message (a run that throws reports only its failure),
    the prompt recorded at `before_agent_start` stands in for it. Then
    capture explicit cues and natural user requirements/preferences,
-   distinguishing recall questions from new statements. For work with linked operation
+   distinguishing recall questions from new statements, and remarks that
+   [something has changed](#a-change-said-in-passing). For work with linked operation
    results, capture a bounded `progress` source, including operations completed before an
    interrupted final response. Mixed statements/work use separate serialized sources;
    assistant/tool text never becomes a user preference. Text another extension sent, and every
@@ -437,7 +438,8 @@ cutting to a small cap would drop the record that most needed superseding, and b
 would stay active forever. IDF weighting is worse rather than better, for the same reason.
 
 The set shown is the set that may be named: **a source cannot replace a record it never mentions**,
-because it is never offered one. Nor is it offered a record it could not replace anyway: pinned
+because it is never offered one, but for [a message of the person's](#a-change-said-in-passing) and
+[what may say the same as a record it is shown, or as a line of its own](#one-thing-on-record-twice). Nor is it offered a record it could not replace anyway: pinned
 records are withheld too, and from a tool's observation records already newer than it, since the payload carries no
 `updatedAt` and naming one discarded the whole reply. A message or a summary that is learned from late is shown what was said
 after it, marked `"newer": true`, and the prompt then has one paragraph more: only the model can tell that the two are about
@@ -564,9 +566,11 @@ it was learned in goes on, and the model that summarizes it says the same in oth
    read when its summary comes in, and not kept. They said it when a sentence of theirs has 0.6 of the record's words (all of them
    when it has three or fewer) or every word of the line. In passing a person names little more than the choice, so a sentence that
    settles on something (`learningCue`, `changeOfMind` in `memory/learning.ts`) need only name a word of the line that the
-   record has not ("switch to pnpm"), or hardly anything but what the line says ("back to npm"). It is read by its clauses too,
-   for an errand often goes with the change ("back to npm, and rerun the tests"); what limits the change to this once, or to the
-   place at hand, counts only in the same clause or ahead of it. Where a line says all of the record and more,
+   record has not ("switch to pnpm"), or hardly anything but what the line says ("back to npm"). One that may as well tell how the
+   work goes ("npm reports an error now", a `hint`) settles on nothing. It is read by its clauses too,
+   for an errand often goes with the change ("back to npm, and see if the tests pass"); what limits the change to this once or to the
+   place at hand, or leaves it open, counts only in the same clause or ahead of it, but for a question about the change itself
+   ("switch to pnpm, or should we stay"). Where a line says all of the record and more,
    the rest of it ("in the Atlas repository") is no such word, and a sentence with a number or a file the line has not settles on
    something else. A question does not count, nor does a remark that only has the subject in it, nor what stands in a code block or a quote
    they pasted; of a long message the first and the last 1,000 characters are read. Nor does a message kept as a source that names
@@ -600,7 +604,9 @@ what was said now (`MemoryStore.again`):
 
 - **The person types it.** It stands, unless what has taken its place was said later than this message. Their message may
   have waited, as its learning failed at the time: what is learned meanwhile from other sources does not cancel it. A forget or a
-  correction does, when the message repeats the text.
+  correction takes the sentences that repeat the text out of it, and cancels it when it says nothing else.
+  A record in use that it repeats word for word is theirs from then on, whether the reply names it or not and whatever kind the reply gives.
+  The record keeps its kind; a draft, which has its kind from a heading, is filed anew under the one of the reply.
 - **A summary** brings back only what its reply puts in the place of the record that stands there now, by the usual rank of
   evidence, and only when its conversation is sure to tell of a later time: it began after that record was said
   (`from`), or is the one that record is from, or the person says it there themselves (`again`). In other words, such a claim is
@@ -610,7 +616,56 @@ what was said now (`MemoryStore.again`):
   words by which the person settled on something else there (`settled`), are kept with the source and never sent to a model.
 - **A tool** brings back a project state by replacing the one that stands. It sees what is so now.
 
-`scripts/eval-orders` holds this against every order of what a person and their conversations can do about one thing, in the same words
+### A change said in passing
+
+"Switch to pnpm" has no word that marks it as lasting, and names nothing of the record it changes. Left to the summary of the
+conversation it changed nothing, as a summary may not replace what the person laid down. So:
+
+- **Which messages.** `changeOfMind` in `memory/learning.ts` looks for words of changing, and for no sign of a question, a trial, a
+  plan or of somebody else. That is a coarse sieve to save calls, and it rather lets too much through: whether the remark lasts, and what it
+  is about, the model judges. Such a message is kept as a source (`change`) only where a record stands that no summary may change
+  (`hasFirm`). Two kinds must have a word or an alias of such a record as well: an order ("change the port to 7444"), or every "change the
+  button to blue" would cost a call, and a hint, which may be a change ("we release on Thursdays now") and as often tells how the work goes
+  ("the build is red now"). A new way of saying it belongs with the hints, not with the words that are enough by themselves.
+- **What the model is shown.** With such a message, and with one that has a cue and names no record at all ("from now on use pnpm"), up
+  to 24 other records of the origin: first those that have any word in common with it, then those no summary may change, then rules before
+  facts and work under way last. Too few shown, or in another order, and the one it changes may be missing: then the old rule and the new one
+  both stand. Being shown so confirms none of them, and a remark in passing confirms nothing that it does not say again. Only its request has the paragraph `IN PASSING`; a message that names a record by itself is shown no others for this.
+- **What may come of it.** It replaces a record, by the rights of any message the person typed, or nothing. A claim that names no
+  record is left out. Learned late, after a forget or an undo, it goes by the same rules as the rest (above).
+
+In trials on two models with the paragraph as it is now, 68 of 76 changes said in passing were made and none of 90 other sentences changed
+anything; of changes said outright that do not name the old rule 34 of 36 were made, and none of 40 new rules took the place of another. What
+was missed stayed as it was. Of 39 hints that were changes one model made 32 and the other all, and of 82 ordinary sentences that name such a
+record neither changed anything. Of 40 changes in wordings the sieve was not written by, 24 were let through: the rest need a cue. Small samples. With well over 20 rules of the person's in one origin, "switch to npm" that names nothing may
+still miss the one it means, as that is not among the 24; naming the matter ("install packages with npm") puts it first.
+
+### One thing on record twice
+
+A line of a summary is filed as a draft before a model reads it, in the words of the summary. So "use npm in Atlas", said by the person, may
+stand beside "npm is what installs packages in the Atlas repository" until dreaming merges the two. Some models change only one of
+the two when they are shown both, and the other then stands beside the new value. So:
+
+- **Both are shown.** With each record shown go the 3 drafts closest to it, its aliases counted in, and with a draft the 3 records closest to that;
+  12 in all, those of the record the source is most about first. In other words, or in another language, the two may share no more than a name.
+  Where a draft is among two or more records that the source at hand did not file, the request has the paragraph `TWICE`: return
+  the claim once for each that states the old thing. Whether they really say the same, the model tells. Words do not tell two repositories or two servers
+  apart, so the host never puts one away by itself because it is like the other.
+- **Both give way**, whatever their kinds. The record itself is replaced first and keeps its kind; the draft, which has its kind from a
+  heading, then gives way to the same new record.
+- **A summary is shown what its lines may change.** "Releases were moved to Thursdays" has too few words of "Releases go out on Mondays" to
+  name it. With each line filed as a draft go the 3 records closest to it, 12 at most for a summary.
+- **Its own drafts are asked for.** What the person said, or a later conversation, holds against a line of a summary, and the draft of that line has to
+  go with the claim. Some models return no claim at all when they can tell that it may not change what stands. So where a summary is shown
+  drafts of its own beside other records, the request has the paragraph `DRAFTS`: return the claim for the other record and for the draft as well, and the host
+  decides. A draft named in its own words is no sign that it still holds where something holds against those words.
+- None of these is confirmed by being shown. A tool's observation is shown the records it was nominated for, and nothing else.
+
+In trials on two models the one that had changed only one of two in all of 16 messages changed both in all 16 with the paragraph, and in 12 of 12
+summaries; no record on another repository or server was touched. The same one had left the outdated draft standing in all of 23 summaries; with
+`DRAFTS` 22 of 23 were right on either model, and no other line was lost. A small sample.
+
+`scripts/eval-orders` holds all this against every order of what a person and their conversations can do about one thing, in the same words
 and in others, in summaries with Pi's headings and without, for records and for the lines of the profile (`npm run test:orders`).
 
 ## Persistence and lifecycle

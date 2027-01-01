@@ -30,8 +30,8 @@ test('longer orders that used to end wrong', (t) => {
 	// What had been replaced goes with everything, and an undo brings back what was only on record as it was. A corrected record is not what its message said.
 	for (const order of ['old:A, say:B, clear, old:A', 'say:A, close, say:B, clear, old:A', 'sum:C, side:A, clear, undo, old:A', 'say:A, fix:B, old:B, forget, late:A']) endsRight(order, ['preference', 'fact', 'project_state']);
 	endsRight('sum:A, wrong, sum:B, clear, undo, sum:A', ['fact']);
-	const states = actsOf('project_state').filter((act) => !actsOf('fact').includes(act));
-	assert.deepEqual(states, ['tool:A', 'tool:B']);
+	const [facts, states] = (['fact', 'project_state'] as const).map((kind) => actsOf(kind).map((acts) => acts.filter((act) => act.startsWith('tool'))));
+	assert.deepEqual([facts, states], [[[], []], [['tool:A', 'tool:B'], ['tool:A', 'tool:B']]]);
 	assert.deepEqual(play(['say:A', 'tool:B', 'tool:A'], { kind: 'project_state', way: WAYS[0] }).trail.at(-1), 'tool:A -> A');
 });
 
@@ -41,5 +41,5 @@ test('the check sees it when what is said again does not count', (t) => {
 	assert.equal(typeof again, 'function');
 	store.again = () => undefined;
 	t.after(() => { store.again = again; });
-	assert.deepEqual(sweep('preference', 3, ['say:A', 'say:B']).wrong.map(({ order, ends }) => [order.join(' '), ...ends.map((end) => end.held)]), [['say:A say:B say:A', 'B', 'A', 'A'], ['say:B say:A say:B', 'A', 'B', 'B']]);
+	assert.deepEqual(sweep('preference', 3, [['say:A', 'say:B']]).wrong.map(({ order, ends }) => [order.join(' '), ...ends.map((end) => end.held)]), [['say:A say:B say:A', 'B', 'A', 'A'], ['say:B say:A say:B', 'A', 'B', 'B']]);
 });

@@ -200,19 +200,27 @@ assert.ok(/existing: run\.candidates\.map\(/u.test(readFileSync('src/memory/evol
 // small cap drops exactly the record that needed superseding. It filters; it must never order.
 const RANKING = 'candidate selection must not sort by containment: it scores agreement above contradiction, so\n'
 	+ '    ranking by it drops the record the source actually changed. Filter only.';
-assert.ok(!/mentions\([\s\S]{0,200}?\.sort\(/u.test(readFileSync('src/memory/memory-store.ts', 'utf8')), RANKING);
+// Two lists are ordered by it on purpose, and are held to their exact order below: what is shown beside a message that mentions
+// nothing, and beside each line a summary filed.
+assert.ok(!/mentions\([\s\S]{0,200}?\.sort\(/u.test(readFileSync('src/memory/memory-store.ts', 'utf8').replace(/const unnamed = [^;]+;/u, '').replace(/const closest = [^;]+;/u, '')), RANKING);
 // The regex above only catches a sort inserted AFTER a mentions() call. Ranking is just as easily
 // written into the comparator itself, where mentions() comes second - that shape passed every gate
-// and every test until it was found in review. Check the selection structurally instead: one sort,
-// and that sort is recency.
+// and every test until it was found in review. Check the selection structurally instead: what a source
+// mentions has one sort, and that sort is recency. What is shown beside a message of the person's that names
+// nothing has another, by the few words they do share first: all of it is below the bar, where there is no restatement to put on top.
+// So has what is shown beside a line of a summary, or beside a record shown, which comes after all that the source mentions.
 {
 	const store = readFileSync('src/memory/memory-store.ts', 'utf8');
 	const start = store.indexOf('private selectCandidates');
 	assert.ok(start > 0, 'selectCandidates must remain the single definition of what a source is shown');
 	const body = store.slice(start, store.indexOf('\n\t}', start));
-	assert.equal((body.match(/\.sort\(/gu) ?? []).length, 1, `${RANKING}\n    Candidate selection must contain exactly one sort.`);
+	assert.equal((body.match(/\.sort\(/gu) ?? []).length, 3, `${RANKING}\n    Candidate selection must contain exactly three sorts.`);
 	assert.ok(/\.sort\(\(a,b\) => Date\.parse\(b\.updatedAt\)-Date\.parse\(a\.updatedAt\)\)/u.test(body),
-		`${RANKING}\n    The one sort must be exactly the recency comparator, with nothing else in it.`);
+		`${RANKING}\n    The sort of what is mentioned must be exactly the recency comparator, with nothing else in it.`);
+	assert.ok(/const unnamed = [^;]+\.sort\(\(a,b\) => b\.near-a\.near \|\| Number\(firm\(b\.m\)\)-Number\(firm\(a\.m\)\) \|\| rule\(b\.m\)-rule\(a\.m\)\)/u.test(body),
+		`${RANKING}\n    The other sort is of what the message does not mention: the words they share, what the person laid down, rules before facts.`);
+	assert.ok(/const closest = [^;]+\.sort\(\(a,b\) => b\.near-a\.near\)\.slice\(0, MAX_CLOSEST\)/u.test(body) && body.indexOf('candidates.push(...unnamed)') < body.indexOf('const closest'),
+		`${RANKING}\n    The third is of what a line of a summary, or a record shown, is closest to, a few each, and only after what the source mentions.`);
 }
 assert.ok(MAX_OUTPUT_BYTES >= MAX_CLAIMS * (MAX_CLAIM_BYTES + MAX_SEARCH_TERMS_BYTES) + MAX_ALIAS_RECORDS * (MAX_ALIAS_ID_CHARS + MAX_SEARCH_TERMS_BYTES),
 	'MAX_OUTPUT_BYTES must still admit the worst reply the claim, search-term and record-alias caps allow');

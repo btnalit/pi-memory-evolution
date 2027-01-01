@@ -127,6 +127,8 @@ test('a line is theirs when they settled on it, in however few words; not by a r
 	for (const [refused, line, text, stays] of [
 		[NPM, npm, '还是用 npm 吧', true], [NPM, npm, "let's go back to npm", true], [NPM, npm, 'We install packages with npm in this repository', true],
 		[NPM, npm, 'npm install 报错了', false], [NPM, npm, '看看 Atlas repository 的日志', false], [NPM, npm, 'Atlas repository 的测试改到 CI 里跑', false], [NPM, npm, '现在 Atlas repository 用什么装 packages？', false], [NPM, npm, '这次先用 npm 装一下', false], [NPM, npm, '改用 pnpm', false],
+		// How the work goes now, which is no word on it (K60).
+		[NPM, npm, '现在 npm 报错了', false], [NPM, npm, 'the npm packages need an upgrade now', false], [HOST, '- The staging database runs on host alpha behind the VPN', '现在 alpha 重启了', false], [NPM, npm, 'we are on npm now', true], [PORT, port, '把端口改成 7443', true],
 		// With an errand in the same sentence, which says nothing of what was settled on.
 		[NPM, npm, '改回 npm，然后跑一下测试，看看日志', true], [NPM, pnpm, '改用 pnpm，把锁文件改成新的', true], [NPM, pnpm, '改回 npm，然后跑一下测试', false],
 		[NPM, pnpm, '改用 pnpm', true], [NPM, pnpm, "we're on pnpm now, in CI too", true], [NPM, pnpm, '看看 Atlas repository 的日志', false],

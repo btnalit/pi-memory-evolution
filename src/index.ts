@@ -11,7 +11,7 @@ import { MemoryStore, nothingUndone, type DurableMemory, type Learnable, type Me
 import { ownerOf } from "./memory/patterns.ts";
 import { isPathScope } from "./memory/origin.ts";
 import { recallQuery, resolveRecallQuery, retrieveMemories, selectRelevantMemories } from "./memory/retriever.ts";
-import { learningIntent } from "./memory/learning.ts";
+import { changeOfMind, learningIntent } from "./memory/learning.ts";
 import { nominateProgress } from "./memory/progress-targets.ts";
 import { recentUserMessages } from "./adapter/session-context.ts";
 import { inspectProgress } from "./adapter/progress-observation.ts";
@@ -1063,9 +1063,11 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				getStore().feedback(feedback.id, feedback.verdict, id, new Date(message.timestamp).toISOString());
 				continue;
 			}
-			const intent = learningIntent(content); intents.push(intent.reason);
-			if (!intent.learn) continue;
-			if (getStore().capture({ id, scope: scopeOf(ctx), kind: "user", content, createdAt: new Date(message.timestamp).toISOString() })) {
+			const intent = learningIntent(content), passing = intent.learn ? undefined : changeOfMind(content);
+			const change = !!passing && getStore().hasFirm(scopeOf(ctx), passing === "said" ? undefined : content);
+			intents.push(change ? "change-of-mind" : intent.reason);
+			if (!intent.learn && !change) continue;
+			if (getStore().capture({ id, scope: scopeOf(ctx), kind: "user", content, createdAt: new Date(message.timestamp).toISOString(), ...(change ? { change: true as const } : {}) })) {
 				capturedStatements++; void enqueue(id, ctx);
 			}
 		}

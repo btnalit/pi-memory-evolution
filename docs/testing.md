@@ -170,9 +170,11 @@ npm run test:orders                                          # three acts, on th
 npm run test:orders -- --kind fact --order "say:A, say:B, say:A"
 ```
 
-What a person says, changes, forgets, corrects and undoes about one thing, and what is learned late or from a summary, in
+What a person says, says in passing, changes, forgets, corrects and undoes about one thing, and what is learned late or from a summary, in
 every order of up to three acts, three times: in the same words each time, in other words, and in other words in summaries without
-the headings Pi writes (a line under one is filed as a draft before a model reads it). The rules say what memory must hold in
+the headings Pi writes (a line under one is filed as a draft before a model reads it, so one thing may be on record twice; the reader that
+stands in for a model changes only the newest of what it is shown, unless the request tells it to change both, and says nothing of a line that
+may not change what stands, unless it is asked for the draft). The rules say what memory must hold in
 the end (`scripts/eval-orders/orders.ts` and `profile.ts`, no model is asked), and an order that ends otherwise fails the lane of
 its own that CI runs this in. `npm test` plays those of two. Run it after any change to what learning, forgetting or undoing
 does, and with `--depth 4` on a few `--acts`: longer orders found what those of three

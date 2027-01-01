@@ -53,7 +53,7 @@ test('a record the person types again goes by that message, named in the reply o
 	})();
 });
 
-test('only a record the reply gives back word for word is said again: not one another claim of it replaces, not one of another kind, not a pinned one', async () => {
+test('only a record the reply gives back word for word is said again: not one another claim of it replaces, not a pinned one; of whatever kind it is, it keeps it', async () => {
 	const tabs = 'Indent the code with tabs';
 	const newer = { kind: 'preference', content: 'Run the linter and the tests before every commit', names: RULE } as const;
 	for (const claims of [[preference, newer], [newer, preference]]) await using((s) => {
@@ -64,12 +64,12 @@ test('only a record the reply gives back word for word is said again: not one an
 	await using((s) => {
 		learn(s, source('user:a:1', 1), [{ kind: 'fact', content: RULE }]);
 		learn(s, source('user:b:1', 9), [preference]);
-		assert.deepEqual([find(s).kind, find(s).sourceEntryId], ['fact', 'user:a:1'], 'a fact is no preference');
+		assert.deepEqual([find(s).kind, find(s).sourceEntryId, s.readMemories().length], ['fact', 'user:b:1', 1]);
 	})();
 	await using((s) => {
 		learn(s, source('user:a:1', 1), [preference]);
 		learn(s, source('user:b:1', 9), [{ kind: 'fact', content: RULE }]);
-		assert.deepEqual([find(s).kind, find(s).sourceEntryId], ['preference', 'user:a:1'], 'nor a preference a fact');
+		assert.deepEqual([find(s).kind, find(s).sourceEntryId], ['preference', 'user:b:1']);
 	})();
 	await using((s) => {
 		learn(s, source('user:a:1', 1), [preference, { kind: 'preference', content: tabs }]);
@@ -78,6 +78,60 @@ test('only a record the reply gives back word for word is said again: not one an
 		learn(s, source('user:b:1', 9, { content: `${TYPED} And indent the code with tabs.` }), [preference, { kind: 'preference', content: tabs }]);
 		assert.deepEqual(find(s), was, 'pinned');
 		assert.equal(find(s, tabs).sourceEntryId, 'user:b:1');
+	})();
+});
+
+test('a line of a summary has its kind from a heading: typed by the person word for word, it is filed under the kind the reply gives', async () => {
+	const draft = (s: MemoryStore) => learn(s, source('compact:a:1', 1, { content: `## Critical Context\n- ${RULE}` }), []);
+	const stands = (s: MemoryStore) => s.readMemories().filter((m) => m.status !== 'forgotten').map((m) => [m.kind, m.sourceEntryId, m.evidence!.basis]);
+	for (const claim of [preference, { ...preference, names: RULE }, { kind: 'fact', content: RULE } as const]) await using((s) => {
+		draft(s);
+		const event = learn(s, source('user:b:1', 9), [claim]);
+		assert.deepEqual(stands(s), [[claim.kind, 'user:b:1', 'user_statement']], JSON.stringify(claim));
+		s.undo(event);
+		assert.deepEqual(stands(s), [['fact', 'compact:a:1', 'summary']]);
+	})();
+	// In other words it is no such thing: a change keeps the kind of the record, a draft's too, or it is not taken (salvage.test.ts).
+	const other = 'Run the linter and the tests before every commit';
+	for (const file of [draft, (s: MemoryStore) => learn(s, source('compact:a:1', 1), [{ kind: 'fact', content: RULE }])]) await using((s) => {
+		file(s);
+		assert.throws(() => learn(s, source('user:b:1', 9), [{ kind: 'preference', content: other, names: RULE }]), /invalid_output/u);
+	})();
+	// A program's message is no statement of theirs.
+	await using((s) => {
+		draft(s);
+		assert.throws(() => learn(s, source('user:b:1', 9, { automated: true }), [{ ...preference, names: RULE }]), /invalid_output/u);
+	})();
+	// Not where the same reply has something else in its place.
+	await using((s) => {
+		draft(s);
+		learn(s, source('user:b:1', 9), [preference, { kind: 'fact', content: other, names: RULE }]);
+		assert.ok(s.readMemories().some((m) => m.status !== 'forgotten' && m.content === other));
+	})();
+	// However late it is learned: what they typed holds against what only a summary has.
+	await using((s) => {
+		learn(s, source('compact:a:1', 30, { content: `## Critical Context\n- ${RULE}` }), []);
+		learn(s, source('user:b:1', 9), [preference]);
+		assert.deepEqual(stands(s), [['preference', 'user:b:1', 'user_statement']]);
+	})();
+});
+
+test('the new words are on record already, under another kind: the old record gives way to that one', async () => {
+	const other = 'Run the linter and the tests before every commit';
+	for (const from of [source('user:c:1', 20), source('compact:c:1', 20)]) await using((s) => {
+		const typed = from.kind === 'user';
+		learn(s, source('compact:a:1', 1), [preference]);
+		learn(s, source('compact:b:1', 5, { content: `## Notes\n${other}` }), [{ kind: 'fact', content: other }]);
+		learn(s, { ...from, content: typed ? `From now on, ${other}` : `## Notes\n${other}` }, [{ kind: 'preference', content: other, names: RULE }]);
+		assert.deepEqual(s.readMemories().filter((m) => m.status !== 'forgotten').map((m) => [m.kind, m.content, m.sourceEntryId]), [['fact', other, from.id]], from.kind);
+		assert.equal(find(s).supersededBy, find(s, other).id);
+	})();
+	// Unless the same reply has something else in the place of that one: then there is nothing to give way to.
+	await using((s) => {
+		learn(s, source('compact:a:1', 1), [preference]);
+		learn(s, source('compact:b:1', 5, { content: `## Notes\n${other}` }), [{ kind: 'fact', content: other }]);
+		learn(s, source('compact:c:1', 20, { content: `## Notes\n${other}, and the build` }), [{ kind: 'preference', content: other, names: RULE }, { kind: 'fact', content: `${other}, and the build`, names: other }]);
+		assert.deepEqual(s.readMemories().filter((m) => m.status !== 'forgotten').map((m) => m.content).sort(), [RULE, `${other}, and the build`].sort());
 	})();
 });
 

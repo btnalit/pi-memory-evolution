@@ -560,6 +560,31 @@ test('learning put a new statement in the place of the one an entry rests on: th
 	assert.equal(f.asked.length, 4, 'twice for each statement');
 }));
 
+test('what the person changed in passing takes the line\'s place: a rule they laid down is a rule still, in the words they changed it with (K59)', async () => {
+	for (const [name, gave, answers, held, passing = 'switch to npm, and see if the tests pass'] of [
+		['the check finds no rule in it, and names the line', true, [{ states: [], replaces: ['e1'] }], 'npm'],
+		['it quotes words that lay down something else', true, [{ says: 'Always lint first', replaces: ['e1'] }], 'npm', 'Always lint first. We are on npm now.'],
+		['one answer says so and two do not', true, [{ states: [], replaces: ['e1'] }, { states: [] }, { states: [] }], 'pnpm'],
+		['the check does not name the line', true, [{ states: [] }], 'pnpm'],
+		['learning put it in the place of nothing', false, [{ states: [], replaces: ['e1'] }], 'pnpm'],
+	] as [string, boolean, Answer[], string, string?][]) await using(async (s) => {
+		work(s, 96, 7);
+		const rule = stated(s, 'u1', 30, 'From now on use pnpm for every install.', 'Use pnpm for every install.');
+		const f = fake([{ ...PNPM, statement: 'Use pnpm for every install' }], () => ({ says: 'From now on use pnpm for every install' }));
+		await dream(s, f);
+		assert.equal(entries(s)[0]!.profile!.basis, 'explicit', 'fixture');
+		const now = stated(s, 'u2', 5, passing, 'Use npm for every install.', gave ? rule.id : undefined);
+		assert.equal(s.readMemories().find((m) => m.id === rule.id)!.supersededBy, gave ? now.id : undefined, 'fixture');
+		let n = 0;
+		f.groups = []; f.check = (c) => c.statement.includes('npm for') && !c.statement.includes('pnpm') ? answers[n++ % answers.length] : { says: 'From now on use pnpm for every install' };
+		for (let i = 0; i < 3; i++) await dream(s, f);
+		assert.deepEqual(entries(s).map((m) => m.content), [`Use ${held} for every install.`], name);
+		if (held !== 'npm') return;
+		const [entry] = entries(s);
+		assert.deepEqual([entry!.profile!.basis, patternOf(s, entry!.id).check!.says], ['explicit', { session: 'u2', text: passing }], name);
+	})();
+});
+
 const YARN: Group = { statement: 'Install packages with yarn', match: /yarn/iu }, BUN: Group = { statement: 'Install packages with bun', match: /bun/iu, replaces: 'Install packages with yarn' };
 async function yarnIn(s: MemoryStore): Promise<DurableMemory> {
 	work(s, 96, 7);

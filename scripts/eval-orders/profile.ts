@@ -4,12 +4,14 @@
  * A line the person stated comes of what they typed, so the same holds: what they said last, the same words or others alike,
  * and what they turned down only when they say it again. Each order is played in both wordings, with learning naming the
  * record a claim takes the place of or not, and with dreaming after every act or only once they are all done. The entry check
- * is answered as one that reads rightly would.
+ * is answered as one that reads rightly would, and once more as one that finds no rule in what was said in passing, though it
+ * tells that it takes the line's place (`strict`; K59).
  *
  * The acts, with X one of the values A, B:
  *   say:X     the person types X.
  *   late:X    they typed X before the act before this one; it is learned from only now.
  *   sum:X     a new conversation whose summary has X, which the person did not say there.
+ *   pass:X    they change it to X in passing, where a record of theirs stands ("switch to X").
  *   line      they forget the line.        fix:X    they correct it to X.
  *   record    they forget the record.      refix:X  they correct that to X.
  *   undo      they take back the last of these four, with nothing said since.
@@ -24,14 +26,16 @@ import { ENTRY_PROMPT } from "../../src/memory/entry.ts";
 import type { Claim } from "../../src/memory/extractor.ts";
 import { MemoryStore } from "../../src/memory/memory-store.ts";
 import { HABIT_PROMPT } from "../../src/memory/patterns.ts";
+import { changeOfMind } from "../../src/memory/learning.ts";
 import { PACKAGES, ROOM } from "./orders.ts";
 
 const HOUR = 3_600_000, { values, ways } = PACKAGES;
 /** From one act to the next, with dreaming in between or not. */
 const STEP = 30;
-export const PROFILE_ACTS = ["say:A", "say:B", "late:A", "late:B", "sum:A", "line", "record", "fix:B", "refix:B", "undo"];
-export interface Way { same: boolean; named: boolean; /** Dreaming after every act. */ each: boolean }
+export const PROFILE_ACTS = ["say:A", "say:B", "late:A", "late:B", "sum:A", "pass:A", "pass:B", "line", "record", "fix:B", "refix:B", "undo"];
+export interface Way { same: boolean; named: boolean; /** Dreaming after every act. */ each: boolean; strict?: boolean }
 const WAYS: Way[] = [true, false].flatMap((same) => [true, false].flatMap((named) => [true, false].map((each) => ({ same, named, each }))));
+const PASSING = ["Switch to %s", "改用 %s", "We use %s now"];
 const host = { model: { provider: "fake", id: "model" } } as unknown as ExtensionContext;
 const valueOf = (content: string) => Object.keys(values).find((v) => new RegExp(`\\b${values[v]}\\b`, "u").test(content)) ?? "?";
 interface Shown { entries: { id: string; statement: string }[]; candidates: { id: string; statement: string; records: { id: string; message?: string }[] }[] }
@@ -40,7 +44,7 @@ interface Shown { entries: { id: string; statement: string }[]; candidates: { id
 interface Truth { lines: string[]; at: number; down: Record<string, number> }
 export interface ProfileOutcome { held: string; wanted: string[]; trail: string[]; idle?: boolean }
 
-export async function playProfile(order: readonly string[], { same, named, each }: Way): Promise<ProfileOutcome> {
+export async function playProfile(order: readonly string[], { same, named, each, strict }: Way): Promise<ProfileOutcome> {
 	const dir = mkdtempSync(join(ROOM, "orders-")), store = new MemoryStore(dir), trail: string[] = [];
 	let clock = Date.now(), truth: Truth = { lines: ["-"], at: 0, down: {} }, step = 0;
 	const pass = (hours: number) => mock.timers.setTime(clock += hours * HOUR), iso = (at: number) => new Date(at).toISOString();
@@ -53,8 +57,8 @@ export async function playProfile(order: readonly string[], { same, named, each 
 		const text = (reply: unknown) => ({ model: "fake/model", text: JSON.stringify(reply) });
 		if (system === HABIT_PROMPT) return text({ patterns: [], single: [] });
 		if (system !== ENTRY_PROMPT) return text({ operations: [] });
-		const { entries, candidates } = JSON.parse(input) as Shown;
-		return text({ candidates: candidates.map((c, i) => ({ id: c.id, statement: c.statement, states: c.records.map((r) => r.id), part: [], instance: null, says: c.records.find((r) => r.message)?.message ?? null,
+		const { entries, candidates } = JSON.parse(input) as Shown, passing = (message?: string) => !!strict && !!message && PASSING.some((words) => message.startsWith(words.split("%s")[0]!));
+		return text({ candidates: candidates.map((c, i) => ({ id: c.id, statement: c.statement, states: c.records.filter((r) => !passing(r.message)).map((r) => r.id), part: [], instance: null, says: c.records.find((r) => r.message && !passing(r.message))?.message ?? null,
 			same: [...entries, ...candidates.slice(0, i)].find((e) => valueOf(e.statement) === valueOf(c.statement))?.id ?? null, replaces: [...entries, ...candidates].filter((e) => valueOf(e.statement) !== valueOf(c.statement)).map((e) => e.id) })) });
 	};
 	const dream = async (name: string) => { pass(2); await runDream(store, host, AbortSignal.timeout(20_000), { policy: { ...DEFAULT_DREAM_POLICY, habits: true }, manual: true, complete: answer as never }); pass(22); work(name); };
@@ -80,6 +84,17 @@ export async function playProfile(order: readonly string[], { same, named, each 
 			if (what !== "sum" && at > was.at && at > (was.down[v] ?? 0)) truth = { ...was, at,
 				// Without a number two values share all other words: what was typed before they turned one down may go with it.
 				lines: [v, ...(Object.values(was.down).some((when) => when > at) ? was.lines : [])] };
+		} else if (what === "pass") {
+			const message = PASSING[step % PASSING.length]!.replace("%s", values[v]!), id = `user:s${step}:m`;
+			if (!changeOfMind(message) || !store.hasFirm("/p")) return end(true);
+			last = undefined;
+			store.capture({ id, scope: "/p", kind: "user", content: message, createdAt: iso(clock), change: true });
+			const run = store.beginEvolution(id, true)!, on = run.candidates.filter((m) => valueOf(m.content) !== "?");
+			const old = on.find((m) => valueOf(m.content) !== v) ?? on[0];
+			store.finishEvolution(run, old ? [{ kind: old.kind, content: valueOf(old.content) === v ? old.content : text(v), replaces: old.id }] : [], "model");
+			// The words lay nothing down by themselves: of a line they turned down it may make one again, or not, and where there was
+			// no line yet, one that finds no rule in them makes none.
+			truth = { ...was, at: clock, lines: was.lines.includes("-") ? [...was.lines, v] : [v, ...(strict && !lines().length ? ["-"] : [])] };
 		} else if (what === "undo") {
 			if (!last) return end(true);
 			store.undo(last.event);
@@ -108,11 +123,11 @@ export async function sweepProfile(depth: number, acts: readonly string[] = PROF
 		for (const act of acts) {
 			const next = [...order, act];
 			let idle = true;
-			for (const way of WAYS) {
+			for (const way of next.some((one) => one.startsWith("pass")) ? [...WAYS, ...WAYS.map((way) => ({ ...way, strict: true }))] : WAYS) {
 				const { held, wanted, trail, idle: none } = await playProfile(next, way);
 				if (none) continue;
 				idle = false;
-				if (!wanted.includes(held)) result.wrong.push(`${next.join(", ")} (${way.same ? "the same" : "other"} words, the record ${way.named ? "" : "not "}named, dreaming ${way.each ? "after each" : "at the end"}): wants ${wanted.join(" or ")}, has ${held} (${trail.join("; ")})`);
+				if (!wanted.includes(held)) result.wrong.push(`${next.join(", ")} (${way.same ? "the same" : "other"} words, the record ${way.named ? "" : "not "}named, dreaming ${way.each ? "after each" : "at the end"}${way.strict ? ", no rule found in a remark" : ""}): wants ${wanted.join(" or ")}, has ${held} (${trail.join("; ")})`);
 			}
 			if (idle) continue;
 			result.orders++;

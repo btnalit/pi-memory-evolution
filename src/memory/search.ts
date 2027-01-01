@@ -241,19 +241,21 @@ export function containment(source: Set<string>, memory: Set<string>): number {
  * that named an English record by its aliases still fell short of the bar. One alias alone is
  * not enough; an everyday alias would then carry unrelated records into the candidates. Nor is a
  * pair that says one thing twice: `database` and `数据库` are one concept feature, so an alias
- * counts only when it adds a feature the aliases named before it did not cover. */
-export function mentions(source: Set<string>, content: string, searchTerms?: readonly string[]): number {
-	if (searchTerms && namedBy(source, searchTerms) >= 2) return 1;
-	return Math.max(containment(source, features(content)),
-		searchTerms?.length ? containment(source, features(searchTerms.join(" "))) : 0);
+ * counts only when it adds a feature the aliases named before it did not cover.
+ *
+ * `wordsOf`: a `features` that keeps what it read, where many sources are held against the same records. */
+export function mentions(source: Set<string>, content: string, searchTerms?: readonly string[], wordsOf: (text: string) => Set<string> = features): number {
+	if (searchTerms && namedBy(source, searchTerms, wordsOf) >= 2) return 1;
+	return Math.max(containment(source, wordsOf(content)),
+		searchTerms?.length ? containment(source, wordsOf(searchTerms.join(" "))) : 0);
 }
 /** How many aliases appear in the source whole (every feature of the alias, not a share of them),
  * each adding a feature the ones before it did not cover. Counting stops at the two that matter. */
-export function namedBy(source: Set<string>, searchTerms: readonly string[]): number {
+export function namedBy(source: Set<string>, searchTerms: readonly string[], wordsOf: (text: string) => Set<string> = features): number {
 	const covered = new Set<string>();
 	let named = 0;
 	for (const term of searchTerms) {
-		const words = [...features(term)];
+		const words = [...wordsOf(term)];
 		if (!specific(words) || !words.every((word) => source.has(word))) continue;
 		const adds = words.some((word) => !covered.has(word));
 		for (const word of words) covered.add(word);

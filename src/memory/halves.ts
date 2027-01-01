@@ -64,5 +64,5 @@ export function saysNoTo(a: readonly Half[], b: readonly Half[]): boolean {
 	return a.filter((h) => h.says === "no").map((h) => [...h.words].filter((w) => !mine.has(w)))
 		.some((words) => words.some((w) => asked.has(w)) && !words.some((w) => ruledOut.has(w) && !asked.has(w)));
 }
-/** Whether one of two texts says no to what the other asks for. */
-export const opposes = (a: string, b: string): boolean => { const x = halvesOf(a), y = halvesOf(b); return saysNoTo(x, y) || saysNoTo(y, x); };
+/** Whether one of two says no to what the other asks for. */
+export const opposes = (a: readonly Half[], b: readonly Half[]): boolean => saysNoTo(a, b) || saysNoTo(b, a);

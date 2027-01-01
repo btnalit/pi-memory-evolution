@@ -1,5 +1,5 @@
 import { isPlaceholder } from "./extractor.ts";
-import { CJK, opposes } from "./halves.ts";
+import { CJK, halvesOf, opposes } from "./halves.ts";
 import { changeOfMind, learningCue, QUESTION, withoutPasted } from "./learning.ts";
 import type { DurableMemory } from "./memory-store.ts";
 import { containment, features, namedBy } from "./search.ts";
@@ -63,6 +63,9 @@ const read = (content: string, open?: boolean): Read => {
 };
 const readRecord = (m: Pick<DurableMemory, "content" | "searchTerms">): Read =>
 	({ ...read(untagged(m.content), stillOpen(statusTag(m.content))), ...(m.searchTerms?.length ? { terms: m.searchTerms, aliases: wordsOf(m.searchTerms.join(" ")) } : {}) });
+/** Whether one says no to the other. The halves of each are read once: one line is held against many records. */
+const halves = new WeakMap<Read, ReturnType<typeof halvesOf>>(), halvesIn = (r: Read) => halves.get(r) ?? halves.set(r, halvesOf(r.text)).get(r)!;
+const against = (a: Read, b: Read): boolean => opposes(halvesIn(a), halvesIn(b));
 
 const states = (line: Read, number: string): boolean => line.numbers.length > 0 && line.text.includes(number) && statesToken(line.text, number);
 const sameFile = (a: string, b: string): boolean => a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
@@ -109,7 +112,7 @@ const saysItself = (line: Read, o: Read): number => { const own = saysOf(line, o
  * put in, or says the opposite of it. */
 export function stillSaid(was: readonly DurableMemory[], inUse: readonly DurableMemory[], now?: DurableMemory): DurableMemory[] {
 	const gone = was.map((m) => ({ scope: m.scope, record: readRecord(m) })), corrected = now && readRecord(now);
-	const outdated = (line: Read, o: Read) => !corrected || opposes(corrected.text, line.text) || saysRather(line, o, corrected);
+	const outdated = (line: Read, o: Read) => !corrected || against(corrected, line) || saysRather(line, o, corrected);
 	return inUse.map((m) => {
 		const line = readRecord(m);
 		return { m, how: Math.max(0, ...gone.filter((g) => g.scope === m.scope).map(({ record }) => { const how = saysOf(line, record); return how >= STILL_SAYS && outdated(line, record) ? how : 0; })) };
@@ -125,7 +128,7 @@ export function sayingIt(records: readonly DurableMemory[]): (line: string) => D
 
 /** Whether one record is sure to say what another does: by its number, or with every word of it. Where only a name tells two
  * values of a thing apart, all their other words are the same. */
-const isThat = (line: Read, o: Read): boolean => (o.numbers.length ? o.numbers.every((n) => states(line, n)) && saysOf(line, o) >= STILL_SAYS : containment(line.words, o.words) === 1) && !opposes(line.text, o.text);
+const isThat = (line: Read, o: Read): boolean => (o.numbers.length ? o.numbers.every((n) => states(line, n)) && saysOf(line, o) >= STILL_SAYS : containment(line.words, o.words) === 1) && !against(line, o);
 
 /** How much of a draft in another language is names that both write alike ("Atlas", "npm"). */
 const bySharedNames = (line: Read, draft: Read): number => { const share = containment(line.words, draft.words); return share >= STILL_SAYS ? share : 0; };
@@ -133,7 +136,7 @@ const bySharedNames = (line: Read, draft: Read): number => { const share = conta
  * of it, or is a part of it. In another language it goes by the claim's aliases, or by the names both languages write alike, as the
  * draft has no aliases of its own. */
 export function draftsOf(claim: Pick<DurableMemory, "content" | "searchTerms">, drafts: readonly DurableMemory[]): DurableMemory[] {
-	const line = readRecord(claim), found = drafts.map((m) => ({ m, draft: readRecord(m) })).filter(({ draft }) => !differs(draft, line) && !opposes(draft.text, line.text) && !opposes(line.text, draft.text))
+	const line = readRecord(claim), found = drafts.map((m) => ({ m, draft: readRecord(m) })).filter(({ draft }) => !differs(draft, line) && !against(draft, line))
 		.map(({ m, draft }) => ({ m, all: isThat(draft, line), how: Math.max(saysItself(draft, line), containment(line.words, draft.words) === 1 ? STILL_SAYS : 0),
 			named: CJK.test(m.content) === CJK.test(claim.content) ? 0 : line.aliases && namedBy(draft.words, line.terms!) >= 2 ? containment(draft.words, line.aliases) : bySharedNames(line, draft) }));
 	const closest = (how: (f: (typeof found)[number]) => number) => found.filter((f) => how(f) > 0).sort((a, b) => how(b) - how(a))[0];
@@ -146,13 +149,16 @@ interface Spoken { sentence: Read; at: number; settles: boolean; kept?: boolean 
 /** Of a long message, its start and its end are read: between them stands a log or a file more often than what the person says. */
 const MAX_SIDE = 1_000;
 const ownWords = (text: string): string => { const own = withoutPasted(text); return own.length > 2 * MAX_SIDE ? `${own.slice(0, MAX_SIDE)}\n${own.slice(-MAX_SIDE)}` : own; };
+/** Whether it changes something. Not by a hint: what tells how the work goes ("npm reports an error now") is no word on what they
+ * turned down, and here no model judges it. */
+const changes = (part: string): boolean => !["hint", undefined].includes(changeOfMind(part));
 /** The clauses that change something, each by itself: what follows one may be an errand ("改回 npm，然后跑一下测试"), which says nothing
  * of what was settled on. */
-const settledIn = (part: string): string[] => changeOfMind(part) ? part.split(/[，,]/u).filter((clause) => clause !== part && changeOfMind(clause)) : [];
+const settledIn = (part: string): string[] => changes(part) ? part.split(/[，,]/u).filter((clause) => clause !== part && changes(clause)) : [];
 /** The messages of a conversation are looked at several times while its summary comes in, and there may be hundreds. */
 const heard = new WeakMap<Typed, Spoken[]>();
 const sentencesOf = (said: readonly Typed[]): Spoken[] => said.flatMap((message) => heard.get(message) ?? heard.set(message, ownWords(message.text).split("\n").flatMap((line) => line.split(SENTENCE))
-	.filter((part) => !QUESTION.test(part)).flatMap((part) => [part, ...settledIn(part)]).map((part) => ({ sentence: read(part), at: message.at, kept: message.kept, settles: learningCue(part) || changeOfMind(part) !== undefined }))).get(message)!);
+	.filter((part) => !QUESTION.test(part)).flatMap((part) => [part, ...settledIn(part)]).map((part) => ({ sentence: read(part), at: message.at, kept: message.kept, settles: learningCue(part) || changes(part) }))).get(message)!);
 /** Words of settling on something, which are not what was settled on. */
 const SETTLING = new Set(["let", "go", "back", "switch", "switched", "move", "moved", "change", "changed", "use", "after", "all", "again", "now", "from", "on", "instead", "please", "actually", "ok", "stick", "stay", "no", "longer", "more", "mind",
 	"算了", "主意", "以后", "今后", "现在", "决定", "统一", "改用", "改成", "改到", "改回", "改为", "换成", "换到", "换回", "换用", "用回", "回到", "不用", "不要", "别再"]);
@@ -198,8 +204,8 @@ const tells = (spoken: Spoken, line: Read, record: Read): boolean => {
 export function saidAgain(refused: readonly Refused[], said: readonly Typed[], text = ""): Refused[] {
 	const sentences = sentencesOf(said), lines = sentences.length ? text.split("\n").map((line) => read(line)) : [];
 	return refused.filter(({ was, at, now }) => {
-		const record = readRecord(was), instead = now && readRecord(now), whole = [record, ...lines.filter((line) => saysAll(line, record) && !opposes(line.text, record.text))];
-		return sentences.some((s) => s.at > at && whole.some((line) => tells(s, line, record)) && !opposes(s.sentence.text, record.text)
+		const record = readRecord(was), instead = now && readRecord(now), whole = [record, ...lines.filter((line) => saysAll(line, record) && !against(line, record))];
+		return sentences.some((s) => s.at > at && whole.some((line) => tells(s, line, record)) && !against(s.sentence, record)
 			&& (!instead || saysRather(s.sentence, record, instead))
 			&& (!record.numbers.length || record.numbers.some((n) => states(s.sentence, n))));
 	});
@@ -236,14 +242,14 @@ export function withoutRefused(refused: readonly Refused[], since: () => Since):
 		if (settled && !numbers.length && !saysAll(line, record) && [...line.words].some((w) => !record.words.has(w) && settled(w))) return false;
 		// It stays when what stands since is at least as close to it, a corrected record without aliases by the words alone;
 		// or when the person has said it themselves since. Never by saying no to it.
-		const close = (o: Read) => (holds(o) ? says(line, o) : 0), other = (o: Read) => !opposes(o.text, line.text) && !saysRather(line, record, o);
+		const close = (o: Read) => (holds(o) ? says(line, o) : 0), other = (o: Read) => !against(o, line) && !saysRather(line, record, o);
 		const near = (o: Read) => Math.max(SAYS_AGAIN, o.aliases ? how : own);
 		return !stands().records.some((o) => close(o) >= near(o) && other(o))
 			// What was in use all along says it was about something else only when it is closer.
 			&& !(itself && stands().inUse.some((o) => close(o) > near(o) && other(o)))
 			// Learned again since, they had said it again.
 			&& !(gone.learned ??= stands().learned.some((o) => o.at > at && isThat(o.record, record)))
-			&& !stands().said.some((s) => s.at > at && holds(s.sentence) && tells(s, line, record) && !opposes(s.sentence.text, line.text));
+			&& !stands().said.some((s) => s.at > at && holds(s.sentence) && tells(s, line, record) && !against(s.sentence, line));
 	});
 	return (text) => {
 		let under: boolean | undefined, code = false, gone: number | undefined;

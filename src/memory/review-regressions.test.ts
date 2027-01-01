@@ -120,7 +120,10 @@ test('suppression recognizes formatted repeats beyond the extraction quota', () 
 	store.capture(source('s1','## Critical Context\n- Database uses `SQLite`.'));
 	const target=store.readMemories()[0];
 	store.capture(source('s2','## Critical Context\n'+Array.from({length:20},(_,i)=>`- New fact number ${i}.`).join('\n')+'\n- Database uses `SQLite`.'));
-	store.act(target.id,'forget');assert.equal(store.beginEvolution('s2'),undefined);
+	store.act(target.id,'forget');
+	// The rest of it is still learned from (K50).
+	const run=store.beginEvolution('s2')!;assert.ok(!run.source.content.includes('SQLite')&&run.source.content.includes('New fact number 19'));
+	store.finishEvolution(run,[],'test');assert.equal(store.readMemories().filter((m)=>m.content.startsWith('New fact')&&m.status!=='forgotten').length,16);
 }));
 test('unsupported schemas are rejected before any DDL is applied', () => using((_store, dir) => {
 	const db=new Database(join(dir,'memory.sqlite'));

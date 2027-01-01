@@ -852,6 +852,11 @@ the later one a rule must say so: one that names another by mistake ends nothing
 profile one answer does, as for any line.) The host does not judge by itself that two rules contradict each
 other, so when the check does not say so, or only once, both come in.
 
+A rule the person changed in passing ("switch to pnpm") is a rule still, though the words that changed it lay nothing down. So where
+learning put the record of such a message in the place of one a stated line rests on, and the check says that the new statement
+takes that line's place (`replaces`), the message is taken for the quote and the answer is a yes. It takes two such answers, like any other;
+then the new line comes in for the old one. Before, the old line stayed.
+
 With two yeses it joins at that run, in one `profile_change` event at the version its clock is on, with `basis:
 explicit`: no three sessions, no version to wait for, in the project it was said in. One rule said in two projects
 is one line, for everywhere, when the same run reads both; read by two runs, each stays in its own. When a record it rests on

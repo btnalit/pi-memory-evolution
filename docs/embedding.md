@@ -71,7 +71,7 @@ see a forgotten record come back from the next conversation.
 `scope` replaces the working directory with one fixed origin for everything this extension
 learns, such as the user's account id: a forget then holds wherever the user's sessions run, as far
 as [a single forget reaches](#what-a-single-forget-keeps-out). With a `scope`, a blocked text is blocked in the whole store, whatever origin it was forgotten
-under, and a queued learning input of any origin that repeats it is cancelled, so a forget made
+under, and a queued learning input of any origin that repeats it loses it, or is cancelled when it says nothing else, so a forget made
 before the host set its scope (under a working directory, or `legacy` after `/memory import`,
 including a forget the imported ledger itself recorded) holds too.
 
@@ -610,9 +610,9 @@ against the hourly ceiling, and the person is told nothing.
   command says when it was held back; a yes also ends the pause.
 - **There is no limit to how often a call may be held back.** What waits to be learned from stays until it is
   learned from, or until [`erase()`](#erasing-a-users-memory). The one exception holds without this option too: when the person or the host
-  forgets or corrects a record, a waiting source that repeats its text is dropped, so that it is not learned again. A
-  waiting summary that says it in other words stays, and goes out without the lines that
-  [recognisably do](#what-a-single-forget-keeps-out).
+  forgets or corrects a record, a waiting message or summary goes out without the lines that repeat its text or
+  [recognisably say it](#what-a-single-forget-keeps-out), so that it is not learned again, and is dropped when nothing else is in it. A
+  call that had been sent the text is called off, and the source waits again. Up to 0.16.1 such a source was dropped whole.
 - An automatic dream is asked about before it begins. Held back, it has not run and stays due. When a later
   call of a run is held back, the run ends as it does when the hour's calls are used up: what it did stays, and the rest waits for the next.
 
@@ -851,7 +851,7 @@ if (learning.paused || learning.lastFailure || host.counts.filterPromise) …
 | `at` | when this was read |
 | `learning.waiting`, `running`, `failed` | sources (a statement, a summary, a tool result) still to be learned from: not tried yet, being learned from now, or failed and tried again by itself |
 | `learning.paused` | sources not tried again by itself: they failed too often or used up their calls or time. `/memory status` lists them and `/memory evolve <source-id>` tries one again |
-| `learning.oldestWaitingAt` | the time of the oldest source that is `waiting` or `failed`; it stays until that source is learned from, or dropped because the user forgot or corrected what it says |
+| `learning.oldestWaitingAt` | the time of the oldest source that is `waiting` or `failed`; it stays until that source is learned from, or dropped because the user forgot or corrected all it says |
 | `learning.lastLearnedAt` | when a source was last learned from, whether or not that changed a record |
 | `learning.lastFailure` | `{ at, code }`: the latest failure of a source that is still not learned from, a `paused` one too. Codes: `timeout`, `rate_limit`, `quota`, `auth`, `invalid_output`, … as in `/memory status` |
 | `learning.blocked` | `"legacy_import"` when a standalone Pi's import of old ledgers into this store failed or did not finish: a standalone Pi then learns nothing until `/memory import` repairs it. An embedded extension learns all the same |
