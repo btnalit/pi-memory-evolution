@@ -135,9 +135,11 @@ const bySharedNames = (line: Read, draft: Read): number => { const share = conta
  * of it, or is a part of it. In another language it goes by the claim's aliases, or by the names both languages write alike, as the
  * draft has no aliases of its own. */
 export function draftsOf(claim: Pick<DurableMemory, "content" | "searchTerms">, drafts: readonly DurableMemory[]): DurableMemory[] {
-	const line = readRecord(claim), found = drafts.map((m) => ({ m, draft: readRecord(m) })).filter(({ draft }) => !differs(draft, line) && !opposes(draft.text, line.text) && !opposes(line.text, draft.text))
-		.map(({ m, draft }) => ({ m, all: isThat(draft, line), how: Math.max(saysItself(draft, line), containment(line.words, draft.words) === 1 ? STILL_SAYS : 0),
-			named: CJK.test(m.content) === CJK.test(claim.content) ? 0 : line.aliases && namedBy(draft.words, line.terms!) >= 2 ? containment(draft.words, line.aliases) : bySharedNames(line, draft) }));
+	const line = readRecord(claim), found = drafts.map((m) => ({ m, draft: readRecord(m) }))
+		.map(({ m, draft }) => ({ m, draft, all: isThat(draft, line), how: Math.max(saysItself(draft, line), containment(line.words, draft.words) === 1 ? STILL_SAYS : 0),
+			named: CJK.test(m.content) === CJK.test(claim.content) ? 0 : line.aliases && namedBy(draft.words, line.terms!) >= 2 ? containment(draft.words, line.aliases) : bySharedNames(line, draft) }))
+		// Most share nothing with the claim: only for the rest is it worth reading both sentences for what they deny.
+		.filter(({ draft, all, how, named }) => (all || how > 0 || named > 0) && !differs(draft, line) && !opposes(draft.text, line.text) && !opposes(line.text, draft.text));
 	const closest = (how: (f: (typeof found)[number]) => number) => found.filter((f) => how(f) > 0).sort((a, b) => how(b) - how(a))[0];
 	const near = closest((f) => f.how) ?? closest((f) => f.named);
 	return found.filter((f) => f.all || f === near).map(({ m }) => m);

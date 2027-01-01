@@ -1074,11 +1074,14 @@ export class MemoryStore {
 		// past the 32 most recent, so in any scope with more than 32 records an older one could never
 		// be shown again, and therefore never superseded — only accumulated alongside.
 		const vocabulary = source.kind === "progress" ? undefined : features(source.content);
+		// Every record is held against the source and against each line it filed: its own words are taken apart once.
+		const apart = new Map<string, Set<string>>(), wordsOf = (text: string) => apart.get(text) ?? apart.set(text, features(text)).get(text)!;
+		const nearness = (words: Set<string>, m: DurableMemory) => mentions(words, m.content, m.searchTerms, wordsOf);
 		// One said after all a source tells of is shown to it, marked `newer`: what the source says of the same thing is out of date
 		// then, and only the model can tell that it is the same thing (F46).
 		const nameable = (m: DurableMemory) => m.layer !== "pinned" && (source.kind !== "progress" || Date.parse(m.updatedAt) <= Date.parse(source.createdAt)) && (!learnable || learnable(m));
 		const candidates = (vocabulary === undefined ? scoped
-			: scoped.filter((m) => mentions(vocabulary, m.content, m.searchTerms) >= RELATED_CONTAINMENT)).filter(nameable).slice(0, MAX_CANDIDATES);
+			: scoped.filter((m) => nearness(vocabulary, m) >= RELATED_CONTAINMENT)).filter(nameable).slice(0, MAX_CANDIDATES);
 		const others = () => scoped.filter((m) => !candidates.includes(m) && nameable(m));
 		// "Use pnpm from now on" names nothing of what it changes: with a message of theirs that says so, or that names no record
 		// at all, the model is shown what is known here and tells what it is about (K34, K45). First what has words in common with the
@@ -1086,7 +1089,7 @@ export class MemoryStore {
 		// are all below it, where the one the message is about has a word or two of it and the others none. Then what the person laid
 		// down, and rules before facts.
 		const rule = (m: DurableMemory) => Number(m.kind === "preference" || m.kind === "decision") - Number(m.kind === "project_state");
-		const unnamed = !this.typedByThem(source) || (!source.change && candidates.length) ? [] : others().map((m) => ({ m, near: mentions(vocabulary!, m.content, m.searchTerms) }))
+		const unnamed = !this.typedByThem(source) || (!source.change && candidates.length) ? [] : others().map((m) => ({ m, near: nearness(vocabulary!, m) }))
 			.sort((a,b) => b.near-a.near || Number(firm(b.m))-Number(firm(a.m)) || rule(b.m)-rule(a.m))
 			.slice(0, Math.min(MAX_UNNAMED, MAX_CANDIDATES - candidates.length)).map(({ m }) => m);
 		candidates.push(...unnamed);
@@ -1094,8 +1097,8 @@ export class MemoryStore {
 		// Nor does a summary always name what it changes ("Releases were moved to Thursdays"): with each line it filed as a draft
 		// goes what is closest to that line (K53).
 		if (source.kind === "summary") for (const line of scoped.filter((m) => m.sourceEntryId === source.id)) {
-			const words = features(line.content);
-			beside(others().map((m) => ({ m, near: mentions(words, m.content, m.searchTerms) })).filter(({ near }) => near > 0)
+			const words = wordsOf(line.content);
+			beside(others().map((m) => ({ m, near: nearness(words, m) })).filter(({ near }) => near > 0)
 				.sort((a,b) => b.near-a.near).slice(0, MAX_CLOSEST).map(({ m }) => m), MAX_BESIDE);
 		}
 		// One thing may be on record twice, as it was said and as a summary's draft in other words, and only one of the two be named:
