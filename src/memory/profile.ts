@@ -1,8 +1,9 @@
 import type { DurableMemory } from "./memory-store.ts";
 import { isPathScope } from "./origin.ts";
 import { appliesOf, clockOf, GLOBAL, type Applies, type DayBook } from "./data-days.ts";
-import { countPattern, enough, habitId, heardOf, latest, MAX_PATTERNS, newPatternKey, ownerOf, PROFILE_CATEGORIES, stated, turnedDown, turnedDownAt, turnedDownFrom, wholly, type Count, type HabitState, type Pattern, type Shown } from "./patterns.ts";
+import { countPattern, enough, follow, habitId, heardOf, latest, MAX_PATTERNS, newPatternKey, ownerOf, PROFILE_CATEGORIES, putSince, saysElseThan, saysStill, stated, wordsNow, takenFrom, tookBack, turnedDown, turnedDownAt, turnedDownFrom, wholly, type Count, type HabitState, type Pattern, type Replacing, type Shown } from "./patterns.ts";
 import type { Profile } from "./seen.ts";
+import { turnedDownThere } from "./refused.ts";
 import { MAX_CLAIM_CHARS } from "./limits.ts";
 
 /**
@@ -201,6 +202,8 @@ export const PROBE_WHY: Record<ProbeWhy, string> = {
 	"set aside": "instead of leaving, its recent evidence being from sessions that showed it without the person's own words",
 };
 
+/** Where a member holds: what makes a change to it a move. */
+const placeOf = (m: DurableMemory): string => JSON.stringify([m.profile!.applies, ...(m.profile!.except ?? [])]);
 /** What undoing a profile event compares and restores (I14): whether the record is live, its kind,
  * its entry in the register and what replaced it. Content, counts, sessions, confirmation and layer
  * are not compared and stay as they are now, so dreaming having counted a habit again since (a later
@@ -239,7 +242,7 @@ export function undoHeader(undone: ProfileHeader, was: readonly DurableMemory[],
 		if (member(m) && !member(prior)) added.push(m.id);
 		else if (!member(m) && member(prior)) removed.push(m.id);
 		else if (member(m)) {
-			if (m.profile!.applies !== prior.profile!.applies) moved.push(m.id);
+			if (placeOf(m) !== placeOf(prior)) moved.push(m.id);
 			if (m.profile!.basis !== prior.profile!.basis) rebased.push(m.id);
 		}
 	});
@@ -287,6 +290,8 @@ export interface ProfileContext {
 	/** When a record last came to stand for less, as `standing` ranks it (`MemoryStore.droppedAt`): when the person turned
 	 * it down, also by an undo, which leaves the record's own date as it was. */
 	droppedAt?: (id: string, standing: (m: DurableMemory | null | undefined) => number) => string | undefined;
+	/** What a record said before the person put it right (`MemoryStore.putRight`). */
+	putRight?: (id: string) => readonly string[];
 	/** Habits on: patterns may join. Off: the register only loses, moves and recounts what it holds. */
 	join: boolean;
 	/** Where each clock stands (`MemoryStore.profileState`). */
@@ -361,7 +366,10 @@ export function turnDown(state: HabitState, ctx: Pick<ProfileContext, "byId" | "
 		// It rests on what it did: a record in the same words was forgotten with it, and a run since left that one out.
 		if (p.state === "dismissed" && member(existing) && !ctx.reverted(existing)) {
 			p.state = undefined; delete p.dismissedOn; delete p.dismissedAt; delete p.dismissedRev;
-			p.cites = [...new Set([...existing.habit!.cites, ...p.cites])];
+			// Not on what the person said in the place of some of it, where a line of its own was made of that meanwhile (K110).
+			const cites = existing.habit!.cites, lines = state.patterns.filter((q) => { const line = q !== p && ctx.byId.get(habitId(q.owner, q.key)); return line && member(line) && line.profile!.basis === "explicit"; });
+			const other = (id: string) => { const now = follow(id, ctx.byId).now?.id; return !!now && !cites.includes(now) && lines.some((q) => q.cites.includes(now)); };
+			p.cites = [...new Set([...cites, ...p.cites])].filter((id) => !other(id));
 		}
 		// The entry's wording is the line's, from the day it came in (F20 convention 2): also what the habit call is shown.
 		if (member(existing) && p.state !== "dismissed" && existing.content.length <= MAX_CLAIM_CHARS) p.statement = existing.content;
@@ -371,7 +379,7 @@ export function turnDown(state: HabitState, ctx: Pick<ProfileContext, "byId" | "
 /** The plans one dreaming run makes, in the order they are to be written: the person's own turning
  * down of a habit first, then replacements, then the versions that are due. Patterns are marked as a
  * side effect (dismissed, expired) and the list is pruned. */
-export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { owner: string; by: string }>, ctx: ProfileContext,
+export function planProfile(state: HabitState, replaced: ReadonlyMap<string, Replacing>, ctx: ProfileContext,
 	setAside: Record<string, number> = {}): ProfilePlan[] {
 	const at = new Date(ctx.now).toISOString(), today = at.slice(0, 10);
 	const plans: ProfilePlan[] = [];
@@ -401,11 +409,18 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 		// Counting rewrites what a pattern cites, which only the count of everything may.
 		const count = countPattern(known ? { ...p } : p, ctx.byId, ctx.notOwn, ctx.book, held, ctx.shown && blocked ? { shown: ctx.shown, replaces: replacing.get(habitId(p.owner, p.key)) } : undefined, known);
 		// The replacements the person undid stay with the record whatever is counted.
-		return existing?.habit?.kept ? { ...count, habit: { ...count.habit, kept: existing.habit.kept } } : count;
+		const { holds, ...habit } = count.habit, read = Object.entries(holds ?? {}).filter(([cid]) => settledOn(cid));
+		return { ...count, habit: { ...habit, ...(read.length ? { holds: Object.fromEntries(read) } : {}), ...(existing?.habit?.kept ? { kept: existing.habit.kept } : {}) } };
 	};
 	// What each pattern cited before this count (counting keeps only what still stands): what a habit said
 	// outright rested on since its last version is found there once the person takes it away (convention 4).
-	const citedBefore = new Map(state.patterns.map((p) => [habitId(p.owner, p.key), [...p.cites]]));
+	const citedBefore = new Map(state.patterns.map((p) => [habitId(p.owner, p.key), { cites: [...p.cites], words: { ...p.words } }]));
+	/** A line as it rested before this count: on what its record names, and on what its pattern took in since. */
+	const before = (m: DurableMemory): { rests: string[]; line: DurableMemory } => { const was = citedBefore.get(m.id);
+		return { rests: [...new Set([...m.habit!.cites, ...was?.cites ?? []])], line: { ...m, habit: { ...m.habit!, words: { ...m.habit!.words, ...was?.words } } } }; };
+	/** Whether the check has read what the person said in the place of a record a line rests on (`Pattern.holds`): until it has, it may be a change of mind. */
+	const settledOn = (id: string): boolean => !ctx.entry || putSince(id, ctx.byId).every(({ id: by }) =>
+		!state.patterns.some((q) => q.own && q.state !== "dismissed" && q.cites.includes(by) && !q.check?.heard?.includes(latest(by, ctx))));
 	const recount = (p: Pattern): void => {
 		const id = habitId(p.owner, p.key), count = countOf(p);
 		patternOf.set(id, p); counts.set(id, count);
@@ -479,7 +494,7 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 	// used and touches no pattern until it is carried out (convention 17): the older pattern stays in
 	// the list and is counted as before while it waits, so a claim set aside loses nothing it was shown.
 	// Only a pattern no record stands on yet goes at once when it is replaced.
-	const pending = new Map<string, string>();
+	const pending = new Map<string, string>(), beside = new Map<string, string[]>();
 	const claim = (oldId: string, newId: string) => {
 		pending.set(oldId, newId);
 		for (let id = newId, hops = 0; pending.has(id) && hops <= pending.size; hops++) {
@@ -497,7 +512,8 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 	const explicit = (m: DurableMemory | undefined): boolean => !!m && active(m) && m.profile?.basis === "explicit";
 	const INFERRED_FOR_EXPLICIT = "profile: inferred cannot replace explicit", UNDONE_BY_PERSON = "profile: replacement the person undid";
 	let listed = listedAt();
-	for (const [older, { owner, by }] of replaced) {
+	for (const [older, { owner, by, beside: others }] of replaced) {
+		if (others) beside.set(habitId(owner, older), others.map((key) => habitId(owner, key)));
 		const oldId = habitId(owner, older), newId = habitId(owner, by), old = ctx.byId.get(oldId);
 		// A claim that does not hold is not kept with the newer pattern to be made again.
 		const forget = () => { const claims = listed.get(newId)?.check?.claims; if (claims) delete claims[older]; };
@@ -531,7 +547,8 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 	}
 	for (const [oldId, newId] of pending) {
 		const old = ctx.byId.get(oldId);
-		if ((explicit(old) || outright(oldId)) && !outright(newId)) { aside(INFERRED_FOR_EXPLICIT); pending.delete(oldId); }
+		// One that took the place of several lines takes one a run: the rest was settled then, when it was said outright (K92).
+		if ((explicit(old) || outright(oldId)) && !outright(newId) && !(state.replaced?.[oldId] === newId && explicit(ctx.byId.get(newId)))) { aside(INFERRED_FOR_EXPLICIT); pending.delete(oldId); }
 		else if (!old || !active(old) || !old.habit) pending.delete(oldId);
 		// The person undid this very replacement: the claim is not made again (convention 15).
 		else if (old.habit.kept?.includes(newId)) { aside(UNDONE_BY_PERSON); pending.delete(oldId); }
@@ -552,14 +569,85 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 			g.changes.push(next);
 			if (prior && active(prior)) g.expected.set(prior.id, prior.revision);
 			// Its words are mostly those of the record it rests on: not written once that one is gone (F43).
-			if (active(next) && next.profile?.basis === "explicit") for (const id of next.habit!.cites) g.expected.set(id, ctx.byId.get(id)!.revision);
+			if (active(next) && next.profile?.basis === "explicit") for (const r of next.habit!.cites.map((id) => ctx.byId.get(id)!)) if (active(r)) g.expected.set(r.id, r.revision);
 			touched.add(next.id);
 		}
 		return { kind: "profile_change", header: { ...header, version: versionOf(header.owner, header.applies) }, groups: [...groups.values()], updated: 0 };
 	};
+	const disownedAt = ctx.disowned ?? new Map<string, string>(), standsFor = (id: string) => saysStill(id, (rid) => ctx.byId.get(rid));
+	let down: Map<string, { gone: DurableMemory[]; inUse: DurableMemory[] }> | undefined;
+	/** The projects a line for everywhere does not hold in (`Profile.except`): those where the person has turned down all they
+	 * had said of it there, until something there says it again. `rests`: what it rests on now; `also`: where another line stands in its place. */
+	const exceptOf = (m: DurableMemory, rests: readonly string[], also: readonly string[] = []): string[] => {
+		if (ownerOf(m.scope) !== "local") return [];
+		const now = new Set(rests.map((id) => ctx.byId.get(id)?.scope)), there = new Map<string, boolean>();
+		const was = before(m);
+		for (const r of new Set(was.rests.map(standsFor))) {
+			if (!r || !isPathScope(r.scope)) continue;
+			const taken = takenFrom(r, was.line, ctx.byId, ctx.notOwn, disownedAt);
+			there.set(r.scope, there.get(r.scope) !== false && !!taken && taken > (m.profile!.heldAt ?? ""));
+		}
+		// Also by a record it never rested on, as they took it back or put it right before dreaming came to it.
+		if (!down) {
+			down = new Map();
+			for (const r of ctx.byId.values()) if (!r.habit && isPathScope(r.scope)) {
+				const { gone, inUse } = down.get(r.scope) ?? down.set(r.scope, { gone: [], inUse: [] }).get(r.scope)!;
+				const back = active(r) ? undefined : standsFor(r.id) === r && tookBack(r, ctx.notOwn, disownedAt);
+				if (active(r)) inUse.push(r); else if (back) gone.push({ ...r, updatedAt: back });
+				// Also what it said before they put it right, though they forgot it after that, or said again what they put there.
+				if (stated(r) && back !== false && (r.evidence!.basis === "manual_correction" || (r.suppressedHashes?.length && r.evidence!.at !== r.createdAt))) for (const content of ctx.putRight?.(r.id) ?? []) if (content !== r.content) gone.push({ ...r, content, updatedAt: r.evidence!.at });
+			}
+		}
+		for (const [scope, { gone, inUse }] of down) if (!now.has(scope) && !there.has(scope)
+			&& turnedDownThere(m, gone.filter((r) => r.updatedAt > (m.profile!.heldAt ?? "")), inUse)) there.set(scope, true);
+		return [...new Set([...m.profile!.except ?? [], ...also, ...[...there].filter(([, taken]) => taken).map(([scope]) => scope)])].filter((scope) => !now.has(scope)).sort();
+	};
+	/** A member with its count brought up to date: what it rests on, where it holds and where it does not. */
+	const upToDate = (m: DurableMemory, count: Count, applies: Applies, also?: readonly string[]): DurableMemory => {
+		const { except: _was, ...profile } = m.profile!, except = applies === GLOBAL ? exceptOf(m, count.habit.cites, also) : [];
+		return { ...m, habit: count.habit, profile: { ...profile, applies, ...(except.length ? { except } : {}) }, revision: m.revision + 1 };
+	};
 	/** A member that becomes what the person said outright: its basis changes, and its habit is counted now,
 	 * so it names what it rests on (basis records first; T5 convention 8). */
-	const rebased = (m: DurableMemory, count: Count): DurableMemory => ({ ...m, habit: count.habit, profile: { ...m.profile!, basis: "explicit" }, revision: m.revision + 1 });
+	const rebased = (m: DurableMemory, count: Count): DurableMemory => { const next = upToDate(m, count, m.profile!.applies); return { ...next, profile: { ...next.profile!, basis: "explicit" } }; };
+	/** A pattern coming in (`joining`), and where it does not hold from the start. */
+	const entering = (p: Pattern, count: Count, existing: DurableMemory | undefined, profile: Profile): DurableMemory | undefined => {
+		const joined = joining(p, count, existing, profile, ctx, at), except = joined && profile.applies === GLOBAL ? exceptOf(joined, count.habit.cites, existing?.profile?.except) : [];
+		return joined && except.length ? { ...joined, profile: { ...profile, except } } : joined;
+	};
+	const countNow = (m: DurableMemory): Count | undefined => (m.profile?.basis === "explicit" ? counts : inferred).get(m.id);
+	const placesOf = (count: Count | undefined): Set<string> => new Set((count?.habit.cites ?? []).map((id) => ctx.byId.get(id)!.scope).filter(isPathScope));
+	/** The projects in which another line takes the place of this one, and those in which it stays: what the person says in one
+	 * project is about that one, and this line rests on what they said in others, where they have not said the other (K86).
+	 * Undefined: it is replaced altogether. */
+	const partly = (old: DurableMemory, newId: string): { there: string[]; stays: string[] } | undefined => {
+		if (!member(old) || !patternOf.has(old.id) || !patternOf.has(newId)) return undefined;
+		const where = (id: string): string[] => { const current = ctx.byId.get(id), count = (outright(id) ? counts : inferred).get(id), to = current && member(current) ? current.profile!.applies : count!.applies;
+			return to === GLOBAL ? [...placesOf(count)] : [to]; };
+		const there = [...new Set([newId, ...(beside.get(old.id) ?? []).filter((id) => patternOf.has(id) && outright(id))].flatMap(where))], stays = [...placesOf(countNow(old))].filter((scope) => !there.includes(scope));
+		return stays.length ? { there, stays } : undefined;
+	};
+	/** That line as it goes on, without what it rested on there. What still stands of it there is settled as no rule: it would be
+	 * asked about for itself again. */
+	const without = (old: DurableMemory, scopes: readonly string[]): DurableMemory => {
+		const p = patternOf.get(old.id)!, there = p.cites.filter((id) => scopes.includes(ctx.byId.get(id)?.scope ?? ""));
+		p.cites = p.cites.filter((id) => !there.includes(id));
+		if (p.holds) { p.holds = p.holds.filter((id) => !there.includes(id)); if (!p.holds.length) delete p.holds; }
+		recount(p);
+		for (const r of there.map((id) => ctx.byId.get(id)!)) if (active(r) && stated(r)) {
+			const settled: Pattern = { key: newPatternKey(), owner: p.owner, own: true, statement: r.content, cites: [r.id], check: { heard: heardOf([r.id], ctx) } };
+			state.patterns.push(settled); recount(settled);
+		}
+		return placed(old, countNow(old)!, scopes);
+	};
+	const differs = (next: DurableMemory, was: DurableMemory): boolean => placeOf(next) !== placeOf(was) || JSON.stringify(next.habit) !== JSON.stringify(was.habit);
+	/** A line as it holds from now on: in the one project it still rests on, or everywhere but where it was turned down. */
+	const placed = (m: DurableMemory, count: Count, also?: readonly string[]): DurableMemory => {
+		const next = upToDate(m, count, m.profile!.applies, also);
+		if (!next.profile!.except || placeOf(next) === placeOf(m) || count.applies === GLOBAL) return next;
+		const { except: _none, ...profile } = next.profile!;
+		return { ...next, profile: { ...profile, applies: count.applies, version: versionOf(ownerOf(m.scope), count.applies) } };
+	};
 
 	// Carried out at once when the newer one qualifies (or was said outright), or is already a member
 	// (then only the older one leaves, and the newer one becomes what was said outright if it was;
@@ -568,11 +656,26 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 	for (const [oldId, newId] of pending) {
 		const old = ctx.byId.get(oldId)!;
 		if (touched.has(oldId) || touched.has(newId) || ctx.reverted(old)) continue;
-		const owner = ownerOf(old.scope), p = patternOf.get(newId)!, current = ctx.byId.get(newId), said = outright(newId), count = (said ? counts : inferred).get(newId)!;
+		const part = partly(old, newId), current = ctx.byId.get(newId);
+		// Carried out in an earlier run.
+		if (part && part.there.every((scope) => (old.profile!.applies === GLOBAL ? old.profile!.except?.includes(scope) : old.profile!.applies !== scope) && !placesOf(countNow(old)).has(scope))
+			&& current && member(current) && (current.profile!.applies !== GLOBAL || part.stays.every((scope) => current.profile!.except?.includes(scope)))) {
+			pending.delete(oldId); delete state.replaced![oldId];
+			if (!pending.size) delete state.replaced;
+			continue;
+		}
+		const owner = ownerOf(old.scope), p = patternOf.get(newId)!, said = outright(newId), count = (said ? counts : inferred).get(newId)!;
 		// With all it rested on by now: none of that is asked about for itself again (`carryStated`).
 		const gone = { ...old, habit: counts.get(oldId)?.habit ?? old.habit!, status: "forgotten" as const, revision: old.revision + 1, supersededBy: newId };
 		if (current && member(current)) {
 			const rebase = said && current.profile!.basis !== "explicit" && !ctx.reverted(current) && cleared(p, count, true) === "yes";
+			if (part) {
+				const next = without(old, part.there), other = current.profile!.applies === GLOBAL ? upToDate(current, countNow(current)!, GLOBAL, part.stays) : current;
+				const records: [DurableMemory, DurableMemory][] = differs(next, old) ? [[next, old]] : [], newer = rebase ? { ...other, habit: count.habit, profile: { ...other.profile!, basis: "explicit" as const }, revision: current.revision + 1 } : other;
+				if (rebase || differs(newer, current)) records.push([newer, current]);
+				plans.push(change({ owner, applies: old.profile!.applies, added: [], removed: [], moved: records.filter(([now, was]) => placeOf(now) !== placeOf(was)).map(([m]) => m.id), ...(rebase ? { rebased: [newId] } : {}) }, records));
+				continue;
+			}
 			// Carrying a replacement out takes the older pattern out of the list with it, once it is written.
 			plans.push({ ...change({ owner, applies: member(old) ? old.profile!.applies : current.profile!.applies, added: [], removed: [oldId], moved: [], replaced: [oldId],
 				...(rebase ? { rebased: [newId] } : {}) }, rebase ? [[gone, old], [rebased(current, count), current]] : [[gone, old]]), retire: [oldId] });
@@ -582,9 +685,15 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 		if (!said && count.unvouched) { waits(newId); continue; }
 		const may = cleared(p, count, said);
 		if (may !== "yes") { if (may === "ask") ask(newId, said); continue; }
-		const joined = joining(p, count, current, { basis: said ? "explicit" : "inferred", applies: count.applies, version: versionOf(owner, count.applies), since: at }, ctx, at);
+		const joined = entering(p, count, current, { basis: said ? "explicit" : "inferred", applies: count.applies, version: versionOf(owner, count.applies), since: at });
 		if (!joined) continue;
 		back(p);
+		if (part) {
+			const next = without(old, part.there), except = count.applies === GLOBAL ? [...new Set([...joined.profile!.except ?? [], ...part.stays])].sort() : [];
+			plans.push(change({ owner, applies: count.applies, added: [newId], removed: [], moved: placeOf(next) !== placeOf(old) ? [oldId] : [] },
+				[...(differs(next, old) ? [[next, old] as [DurableMemory, DurableMemory]] : []), [except.length ? { ...joined, profile: { ...joined.profile!, except } } : joined, current]]));
+			continue;
+		}
 		plans.push({ ...change({ owner, applies: count.applies, added: [newId], removed: [oldId], moved: [], replaced: [oldId] }, [[gone, old], [joined, current]]), retire: [oldId] });
 	}
 
@@ -597,13 +706,33 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 	for (const p of state.patterns) {
 		const id = habitId(p.owner, p.key), m = ctx.byId.get(id), count = counts.get(id)!;
 		if (!m || !member(m) || m.profile!.basis !== "explicit" || !m.habit || touched.has(id) || (count.basis.length && !count.before) || ctx.reverted(m)) continue;
-		const former = [...new Set([...m.habit.cites, ...citedBefore.get(id) ?? []])].map((cid) => ctx.byId.get(cid)).filter((r): r is DurableMemory => !!r && turnedDown(r, ctx.notOwn));
-		const act = former.map((r) => turnedDownAt(r, ctx.disowned ?? new Map())).sort().at(-1);
+		const was = before(m), former = was.rests.map((cid) => ctx.byId.get(cid)).filter((r): r is DurableMemory => !!r && (turnedDown(r, ctx.notOwn) || saysElseThan(r, was.line)));
+		// A correction they took back: when they did, as the history tells.
+		const standing = (r: DurableMemory | null | undefined) => (r && was.line.habit!.words![r.id] === wordsNow(r) ? 1 : 0);
+		const act = former.map((r) => turnedDown(r, ctx.notOwn) ? turnedDownAt(r, disownedAt) : r.evidence?.basis === "manual_correction" ? r.evidence.at : ctx.droppedAt?.(r.id, standing) ?? at).sort().at(-1);
 		if (m.profile!.heldAt && (!act || act <= m.profile!.heldAt)) continue;
 		if (!act) { if (!count.basis.length) ctx.warn?.(`profile: ${id} was said outright and rests on nothing the person said, kept as it is`); continue; }
 		plans.push(change({ owner: ownerOf(m.scope), applies: m.profile!.applies, added: [], removed: [id], moved: [] },
 			[[{ ...m, status: "forgotten", revision: m.revision + 1 }, m]]));
 		dismiss(p, [act, ...former.map((r) => ctx.droppedAt?.(r.id, spoken) ?? "")].sort().at(-1)!);
+	}
+
+	// A line that goes on though the person did something about what it rested on since it was last gone over: they turned it down in
+	// one project of several (K86), said it again in other words, which learning put in its place, or said something else
+	// once (K88, K89). It is brought up to date now, as what it rests on tells what a session is shown (`takenBack`). Not
+	// while the check still has to say what the newer words are to it, nor when nothing is left: then it leaves, or is asked about;
+	// nor one that is to leave by its count, which its version settles.
+	for (const p of state.patterns) {
+		const id = habitId(p.owner, p.key), m = ctx.byId.get(id);
+		if (!m || !member(m) || !m.habit || touched.has(id) || pending.has(id) || p.state === "dismissed" || ctx.reverted(m)) continue;
+		const count = countNow(m)!;
+		if (!count.habit.cites.length || (m.profile!.basis === "explicit" ? !count.basis.length || count.before || count.standing.gone : !count.pass)) continue;
+		const next = placed(m, count), moved = placeOf(next) !== placeOf(m);
+		// Said by now in a project it did not rest on: it names that at once, or what they did there before would hide it there (K117).
+		const places = new Set(m.habit.cites.map((cid) => standsFor(cid)?.scope)), wider = next.profile!.applies === GLOBAL && count.habit.cites.some((cid) => !places.has(ctx.byId.get(cid)!.scope));
+		if (!moved && !wider && !m.habit.cites.some((cid) => { const r = standsFor(cid); return !!r && !!takenFrom(r, m, ctx.byId, ctx.notOwn, disownedAt); })) continue;
+		if (!(p.holds ?? []).every(settledOn)) continue;
+		plans.push({ ...change({ owner: p.owner, applies: m.profile!.applies, added: [], removed: [], moved: moved ? [id] : [] }, [[next, m]]), updated: moved ? 0 : 1 });
 	}
 
 	// The fast lane (T5 convention 3): what the person said outright joins now, between versions, at the
@@ -637,7 +766,7 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 			}
 		}
 		const count = counts.get(id)!;
-		const joined = joining(p, count, existing, { basis: "explicit", applies: count.applies, version: versionOf(p.owner, count.applies), since: at }, ctx, at);
+		const joined = entering(p, count, existing, { basis: "explicit", applies: count.applies, version: versionOf(p.owner, count.applies), since: at });
 		if (!joined) continue;
 		back(p);
 		plans.push(change({ owner: p.owner, applies: count.applies, added: [id], removed: [], moved: [] }, [[joined, existing]]));
@@ -657,7 +786,7 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 		if (ctx.entry.moved?.(p)) { anew.add(id); ask(id, false, undefined, true); continue; }
 		// Not read yet: asked about with all that waits, below.
 		if (cleared(p, count, false) !== "yes") continue;
-		const joined = joining(p, count, existing, { basis: "inferred", applies: count.applies, version, since: at }, ctx, at);
+		const joined = entering(p, count, existing, { basis: "inferred", applies: count.applies, version, since: at });
 		if (!joined) continue;
 		p.state = undefined;
 		plans.push(change({ owner: p.owner, applies: count.applies, added: [id], removed: [], moved: [] }, [[joined, existing]]));
@@ -707,7 +836,7 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 			here.add(id);
 			if (!existing || !active(existing)) {
 				if (!ctx.join) continue;
-				const joined = joining(p, count, existing, { basis: "inferred", applies, version: clock.version, since: at }, ctx, at);
+				const joined = entering(p, count, existing, { basis: "inferred", applies, version: clock.version, since: at });
 				if (!joined) continue;
 				records.push([joined, existing]); added.push(id); p.state = undefined;
 				continue;
@@ -723,17 +852,21 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 			} else if (existing.profile!.applies !== count.applies) {
 				// Its version is where it now applies, so its run of versions there starts afresh.
 				const version = count.applies === applies ? clock.version : versionOf(owner, count.applies);
-				records.push([{ ...recounted, profile: { ...existing.profile!, applies: count.applies, version }, revision: existing.revision + 1 }, existing]);
+				const next = upToDate({ ...recounted, habit: existing.habit! }, count, count.applies);
+				records.push([{ ...next, profile: { ...next.profile!, version } }, existing]);
 				moved.push(id);
-			} else if (content !== existing.content || JSON.stringify(count.habit) !== JSON.stringify(existing.habit)) {
-				records.push([{ ...recounted, revision: existing.revision + 1 }, existing]);
-				updated++;
+			} else {
+				const next = upToDate({ ...recounted, habit: existing.habit! }, count, count.applies);
+				if (placeOf(next) !== placeOf(existing)) moved.push(id);
+				else if (content !== existing.content || JSON.stringify(count.habit) !== JSON.stringify(existing.habit)) updated++;
+				else continue;
+				records.push([next, existing]);
 			}
 		}
 		// Members (and records an older release wrote) timed by this clock that no longer qualify here.
 		for (const m of held) {
 			if (ownerOf(m.scope) !== owner || here.has(m.id) || touched.has(m.id) || ctx.reverted(m)) continue;
-			const p = patternOf.get(m.id), count = inferred.get(m.id), by = pending.get(m.id);
+			const p = patternOf.get(m.id), count = inferred.get(m.id), by = pending.get(m.id), part = by ? partly(m, by) : undefined;
 			if (p?.state === "dismissed") continue;
 			const timed = member(m) ? m.profile!.applies : count?.applies ?? appliesOf([m.scope]);
 			if (timed !== applies) continue;
@@ -751,6 +884,12 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, { o
 			// it leaves as before. The run's report names it once written (`wentOut`).
 			if (!by && p && count && every && ctx.shown?.size && member(m) && m.profile!.basis === "inferred" && !awaiting(m) && !probingNow[m.id] && countOf(p, false, allCount(m) ? undefined : ctx.known!.sessions).pass) {
 				withdraw.push(m.id); continue;
+			}
+			if (part) {
+				const next = without(m, part.there);
+				if (differs(next, m)) records.push([next, m]);
+				if (placeOf(next) !== placeOf(m)) moved.push(m.id);
+				continue;
 			}
 			const heir = by ? ctx.byId.get(by) : undefined;
 			records.push([{ ...m, status: "forgotten", revision: m.revision + 1, ...(count ? { habit: count.habit } : {}), ...(heir && active(heir) ? { supersededBy: by } : {}) }, m]);
@@ -846,7 +985,7 @@ export function checkProfilePlan(plan: ProfilePlan, current: (id: string) => Dur
 		const was = prior && member(prior) ? prior : undefined;
 		if (member(m) && !was) added.push(m.id);
 		else if (member(m)) {
-			if (was!.profile!.applies !== m.profile!.applies) moved.push(m.id);
+			if (placeOf(was!) !== placeOf(m)) moved.push(m.id);
 			if (was!.profile!.basis !== m.profile!.basis) rebased.push(m.id);
 		}
 		if (prior && active(prior) && prior.habit && !active(m)) removed.push(m.id);

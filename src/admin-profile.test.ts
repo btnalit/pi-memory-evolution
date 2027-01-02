@@ -296,3 +296,34 @@ test('a version filed in two scopes is taken back whole by undoProfile(), and pu
 	admin.undo(eventIds[0]!); assert.equal(admin.profile().length, 1, 'one event, its own records');
 	admin.undo(eventIds[1]!); assert.deepEqual(names(admin.profile()), names(members));
 }));
+
+test('forget() of a member that holds in several projects takes what says the same in each, names it, and undo() brings all of it back; an admin bound to one project changes only what is filed there', () => using(async (s, project) => {
+	for (const [i, scope] of [project, '/other'].entries()) {
+		work(s, scope, 96, 7);
+		const id = `user:o${i}:m`;
+		s.capture({ id, scope, kind: 'user', content: `From now on: ${PNPM.statement}`, createdAt: ago(3 - i) });
+		s.finishEvolution(s.beginEvolution(id)!, [{ kind: 'preference', content: PNPM.statement }], 'model');
+	}
+	// One run reads both, and the check says that they are the same.
+	const complete: CompleteMemory = async (ctx, system, input, ...rest) => {
+		const out = await grouping([PNPM])(ctx, system, input, ...rest), reply = JSON.parse(out.text) as { candidates?: { id: string; same: string | null }[] };
+		for (const c of reply.candidates?.slice(1) ?? []) c.same ??= reply.candidates![0]!.id;
+		return { ...out, text: JSON.stringify(reply) };
+	};
+	await runDream(s, host, AbortSignal.timeout(5000), { policy: { ...DEFAULT_DREAM_POLICY, habits: true }, manual: true, complete });
+}, ({ stateDir, project, admin }) => {
+	const [member] = admin.profile(), records = () => admin.list().filter((m) => m.content === PNPM.statement && !admin.profile().some((one) => one.id === m.id)).map((m) => m.scope).sort();
+	assert.deepEqual([member!.applies, member!.basis, records()], ['global', 'explicit', [project, '/other'].sort()], 'fixture');
+	const { eventId, stillSaid, wentAlong } = admin.forget(member!.id);
+	assert.deepEqual([records(), stillSaid, wentAlong.map((m) => m.content)], [[], [], [PNPM.statement, PNPM.statement]]);
+	const bound = openMemoryAdmin({ stateDir, scope: member!.scope });
+	try {
+		assert.throws(() => bound.undo(eventId), /also changed records outside this admin/u);
+		admin.undo(eventId);
+		assert.deepEqual([records(), admin.profile().map((m) => m.id)], [[project, '/other'].sort(), [member!.id]]);
+		const here = bound.forget(member!.id);
+		assert.deepEqual([here.wentAlong.length, records()], [1, [project, '/other'].filter((scope) => scope !== member!.scope)]);
+		bound.undo(here.eventId);
+		assert.equal(records().length, 2);
+	} finally { bound.close(); }
+}));

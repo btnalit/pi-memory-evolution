@@ -323,8 +323,9 @@ counts it ([the rule](dreaming.md#phase-3--habits)). A host that had `resident` 
 lines that have not been said again leave the block when it upgrades, and come back once they are.
 
 A line said outright ends with the day the person last said it, `(stated 2026-12-30)` in UTC, or with the time as well where
-another one is of the same day, and the header says that of two which contradict each other the newer holds. Up to 0.16.1 it was
-`(stated)`, under a header without that sentence. Take `text` as it is: a host that takes the block out of what
+another one is of the same day. A line that applies in this project only has `this project, ` in front, `(this project, inferred)`
+too, and the header says that of two lines which contradict each other that one holds, and otherwise the newer stated one. Up to
+0.16.1 the labels were `(stated)` and `(inferred)`, under a header without that sentence. Take `text` as it is: a host that takes the block out of what
 it stored itself has to know both wordings. Memory does, where the block comes back to it in a person's message.
 
 The block needs all three settings of `policy.dream`: `habits` and `resident` turn it on, and
@@ -343,7 +344,7 @@ called, with `text` undefined. A host that gives `onDigest` and no `onResident` 
 
 Each call gives the block as it is to stand now, not what changed, so a host that missed one is right again at
 the next prompt. The block is put together at a session's first prompt. Within the session lines only
-leave it: one the person forgets, corrects or undoes is gone at the next prompt. The host's `filter` is asked
+leave it: one the person forgets, corrects, undoes or, said outright, has since said otherwise is gone at the next prompt. The host's `filter` is asked
 about each line on every prompt, and a line it hides comes back when it no longer does. A new
 version of the profile and the [probe](dreaming.md#phase-3--habits) show from the next session on. When the
 block cannot be read, `text` is undefined for that prompt, because an earlier text may hold a line the
@@ -657,7 +658,7 @@ it by the same name ([below](#importing-the-package)).
 | `profile({ scope? })` | the members of the person's profile, as `/memory profile` lists them ([below](#a-members-profile)) |
 | `undoProfile(version?, { scope?, applies? })` | `{ version, applies, eventIds, undone, skipped }`: one version of the profile taken back, as `/memory profile undo` |
 | `conflicts()` | conflicted records and the records they contradict |
-| `correct(id, content)`, `forget(id)` | `{ eventId, stillSaid }`: `stillSaid` has the `{ id, content }` of the records that may still say it ([below](#what-a-single-forget-keeps-out)) |
+| `correct(id, content)`, `forget(id)` | `{ eventId, stillSaid, wentAlong }`: `stillSaid` has the `{ id, content }` of the records that may still say it, `wentAlong` of those that went with a member of the profile ([below](#what-a-single-forget-keeps-out)) |
 | `pin(id)`, `unpin(id)` | `{ eventId }` |
 | `confirm(id)` | `{ eventId }`, or `{ eventId: null }` when it was already confirmed |
 | `conflict(id, otherId)` | `{ eventId }`: the user says two records contradict each other |
@@ -781,6 +782,11 @@ stay as they are, and `stillSaid` names them, the closest first: records in use 
 only those that are closer to the old wording than to the new, or say the opposite of it. It is empty when there are none. Show them to the person and let them
 choose: some are about something next to it, or say the opposite. One in entirely other words is not found.
 
+On a member of the person's profile they take the records it rests on that say the same too, in every project it holds in
+([dreaming](dreaming.md#phase-3--habits)). `wentAlong` names them: tell the person, who named only the one. `undo(eventId)` brings all of them
+back, with one event for each scope. An admin opened with a `scope` takes only those of its own, and refuses an undo that
+would change records elsewhere.
+
 `forget`, `correct` and the undo of something learned block the text itself, until the person says it again. Conversations still
 hold it, though, and the next summary says it again in other words. So in the summaries, and the
 [ends of sessions](usage.md#local-storage-and-provenance), the lines that
@@ -902,7 +908,8 @@ const { undone, skipped } = admin.undoProfile(undefined, { scope });  // takes t
 
 `profile()` lists the habits in the person's profile, what they said outright first, then those counted in most
 sessions. Each has `id`, `content`, `basis` (`explicit`: said outright, or `inferred`: counted over several
-sessions), `applies` (`"global"`, or the path of one project), `scope` (where the record is filed), `since` (when it joined),
+sessions), `applies` (`"global"`, or the path of one project), `except` (when a `"global"` one does not hold in some projects, as the person
+turned it down there: their paths; not from an admin bound to one scope), `scope` (where the record is filed), `since` (when it joined),
 `version` (the one the profile had there when it joined or last moved), `sessions` (how many it was counted in),
 `lastSaidAt` (null when not known) and `probing` (out of the [resident block](#where-the-resident-block-goes) for a while,
 still in the profile). An inferred one whose `lastSaidAt` is not on a later day than its `since` is not in the block

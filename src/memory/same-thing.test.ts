@@ -29,10 +29,11 @@ const typed = (minute: number, content: string, extra: Partial<Source> = {}): So
 const summary = (minute: number, ...lines: string[]): Source => ({ id: `compact:c${minute}:1`, scope: '/p', kind: 'summary', content: `## Constraints & Preferences\n${lines.map((line) => `- ${line}`).join('\n')}`, createdAt: at(minute) });
 const find = (s: MemoryStore, content: string): DurableMemory => { const m = s.readMemories('/p').find((one) => one.content === content); assert.ok(m, `fixture: ${content}`); return m; };
 type Told = Omit<Claim, 'kind'> & { names?: string; kind?: Claim['kind'] };
-/** Learns from a source. `claims`: new ones, each with the record it replaces; `same`: drafts, each with the record that says it already. */
-function learn(s: MemoryStore, from: Source, claims: Told[] = [], same: Record<string, string> = {}, began?: number) {
+/** Learns from a source. `claims`: new ones, each with the record it replaces; `same`: drafts, each with the record that says it already.
+ * `began`, `ended`: the conversation it tells of. */
+function learn(s: MemoryStore, from: Source, claims: Told[] = [], same: Record<string, string> = {}, began?: number, ended?: number) {
 	tick(from);
-	assert.ok(s.capture(from, { earliest: () => began ?? Date.parse(from.createdAt) - 60_000 }));
+	assert.ok(s.capture(from, { earliest: () => began ?? Date.parse(from.createdAt) - 60_000, latest: () => ended }));
 	const run = s.beginEvolution(from.id, true);
 	// Nothing was left to learn from it.
 	if (!run) return {};
@@ -256,15 +257,15 @@ test('put right in the words of its twin there is one record with them, and said
 test('turned down was the thing, until they say it again, as another kind of record too: it is evidence again', using((s) => {
 	say(s, 1, SAID); say(s, 2, PNPM, SAID);
 	s.act(find(s, PNPM).id, 'forget');
-	assert.equal(s.textsTurnedDown().size, 2);
+	assert.deepEqual(gone(s), [SAID, PNPM]);
 	learn(s, typed(20, `From now on: ${SAID}.`), [{ content: SAID, kind: 'decision' }]);
 	assert.deepEqual(holds(s), [SAID]);
-	assert.equal(s.textsTurnedDown().size, 1);
+	assert.deepEqual(gone(s), [PNPM]);
 }));
 
 // Two wordings with next to nothing in common: no rule that goes by words finds one from the other.
 const MONDAYS = 'Releases go out on Mondays', SHIP = 'We ship every Monday', THURSDAYS = 'Releases go out on Thursdays';
-const gone = (s: MemoryStore) => { const all = s.textsTurnedDown(); return [MONDAYS, SHIP, THURSDAYS, 'Every Thursday is for shipping'].filter((line) => all.has(fingerprint(line))); };
+const gone = (s: MemoryStore) => [SAID, PNPM, MONDAYS, SHIP, THURSDAYS, 'Every Thursday is for shipping'].filter((content) => s.textsTurnedDown()({ scope: '/p', content }));
 
 test('put right, each wording it had by then is turned down: of a draft that went into it, and of the line learning took it from; one that goes into it later is not', using((s) => {
 	say(s, 1, MONDAYS); learn(s, summary(2, SHIP), [], { [SHIP]: MONDAYS });
@@ -458,5 +459,13 @@ test('and where the reply puts one of them out of use for another value, the oth
 		tick(typed(40, ''));
 		learn(s, { ...summary(20, DRAFT), id: 'compact:c41:1' }, [{ content: PNPM, names: DRAFT }], { [DRAFT]: SAID });
 		assert.deepEqual(holds(s), [...(theirs ? [PNPM] : []), SAID].sort());
+	}));
+	// A summary written now of a conversation that was over before: in the very words of the one it is the same as, which was said since and
+	// learned before it. That one stands, and the summary is learned from (K122).
+	for (const theirs of [false, true]) for (const turned of [false, true]) await t.test(`its own line, in the words of the one ${theirs ? 'they said' : 'a summary had'} since${turned ? ', named first' : ''}`, using((s) => {
+		if (theirs) say(s, 30, SAID); else learn(s, summary(30, SAID));
+		learn(s, summary(40, DRAFT, OTHER), [{ content: SAID, names: DRAFT }], turned ? { [SAID]: DRAFT } : { [DRAFT]: SAID }, Date.parse(at(10)), Date.parse(at(20)));
+		assert.deepEqual(holds(s), [OTHER, SAID].sort());
+		assert.equal(find(s, DRAFT).status, 'forgotten');
 	}));
 });

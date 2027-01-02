@@ -8,8 +8,9 @@ import { MemoryStore, type DurableMemory } from './memory-store.ts';
 import { DEFAULT_DREAM_POLICY } from './dream-policy.ts';
 import { runDream } from './dream.ts';
 import { ENTRY_PROMPT } from './entry.ts';
-import { HABIT_PROMPT, parseHabitState } from './patterns.ts';
+import { emptyHabitState, HABIT_PROMPT, parseHabitState } from './patterns.ts';
 import { member } from './profile.ts';
+import { takenBack } from './resident.ts';
 import { openDatabase } from './sqlite.ts';
 import { EvolutionError } from './recovery.ts';
 
@@ -242,12 +243,12 @@ test('nor does it come in when another process takes it back between the last lo
 		s.applyProfileChange = write;
 		hourLater(dir);
 		await dream(s, m);
-		assert.deepEqual(profile(s), [], type);
+		assert.deepEqual(profile(s), type === 'correct' ? [['The spare key hangs beside the door', 'explicit']] : [], type);
 		assert.doesNotMatch(JSON.stringify(s.habitState()), /full check/u, type);
 	})();
 });
 
-test('a statement corrected between two runs is in the list as it stands, and asked about once a session of theirs says it', using(async (s, dir) => {
+test('a statement corrected between two runs is asked about as it stands, in the next run', using(async (s, dir) => {
 	work(s);
 	const quick = 'Always run the quick check before a commit', { id } = stated(s, 'u1', 0, RULE), m = model(() => none);
 	await dream(s, m);
@@ -256,12 +257,88 @@ test('a statement corrected between two runs is in the list as it stands, and as
 	m.check = whole;
 	hourLater(dir);
 	await dream(s, m);
-	assert.deepEqual([patterns(s).map((p) => [p.statement, p.check]), m.calls.length], [[[quick, undefined]], 2]);
+	assert.deepEqual([patterns(s).map((p) => p.statement), m.calls.slice(2).map((c) => c.candidates[0]!.records.map((r) => r.message)), profile(s)], [[quick], [[quick], [quick]], [[quick, 'explicit']]]);
 	assert.doesNotMatch(JSON.stringify(s.habitState()), /full check/u);
 	s.capture({ id: 'compact:u5:0', scope: '/p', kind: 'summary', content: `## Constraints & Preferences\n- ${quick}`, createdAt: ago(0) });
 	hourLater(dir);
 	await dream(s, m);
-	assert.deepEqual([m.calls.slice(2).map((c) => c.candidates[0]!.records[0]!.message), profile(s)], [[quick, quick], [[quick, 'explicit']]]);
+	assert.deepEqual([m.calls.length, profile(s)], [4, [[quick, 'explicit']]], 'settled, whoever says it after');
+}));
+
+// K87: to put a rule right is to say it. Nobody has to say it again for the profile to follow.
+const QUICK = 'Always run the quick check before a commit', SLOW = 'Always run the slow check before a commit';
+const back = (s: MemoryStore, match: RegExp) => { const all = s.readMemories(); return all.filter((m) => member(m) && match.test(m.content)).map((m) => takenBack(m, (id) => all.find((x) => x.id === id), s.notOwnSessions(), s.disownedSessions())); };
+test('what the person puts right is in the profile after the next run, as the line or as its record; it goes at once when they take that back, and the old one is there again', async () => {
+	for (const on of ['the line', 'its record']) await using(async (s, dir) => {
+		work(s);
+		stated(s, 'u1', 1, RULE);
+		const m = model(whole), run = async () => { hourLater(dir); assert.deepEqual((await dream(s, m)).failures, [], on); return profile(s).map(([line]) => line); };
+		const of = (text: string) => s.readMemories().find((x) => x.content === text && ['provisional', 'confirmed'].includes(x.status) && (on === 'the line') === !!x.profile)!.id;
+		assert.deepEqual(await run(), [RULE]);
+		const event = s.act(of(RULE), 'correct', QUICK);
+		assert.deepEqual([await run(), back(s, /quick/u)], [[QUICK], [false]], on);
+		const calls = m.calls.length;
+		assert.deepEqual([await run(), m.calls.length], [[QUICK], calls], `${on}: settled`);
+		// The list of patterns is lost: the line says itself what it was made of.
+		s.setHabitState(emptyHabitState());
+		assert.deepEqual(await run(), [QUICK], `${on}: the list lost`);
+		s.undo(event);
+		assert.deepEqual(back(s, /quick/u), [true], `${on}: at once`);
+		assert.deepEqual(await run(), [RULE], `${on}: taken back`);
+		// Put right twice, then back to what they had turned down before.
+		s.act(of(RULE), 'correct', QUICK);
+		assert.deepEqual(await run(), [QUICK], on);
+		s.act(of(QUICK), 'correct', SLOW);
+		assert.deepEqual(await run(), [SLOW], on);
+		s.act(of(SLOW), 'correct', QUICK);
+		assert.deepEqual(await run(), [QUICK], `${on}: as if they had said it again`);
+		s.act(of(QUICK), 'forget');
+		assert.deepEqual(await run(), [], `${on}: forgotten`);
+	})();
+});
+
+test('a correction is checked as any statement is: one that lays down no rule stays out and is asked about once; a record only summaries told of counts too, one of a session that is not theirs does not', async () => {
+	await using(async (s, dir) => {
+		work(s);
+		const { id } = stated(s, 'u1', 1, RULE), m = model(whole);
+		await dream(s, m);
+		s.act(id, 'correct', 'Run the quick check this once');
+		m.check = () => none;
+		hourLater(dir);
+		await dream(s, m);
+		const calls = m.calls.length;
+		hourLater(dir);
+		await dream(s, m);
+		assert.deepEqual([profile(s), m.calls.length], [[], calls]);
+	})();
+	for (const theirs of [true, false]) await using(async (s) => {
+		work(s);
+		said(s, 'b1', 1, RULE);
+		s.act(s.readMemories().find((x) => x.content === RULE)!.id, 'correct', QUICK);
+		if (!theirs) s.disownSessions(['b1']);
+		await dream(s, model(whole));
+		assert.deepEqual(profile(s), theirs ? [[QUICK, 'explicit']] : []);
+	})();
+});
+
+test('a line that says the same already rests on the correction too', using(async (s, dir) => {
+	work(s);
+	stated(s, 'u1', 2, QUICK);
+	const other = stated(s, 'u2', 1, 'Always start the full check by hand'), m = model(whole), brief = 'No commit without the quick check';
+	await dream(s, m);
+	s.act(other.id, 'correct', brief);
+	m.check = (c, _call, all) => ({ ...whole(c), same: c.statement === brief ? all.entries.find((e) => e.statement === QUICK)!.id : null });
+	hourLater(dir);
+	await dream(s, m);
+	assert.deepEqual(profile(s), [[QUICK, 'explicit']]);
+	s.disownSessions(['u1']);
+	hourLater(dir);
+	await dream(s, m);
+	assert.deepEqual(profile(s), [[QUICK, 'explicit']], 'what they typed over the other says it');
+	s.act(other.id, 'forget');
+	hourLater(dir);
+	await dream(s, m);
+	assert.deepEqual(profile(s), []);
 }));
 
 test('a statement with no message to show does not hold up one that failed once, nor count as waiting', using(async (s, dir) => {
@@ -831,7 +908,7 @@ test('what the person took back is not shown again beside what they say later', 
 		said(s, 'u2', 0, DRAWER);
 		const m = model(() => none);
 		await more(s, dir, m);
-		assert.deepEqual(shown(m), [[DRAWER]], 'corrected: the correction is what they typed');
+		assert.deepEqual(shown(m), [[DRAWER, DRAWER]], 'corrected: the correction is what they typed, for itself and in the session that says it since');
 	})();
 	for (const [what, act, expected] of cases) await using(async (s, dir) => {
 		work(s);
@@ -982,4 +1059,93 @@ test('what was typed in a session whose name begins with the name of another is 
 	for (const session of ['a', 'ab', 'a-b', 'b']) s.capture({ id: `user:${session}:1`, scope: '/p', kind: 'user', content: `Typed in ${session}.`, createdAt: ago(1) });
 	const typed = s.typedIn();
 	assert.deepEqual(['a', 'ab', 'a-b', 'b'].map((session) => typed(session, 'local').map((x) => x.content)), [['Typed in a.'], ['Typed in ab.'], ['Typed in a-b.'], ['Typed in b.']]);
+}));
+
+// K91: a line that holds everywhere is one line. What the person does to it they do wherever it holds; what they do to a record in one project, there.
+const inUse = (s: MemoryStore, scope: string) => s.readMemories(scope).filter((m) => !m.habit && ['provisional', 'confirmed'].includes(m.status)).map((m) => m.content).sort();
+const shownIn = (s: MemoryStore, scope: string) => s.profileMembers(scope).map(({ memory }) => memory.content).sort();
+/** Said in two projects and read by one run: one line for everywhere, and its id. */
+const BRIEF = 'No commit without the full check', which = (x: { statement: string }) => /quick|slow/u.exec(x.statement)?.[0];
+const sayingSame = (c: Candidate, _call: number, all: Shown): Answer => ({ ...whole(c), same: [...all.entries, ...all.candidates.slice(0, all.candidates.indexOf(c))].find((x) => which(x) === which(c))?.id ?? null });
+async function everywhere(s: MemoryStore, second = BRIEF, habits = NOTHING) {
+	work(s);
+	s.capture({ id: 'user:q:x', scope: '/q', kind: 'user', content: 'go on', createdAt: ago(97) });
+	stated(s, 'u1', 2, RULE);
+	stated(s, 'u2', 1, second, second, '/q');
+	const m = model(sayingSame, habits);
+	await dream(s, m);
+	const [line] = s.readMemories().filter(member);
+	assert.deepEqual([profile(s).length, line!.profile!.applies, line!.profile!.basis], [1, 'global', 'explicit']);
+	return { m, line: line! };
+}
+test('a line for everywhere that the person forgets, puts right or marks wrong goes with what it rests on in every project, in whatever words, and one undo of any part brings all of it back', async () => {
+	for (const second of [RULE, BRIEF]) for (const act of ['forget', 'correct', 'incorrect'] as const) for (const part of [0, 1]) await using(async (s, dir) => {
+		const { m, line } = await everywhere(s, second), what = `${act}, ${second}, undone by part ${part}`;
+		assert.deepEqual(['/p', '/q', '/r'].map((scope) => shownIn(s, scope)), [[line.content], [line.content], [line.content]]);
+		const event = act === 'incorrect' ? s.feedback(line.id, act)! : s.act(line.id, act, act === 'correct' ? QUICK : undefined), now = act === 'correct' ? [QUICK] : [];
+		assert.deepEqual(['/p', '/q', '/r'].flatMap((scope) => shownIn(s, scope)), [], what);
+		assert.deepEqual([inUse(s, '/p'), inUse(s, '/q')], [now, now], what);
+		assert.deepEqual([s.wentAlong(event).map((x) => x.content).sort(), s.stillSaid(event)], [[RULE, second].sort(), []], `${what}: told of each`);
+		hourLater(dir);
+		await dream(s, m);
+		assert.deepEqual([shownIn(s, '/p'), shownIn(s, '/q')], [now, now], `${what}: after the next run`);
+		if (act === 'correct') {
+			assert.deepEqual(s.readMemories().filter(member).map((x) => x.profile!.applies), ['global'], what);
+			return;
+		}
+		const parts = s.history().filter((e) => e.reason === (act === 'forget' ? 'forget' : s.history().find((x) => x.id === event)!.reason));
+		assert.equal(parts.length, 2, 'one event for each project');
+		const undone = s.undoChanges(parts[part]!.id);
+		assert.equal(undone.events.length, 2);
+		assert.deepEqual([inUse(s, '/p'), inUse(s, '/q')], [[RULE], [second]], `${what}: undone`);
+		s.undo(undone.events[1 - part]!);
+		assert.deepEqual([inUse(s, '/p'), inUse(s, '/q')], [[], []], `${what}: and that undone`);
+	})();
+});
+test('with a line for everywhere goes nothing that says something else or more, and nothing in a project it does not hold in; what the person does to a record of one project stays there', async () => {
+	const cases: [string, (s: MemoryStore, other: DurableMemory) => void, (said: string) => string[], (said: string) => string[]][] = [
+		['pinned', (s, { id }) => { s.act(id, 'pin'); }, (said) => [said], (said) => [said]],
+		['a part of it, by the check', (s, { evidence }) => { const state = parseHabitState(s.habitState())!; for (const p of state.patterns) if (p.check) p.check.part = [evidence!.sourceId.split(':')[1]!]; s.setHabitState(state); }, (said) => [said], (said) => [said]],
+		['not theirs', (s, { id }) => { s.notMine([id]); }, (said) => [said], (said) => [said]],
+		['put right there since', (s, { id }) => { s.act(id, 'correct', QUICK); }, () => [QUICK], () => []],
+		['forgotten there since', (s, { id }) => { s.act(id, 'forget'); }, () => [], () => []],
+	];
+	for (const [what, before, left, listed] of cases) await using(async (s) => {
+		// The record that says it in the other words than the line, as the same words go in any case.
+		const { line } = await everywhere(s), other = s.readMemories().find((x) => line.habit!.cites.includes(x.id) && x.content !== line.content)!;
+		assert.notEqual(other.scope, line.scope);
+		before(s, other);
+		const event = s.act(line.id, 'forget');
+		assert.deepEqual([inUse(s, line.scope), inUse(s, other.scope), s.stillSaid(event).filter((m) => m.scope === other.scope).map((m) => m.content)], [[], left(other.content), listed(other.content)], what);
+	})();
+	await using(async (s, dir) => {
+		const { m, line } = await everywhere(s), all = s.act(line.id, 'correct', QUICK);
+		hourLater(dir);
+		await dream(s, m);
+		const here = s.readMemories('/p').find((x) => !x.habit && x.content === QUICK)!;
+		s.act(here.id, 'correct', SLOW);
+		assert.deepEqual([shownIn(s, '/p'), shownIn(s, '/q'), inUse(s, '/q')], [[], [QUICK], [QUICK]], 'put right again in one project: at once');
+		hourLater(dir);
+		await dream(s, m);
+		assert.deepEqual([shownIn(s, '/p'), shownIn(s, '/q')], [[SLOW], [QUICK]], 'and after the next run');
+		assert.throws(() => s.undo(all), /changed since/u);
+		assert.deepEqual([inUse(s, '/p'), inUse(s, '/q')], [[SLOW], [QUICK]], 'all of it or none');
+	})();
+	await using(async (s) => {
+		const { line } = await everywhere(s);
+		s.act(line.id, 'forget', undefined, '/q');
+		assert.deepEqual([inUse(s, '/p'), inUse(s, '/q')], [[RULE], []], 'for a host that acts for one project');
+	})();
+});
+
+test('one statement that the check says takes the place of two lines ends both, whichever run carries it out', using(async (s, dir) => {
+	work(s);
+	stated(s, 'a', 60, 'From now on install packages with npm.');
+	stated(s, 'b', 59, 'Always run the scripts of a repository with npm run.');
+	const m = model((c, _call, all) => ({ ...whole(c), ...(/yarn/u.test(c.statement) ? { replaces: all.entries.filter((e) => /npm/u.test(e.statement)).map((e) => e.id) } as Answer : {}) }));
+	await dream(s, m);
+	assert.equal(profile(s).length, 2, 'fixture');
+	stated(s, 'c', 3, 'From now on it is yarn for everything, no npm any more.', 'Use yarn for everything, not npm');
+	for (let run = 0; run < 3; run++) { hourLater(dir); await dream(s, m); }
+	assert.deepEqual(profile(s), [['Use yarn for everything, not npm', 'explicit']]);
 }));

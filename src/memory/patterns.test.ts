@@ -285,6 +285,30 @@ test('every statement of theirs that stands gets a pattern of its own, but for o
 	assert.deepEqual(state.patterns.slice(2), made, 'once');
 });
 
+// Up to 0.16.1 such a line ended for every project when they changed their mind in one; nobody is to say theirs again for that (K120).
+test('what an older release took out everywhere with a line is asked about anew where nothing took its place', () => {
+	const own = (content: string, scope: string, daysAgo: number, extra: Partial<DurableMemory> = {}) => { const m = pref(content, `${scope}${daysAgo}`, daysAgo, { scope, ...extra }); return { ...m, evidence: { ...m.evidence!, basis: 'user_statement' as const, sourceId: `user:${scope}${daysAgo}` } }; };
+	const p2 = own('Use yarn', '/p', 2), q2 = own('Use yarn', '/q', 2), [p, q, r] = ['/p', '/q', '/r'].map((scope) => own('Use npm', scope, 9)) as [DurableMemory, DurableMemory, DurableMemory];
+	const went = (m: DurableMemory, by: DurableMemory): DurableMemory => ({ ...m, status: 'forgotten', supersededBy: by.id });
+	const line = (key: string, cites: DurableMemory[], applies: string, extra: Partial<DurableMemory> = {}, words?: Record<string, string>): DurableMemory => pref(`line ${key}`, 'x', 4, { id: habitId('local', key),
+		habit: { key, cites: cites.map((m) => m.id), sessions: 1, days: 1, lastAt: ago(5), ...(words ? { words } : {}) }, profile: { basis: 'explicit', applies, version: 1, since: ago(4) }, ...extra });
+	const asked = (records: DurableMemory[], newer: DurableMemory, words?: Record<string, string>, applied?: string) => {
+		const state = emptyHabitState(), older = line('k1', [p, q, r], 'global', { status: 'forgotten', supersededBy: newer.id }, words);
+		state.patterns.push({ key: 'k2', owner: 'local', statement: newer.content, cites: [...newer.habit?.cites ?? []] });
+		const past = { broughtBackAt: () => undefined, wentWith: () => undefined, profileBefore: () => applied ? { basis: 'explicit' as const, applies: applied, version: 1, since: ago(4) } : undefined };
+		carryStated(state, records.filter((m) => m.status !== 'forgotten'), new Map([...records, older, newer].map((m) => [m.id, m])), new Set(), bookOf(records), past);
+		return state.patterns.slice(1).map((one) => one.cites);
+	};
+	const inOne = line('k2', [p2], '/p'), inTwo = line('k2', [p2, q2], 'global');
+	assert.deepEqual(asked([went(p, p2), q, r, p2], inOne), [[q.id], [r.id]], 'changed in one of three');
+	assert.deepEqual(asked([went(p, p2), went(q, q2), r, p2, q2], inTwo), [[r.id]], 'in two of three');
+	assert.deepEqual(asked([p, q, r, p2], inOne), [[q.id], [r.id]], 'not where the newer one rests, though learning left the older record');
+	const { habit: _habit, profile: _profile, ...put } = inOne, corrected: DurableMemory = { ...put, scope: '/p', evidence: { basis: 'manual_correction', method: 'manual', sourceId: 'manual:1', at: ago(1) } };
+	assert.deepEqual(asked([went(p, p2), q, r], corrected, undefined, '/p'), [[q.id], [r.id]], 'the newer one put right since');
+	assert.deepEqual(asked([went(p, p2), q, r], corrected, undefined, 'global'), [], 'put right where it held everywhere');
+	assert.deepEqual(asked([went(p, p2), q, r, p2], inOne, { [p.id]: 'x' }), [], 'a line this release wrote: it goes on by itself where it still holds');
+});
+
 test('a statement of theirs the habit call puts under a line of the profile does not join it, nor does what it says of the two count: it is asked about for itself', () => {
 	const old = pref('an old one', 's1', 20), m = pref('said since', 's2', 5), own = { ...m, evidence: { ...m.evidence!, basis: 'user_statement' as const } };
 	const line = (key: string): DurableMemory => pref(`line ${key}`, 'x', 4, { id: habitId('local', key), habit: { key, cites: [old.id], sessions: 1, days: 1, lastAt: ago(5) }, profile: { basis: 'inferred', applies: 'global', version: 1, since: ago(4) } });
@@ -292,6 +316,18 @@ test('a statement of theirs the habit call puts under a line of the profile does
 	const claims = joinFound(state, 'local', [{ statement: 'line k1', same: 'k1', cites: [own.id], replaces: [{ key: 'k2' }] }], byId);
 	assert.deepEqual([state.patterns.map((p) => p.cites), [...claims]], [[[old.id], [old.id]], []]);
 	assert.deepEqual([...joinFound(state, 'local', [{ statement: 'line k1', same: 'k1', cites: [old.id], replaces: [{ key: 'k2' }] }], byId)], [['k2', 'k1']], 'control');
+});
+
+test('a statement put aside before a run had read it is asked about too, not one from before the line, nor where a rule took its place (K111, K124)', () => {
+	const said = (content: string, daysAgo: number, by?: DurableMemory) => { const m = pref(content, `s${daysAgo}`, daysAgo, by ? { status: 'forgotten', supersededBy: by.id, updatedAt: by.createdAt } : {}); return { ...m, evidence: { ...m.evidence!, basis: 'user_statement' as const } }; };
+	const now = said('Use bun for this one', 2), aside = said('Use yarn', 3, now), rested = said('Use npm', 9);
+	for (const [since, rule, asked] of [[8, false, true], [1, false, false], [8, true, false]] as const) {
+		const state = pattern(emptyHabitState(), [rested], 'Use npm', 'k1');
+		state.patterns.push({ key: 'k2', owner: 'local', own: true, statement: now.content, cites: [now.id], check: { heard: [now.id], ...(rule ? { says: { session: 's2', text: now.content } } : {}) } });
+		const line = { ...pref('Use npm', 's0', 8), id: habitId('local', 'k1'), habit: { key: 'k1', cites: [rested.id], sessions: 1, days: 1, lastAt: ago(8) }, profile: { version: 1, basis: 'explicit' as const, applies: 'global', since: ago(since) } } as DurableMemory;
+		carryStated(state, [now, rested], new Map([now, aside, rested, line].map((m) => [m.id, m])), new Set(), dayBook([], new Set()));
+		assert.deepEqual(state.patterns.filter((p) => p.cites.includes(aside.id)).map((p) => [p.statement, p.holds]), asked ? [['Use yarn', [aside.id]]] : [], `${since} ${rule}`);
+	}
 });
 
 test('an entry rests on the record its statement gave way from, over however many steps; another wording of the same is no step (K68)', () => {

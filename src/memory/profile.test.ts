@@ -569,14 +569,15 @@ test('said outright in one session, it joins at the next dream between versions,
 	assert.ok(joined.habit, 'carried by a habit record, like an inferred member (convention 1)');
 	assert.equal(w.get(w.byId.get(joined.habit!.cites[0]!)!.id).profile, undefined, 'the person\'s own record is left as it is');
 
-	// The same words from a summary are not said outright; nor is a correction no session has said since.
+	// The same words from a summary are not said outright. What they put right they say by that, and no session has to say it again (K87).
 	const v = between();
 	outright(v, 'k1', v.add(pref('Always use pnpm for installs', 's1', 40)));
 	assert.deepEqual(v.run(), [], 'filed from a summary');
 	const u = between();
 	const fixed = u.add(own('Use pnpm for installs', 'u1', 40, '/a', { evidence: { basis: 'manual_correction', method: 'manual', sourceId: 'manual:x', at: ago(39) } }))[0]!;
-	outright(u, 'k1', [fixed]);
-	assert.deepEqual(u.run(), [], 'a correction counts only sessions from its day on (convention 2)');
+	const put = outright(u, 'k1', [fixed]);
+	assert.deepEqual(u.run().map((p) => p.header.added), [[put]]);
+	assert.deepEqual([u.get(put).profile!.basis, u.get(put).habit!.words], ['explicit', { [fixed.id]: fingerprint(fixed.content).slice(0, 16) }], 'the line keeps what the record said then');
 });
 
 test('said outright, it leaves by the same exit line as any member, at a version, as expired', () => {

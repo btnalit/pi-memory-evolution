@@ -213,11 +213,12 @@ test('a replacement filed in two scopes is one change: undoing either of its eve
 	for (const [session, d] of [['s1', 50], ['s2', 42], ['s3', 35]] as const) s.capture(said(session, d, `Install packages with yarn (${session}).`));
 	await dream(s, [YARN]);
 	const yarn = s.readMemories().find((m) => m.content === YARN.statement)!;
-	for (const [session, d] of [['q1', 30], ['q2', 22], ['q3', 15]] as const) s.capture(said(session, d, `Install packages with pnpm now (${session}).`, '/q'));
+	// The newer one holds everywhere, so it is filed beside the scope of the older one; said in another project alone it would replace nothing here.
+	for (const [session, d, scope] of [['q1', 30, '/p'], ['q2', 22, '/q'], ['q3', 15, '/r']] as const) s.capture(said(session, d, `Install packages with pnpm now (${session}).`, scope));
 	await dream(s, [YARN, { ...PNPM, replaces: YARN.statement }]);
 	const pnpm = s.readMemories().find((m) => m.content === PNPM.statement)!;
 	const halves = events(dir).filter((e) => e.kind === 'profile_change');
-	assert.equal(halves.length, 2, 'fixture: one event per scope');
+	assert.equal(halves.length, 2, 'one event per scope');
 	const key = (halves[0]!.profile as { change?: string }).change;
 	assert.ok(key && halves.every((e) => (e.profile as { change?: string }).change === key), 'sharing one key');
 	assert.equal(get(s, yarn.id).supersededBy, pnpm.id);

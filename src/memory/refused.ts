@@ -180,6 +180,28 @@ export function sayingIt(records: readonly DurableMemory[]): (line: string) => D
 	return (line) => { const gone = read(untagged(line), stillOpen(statusTag(line))); return all.filter(({ says }) => saysOf(says, gone) >= STILL_SAYS).map(({ m }) => m); };
 }
 
+/** Whether one word alone stands in the place of another: as likely as not another value of the same thing. */
+const swapped = (one: ReadonlySet<string>, other: ReadonlySet<string>): boolean =>
+	one.size > 1 && one.size === other.size && [...one].filter((word) => !other.has(word)).length === 1;
+/** A record as read, kept for as long as the record is: every line is held against the same ones. */
+const readOnce = new WeakMap<DurableMemory, Read>(), once = (m: DurableMemory): Read => readOnce.get(m) ?? readOnce.set(m, readRecord(m)).get(m)!;
+/** Whether a record has every word of a line: another value of the same thing has not, however alike the rest. */
+export const hasWordsOf = (m: DurableMemory, line: string): boolean => less(names(readRecord({ content: line })), names(once(m))).size === 0;
+/** Whether a record says what a line does, by its words alone: all of them, in the same manner. */
+export const saysAllOf = (m: DurableMemory, line: string): boolean => hasWordsOf(m, line) && sayingIt([m])(line).length > 0;
+/** Whether the person turned down in a project what a line of the profile says, though the line does not rest on what they said there.
+ * `gone`: what they turned down there, as it read then; `inUse`: what stands there, which may say the line in its place. No model may
+ * be asked, so it goes by the words, and takes what stands for the line only if it has all the words that one shared with it. */
+export function turnedDownThere(line: DurableMemory, gone: readonly DurableMemory[], inUse: readonly DurableMemory[]): boolean {
+	const its = names(once(line)), of = read(untagged(line.content), stillOpen(statusTag(line.content)));
+	const says = (m: DurableMemory) => saysOf(once(m), of) >= STILL_SAYS && !cannotBeSame(m, line) && !swapped(names(once(m)), its);
+	return gone.some((m) => {
+		if (!says(m)) return false;
+		const shared = [...names(once(m))].filter((word) => its.has(word));
+		return !inUse.some((now) => { const has = names(once(now)); return shared.every((word) => has.has(word)) && says(now); });
+	});
+}
+
 /** Whether one record is sure to say what another does: by its number, or with every word of it. Where only a name tells two
  * values of a thing apart, all their other words are the same. */
 const isThat = (line: Read, o: Read): boolean => (o.numbers.length ? o.numbers.every((n) => states(line, n)) && saysOf(line, o) >= STILL_SAYS : containment(line.words, o.words) === 1) && !against(line, o);

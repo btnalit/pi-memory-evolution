@@ -399,6 +399,12 @@ test('a summary is filed without it once the person forgot or corrected it, one 
 	h.undo(h.act(/is called walrus/u, 'forget'));
 	h.act(/is called walrus/u, 'forget');
 	assert.equal(h.sum('compact:s2:1', TEXT, { began: Date.now() }).content, REST, 'a new conversation in which they did not say it');
+	// Nor does what they do to the same words in another project bring it back (K85).
+	assert.ok(h.s.capture({ id: 'user:q:m', scope: '/q', kind: 'user', content: 'The rack is otter.', createdAt: new Date().toISOString() }));
+	h.s.finishEvolution(h.s.beginEvolution('user:q:m')!, [{ kind: 'fact', content: 'The Lisbon rack is called otter.' }], 'model');
+	h.act(/otter/u, 'correct', RACK);
+	assert.equal(h.sum('compact:s1:1', TEXT).content, REST);
+	assert.equal(h.sum('compact:s3:1', TEXT, { began: Date.now() }).content, REST);
 	assert.equal(h.sum('compact:s2:2', TEXT, { began: Date.now(), said: 'Our Lisbon rack is called walrus, I think.' }).content, TEXT, 'who says it in a new conversation says it anew');
 	assert.equal(h.live(/named walrus/u), 1, 'and it is drafted from there');
 }));

@@ -247,14 +247,16 @@ test('a line waiting for the check joins only if it still stands when it comes: 
 		await d.unanswered();
 		if (when === 'before the check') act(d);
 		else d.on = (kind) => { if (kind === 'entry') act(d); };
+		// What they typed in the place of it is a statement of their own, asked about for itself (K87): another line, where the check takes it.
+		const corrected = what === 'corrected them', lines = () => d.lines().filter((line) => !(corrected && line.endsWith('unlabelled')));
 		await d.dream();
-		assert.deepEqual(d.lines(), joins && (when === 'before the check' || what === 'nothing') ? [rule('parcel')] : [], `${what}, ${when}`);
+		assert.deepEqual(lines(), joins && (when === 'before the check' || what === 'nothing') ? [rule('parcel')] : [], `${what}, ${when}`);
 		// Counted anew in the next run: in then, if it still stands, and without a second call when it was read.
 		d.on = () => undefined;
 		d.later();
 		const next = await d.dream();
-		assert.deepEqual(d.lines(), joins ? [rule('parcel')] : [], `${what}, ${when}: the run after`);
-		assert.deepEqual(next.asked.filter((x) => x.startsWith('entry')), [], `${what}, ${when}`);
+		assert.deepEqual(lines(), joins ? [rule('parcel')] : [], `${what}, ${when}: the run after`);
+		if (!corrected) assert.deepEqual(next.asked.filter((x) => x.startsWith('entry')), [], `${what}, ${when}`);
 		assert.equal(d.pattern('parcel')?.check?.asks, undefined, `${what}, ${when}: it waits no more`);
 	}, TOPICS.slice(0, 1))();
 	// One of their own statements that they mark not theirs: no evidence of an inferred habit less, yet it is counted anew first.
