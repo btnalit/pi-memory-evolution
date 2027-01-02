@@ -35,7 +35,7 @@ test('longer orders that used to end wrong', (t) => {
 	for (const order of ['talk:A, undo, undo, talk:A', 'talk:A, talk:A, talk:A, forget', 'talk:A, sum:B, sum:B, forget', 'pass:B, talk:A, past:A, forget', 'talk:A, past:A, past:B']) endsRight(order, ['preference', 'fact', 'project_state']);
 	endsRight('sum:A, wrong, sum:B, clear, undo, sum:A', ['fact']);
 	const [facts, states] = (['fact', 'project_state'] as const).map((kind) => actsOf(kind).map((acts) => acts.filter((act) => act.startsWith('tool'))));
-	assert.deepEqual([facts, states], [[[], []], [['tool:A', 'tool:B'], ['tool:A', 'tool:B']]]);
+	assert.deepEqual([facts, states], [[[], [], []], [['tool:A', 'tool:B'], ['tool:A', 'tool:B'], ['tool:A', 'tool:B']]]);
 	assert.deepEqual(play(['say:A', 'tool:B', 'tool:A'], { kind: 'project_state', way: WAYS[0] }).trail.at(-1), 'tool:A -> A');
 });
 

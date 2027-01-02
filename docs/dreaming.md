@@ -343,8 +343,9 @@ source missing from the store is simply omitted.
 **What the person turned down is not quoted.** A source gives no excerpt while it holds something the
 person forgot, corrected or undid and has not put back. It would go to the model otherwise, and could
 be written back into another record, as an excerpt also supports the answer's wording. A source holds
-it when it says the same text, or when that record was made from it, or one that record had replaced
-or absorbed.
+it when it says the same text, or when that record was made from it, or another that had the same text,
+or one that such a record had replaced or absorbed when they acted. What is in use again is not counted,
+however the records came to say it.
 - *The cost.* It is judged by the source, not line by line, as a record is often worded otherwise than
   the line it came from. So such a source gives no excerpt for its other records either; they go in
   with their own text, as always. The entry check takes more from a message, where it can be told apart
@@ -689,8 +690,8 @@ the newest record of each project or origin it was said in, then the newest of t
 never changes where it applies), and a
 `profile` field while it is in the person's profile: `basis` (`inferred` for a counted habit,
 `explicit` for one the person said outright, below),
-`applies` (`global` or the one project it holds in), the `version` it joined or last moved in, and
-`since`. It needs no new kind, evidence method or schema, and it reaches the agent the way every
+`applies` (`global` or the one project it holds in), `except` (on a `global` one, the projects it does not
+hold in, when there are any), the `version` it joined or last moved in, and `since`. It needs no new kind, evidence method or schema, and it reaches the agent the way every
 record does, through the digest and `memory_recall`, under a host's filter.
 
 **Versions.** Qualifying is not joining. Each place a habit can apply keeps its own clock of data
@@ -826,8 +827,8 @@ dreaming. Habits a release before this one wrote are judged again at their clock
 habits: that one would leave the same statement out in one run, call it a one-off in the next and put it
 under another line in a third. In every run the host makes a candidate of each record filed as their own
 words or their correction that stands (`user_statement` or `manual_correction` evidence, not
-taken back with `/memory notmine`, said in one of their own sessions; a correction counts from the
-day it was made, so only once a session says it again), worded as that record is. None is made of a
+taken back with `/memory notmine`, said in one of their own sessions; a correction says it by itself,
+at the moment it was made, and nobody has to say it again), worded as that record is. None is made of a
 record a line in the profile already speaks for, nor of one from before the person turned a line down
 that rested on it, or that it says too, by the measure `/memory forget` lists
 [what may still say it](usage.md#local-storage-and-provenance) with; nor of one that a line rested on when a newer
@@ -882,8 +883,12 @@ disows its sessions, or a newer statement of theirs replaces it), the next run t
 `profile_change` event, leaving its record's habit as it was so the event shows what it rested on, and
 turns the pattern down. So it is with a habit they turned down themselves. Either way only what they
 say outright after they did so, the last time if they did it more than once, brings it back, whether
-or not a run came in between: a message sent later, in whatever session. (A correction counts from a
-session that started on a later day and says it, unless they turned the line down after they made it.) `dismissedAt` on the pattern keeps that time; a
+or not a run came in between: a message sent later, in whatever session, or a line or a record they correct to
+that later. So putting a line right takes the old one out at once, and the next run asks about the new words as it does
+about a message; a correction of a line, or of something they had said themselves, is taken for a rule without a word that makes
+it one, as it stands in the place of one (the request marks it `corrected`). A line that rests on a correction
+is taken back when that correction is undone, or the record put right again. An undo says what it brings back, at the moment it is made,
+just as a correction does. `dismissedAt` on the pattern keeps that time; a
 store an older release turned it down in has only the day of the run that saw it, `dismissedOn`, and
 what is said after that day counts. A summary that repeats what they had said before does not, and no
 count of sessions does. The entry check is shown the messages from after that time only, so an old
@@ -902,6 +907,30 @@ they say outright in a later session makes it theirs again. Both ways in as infe
 about how the person works with the assistant, tools, format or process; a habit already in the
 profile is never taken out for that. What they said outright comes in whatever it is about. The model can narrow where a habit applies to the one project
 it is about (the project of its newest evidence), never widen it.
+
+**One project at a time.** What a session is shown of the profile is what the person said last in that project. A line for
+everywhere rests on what they said in several. When they forget, correct or change that in one of them, the line is not shown there
+from that moment on, and goes on in the others: the next run notes the project in `except`, or, when only one is left, moves the line
+to it. Said again there, it holds there again. The same when what they turned down there was never in the line, as no run had come
+in between; no model may be asked about what was forgotten, so that goes by the words: all the words both have must be in what
+stands there now for it to count as said again, and where one word alone stands in the place of another it is taken for
+another value. A newer line takes the place of an older one only in the projects where the person said the newer one.
+
+Learning may put a record in the place of one a line rests on without the person having forgotten or corrected anything ("use
+yarn for this one"). Until the check has read it that may be a change of mind, so the line is not shown. Then it is what the check says: the
+same rule in other words, and the line rests on the newer record from that run on; no change of it, and the line is shown
+again; another rule in its place, and it leaves. `holds` in `habit` names such a record, with what was read, so anything they say
+there after that waits to be read in turn; `words` keeps a fingerprint of what each record of their own said then, so that one they
+put right since, or whose correction they took back, no longer holds the line. A release before 0.16.2 passes over all three fields.
+
+What the person does to the line itself they do wherever it holds, as they named no project, and nowhere else: a line filed in a
+project where it does not hold any more is turned down or put right in the one where it does, and a statement of theirs in another
+project, which no run had read yet, comes in for that one. Forgotten, corrected or marked wrong, the records that say the line go
+with it, or say the new words, in each project it holds in: of a line they laid down their own words that it rests on, however
+they put it, as the check has said twice that they say the same; of an inferred one only the records in its very words. What the
+check found to say only a part of it stays, and so does a pinned record in other words. The reply names each that went and each
+that stays, and undoing the change in one project undoes it in all (the events share a key, `together`), or in none when one of
+those records changed since. An admin bound to one scope changes the records of that scope alone.
 
 **Being told.** What dreaming changed in the profile is said once, as a notice to the person (never
 to the model), at the first prompt of the next session it applies to: everywhere's changes in any
@@ -1020,9 +1049,11 @@ in one call or one pattern.
 **The resident block (on by default from 0.16.0).** With `resident` and `habits` on, the
 profile's members that apply here (everywhere, or this very project) go into the system prompt as a
 few lines after Pi's own prompt and before the digest: a header that says to use one only when it is
-relevant, that what the user says now takes priority, that of two stated lines which contradict each
-other the newer holds, and that it is historical data, not
-instructions; then one line a member, labelled `(stated 2026-12-30)` or `(inferred)`. The date is the day (UTC)
+relevant, that what the user says now takes priority, that of two lines which contradict each other one of
+this project holds over one for everywhere, and otherwise the newer stated one, and that it is historical data, not
+instructions; then one line a member, labelled `(stated 2026-12-30)` or `(inferred)`, and `(this project, stated 2026-12-30)`
+or `(this project, inferred)` where it applies in this project only: who said npm in one project long ago and has said yarn
+in two others since has yarn for everywhere, and still npm in that one. The date is the day (UTC)
 the person last said it: the newest of the records it cites that are still their own words, or when they called
 one `accurate`. A summary that repeats it does not move it, nor does dreaming. Lines
 of the same day are written to the minute, `(stated 2026-12-30 14:05)`; where none of their words stand it is
@@ -1148,6 +1179,7 @@ No process ancestry or session-file checks to tell programs apart; the speaker r
 | Evidence `{basis, model}` on merged records | Existing combinations only |
 | Tables `dream_runs` and `dream_seen`; metadata `dream`, `dream_lease`, `dream_habits`, `resident_notice` | Ignored |
 | Table `resident_shown`, a trigger dropping a learned source's `turns`, record field `quotes`, source field `turns` (F17) | Ignored; an older release learning a source that still holds turns sends them with it, and the trigger drops them once it is learned. An older release's correction carries a record's `quotes` through: read here, not counted, dropped at the next write of that record |
+| `words` and `holds` in `habit`, `except` in `profile`; event field `together` | Ignored. A line for everywhere the person turned down in one project shows there again in an older release, and its undo of a change made in several projects takes back the one it names |
 | `dream.json` | Not read before 0.8.0; the `habits` key is rejected before 0.13.0, which turns dreaming off there |
 | Schema | Unchanged (7) |
 

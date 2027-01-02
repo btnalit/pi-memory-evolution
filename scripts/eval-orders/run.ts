@@ -8,12 +8,17 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { describe, play, right, startClock, sweep, WAYS, type Kind } from "./orders.ts";
-import { sweepProfile } from "./profile.ts";
+import { playProfileWays, sweepProfile } from "./profile.ts";
 
 const { values: given } = parseArgs({ options: { kind: { type: "string" }, depth: { type: "string", default: "3" }, acts: { type: "string" }, order: { type: "string" }, unnamed: { type: "boolean", default: false } } });
 const list = (text: string) => text.split(",").map((act) => act.trim());
 
-if (given.order) {
+if (given.order && given.kind === "profile") {
+	startClock();
+	const { idle, wrong } = await playProfileWays(list(given.order));
+	console.log(idle ? "nothing to play" : wrong.join("\n") || "right");
+	process.exitCode = idle || wrong.length ? 1 : 0;
+} else if (given.order) {
 	startClock();
 	const kind = (given.kind ?? "preference") as Kind, ends = WAYS.map((way) => play(list(given.order!), { kind, way, named: !given.unnamed }));
 	console.log(describe({ order: list(given.order), ends }));

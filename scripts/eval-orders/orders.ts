@@ -27,7 +27,8 @@
  *   tool:X   a tool is seen to make a project state X.
  *   fix:X    the person corrects what stands to X.
  *   forget, wrong, clear (forget everything), undo (the last act that changed anything, all of it), further (right
- *            after an undo: the one before that as well), close (dreaming retires it with nothing in its place)
+ *            after an undo: the one before that as well), close (dreaming retires it with nothing in its place),
+ *            apart (forget, and then in another project they say the same words, forget that, and take it back: K85)
  * What an act takes away it takes away in every wording in use, and with all it had taken the place of: to forget that it is B
  * does not say that it is A again (K43). The person names one record. Only what they said twice themselves, and so stands twice,
  * they are told of and name as well.
@@ -43,7 +44,7 @@ import { fingerprint } from "../../src/memory/privacy.ts";
 import { mayReplace } from "../../src/memory/quality.ts";
 import { sessionOfSource } from "../../src/memory/seen.ts";
 
-const HOUR = 3_600_000, SCOPE = "/p";
+const HOUR = 3_600_000, SCOPE = "/p", THERE = "/q";
 /** In memory where the system has room for files there: a disk makes it four times as long. */
 export const ROOM = existsSync("/dev/shm") ? "/dev/shm" : tmpdir();
 
@@ -70,8 +71,10 @@ export type Way = (typeof WAYS)[number];
 export const ACTS = ["say:A", "say:B", "late:A", "late:B", "talk:A", "sum:A", "sum:B", "old:A", "old:B", "again:A", "past:A", "past:B", "side:A", "side:B", "forget", "fix:A", "fix:B", "wrong", "clear", "undo", "close"];
 /** What the person says in passing, among the acts it may come before or after: a set of its own, or there would be twice the orders. */
 const PASSING = ["pass:A", "pass:B", "brief:B", "two:B", "once:B", "asked:B", "back:B", "say:A", "late:A", "talk:A", "sum:A", "sum:B", "old:A", "forget", "fix:B", "undo", "further"];
+/** What they do to the same words in another project, among the acts that may bring back what went here. */
+const ELSEWHERE = ["apart", "say:A", "say:B", "pass:B", "talk:A", "sum:A", "sum:B", "old:A", "old:B", "past:A", "fix:B", "undo"];
 /** What is checked of each kind, as sets of acts: a tool only ever updates a project state. */
-export const actsOf = (kind: Kind): string[][] => [ACTS, PASSING].map((acts) => (kind === "project_state" ? [...acts, "tool:A", "tool:B"] : acts));
+export const actsOf = (kind: Kind): string[][] => [ACTS, PASSING, ELSEWHERE].map((acts) => (kind === "project_state" ? [...acts, "tool:A", "tool:B"] : acts));
 /** What they type then. */
 const BRIEF: Record<string, string[]> = { pass: ["Switch to %s", "改用 %s", "We use %s now", "还是用 %s 吧"], brief: ["From now on use %s", "以后用 %s"], two: ["From now on use %s, and keep replies short", "以后用 %s，回复还是简短"],
 	once: ["Use %s just this once", "这次先用 %s", "Should we switch to %s?", "同事说改用 %s"] };
@@ -122,7 +125,7 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 	const tick = () => mock.timers.setTime(clock += HOUR), iso = (at: number) => new Date(at).toISOString();
 	const text = (v: string, other = 0, at = step) => ways[way === WAYS[0] ? 0 : (at + other) % ways.length]!.replace("%s", values[v]!);
 	const valueOf = (content: string) => Object.keys(values).find((v) => new RegExp(`\\b${values[v]}\\b`, "u").test(content))!;
-	const inUse = () => store.readMemories().filter((m) => (m.status === "provisional" || m.status === "confirmed") && m.content !== BESIDE);
+	const inUse = () => store.readMemories(SCOPE).filter((m) => (m.status === "provisional" || m.status === "confirmed") && m.content !== BESIDE);
 	const held = () => [...new Set(inUse().map((m) => valueOf(m.content)))].sort().join("+") || "-";
 
 	/** The sources that wait to be learned from since the act before, and whether something was turned down by then. */
@@ -270,10 +273,18 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 				goes(); for (const x of [was.value, ...was.replaced]) if (!was.down.has(x)) truth.closed.set(x, clock);
 			} else if (what === "clear") {
 				store.forgetAll();
-				goes(); Object.assign(truth, { cleared: clock, known: [...new Set(store.readMemories().filter((m) => m.content !== BESIDE).map((m) => valueOf(m.content)))], closed: new Map() });
-			} else if (what === "forget" || what === "wrong") {
-				for (const m of [standing, ...alike]) if (what === "forget") store.act(m.id, "forget"); else store.feedback(m.id, "incorrect");
+				goes(); Object.assign(truth, { cleared: clock, known: [...new Set(store.readMemories(SCOPE).filter((m) => m.content !== BESIDE).map((m) => valueOf(m.content)))], closed: new Map() });
+			} else if (what === "forget" || what === "apart" || what === "wrong") {
+				for (const m of [standing, ...alike]) if (what !== "wrong") store.act(m.id, "forget"); else store.feedback(m.id, "incorrect");
 				goes(); for (const gone of [was.value, ...was.replaced]) { truth.down.set(gone, clock); if (gone === was.value) truth.since.delete(gone); else truth.since.set(gone, was.at); }
+				if (what === "apart") for (const line of new Set(store.readMemories(SCOPE).filter((m) => m.content !== BESIDE).map((m) => m.content))) {
+					const stands = () => store.readMemories(THERE).find((m) => m.status !== "forgotten" && m.content === line), id = `user:t${step}:${fingerprint(line)}`;
+					if (!stands()) {
+						store.capture({ id, scope: THERE, kind: "user", content: `${line}.`, createdAt: iso(clock) });
+						store.finishEvolution(store.beginEvolution(id, true)!, [{ kind, content: line, searchTerms: [values[valueOf(line)]!] }], "model");
+					}
+					store.undo(store.act(stands()!.id, "forget"));
+				}
 			} else if (what === "fix") {
 				if (valueOf(standing.content) === v) return end({ idle: true });
 				store.act(standing.id, "correct", text(v));

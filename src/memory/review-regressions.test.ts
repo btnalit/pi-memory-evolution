@@ -167,6 +167,19 @@ test('legacy correction suppression follows adoption into a project', () => {
 		} finally {store.close();}
 	} finally {rmSync(dir,{recursive:true,force:true});}
 });
+test('what was corrected before a record was taken over into a project stays corrected there, in other words too', () => {
+	const dir=mkdtempSync(join(tmpdir(),'pme-review-adopted-'));
+	try {
+		writeFileSync(join(dir,'memories.jsonl'),JSON.stringify({version:1,id:'child',kind:'fact',sourceEntryId:'entry',createdAt:'2026-09-01T00:00:00Z',content:'The Lisbon rack is called walrus.'}));
+		const store=new MemoryStore(dir);
+		try {
+			store.act('child','correct','The Lisbon rack is called otter.'); store.act('child','adopt','/project');
+			const say=(id: string,content: string)=>assert.ok(store.capture({id,scope:'/project',kind:'summary',content:`## Critical Context\n- ${content}`,createdAt:new Date(Date.now()+1000).toISOString()}));
+			say('compact:a:1','The rack in Lisbon is named walrus'); say('compact:b:1','The Lisbon rack is called walrus.');
+			assert.deepEqual(store.readMemories('/project').map((m)=>m.content),['The Lisbon rack is called otter.']);
+		} finally {store.close();}
+	} finally {rmSync(dir,{recursive:true,force:true});}
+});
 test('a later parent correction can still derive new facts after a child was corrected', () => {
 	const dir=mkdtempSync(join(tmpdir(),'pme-review-revision-'));
 	const base={version:1,sourceEntryId:'entry',createdAt:'2026-09-01T00:00:00Z'};

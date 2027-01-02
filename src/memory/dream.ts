@@ -411,14 +411,14 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 	turnDown(state, { byId, now, droppedAt, reverted: (m) => reverted(m, dctx) });
 	// What the person said outright is asked about for itself, whatever the habit call made of it (F43).
 	if (options.policy.habits) {
-		carryStated(state, habitMaterial(memories, notOwn), byId, notOwn, book);
+		carryStated(state, habitMaterial(memories, notOwn), byId, notOwn, book, store);
 		for (const p of state.patterns) if (isCandidate(p, byId)) lasting.add(p.key);
 	}
 	/** The plans for a list of patterns, what in it waits for the entry check, and what the run has to say of them. */
 	const plan = (from: HabitState) => {
 		const waiting: Asked[] = [], aside: Record<string, number> = {}, warned: string[] = [];
 		const plans = planProfile(from, replaced, { byId, notOwn, disowned: disownedAt, book, ...(known ? { known } : {}),
-			now, runId: report.runId, blocked: (scope, text) => store.textBlocked(scope, text), reverted: (m) => reverted(m, dctx), droppedAt,
+			now, runId: report.runId, blocked: (scope, text) => store.textBlocked(scope, text), reverted: (m) => reverted(m, dctx), droppedAt, putRight: (id) => store.putRight(id),
 			join: options.policy.habits, clocks: (owner, applies) => clocks.clocks[owner]?.[applies] ?? recoverClock(versions, owner, applies),
 			warn: (line) => warned.push(line), lasting, probeEvery, shown, entry: { ask: (a) => waiting.push(a), confirmed, late, ...(moved ? { moved } : {}) } }, aside);
 		return { plans, waiting: askable(store, waiting, { state: from, byId, notOwn, book }), aside, warned };

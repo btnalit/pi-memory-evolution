@@ -506,19 +506,20 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 		const kept = new Set([...frozen.values()].filter((m) => active(m) && hostKeeps("learningFilter", () => keep(m), ctx)).map((m) => m.id));
 		return (m) => isDeepStrictEqual(frozen.get(m.id), m) ? kept.has(m.id) : undefined;
 	};
-	/** Without the habits of which the person has taken back all that said them, which stay on record until dreaming has been by (K11). */
-	const stillSaidOf = (memories: DurableMemory[]): DurableMemory[] => {
+	/** Without the habits of which the person has taken back all that said them, which stay on record until dreaming has been by (K11),
+	 * nor those that do not hold in this project (K86). */
+	const stillSaidOf = (memories: DurableMemory[], scope: string): DurableMemory[] => {
 		if (!memories.some((m) => m.habit)) return memories;
 		const byId = new Map(memories.map((m) => [m.id, m])), store = getStore(), notOwn = store.notOwnSessions(), disowned = store.disownedSessions();
-		return memories.filter((m) => !m.habit || !takenBack(m, (id) => byId.get(id), notOwn, disowned));
+		return memories.filter((m) => !m.habit || !takenBack(m, (id) => byId.get(id), notOwn, disowned, scope, memories));
 	};
 	/** Every record, and the ones the agent may see for one use: all of them, unless the host filters. */
 	const visible = (use: "digest" | "recall", ctx: ExtensionContext): { all: DurableMemory[]; shown: DurableMemory[] } => {
 		const keep = dependencies.filter;
-		if (!keep) { const all = stillSaidOf(getStore().readMemories()); return { all, shown: all }; }
+		if (!keep) { const all = stillSaidOf(getStore().readMemories(), scopeOf(ctx)); return { all, shown: all }; }
 		// Frozen copies of the very records the agent would be shown (one database version): the filter
 		// decides, and cannot change what the agent is then shown. They are reused until the next write.
-		const { memories, frozen } = getStore().snapshot(), all = stillSaidOf(memories);
+		const { memories, frozen } = getStore().snapshot(), all = stillSaidOf(memories, scopeOf(ctx));
 		// Forgotten and conflicted records are never shown; the filter does not see them (a forgotten
 		// text stays out of the host's hands), and they stay in for recall's own barriers.
 		const shown = all.filter((m) => m.status === "forgotten" || m.status === "conflicted" || hostKeeps("filter", () => keep(frozen.get(m.id)!, use), ctx));
@@ -1479,7 +1480,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 				} else if (operation === "feedback") {
 					if (!id) throw new CommandError("Usage: /memory feedback <id> useful|unhelpful|accurate|incorrect");
 					const event = current.feedback(id, value as FeedbackVerdict);
-					text = event ? `Feedback recorded: ${event}. Usefulness is not verification.` : "Feedback unchanged; no reinforcement counted.";
+					text = event ? `Feedback recorded: ${event}. Usefulness is not verification.${wentAlong(current.wentAlong(event), current.eventScope(event)!)}` : "Feedback unchanged; no reinforcement counted.";
 				} else if (operation === "history") {
 					text = current.history().map((e) => `${e.id} ${e.at} [${e.scope}] ${e.actor}: ${e.reason} (${e.after.length} changes)`).join("\n") || "No history.";
 				} else if (operation === "undo") {
@@ -1558,7 +1559,8 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 					const { events, forgotten, already } = current.forgetEach(ids);
 					const why = already.map((one) => `${one}: forgotten already`).join("; ");
 					if (!events.length) throw new CommandError(`Nothing changed. ${why}`);
-					text = `Forgotten: ${forgotten} record(s). Undo: ${events.map((e) => `/memory undo ${e}`).join(", ")}${why ? `\nSkipped: ${why}` : ""}${leftovers(current.stillSaid(...events))}`;
+					const filed = current.eventScope(events[0]!)!;
+					text = `Forgotten: ${forgotten} record(s). Undo: ${events.map((e) => `/memory undo ${e}`).join(", ")}${why ? `\nSkipped: ${why}` : ""}${wentAlong(current.wentAlong(...events), filed)}${leftovers(current.stillSaid(...events), filed)}`;
 				} else if (["correct", "forget", "pin", "unpin", "conflict", "resolve", "adopt"].includes(operation)) {
 					if (!id) throw new CommandError("A memory id is required");
 					// Only these two read a second argument. Adopt takes the current origin, so a typed
@@ -1568,8 +1570,8 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 					const event = current.act(id, operation as MemoryAction, operation === "adopt" ? scope : value);
 					text = `Update recorded. Undo: /memory undo ${event}`
 						// It leaves /memory profile with this (memory-store.ts `act`); unsaid, that reads as lost.
-						+ (habit ? "\nThat was a habit. It is now your own preference: still recalled, no longer listed in /memory profile." : "")
-						+ (operation === "forget" || operation === "correct" ? leftovers(current.stillSaid(event)) : "");
+						+ (habit ? "\nThat was a habit. Your words are recalled in its place from now on, and /memory profile lists them after the next dream if they lay down a rule." : "")
+						+ (operation === "forget" || operation === "correct" ? wentAlong(current.wentAlong(event), current.eventScope(event)!) + leftovers(current.stillSaid(event), current.eventScope(event)!) : "");
 				} else throw new CommandError("Unknown operation. Use /memory list|show|search|explain|learning|status|history|evolve|dream|export|backup|undo|profile|feedback|correct|forget|notmine|pin|unpin|conflict|resolve|adopt");
 				notify(ctx, text, "info");
 			} catch (error) {
@@ -1584,10 +1586,17 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	});
 }
 
+/** Records by id, one a line; with the project of each, where they are not all filed in `scope`. */
+const named = (records: readonly DurableMemory[], scope: string): string[] => records.map((m) => {
+	const clean = redact(m.content).replace(/\s+/gu, " "), clipped = clipBytes(clean, 320);
+	return `  ${m.id} ${clipped === clean ? clean : `${clipped}…`}${records.every((one) => one.scope === scope) ? "" : ` [${m.scope}]`}`;
+});
+/** What went with a line of the profile: told one by one, as the person named only the line. */
+const wentAlong = (records: readonly DurableMemory[], scope: string): string => records.length ? `\nWith it went ${records.length} record(s) that said the same, and the same undo brings them back:\n${named(records, scope).join("\n")}` : "";
 /** What a forget or a correction left in use about the same thing. Shown, never taken: one may be a neighbour, or say the opposite. */
-function leftovers(records: readonly DurableMemory[]): string {
+function leftovers(records: readonly DurableMemory[], scope: string): string {
 	if (!records.length) return "";
-	const lines = records.slice(0, MAX_LEFT).map((m) => { const clean = redact(m.content).replace(/\s+/gu, " "), clipped = clipBytes(clean, 320); return `  ${m.id} ${clipped === clean ? clean : `${clipped}…`}`; });
+	const lines = named(records.slice(0, MAX_LEFT), scope);
 	return `\n${records.length} other record(s) about the same thing are still in use, ${records.length > MAX_LEFT ? `the ${MAX_LEFT} closest` : "closest first"}:\n${lines.join("\n")}\nThey were left as they are. To forget any of them: /memory forget <id> [<id> ...]`;
 }
 /** The records an undo of a profile change left as they are, and why, for the person. */

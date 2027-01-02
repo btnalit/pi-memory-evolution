@@ -216,7 +216,7 @@ rename the tool to hide the conflict; an old installation would still run its ho
     projects); one whose wording could not be checked in time for its version joins as soon as it has been. It leaves at a version once it has been absent for more of your working days than
     max(14, twice its longest recent gap), and at once when a newer habit that qualifies replaces
     it. Days off do not count. One you forget, correct or undo leaves at once and is not written
-    again; a correction keeps your words as your own preference. The first run reads everything; later runs read only what
+    again; a correction keeps your words as your own preference, and the next dream may put them in the profile in its place. The first run reads everything; later runs read only what
     changed. A summary of another session that repeats a stored preference, decision or fact
     word for word adds its session to that record and refreshes it, unless the record was shown
     to the agent in that session, whether or not habits are on, so the sessions are there if
@@ -418,7 +418,7 @@ about again by themselves.
 | Command | What it does |
 | --- | --- |
 | `/memory forget <id>` | Takes one habit out. It is not inferred again; it comes back only if you state it outright afterwards, in the same words or in others, at the next dream. The command it printed (`/memory undo <event-id>`) brings it back at once |
-| `/memory correct <id> <replacement>` | Puts your own words in its place, as an ordinary preference: recalled as before, no longer listed as a habit |
+| `/memory correct <id> <replacement>` | Puts your own words in its place, as an ordinary preference: recalled as before. It counts as saying them, so the next dream lists them in the profile if they lay down a rule |
 | `/memory profile undo [N] [global]` | Takes back a whole version, what is right in it too; by default the newest. It leaves alone what you changed since |
 | `/memory notmine --session <session>` | Stops counting a session that was not you, such as one a program typed in |
 
@@ -443,7 +443,7 @@ From 0.16.0 the habits that apply where you work are put into the system prompt 
 few lines labelled `(stated 2026-12-30)` or `(inferred)` under the heading `# Pi Memory: habits`, which tells the
 agent to use one only when it is relevant and that what you say now comes first. The date is the day (UTC) you last said
 it, with the time where two lines are of the same day: should two of them contradict each other, the agent goes by the
-newer. Said again in a session, it has its new date from the next one on. Until 0.15 they were only
+newer, and by one of this project, `(this project, stated 2026-12-30)`, before one that applies everywhere. Said again in a session, it has its new date from the next one on. Until 0.15 they were only
 found when a prompt was about them.
 
 **It is on before it is proven.** Of the checks written for it, two were not met. The echo test with a real
@@ -576,7 +576,8 @@ Global recall does **not** mean global rewriting: automatic replacement candidat
 within the source origin, and the model must identify the same subject/fact, not just a
 matching port or path. Cross-origin variants are not automatically merged or overwritten.
 Exact-ID manual corrections/forget work from any session and affect the selected record
-and exact duplicates within its origin, **not identical text from unrelated origins**.
+and exact duplicates within its origin, **not identical text from unrelated origins**. Only a habit that holds in several
+projects is forgotten or corrected in all of them; one you said in several and forget or correct in a record of one goes on in the others.
 Suppression hashes likewise remain origin-qualified, except that when a host fixes the
 capture origin a blocked text is blocked in every origin (see [embedding](embedding.md#one-capture-origin-per-user)).
 
@@ -585,7 +586,8 @@ Other records may say the same in other words: what you typed, and the summary o
 five, the closest first. After a correction those are the ones that are closer to the old wording than to the new, or say the
 opposite of it. **They are only listed, never forgotten or changed for you**: one may be about something next to it, or say the
 opposite. Two kinds are not listed, as they go along and come back with the same undo: a record with the very same words, one part of them
-in another place at most, and another wording of the same thing that learning has already put together with it. To forget some of them too, name them in one command: `/memory forget <id> <id>`. A record that says it in entirely
+in another place at most, and another wording of the same thing that learning has already put together with it. Nor is what a habit in your
+profile rests on: with a habit go the records that say the same, in every project it holds in, and the reply names each. To forget some of them too, name them in one command: `/memory forget <id> <id>`. A record that says it in entirely
 other words is not found; look for the subject with `/memory search`. When none is found the reply is the undo line alone.
 
 Arbitrary paraphrases or semantic identity across origins cannot be resolved reliably by a local hash. These safeguards

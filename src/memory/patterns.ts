@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
-import type { DurableMemory } from "./memory-store.ts";
+import type { DurableMemory, MemoryStore } from "./memory-store.ts";
 import { MAX_CLAIM_CHARS, MIN_CLAIM_CHARS } from "./limits.ts";
 import { clipBytes, fingerprint, redact } from "./privacy.ts";
 import { isPathScope } from "./origin.ts";
 import { jsonValue } from "./output.ts";
-import { folded, MAX_HABIT_CITES, mergeSeen, seenOf, sessionOfSource, type Habit, type SeenPair } from "./seen.ts";
+import { folded, MAX_HABIT_CITES, mergeSeen, seenOf, sessionOfSource, validWorded, type Habit, type SeenPair, type Worded } from "./seen.ts";
 import { appliesOf, clockOf, GLOBAL, ownSession, standing, type Applies, type DayBook, type Standing } from "./data-days.ts";
 import { disowned } from "./dream-select.ts";
 import { quotesOf } from "./quality.ts";
@@ -59,11 +59,14 @@ const STATED: ReadonlySet<string> = new Set(["user_statement", "manual_correctio
 /** A record that is, or was until the person took it back, their own words or their correction. */
 export const stated = (m: DurableMemory): boolean => STATED.has(m.evidence?.basis ?? "");
 export const ownWords = (m: DurableMemory): boolean => !!m.notMine || stated(m);
+/** Records by their id, as a map or a look into the store. */
+export interface Records { get(id: string): DurableMemory | undefined }
 /** What tells whether the check has read the last thing the person said of a record of their own words (F45): the message
  * it goes by once they said it again in the same words; before that, or when that message is in a session that is not
- * theirs, the record. */
-export const latest = (id: string, { byId, notOwn }: { byId: ReadonlyMap<string, DurableMemory>; notOwn: ReadonlySet<string> }): string => {
+ * theirs, the record. One they put right goes by that correction: what it says now has not been read (K86). */
+export const latest = (id: string, { byId, notOwn }: { byId: Records; notOwn: ReadonlySet<string> }): string => {
 	const m = byId.get(id), e = m?.evidence;
+	if (e?.basis === "manual_correction") return e.sourceId;
 	return e?.basis === "user_statement" && e.at !== m!.createdAt && ownSession(sessionOfSource(e.sourceId) ?? "", notOwn) ? e.sourceId : id;
 };
 /** What `Check.heard` keeps once these records were read: each, and that message, so that one after it is read too. */
@@ -133,6 +136,8 @@ export interface Pattern {
 	/** Records of an entry in the profile that learning replaced with something the person said since: they
 	 * still stand for this entry, as what was said since is asked about on its own (`splitReplaced`). */
 	holds?: string[];
+	/** What the records it cites said when it was last counted, or was made of them (`Worded`). */
+	words?: Worded;
 }
 /** What a pattern carries of the entry check (F20): sessions, as the host counts sessions. */
 export interface Check {
@@ -239,6 +244,7 @@ export function parseHabitState(value: unknown): HabitState | undefined {
 		const check = readCheck(p.check);
 		if (check) p.check = check; else delete p.check;
 		if (p.holds !== undefined && !strs(p.holds)) delete p.holds;
+		if (p.words !== undefined && !validWorded(p.words)) delete p.words;
 	}
 	return s;
 }
@@ -260,7 +266,7 @@ export function restorePatterns(state: HabitState, memories: readonly DurableMem
 		const key = m.habit?.key, owner = ownerOf(m.scope);
 		if (!active(m) || !key || known.has(m.id) || habitId(owner, key) !== m.id || m.content.length > MAX_CLAIM_CHARS) continue;
 		// A habit record out of the profile with its key is one whose joining the person undid: turned down.
-		state.patterns.push({ key, owner, statement: m.content, cites: [...m.habit!.cites], ...(m.profile ? {} : { state: "dismissed" as const }) });
+		state.patterns.push({ key, owner, statement: m.content, cites: [...m.habit!.cites], ...(m.habit!.words ? { words: { ...m.habit!.words } } : {}), ...(m.habit!.holds ? { holds: Object.keys(m.habit!.holds) } : {}), ...(m.profile ? {} : { state: "dismissed" as const }) });
 		known.add(m.id);
 		restored++;
 	}
@@ -510,7 +516,7 @@ export function joinFound(state: HabitState, owner: string, found: readonly Foun
 
 /** Where a record a pattern cites stands now: itself, or what it was merged into or replaced by. One the
  * pattern still rests on (`holds`) stands as it was, though learning put another in its place. */
-export function follow(id: string, byId: ReadonlyMap<string, DurableMemory>, holds?: readonly string[]): { cited?: DurableMemory; now?: DurableMemory } {
+export function follow(id: string, byId: Records, holds?: readonly string[]): { cited?: DurableMemory; now?: DurableMemory } {
 	const stored = byId.get(id);
 	const cited = stored && !active(stored) && stored.supersededBy && holds?.includes(id) ? { ...stored, status: "provisional" as const, supersededBy: undefined } : stored;
 	let now = cited;
@@ -543,12 +549,29 @@ export function splitReplaced(state: HabitState, byId: ReadonlyMap<string, Durab
 	}
 }
 
+/** When a record was turned down: marking it wrong leaves its own date as it was. */
+const wentAt = (m: DurableMemory): string => m.status === "conflicted" ? m.feedback?.accuracy?.at ?? m.updatedAt : m.updatedAt;
+/** What the history tells of a record: when the person last brought it back, and how it was last in the profile. */
+export type Past = Pick<MemoryStore, "broughtBackAt" | "profileBefore">;
 /** Which of these statements the person turned down with a line, and from when (`turnedDownFrom`): one the line was cited
- * for, or one that says it too (`sayingIt`). */
-export function turnedDownWith(state: HabitState, statements: readonly DurableMemory[]): [DurableMemory, string | undefined][] {
+ * for, or one that says it too (`sayingIt`), where the line held: what they turn down in one project says nothing of another
+ * (K85), also when it is a correction, which leaves no profile on the record (`profileBefore`; K93). Not the line itself, which
+ * they put right: that is what they say now. Nor one they brought back since with an undo (`broughtBackAt`), which says it as
+ * much as a message does (K89). */
+export function turnedDownWith(state: HabitState, statements: readonly DurableMemory[], records: ReadonlyMap<string, DurableMemory>, past?: Past): [DurableMemory, string | undefined][] {
 	const off = state.patterns.filter((q) => q.state === "dismissed"), byId = new Map(statements.map((m) => [m.id, m])), saying = off.length ? sayingIt([...statements]) : () => [];
-	return off.flatMap((q) => [...q.cites.map((id) => byId.get(id)), ...saying(q.statement)]
-		.flatMap((m): [DurableMemory, string | undefined][] => m && ownerOf(m.scope) === q.owner ? [[m, turnedDownFrom(q)]] : []));
+	return off.flatMap((q) => {
+		const line = records.get(habitId(q.owner, q.key)), was = line && (line.profile ?? past?.profileBefore(line.id));
+		// Nor in one where all it rested on had gone by then, or said something else, though no run had noted that yet.
+		const left = (scope: string) => { const there = q.cites.flatMap((id) => records.get(id) ?? []).filter((m) => m.scope === scope);
+			return scope !== line!.scope && there.length > 0 && there.every((m) => active(m) ? saysElse(m, q) && m.evidence!.at < wentAt(line!) : wentAt(m) < wentAt(line!)); };
+		const held = (scope: string) => !was || was.applies === scope || (was.applies === GLOBAL && !was.except?.includes(scope) && !left(scope));
+		// A line that went with the record they put right went by that very act: its event is stamped a moment later.
+		const from = (m: DurableMemory) => m.evidence?.basis === "manual_correction" && line?.updatedAt === m.evidence.at ? m.evidence.at : turnedDownFrom(q);
+		return [...q.cites.map((id) => byId.get(id)), ...saying(q.statement)]
+			.flatMap((m): [DurableMemory, string | undefined][] => m && ownerOf(m.scope) === q.owner && m !== line && !(line?.habit?.cites.includes(m.id) && saysElseThan(m, line)) && held(m.scope)
+				&& !((past?.broughtBackAt(m.id) ?? "") > (from(m) ?? "~")) ? [[m, from(m)]] : []);
+	});
 }
 /** Every statement of the person's own that stands is asked about for itself (F43): the host makes a pattern of it,
  * worded as the record, whatever the habit call made of it, as the same record was left out, called a one-off or put
@@ -558,22 +581,30 @@ export function turnedDownWith(state: HabitState, statements: readonly DurableMe
  * made anew of what stands. None is made of a record an entry already speaks for, said outright or read by the check;
  * nor of one said, or made by their correction, before the person turned down a line with it (`turnedDownWith`); nor of
  * one that a line rested on when another took its place, unless they said it again after all the other rests on (F46). */
-export function carryStated(state: HabitState, records: readonly DurableMemory[], byId: ReadonlyMap<string, DurableMemory>, notOwn: ReadonlySet<string>, book: DayBook): void {
+export function carryStated(state: HabitState, records: readonly DurableMemory[], byId: ReadonlyMap<string, DurableMemory>, notOwn: ReadonlySet<string>, book: DayBook, past?: Past): void {
 	const open = new Map(records.filter((m) => stated(m) && m.content.length <= MAX_CLAIM_CHARS).map((m) => [m.id, m]));
-	for (const [m, from] of turnedDownWith(state, [...open.values()]))
+	for (const [m, from] of turnedDownWith(state, [...open.values()], byId, past))
 		if (!(from && Date.parse(m.evidence!.at) >= Date.parse(from) && saidSince(m, saidIn(m, notOwn), from, book))) open.delete(m.id);
 	for (const m of byId.values()) {
 		let by = m.habit && m.supersededBy ? byId.get(m.supersededBy) : undefined;
 		for (let hops = 0; by?.habit && by.supersededBy && byId.has(by.supersededBy) && hops < 16; hops++) by = byId.get(by.supersededBy);
 		if (!by) continue;
 		// One they corrected is no line any more, but a statement of its own.
-		const at = Math.max(0, ...(by.habit ? by.habit.cites.map((id) => byId.get(id)) : [by]).map((rest) => Date.parse(rest?.evidence?.at ?? "") || 0));
-		for (const id of m.habit!.cites) if (!(Date.parse(open.get(id)?.evidence?.at ?? "") > at)) open.delete(id);
+		const rests = by.habit ? by.habit.cites.map((id) => byId.get(id)) : [by];
+		for (const id of m.habit!.cites) {
+			// Not by itself, where that rests on it too: they went back to what it says.
+			const at = Math.max(0, ...rests.filter((rest) => rest?.id !== id).map((rest) => Date.parse(rest?.evidence?.at ?? "") || 0));
+			if (!(Date.parse(open.get(id)?.evidence?.at ?? "") > at)) open.delete(id);
+		}
 	}
-	state.patterns = state.patterns.filter((p) => !isCandidate(p, byId) || (p.cites.every((id) => open.has(id)) && p.cites.some((id) => open.get(id)!.content === p.statement)));
-	const spoken = new Set(state.patterns.flatMap((p) => isCandidate(p, byId) || (inProfile(p, byId) && byId.get(habitId(p.owner, p.key))!.profile!.basis === "explicit") ? p.cites
-		: inProfile(p, byId) ? p.cites.filter((id) => p.check?.heard?.includes(latest(id, { byId, notOwn }))) : []));
-	for (const m of open.values()) if (!spoken.has(m.id)) state.patterns.push({ key: newKey(), owner: ownerOf(m.scope), own: true, statement: m.content, cites: [m.id] });
+	state.patterns = state.patterns.filter((p) => !isCandidate(p, byId) || (p.cites.every((id) => open.has(id) && !saysElse(open.get(id)!, p)) && p.cites.some((id) => open.get(id)!.content === p.statement)));
+	const spoken = new Set(state.patterns.flatMap((p) => {
+		if (isCandidate(p, byId)) return p.cites;
+		const line = inProfile(p, byId) ? byId.get(habitId(p.owner, p.key))! : undefined;
+		return line ? p.cites.filter((id) => !(byId.has(id) && saysElse(byId.get(id)!, { ...p, since: line.profile!.since }))
+			&& (line.profile!.basis === "explicit" || p.check?.heard?.includes(latest(id, { byId, notOwn })))) : [];
+	}));
+	for (const m of open.values()) if (!spoken.has(m.id)) state.patterns.push({ key: newKey(), owner: ownerOf(m.scope), own: true, statement: m.content, cites: [m.id], words: { [m.id]: wordsNow(m) } });
 }
 
 /** Whether sessions that started on these days make a habit (I2): enough of them, on enough different days,
@@ -602,11 +633,11 @@ export interface Count { habit: Habit; pass: boolean; said: ReadonlyMap<string, 
  * stands now, habit material of `owner`; less the sessions the entry check found not to say it (`p`). The
  * probe reads it to see whether a member out on probe was said again (T8 convention 3). */
 export function sessionDays(cites: Iterable<string>, owner: string, byId: ReadonlyMap<string, DurableMemory>, notOwn: ReadonlySet<string>, book: DayBook,
-	shown?: ShownFor, p?: Pick<Pattern, "check" | "holds">): Map<string, string> {
+	shown?: ShownFor, p?: Pick<Pattern, "check" | "holds" | "words">): Map<string, string> {
 	const firstOf = new Map<string, string>(), done = new Set<string>(), no = new Set(p?.check?.no);
 	for (const id of cites) {
 		const m = follow(id, byId, p?.holds).now;
-		if (!m || done.has(m.id) || !material(m) || ownerOf(m.scope) !== owner) continue;
+		if (!m || done.has(m.id) || !material(m) || ownerOf(m.scope) !== owner || (p && saysElse(m, p))) continue;
 		done.add(m.id);
 		for (const [session, day] of saidIn(m, notOwn)) {
 			if (no.has(session) || (shown && !countsIn(m, session, shown))) continue;
@@ -646,24 +677,31 @@ export function vouched(counted: readonly (readonly [DurableMemory, readonly See
 	if (!counted.some(([, pairs]) => pairs.some(([s]) => shown.get(s)?.size))) return true;
 	return counted.some(([m, pairs]) => pairs.length > 0 && (stated(m) || !!quotesOf(m)?.some((q) => pairs.some(([s]) => s === q.session))));
 }
-/** The person's own sessions a record was said in; a correction only from the day it was made. */
+/** What the person put right they say by that (K87): it counts as said once, then, under its own id, as no session has it. Of a
+ * record that came of a session of theirs, or of a line in the profile, which only such records make. */
+function correction(m: DurableMemory, notOwn: ReadonlySet<string>): SeenPair | undefined {
+	const by = correctionOf(m), session = sessionOfSource(m.sourceEntryId);
+	return by && (session ? ownSession(session, notOwn) : m.sourceEntryId.startsWith("dream:")) ? [by, m.evidence!.at.slice(0, 10)] : undefined;
+}
+/** The person's own sessions a record was said in; one they put right, by that and from the day on. */
 function saidIn(m: DurableMemory, notOwn: ReadonlySet<string>): SeenPair[] {
-	const corrected = m.evidence?.basis === "manual_correction" ? m.evidence.at.slice(0, 10) : undefined;
-	return seenOf(m).filter(([s, day]) => ownSession(s, notOwn) && (!corrected || day >= corrected));
+	const by = correction(m, notOwn), from = correctionOf(m) && m.evidence!.at.slice(0, 10);
+	return [...by ? [by] : [], ...seenOf(m).filter(([s, day]) => ownSession(s, notOwn) && (!from || day >= from))];
 }
 /** Whether the person said a record of their own words again since `from`, when they turned something down; `pairs`, the
  * sessions counted. A statement goes by the time of their own message, as a summary that repeats it later is not them
- * laying it down. A correction is no message; it counts once a session that started on a later day says it. */
+ * laying it down. So does a correction, which may be what turned the other down. */
 const saidSince = (m: DurableMemory, pairs: readonly SeenPair[], from: string, book: DayBook): boolean =>
-	pairs.some(([s, day]) => m.evidence!.basis === "manual_correction" ? (book.firstDay.get(s) ?? day) > from.slice(0, 10)
+	pairs.some(([s, day]) => s === m.evidence!.sourceId ? Date.parse(m.evidence!.at) >= Date.parse(from)
+		: m.evidence!.basis === "manual_correction" ? (book.firstDay.get(s) ?? day) > from.slice(0, 10)
 		: s === sessionOfSource(m.evidence!.sourceId) && Date.parse(m.evidence!.at) > Date.parse(from));
 /** A record that can be what a habit said outright rests on (I5, T5 convention 2): live, habit material,
  * the person's own words or their correction, not taken back as theirs, said in one of their own
- * sessions (so a correction no session has said since does not count yet). */
+ * sessions or by that correction. */
 export const stands = (m: DurableMemory, notOwn: ReadonlySet<string>): boolean =>
 	material(m) && STATED.has(m.evidence?.basis ?? "") && !m.notMine && saidIn(m, notOwn).length > 0;
 /** A record that was the person's own words and no longer stands as such because of what they did:
- * forgot or corrected it (a correction not said since), took it back as theirs (`notmine` files it
+ * forgot it, took it back as theirs (`notmine` files it
  * back as summary, so `notMine` alone tells), disowned its sessions, or learning put a newer statement
  * of theirs in its place. Dreaming never edits, merges or retires such a record (`isProtected`), so
  * only the person's own acts leave one like this (T5 convention 4). */
@@ -674,6 +712,47 @@ export const turnedDown = (m: DurableMemory, notOwn: ReadonlySet<string>): boole
  * sessions (`disowned`: session → when, `MemoryStore.disownedSessions`). */
 export const turnedDownAt = (m: DurableMemory, disowned: ReadonlyMap<string, string>): string =>
 	m.notMine ?? [m.updatedAt, ...seenOf(m).map(([session]) => disowned.get(session)).filter((at): at is string => !!at)].sort().at(-1)!;
+/** The record that stands for one a line cites: itself, or what it was merged into, which says the same. */
+export function saysStill(id: string, get: (id: string) => DurableMemory | undefined): DurableMemory | undefined {
+	let m = get(id);
+	for (let hops = 0; m && !active(m) && m.supersededBy && hops < 16; hops++) {
+		const into: DurableMemory | undefined = get(m.supersededBy);
+		if (!into?.mergedFrom?.includes(m.id)) break;
+		m = into;
+	}
+	return m;
+}
+/** The correction a record goes by now. */
+const correctionOf = (m: DurableMemory): string | undefined => m.evidence?.basis === "manual_correction" ? m.evidence.sourceId : undefined;
+/** What a record of the person's own words says, as `habit.words` keeps it. */
+export const wordsNow = (m: DurableMemory): string => fingerprint(m.content).slice(0, 16);
+/** Whether a record says something else now than when a pattern or a line was made of it: the person put it right since, or took
+ * back the correction it had then (`Worded`). So nothing rests on it there any more, and what it says is asked about for
+ * itself (K86). An older release did not keep the words: then a correction made since the line came in (`since`) tells. */
+export function saysElse(m: DurableMemory, of: { words?: Worded; statement?: string; since?: string }): boolean {
+	const then = of.words?.[m.id];
+	if (m.content === of.statement) return false;
+	return then !== undefined ? then !== wordsNow(m) : !!correctionOf(m) && of.since !== undefined && m.evidence!.at > of.since;
+}
+/** The same of a line in the profile, as it was last counted. */
+const lineSays = (line: DurableMemory): { words?: Worded; statement: string; since?: string } =>
+	({ ...(line.habit?.words ? { words: line.habit.words } : {}), statement: line.content, ...(line.profile ? { since: line.profile.since } : {}) });
+export const saysElseThan = (m: DurableMemory, line: DurableMemory): boolean => saysElse(m, lineSays(line));
+/** When the person took from a line what it rests on in a record: they forgot the record, put it right, marked it wrong,
+ * took it back as theirs or said something else in its place. Undefined while they have not, and where the check found that
+ * what they said instead, and nothing since, left the line as it was (`Habit.holds`, K88). Of a correction they took back: after all else. */
+export function takenFrom(m: DurableMemory, line: DurableMemory, byId: Records, notOwn: ReadonlySet<string>, disowned: ReadonlyMap<string, string>): string | undefined {
+	const now = m.supersededBy && line.habit?.holds?.[m.id] ? follow(m.id, byId).now : undefined;
+	if (now && latest(now.id, { byId, notOwn }) === line.habit!.holds![m.id]) return undefined;
+	const back = tookBack(m, notOwn, disowned);
+	return saysElseThan(m, line) ? [back ?? "", correctionOf(m) ? m.evidence!.at : "9999"].sort().at(-1) : back;
+}
+/** When the person took a record back, or said something else in its place: undefined while it stands. */
+export function tookBack(m: DurableMemory, notOwn: ReadonlySet<string>, disowned: ReadonlyMap<string, string>): string | undefined {
+	if (ownWords(m)) return turnedDown(m, notOwn) ? turnedDownAt(m, disowned) : undefined;
+	const wrong = m.feedback?.accuracy;
+	return active(m) ? undefined : wrong?.verdict === "incorrect" ? wrong.at : m.suppressedHashes?.includes(fingerprint(m.content)) ? m.updatedAt : undefined;
+}
 /** What a pattern rests on, as the host counts it: its records followed through merges to the one
  * that stands now, of its own owner and still the person's own words, their sessions less those that
  * are not the person's own (`ownSession`). Each session counts once, on its first day (`book`). A
@@ -691,9 +770,10 @@ export function countPattern(p: Pattern, byId: ReadonlyMap<string, DurableMemory
 	const no = new Set(p.check?.no), counts = (s: string): boolean => !no.has(s) && (!known || known.has(s));
 	const own = (m: DurableMemory): SeenPair[] => saidIn(m, notOwn).filter(([s]) => counts(s));
 	const cites: DurableMemory[] = [], basis = new Set<DurableMemory>(), silent: string[] = [];
+	const line = byId.get(habitId(p.owner, p.key));
 	for (const id of p.cites) {
 		const { cited, now: m } = follow(id, byId, p.holds);
-		if (!m || !material(m) || ownerOf(m.scope) !== p.owner) continue;
+		if (!m || !material(m) || ownerOf(m.scope) !== p.owner || saysElse(m, { ...p, ...(line?.profile ? { since: line.profile.since } : {}) })) continue;
 		// Kept with the pattern, so the record is not read as a new habit, but nothing it rests on.
 		if (!own(m).length && saidIn(m, notOwn).length) { if (!silent.includes(m.id)) silent.push(m.id); continue; }
 		if (!cites.some((c) => c.id === m.id)) cites.push(m);
@@ -738,8 +818,11 @@ export function countPattern(p: Pattern, byId: ReadonlyMap<string, DurableMemory
 	for (const m of newestFirst) if (keep.size < MAX_HABIT_CITES && !placed.has(m.scope)) { keep.add(m); placed.add(m.scope); }
 	for (const m of newestFirst) { if (keep.size >= MAX_HABIT_CITES) break; keep.add(m); }
 	const kept = cites.filter((m) => keep.has(m)), keptBasis = kept.filter((m) => basis.has(m));
-	const habit: Habit = { cites: kept.map((m) => m.id), sessions: firstOf.size, days: span, lastAt: new Date(last).toISOString(), key: p.key };
+	const words = Object.fromEntries(kept.flatMap((m) => ownWords(m) ? [[m.id, wordsNow(m)]] : [])), holds = Object.fromEntries(kept.flatMap((m) => { const now = p.holds?.includes(m.id) ? follow(m.id, byId).now : undefined; return now ? [[m.id, latest(now.id, { byId, notOwn })]] : []; }));
+	const habit: Habit = { cites: kept.map((m) => m.id), sessions: firstOf.size, days: span, lastAt: new Date(last).toISOString(), key: p.key,
+		...(Object.keys(words).length ? { words } : {}), ...(Object.keys(holds).length ? { holds } : {}) };
 	p.cites = silent.length ? [...habit.cites, ...silent.slice(-MAX_HABIT_CITES)] : habit.cites;
+	if (habit.words) p.words = habit.words; else delete p.words;
 	const basisLast = [...basis].flatMap((m) => said(m).map(([s, day]) => book.firstDay.get(s) ?? day)).sort().at(-1);
 	const from = turnedDownFrom(p), before = !!from && basis.size > 0 && ![...basis].some((m) => saidSince(m, said(m), from, book));
 	return { habit, pass: enough(firstOf.values()) && !place.gone, said: firstOf,

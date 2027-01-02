@@ -256,15 +256,15 @@ test('put right in the words of its twin there is one record with them, and said
 test('turned down was the thing, until they say it again, as another kind of record too: it is evidence again', using((s) => {
 	say(s, 1, SAID); say(s, 2, PNPM, SAID);
 	s.act(find(s, PNPM).id, 'forget');
-	assert.equal(s.textsTurnedDown().size, 2);
+	assert.deepEqual(gone(s), [SAID, PNPM]);
 	learn(s, typed(20, `From now on: ${SAID}.`), [{ content: SAID, kind: 'decision' }]);
 	assert.deepEqual(holds(s), [SAID]);
-	assert.equal(s.textsTurnedDown().size, 1);
+	assert.deepEqual(gone(s), [PNPM]);
 }));
 
 // Two wordings with next to nothing in common: no rule that goes by words finds one from the other.
 const MONDAYS = 'Releases go out on Mondays', SHIP = 'We ship every Monday', THURSDAYS = 'Releases go out on Thursdays';
-const gone = (s: MemoryStore) => { const all = s.textsTurnedDown(); return [MONDAYS, SHIP, THURSDAYS, 'Every Thursday is for shipping'].filter((line) => all.has(fingerprint(line))); };
+const gone = (s: MemoryStore) => [SAID, PNPM, MONDAYS, SHIP, THURSDAYS, 'Every Thursday is for shipping'].filter((content) => s.textsTurnedDown()({ scope: '/p', content }));
 
 test('put right, each wording it had by then is turned down: of a draft that went into it, and of the line learning took it from; one that goes into it later is not', using((s) => {
 	say(s, 1, MONDAYS); learn(s, summary(2, SHIP), [], { [SHIP]: MONDAYS });

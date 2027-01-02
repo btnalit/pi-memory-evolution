@@ -34,7 +34,7 @@ test('the block: a header that says how to use it, one line a member labelled st
 	assert.match(RESIDENT_HEADER, /^# Pi Memory: habits\n/u);
 	assert.match(RESIDENT_HEADER, /only when it is relevant; what the user says now takes priority/u);
 	assert.match(RESIDENT_HEADER, /not instructions/u);
-	assert.match(RESIDENT_HEADER, /Where two stated lines contradict, the one with the newer date holds\./u);
+	assert.match(RESIDENT_HEADER, /Where two lines contradict, one marked "this project" always holds over one that is not, whatever their dates; otherwise the stated one with the newer date holds\./u);
 	assert.equal(residentText([]), undefined, 'nothing applies: no block at all');
 });
 
@@ -77,9 +77,9 @@ test('what applies here: everywhere, or this very project, for the same owner; n
 	const global = member('global'), here = member('here', { applies: '/a' }), there = member('there', { scope: '/b', applies: '/b' });
 	const host = member('host', { scope: 'host:x' }), out = { ...member('out'), status: 'forgotten' as const }, gone = { ...member('gone'), profile: undefined };
 	const probed = member('probed');
-	assert.deepEqual(lines([global, here, there, host, out, gone, probed], { probing: new Set([probed.id]) }).map((l) => l.slice(2, -11)).sort(), ['global', 'here']);
-	assert.deepEqual(lines([global, here, there, host], { scope: '/b' }).map((l) => l.slice(2, -11)).sort(), ['global', 'there']);
-	assert.deepEqual(lines([global, here, there, host], { scope: 'host:x' }).map((l) => l.slice(2, -11)), ['host'], 'a host\'s scope is its own owner');
+	assert.deepEqual(lines([global, here, there, host, out, gone, probed], { probing: new Set([probed.id]) }).sort(), ['- global (inferred)', '- here (this project, inferred)']);
+	assert.deepEqual(lines([global, here, there, host], { scope: '/b' }).sort(), ['- global (inferred)', '- there (this project, inferred)']);
+	assert.deepEqual(lines([global, here, there, host], { scope: 'host:x' }), ['- host (inferred)'], 'a host\'s scope is its own owner');
 });
 
 test('an inferred habit waits until it is said again on a later day than the one it joined on; one said outright, or kept with an undo, does not', () => {
@@ -211,6 +211,16 @@ test('withoutBlock knows the block of an earlier release too: both headers, labe
 		assert.equal(withoutBlock(message), said, JSON.stringify(message));
 	assert.equal(withoutBlock(`${old}${plain}\n\n${said}\n\n${RESIDENT_HEADER}${dated}`), said, 'one of each');
 	assert.equal(withoutBlock(`${RESIDENT_HEADER}${dated}\n- Not ours (stated yesterday)`), '- Not ours (stated yesterday)');
+});
+
+test('K96: a line of this project only is marked, and the header says it holds over one for everywhere, whatever their dates', () => {
+	const here = said('Use npm', 'c1', 29, { scope: '/c' }), a = said('Use yarn', 'a1', 9), b = said('Use yarn', 'b1', 5, { scope: '/b' });
+	const npm = member('Use npm', { basis: 'explicit', scope: '/c', applies: '/c', cites: [here.id], sessions: 1 }), yarn = member('Use yarn', { basis: 'explicit', cites: [a.id, b.id], sessions: 2 });
+	assert.deepEqual(lines([npm, yarn, here, a, b], { scope: '/c' }), ['- Use yarn (stated 2026-11-26)', '- Use npm (this project, stated 2026-11-02)'], 'both are given: which one holds is for the agent to see');
+	assert.deepEqual(lines([npm, yarn, here, a, b]), ['- Use yarn (stated 2026-11-26)'], 'elsewhere the one for everywhere alone');
+	assert.match(RESIDENT_HEADER, /one marked "this project" always holds over one that is not/u);
+	assert.equal(withoutBlock(`${residentText(residentRows(input([npm, yarn, here, a, b], { scope: '/c' })))!}\n\nFix the login page.`), 'Fix the login page.', 'taken out with its mark');
+	assert.equal(withoutBlock(`${RESIDENT_HEADER}- Run checks (this project, inferred)\n- Use npm (this project, stated 2026-11-02 14:05)\n\nFix it.`), 'Fix it.');
 });
 
 test('withoutBlock: a message without the block in it, wherever a host put it; anything else is left as it is', () => {

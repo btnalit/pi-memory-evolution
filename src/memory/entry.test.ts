@@ -835,7 +835,7 @@ function record(content: string, session: string, day: number, extra: Partial<Du
 }
 const reader = (standing: readonly DurableMemory[], of: Record<string, [string, number, DurableMemory][]> = {}, extra: Partial<Reader> = {}): Reader => ({
 	originals: (id) => of[id]?.map(([session, day, r]) => ({ session, day: DAY(day), record: r })) ?? standing.filter((m) => m.id === id).map((m) => ({ session: m.sourceEntryId.split(':')[1]!, day: m.createdAt.slice(0, 10), record: m })),
-	tookPlaceOf: () => [], source: () => undefined, quote: extra.source ?? (() => undefined), typedIn: () => undefined, turnedDown: () => false, ...extra });
+	tookPlaceOf: () => [], source: () => undefined, quote: extra.source ?? (() => undefined), typedIn: () => undefined, turnedDown: () => false, rewords: () => false, ...extra });
 const testify = (statement: string, sessions: [string, number][], standing: DurableMemory[], read: Reader): Evidence =>
 	testimony(statement, new Map(sessions.map(([s, d]) => [s, DAY(d)])), standing, new Map(standing.map((m) => [m.id, m])), read);
 
@@ -845,7 +845,7 @@ test('a merged record speaks for each session with that session\'s own record; a
 	const tool = record('Tests ran', 'c', 3, { evidence: { basis: 'tool_observation', method: 'model', sourceId: 'x', at: `${DAY(3)}T10:00:00.000Z` } });
 	const back = record('Update the changelog', 'd', 4), notMine = record('Tag it', 'e', 5, { notMine: `${DAY(9)}T10:00:00.000Z` });
 	const found = testify(merged.content, [['a', 1], ['b', 2], ['c', 3], ['d', 4], ['e', 5]], [merged],
-		reader([merged], { [merged.id]: [['a', 1, mine], ['b', 2, state], ['c', 3, tool], ['d', 4, back], ['e', 5, notMine]] }, { turnedDown: (t) => t === back.content }));
+		reader([merged], { [merged.id]: [['a', 1, mine], ['b', 2, state], ['c', 3, tool], ['d', 4, back], ['e', 5, notMine]] }, { turnedDown: (m) => m === back }));
 	assert.deepEqual(found.rows.map((r) => [r.session, r.text]), [['a', 'Run the tests']]);
 	assert.deepEqual(found.silent, ['b', 'c', 'd', 'e']);
 });
@@ -866,7 +866,7 @@ test('a statement the person turned down with two lines is read from the later t
 	const rule = 'Ship on Tuesday', at = (day: number) => `${DAY(day)}T10:00:00.000Z`;
 	const m = record(rule, 'a', 1, { createdAt: at(1), sourceEntryId: 'user:b:9', evidence: { basis: 'user_statement', method: 'model', sourceId: 'user:b:9', at: at(9) }, seen: [['a', DAY(1)], ['b', DAY(9)]] });
 	const messages = [{ id: 'user:a:1', at: at(1), content: 'Ship on Tuesday, always.' }, { id: 'user:a:5', at: at(5), content: 'Ship on Tuesday as well.' }];
-	const store = { dreamEdits: () => [], textsTurnedDown: () => new Set<string>(), quotable: () => () => true, sourceContent: (id: string) => ({ content: messages.find((x) => x.id === id)?.content ?? 'Ship on Tuesday, I said.' }),
+	const store = { dreamEdits: () => [], textsTurnedDown: () => () => false, broughtBackAt: () => undefined, profileBefore: () => undefined, rewordsRule: () => false, quotable: () => () => true, sourceContent: (id: string) => ({ content: messages.find((x) => x.id === id)?.content ?? 'Ship on Tuesday, I said.' }),
 		typedIn: () => (session: string) => messages.filter((x) => x.id.startsWith(`user:${session}:`)) } as unknown as Parameters<typeof entryCall>[0];
 	const off = (day: number): Pattern => ({ key: `k${n++}`, owner: 'local', statement: 'Ship early in the week', cites: [m.id], state: 'dismissed', dismissedAt: at(day) });
 	const shown = (...days: number[]) => { const p = asked(rule, [m], {}, { own: true }); const c = { state: { patterns: [...days.map(off), p.pattern] } as never, byId: new Map([[m.id, m]]), notOwn: new Set<string>(), book };
@@ -1095,7 +1095,8 @@ test('of a message in which something else was forgotten or corrected the check 
 		act(s, drawer.id);
 		const f = fake([{ ...COMMITS, lasting: false }]);
 		await dream(s, f);
-		assert.equal(f.asked.length, shown || message === TWO_RULES ? 2 : 1, what);
+		// What they put right is asked about for itself.
+		assert.equal(f.asked.length, shown || message === TWO_RULES || what === 'corrected' ? 2 : 1, what);
 		const own = f.asked[0]!.candidates.find((c) => c.statement === COMMITS.statement)!.records.find((r) => r.text === commits.content)!;
 		assert.equal(own.message, shown ? message : message === TWO_RULES ? ONLY : undefined, what);
 		assert.equal(/envelope/u.test(inputOf(f)), shown, what);
@@ -1266,7 +1267,9 @@ test('a line of the profile the person forgot or corrected comes back when they 
 					s.capture({ id: 'user:u2:x', scope: '/p', kind: 'user', content: message, createdAt: ago(0) });
 					s.finishEvolution(s.beginEvolution('user:u2:x')!, [{ kind: 'preference', content, ...(replaces ? { replaces } : {}) }], 'model');
 				} });
-			assert.deepEqual(entries(s).filter((m) => m.content !== 'Toner comes from Lumen').map((m) => [/envelopes? .*blue Harbor drawer/u.test(m.content), m.profile!.basis]), back ? [[true, 'explicit']] : [], what);
+			const KEYS = 'Spare keys hang by the door';
+			assert.equal(entries(s).filter((m) => m.content === KEYS).length, what.startsWith('corrected') ? 1 : 0, `${what}: what they put right is a line of its own`);
+			assert.deepEqual(entries(s).filter((m) => !['Toner comes from Lumen', KEYS].includes(m.content)).map((m) => [/envelopes? .*blue Harbor drawer/u.test(m.content), m.profile!.basis]), back ? [[true, 'explicit']] : [], what);
 		} finally { mock.timers.reset(); }
 	})();
 });
@@ -1323,10 +1326,12 @@ test('a line of the profile comes back on what the person said after they turned
 			pass(1);
 			assert.equal(new Date(now).toISOString().slice(0, 10), '2026-06-10', 'fixture');
 			await dream(s, f);
-			assert.deepEqual(entries(s).map((m) => [/envelopes? .*blue Harbor drawer/u.test(m.content), m.profile!.basis]), back ? [[true, 'explicit']] : [], what);
+			const KEYS = 'Spare keys hang by the door', typed = what.includes('corrected') ? 1 : 0;
+			assert.equal(entries(s).filter((m) => m.content === KEYS).length, typed, `${what}: what they put right is a line of its own`);
+			assert.deepEqual(entries(s).filter((m) => m.content !== KEYS).map((m) => [/envelopes? .*blue Harbor drawer/u.test(m.content), m.profile!.basis]), back ? [[true, 'explicit']] : [], what);
 			pass(24);
 			assert.deepEqual((await dream(s, f)).failures, [], what);
-			assert.equal(entries(s).length, back ? 1 : 0, `${what}: and so it stays`);
+			assert.equal(entries(s).length, (back ? 1 : 0) + typed, `${what}: and so it stays`);
 		} finally { mock.timers.reset(); }
 	})();
 });

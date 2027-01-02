@@ -173,7 +173,7 @@ test('forget and correct name the records that may still say it, of that origin 
 		const expected = same.map(({ id, content }) => ({ id, content })).sort((x, y) => x.content.localeCompare(y.content));
 		for (const admin of [a, f.admin]) {
 			const forgotten = admin.forget(port.id);
-			assert.deepEqual(Object.keys(forgotten), ['eventId', 'stillSaid']);
+			assert.deepEqual([Object.keys(forgotten), forgotten.wentAlong], [['eventId', 'stillSaid', 'wentAlong'], []]);
 			assert.deepEqual(inRow(forgotten), expected, 'all of them, none of the other origin');
 			admin.undo(forgotten.eventId);
 			const corrected = admin.correct(port.id, 'The database port is 6432.');

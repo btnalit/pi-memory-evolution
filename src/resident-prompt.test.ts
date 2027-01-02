@@ -76,12 +76,12 @@ async function load(dream: Partial<typeof DEFAULT_DREAM_POLICY> | undefined, opt
 	const prompt = async (text: string): Promise<string | undefined> => (await hooks.get('before_agent_start')({ prompt: text, systemPrompt: 'Base' }, ctx))?.systemPrompt;
 	const store = <T>(fn: (s: MemoryStore) => Promise<T> | T) => { const s = new MemoryStore(stateDir); return Promise.resolve(fn(s)).finally(() => s.close()); };
 	const compact = (summary: string) => hooks.get('session_compact')({ compactionEntry: { id: `c${Date.now()}`, summary, timestamp: new Date().toISOString() } }, ctx);
-	return { prompt, habit, /** The line of the one said outright, with the day it was said. */ rule: `- ${RULE} (stated ${ruleAt.slice(0, 10)})`, project, stateDir, store, notes, ctx, compact, run: (args: string) => command(args, ctx), newSession: (id: string) => { session = id; },
+	return { prompt, habit, /** The line of the one said outright, with the day it was said. */ rule: `- ${RULE} (this project, stated ${ruleAt.slice(0, 10)})`, project, stateDir, store, notes, ctx, compact, run: (args: string) => command(args, ctx), newSession: (id: string) => { session = id; },
 		hook: (name: string, event: object) => hooks.get(name)?.(event, ctx),
 		close: async () => { await hooks.get('session_shutdown')?.({}, ctx); rmSync(dir, { recursive: true, force: true }); } };
 }
 const dreamWith = dream;
-const BLOCK_LINE = '- Run the full check before opening a pull request (inferred)';
+const BLOCK_LINE = '- Run the full check before opening a pull request (this project, inferred)';
 
 test('on by default for a standalone install, with no dream.json or one that says nothing of it', async () => {
 	for (const policy of [undefined, { habits: true }]) {
@@ -245,7 +245,7 @@ test('fixed for the session: a version settled since shows from the next session
 		});
 		assert.equal(await f.prompt('hello again'), first, 'same session: the same block');
 		f.newSession('s-next');
-		assert.match((await f.prompt('hello'))!, /Use pnpm for installs \(inferred\)/u, 'a new session reads the profile again');
+		assert.match((await f.prompt('hello'))!, /Use pnpm for installs \(this project, inferred\)/u, 'a new session reads the profile again');
 	} finally { await f.close(); }
 });
 
@@ -328,7 +328,7 @@ test('a line said outright counts as shown with the person\'s words it rests on:
 
 test('said again in the session: the line keeps its day until the next session, which has the new one; a summary that says it moves nothing', async () => {
 	const f = await load(undefined, {}, true);
-	const line = async () => (await f.prompt('hello'))!.split('\n').find((l) => l.includes('pnpm')), today = `- ${RULE} (stated ${new Date().toISOString().slice(0, 10)})`;
+	const line = async () => (await f.prompt('hello'))!.split('\n').find((l) => l.includes('pnpm')), today = `- ${RULE} (this project, stated ${new Date().toISOString().slice(0, 10)})`;
 	try {
 		assert.equal(await line(), f.rule);
 		await f.store((s) => s.capture(said(f.project, 's-later', 0, RULE)));

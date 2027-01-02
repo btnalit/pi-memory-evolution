@@ -166,14 +166,16 @@ current code, and holds the sessions each record counts against what was really 
 ## Orders of what a person does
 
 ```bash
-npm run test:orders                                          # three acts, on three kinds of records and the profile; two to three minutes
+npm run test:orders                                          # three acts, on three kinds of records and the profile; five to seven minutes
 npm run test:orders -- --kind fact --order "say:A, say:B, say:A"
+npm run test:orders -- --kind profile --order "say:A, say:A@2, line, undo"                    # @2, @3: in a second or third project
 npm run test:orders -- --depth 4 --acts say:A,late:A,pass:B,talk:A,sum:A,sum:B,undo,forget   # before a release, and with other sets of acts
 ```
 
 What a person says, says in passing, changes, forgets, corrects and undoes about one thing, and what is learned late or from a summary, in
 every order of up to three acts, three times: in the same words each time, in other words, and in other words in summaries without
-the headings Pi writes (a line under one is filed as a draft before a model reads it, so one thing may be on record twice; the reader that
+the headings Pi writes; one set of acts has the same words said, forgotten and taken back in another project, which must change
+nothing here, and those of the profile are played in up to three projects, each of which has to show what was said last there (a line under one is filed as a draft before a model reads it, so one thing may be on record twice; the reader that
 stands in for a model changes only the newest of what it is shown, unless the request tells it to change both, and says nothing of a line that
 may not change what stands, unless it is asked for the draft, or for what the person may have changed there). The rules say what memory must hold in
 the end (`scripts/eval-orders/orders.ts` and `profile.ts`, no model is asked), and an order that ends otherwise fails the lane of

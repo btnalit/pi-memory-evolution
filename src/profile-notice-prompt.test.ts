@@ -222,7 +222,7 @@ test('a change by hand answers with the command that takes it back; correcting a
 	try {
 		const [id] = await listed();
 		const corrected = await reply(`correct ${id} Run the full check before a release`);
-		assert.deepEqual(corrected.slice(1), ['That was a habit. It is now your own preference: still recalled, no longer listed in /memory profile.']);
+		assert.deepEqual(corrected.slice(1), ['That was a habit. Your words are recalled in its place from now on, and /memory profile lists them after the next dream if they lay down a rule.']);
 		assert.deepEqual(await listed(), [], 'and it is not listed');
 		await e.run('search full check before a release');
 		assert.match(e.notes.at(-1)!, new RegExp(`^${id} .*Run the full check before a release`, 'mu'), 'still recalled');
@@ -246,6 +246,41 @@ test('a change by hand answers with the command that takes it back; correcting a
 		assert.equal((await reply(`forget ${other}`)).length, 1);
 		await reply(`correct ${id} Run the full check before a release`);
 		assert.equal((await reply(`correct ${id} Run the full check before every release`)).length, 1, 'no habit any more: nothing to say about it');
+	} finally { await e.shutdown(); f.close(); }
+});
+
+test('the reply names each record that went with a line of the profile, and the project of each where there are several', async () => {
+	const f = await load(true);
+	const e = await f.extension();
+	const reply = async (args: string) => { await e.run(args); return e.notes.at(-1)!.split('\n'); };
+	const went = (n: number) => `With it went ${n} record(s) that said the same, and the same undo brings them back:`, event = (out: string[]) => /[0-9a-f]{8}-[0-9a-f-]{27}/u.exec(out[0]!)![0];
+	try {
+		const [line, record] = await f.store((s) => { const all = s.readMemories(), member = all.find((m) => m.profile?.basis === 'explicit')!; return [member, all.find((m) => member.habit!.cites.includes(m.id) && m.evidence?.basis === 'user_statement')!]; });
+		for (const act of [`forget ${line!.id}`, `correct ${line!.id} Use bun for installs`, `feedback ${line!.id} incorrect`]) {
+			const out = await reply(act), at = out.indexOf(went(1));
+			assert.deepEqual([at > 0, out[at + 1]], [true, `  ${record!.id} ${record!.content}`], out.join('\n'));
+			await reply(`undo ${event(out)}`);
+		}
+		// Said in another project too, by run that reads it as the same: the line holds everywhere.
+		await reply(`forget ${line!.id}`);
+		const both = await f.store(async (s) => {
+			for (const [i, scope] of [f.project, '/other'].entries()) {
+				s.capture({ id: `user:b${i}:w`, scope, kind: 'user', content: 'go on', createdAt: ago(90) });
+				s.capture({ id: `user:b${i}:m`, scope, kind: 'user', content: 'From now on: use bun for installs', createdAt: new Date().toISOString() });
+				s.finishEvolution(s.beginEvolution(`user:b${i}:m`)!, [{ kind: 'preference', content: 'Use bun for installs' }], 'model');
+			}
+			const complete: CompleteMemory = async (ctx, system, input, ...rest) => {
+				const out = await grouping([CHECK])(ctx, system, input, ...rest), answer = JSON.parse(out.text) as { candidates?: { id: string; same: string | null }[] };
+				for (const c of answer.candidates?.slice(1) ?? []) c.same ??= answer.candidates![0]!.id;
+				return { ...out, text: JSON.stringify(answer) };
+			};
+			await runDream(s, host, AbortSignal.timeout(5000), { policy: { ...DEFAULT_DREAM_POLICY, habits: true }, manual: true, complete });
+			return s.readMemories().filter((m) => m.content === 'Use bun for installs' && m.status !== 'forgotten');
+		});
+		const everywhere = both.find((m) => m.profile)!;
+		assert.deepEqual([both.length, everywhere.profile!.applies], [3, 'global'], 'fixture');
+		const out = await reply(`forget ${everywhere.id}`), at = out.indexOf(went(2));
+		assert.deepEqual(out.slice(at + 1, at + 3).sort(), both.filter((m) => !m.profile).map((m) => `  ${m.id} ${m.content} [${m.scope}]`).sort(), out.join('\n'));
 	} finally { await e.shutdown(); f.close(); }
 });
 

@@ -184,6 +184,153 @@ test('a message is not quoted once what it says is corrected, put back in the sa
 	assert.deepEqual(h.held(), []);
 }));
 
+// Messages whose records are worded otherwise.
+const ENVELOPE = 'Remember that Harbor gives out the password for staging rollouts.', VAULT = 'Remember that Ana has the key for staging rollouts.', KEY = 'Ana hands out the staging key';
+
+// K85: the same words in another project are another rule, which the person put down, or turned down, for that one.
+test('what they turned down in one project stays so whatever they do to the same words in another, and holds no message there', using((h) => {
+	const q = (id: string, content: string, learned: string) => {
+		assert.ok(h.s.capture({ id, scope: '/q', kind: 'user', content, createdAt: new Date().toISOString() }));
+		h.s.finishEvolution(h.s.beginEvolution(id)!, [{ kind: 'fact', content: learned }], 'model');
+		return h.s.readMemories('/q').find((m) => m.content === learned)!.id;
+	};
+	const down = () => ['/p', '/q'].map((scope) => h.s.textsTurnedDown()({ scope, content: LINE }));
+	h.say('user:a:1', 'user', `Noted: ${LINE}.`, [{ content: LINE }]);
+	const other = q('user:q:1', `Noted: ${LINE}.`, LINE);
+	h.act(h.s.readMemories('/p')[0]!.id, 'forget');
+	assert.deepEqual([h.held(), h.s.quotable()('user:q:1'), down()], [['user:a:1'], true, [true, false]]);
+	// Forgotten and put back there, and another one corrected to it.
+	h.undo(h.act(other, 'forget'));
+	assert.deepEqual([h.held(), down()], [['user:a:1'], [true, false]]);
+	h.act(q('user:q:2', 'Ana has the key for it.', KEY), 'correct', LINE);
+	assert.deepEqual([h.held(), down()], [['user:a:1'], [true, false]]);
+}));
+
+// K84: a record that is in use again does not name any more what had taken its place, and which record had the text does not matter.
+test('a message is not quoted again when what had taken its place, and was changed back in other words and forgotten, is said again', using((h) => {
+	h.say('user:a:1', 'user', ENVELOPE, [{ content: LINE }]);
+	h.say('user:b:1', 'user', VAULT, [{ content: KEY, replaces: h.of(/vault/u).id }]);
+	h.say('user:c:1', 'user', 'Harbor it is again for staging.', [{ content: 'Harbor holds what staging signs in with', replaces: h.of(/^Ana/u).id }]);
+	assert.deepEqual(h.held(), []);
+	h.act(h.of(/^Harbor holds/u).id, 'forget');
+	assert.deepEqual(h.held(), ['user:a:1', 'user:b:1', 'user:c:1']);
+	h.say('user:d:1', 'user', 'On second thought Ana keeps it.', [{ content: KEY }]);
+	assert.ok(h.of(/^Ana/u), 'fixture');
+	assert.deepEqual(h.held(), ['user:a:1', 'user:c:1'], 'what is said again may be quoted from both messages that say it');
+}));
+
+test('nor when what it says was replaced or forgotten, typed over another record since, and corrected away there; while that is in use, it is', using((h) => {
+	h.say('user:a:1', 'user', ENVELOPE, [{ content: LINE }]);
+	h.say('user:b:1', 'user', VAULT, [{ content: KEY, replaces: h.of(/vault/u).id }]);
+	const id = h.of(/^Ana/u).id;
+	h.act(id, 'correct', LINE);
+	assert.deepEqual(h.held(), ['user:b:1'], 'what they corrected it back to is what the first message says');
+	h.act(id, 'correct', KEY);
+	assert.deepEqual(h.held(), ['user:a:1']);
+	h.act(id, 'forget');
+	assert.deepEqual(h.held(), ['user:a:1', 'user:b:1']);
+	h.say('user:c:1', 'user', 'Bo is the one to ask for it now.', [{ content: 'Bo is asked for the staging key' }]);
+	h.act(h.of(/^Bo/u).id, 'correct', LINE);
+	h.act(h.of(/vault/u).id, 'correct', OTHER);
+	assert.deepEqual(h.held(), ['user:a:1', 'user:b:1', 'user:c:1']);
+	// Another project has its own.
+	const other = h.s.capture({ id: 'user:q:1', scope: '/q', kind: 'user', content: ENVELOPE, createdAt: new Date().toISOString() });
+	h.s.finishEvolution(h.s.beginEvolution('user:q:1')!, [{ kind: 'fact', content: LINE }], 'model');
+	assert.deepEqual([other, h.s.quotable()('user:q:1')], [true, true]);
+}));
+
+test('with it goes what had given way to it where it was read, and not what was read for that record while it said something else', using((h) => {
+	h.say('user:a:1', 'user', ENVELOPE, [{ content: LINE }]);
+	h.say('user:b:1', 'user', VAULT, [{ content: KEY, replaces: h.of(/vault/u).id }]);
+	h.say('user:c:1', 'user', 'Bo is the one to ask for it now.', [{ content: 'Bo is asked for the staging key', replaces: h.of(/^Ana/u).id }]);
+	const id = h.of(/^Bo/u).id;
+	h.act(id, 'correct', KEY);
+	h.act(id, 'correct', 'Bo is asked for the staging key');
+	assert.deepEqual(h.held(), ['user:a:1', 'user:b:1']);
+	h.say('user:d:1', 'user', 'The plan is a draft still.', [{ content: 'The plan of the rollout is a draft' }]);
+	const plan = h.of(/^The plan/u).id;
+	h.act(plan, 'correct', OTHER);
+	h.say('user:e:1', 'user', 'As I said, a first version of the plan is there.', [{ content: OTHER }]);
+	assert.equal(h.of(/drafted/u).sourceEntryId, 'user:e:1', 'fixture');
+	h.act(plan, 'correct', 'The plan of the rollout is a draft');
+	h.act(plan, 'correct', OTHER);
+	assert.deepEqual(h.held(), ['user:a:1', 'user:b:1', 'user:d:1']);
+}));
+
+test('what gave way is not turned down with a replacement that was undone, nor with what was only typed over one', using((h) => {
+	h.say('user:a:1', 'user', ENVELOPE, [{ content: LINE }]);
+	h.say('user:b:1', 'user', VAULT, [{ content: KEY, replaces: h.of(/vault/u).id }]);
+	h.undo(h.s.memoryHistory(h.of(/^Ana/u).id)[0]!.id);
+	assert.deepEqual(h.held(), ['user:b:1']);
+	h.say('user:c:1', 'user', 'Bo is the one to ask for it now.', [{ content: 'Bo is asked for the staging key', replaces: h.of(/vault/u).id }]);
+	assert.deepEqual(h.held(), ['user:b:1'], 'nobody turned down what the first message says');
+	// Nor is what gave way to one that is in use again, when only what they had typed over that is turned down.
+	h.act(h.of(/^Bo/u).id, 'correct', OTHER);
+	assert.deepEqual(h.held(), ['user:a:1', 'user:b:1', 'user:c:1']);
+	h.act(h.of(/drafted/u).id, 'correct', 'Bo is asked for the staging key');
+	assert.deepEqual(h.held(), ['user:b:1']);
+}));
+
+test('what is in use in the same words is not turned down with another record of it; nor is a message held for what dreaming made of its record', using((h) => {
+	h.say('user:a:1', 'user', ENVELOPE, [{ content: LINE }]);
+	h.say('user:b:1', 'user', VAULT, [{ content: KEY }]);
+	const typed = h.act(h.of(/^Ana/u).id, 'correct', LINE);
+	h.undo(typed);
+	assert.deepEqual(h.held(), []);
+	const key = h.of(/^Ana/u);
+	const worded = h.dream('rewritten=1', { ...key, content: 'The staging key is with Ana', revision: key.revision + 1 });
+	h.say('user:c:1', 'user', 'Bo is the one to ask for it now.', [{ content: 'Bo is asked for the staging key', replaces: key.id }]);
+	h.undo(h.s.memoryHistory(h.of(/^Bo/u).id)[0]!.id);
+	h.undo(worded);
+	assert.ok(h.of(/^Ana hands/u), 'fixture');
+	assert.deepEqual(h.held(), ['user:c:1']);
+}));
+
+test('what had given way to what they corrected goes wherever it was read, also from a record that says something else now', using((h) => {
+	const AGAIN = 'Harbor holds what staging signs in with';
+	h.say('user:a:1', 'user', ENVELOPE, [{ content: LINE }]);
+	h.act(h.of(/vault/u).id, 'correct', KEY);
+	h.say('user:b:1', 'user', 'The envelope of Harbor after all.', [{ content: LINE, replaces: h.of(/^Ana/u).id }]);
+	h.say('user:c:1', 'user', 'Harbor it is for staging, as I said.', [{ content: AGAIN, replaces: h.of(/vault/u).id }]);
+	assert.deepEqual(h.held(), [], 'fixture');
+	h.act(h.of(/^Harbor holds/u).id, 'correct', KEY);
+	assert.deepEqual(h.held(), ['user:a:1', 'user:b:1', 'user:c:1']);
+}));
+
+test('so when the record it gave way from has had both wordings', using((h) => {
+	const AGAIN = 'Harbor holds what staging signs in with';
+	h.say('user:a:1', 'user', ENVELOPE, [{ content: LINE }]);
+	h.act(h.of(/vault/u).id, 'correct', KEY);
+	h.act(h.of(/^Ana/u).id, 'correct', AGAIN);
+	h.act(h.of(/^Harbor holds/u).id, 'forget');
+	h.say('user:b:1', 'user', 'Harbor it is again for staging.', [{ content: AGAIN }]);
+	h.say('user:c:1', 'user', 'Remember that Harbor has the password in the envelope.', [{ content: LINE, replaces: h.of(/^Harbor holds/u).id }]);
+	assert.deepEqual(h.held(), [], 'fixture');
+	h.act(h.of(/vault/u).id, 'correct', 'The key for staging comes from Ana');
+	assert.deepEqual(h.held(), ['user:a:1', 'user:b:1', 'user:c:1']);
+}));
+
+test('and when dreaming had worded it otherwise since; what is read after they acted is not held for that', using((h) => {
+	const AGAIN = 'Harbor holds what staging signs in with', PLAN = 'The plan of the rollout is a draft';
+	h.say('user:a:1', 'user', ENVELOPE, [{ content: LINE }]);
+	h.say('user:a:2', 'user', 'Harbor has it for staging.', [{ content: 'Staging signs in with a password kept there' }]);
+	const m = h.of(/vault/u), n = h.of(/^Staging signs/u);
+	h.dream('merged 2→1', { ...m, content: AGAIN, sourceEntryId: n.sourceEntryId, updatedAt: n.updatedAt, revision: m.revision + 1 }, { ...n, status: 'forgotten', revision: n.revision + 1, supersededBy: m.id });
+	h.say('user:b:1', 'user', VAULT, [{ content: KEY, replaces: m.id }]);
+	assert.deepEqual(h.held(), []);
+	h.act(h.of(/^Ana/u).id, 'forget');
+	assert.deepEqual(h.held(), ['user:a:1', 'user:a:2', 'user:b:1']);
+	h.say('user:c:1', 'user', 'Harbor it is again for staging.', [{ content: AGAIN }]);
+	assert.deepEqual(['user:a:1', 'user:b:1', 'user:c:1'].map(h.s.quotable()), [true, false, true], 'in use again');
+	h.say('user:d:1', 'user', 'Bo is the one to ask for it now.', [{ content: 'Bo is asked for the staging key', replaces: h.of(/^Harbor holds/u).id }]);
+	assert.deepEqual(h.held(), ['user:a:1', 'user:a:2', 'user:b:1']);
+	h.say('user:e:1', 'user', 'The plan is a draft still.', [{ content: PLAN }]);
+	const plan = h.of(/^The plan/u);
+	h.dream('rewritten=1', { ...plan, content: OTHER, revision: plan.revision + 1 });
+	h.act(plan.id, 'forget');
+	assert.deepEqual(h.held(), ['user:a:1', 'user:a:2', 'user:b:1', 'user:e:1']);
+}));
+
 test('a clause of its own that says what the corrected record had taken the place of, or what was forgotten elsewhere, takes the rest along only when it was turned down with it', using((h) => {
 	const SAM = 'Sign mail with Sam', DRAWER = 'Keep the vault envelope in the blue Harbor drawer', GERMAN = 'Reply in German';
 	h.say('user:a:1', 'user', `From now on:\n- ${SAM}.\n- ${DRAWER}.`, [{ content: SAM }, { content: DRAWER }]);

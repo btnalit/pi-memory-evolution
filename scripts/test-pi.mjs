@@ -438,7 +438,7 @@ try {
 	for (const system of block.systems) {
 		const at = system.indexOf(RESIDENT_HEADER);
 		assert.ok(at > 0 && at === block.systems[0].indexOf(RESIDENT_HEADER), 'the block stands after the host\'s own prompt, at the same place on every prompt, after the compaction too');
-		assert.deepEqual(system.slice(at + RESIDENT_HEADER.length).split('\n').slice(0, 2).sort(), ['- Run the full check before opening a pull request (inferred)', '- Use pnpm for installs (inferred)']);
+		assert.deepEqual(system.slice(at + RESIDENT_HEADER.length).split('\n').slice(0, 2).sort(), ['- Run the full check before opening a pull request (this project, inferred)', '- Use pnpm for installs (this project, inferred)']);
 	}
 	await waitFor(() => block.learned.some((l) => l.kind === 'summary'), 'the summary to be learned from');
 	const learned = block.learned.find((l) => l.kind === 'summary');

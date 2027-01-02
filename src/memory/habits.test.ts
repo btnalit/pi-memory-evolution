@@ -617,15 +617,15 @@ test('an inferred habit goes into the block at the version after the person says
 		await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
 		assert.deepEqual([awaiting(check()), inBlock()], [true, []], 'said again, and no version since');
 		assert.equal((await week(9, 'x2', 'Unrelated: the staging bucket is read-only on Mondays.') as { resident?: boolean }).resident, undefined);
-		assert.deepEqual([check().habit!.sessions, inBlock(), streak()], [5, [`- ${CHECK.statement} (inferred)`], { [check().id]: 0 }], 'version 3: in the block, and the probe starts counting');
+		assert.deepEqual([check().habit!.sessions, inBlock(), streak()], [5, [`- ${CHECK.statement} (this project, inferred)`], { [check().id]: 0 }], 'version 3: in the block, and the probe starts counting');
 		assert.equal((await week(16, 'x3', 'Unrelated: the staging bucket is read-only on Sundays.') as { resident?: boolean }).resident, true, 'marked from then on');
 		assert.deepEqual(streak(), { [check().id]: 1 });
 		// Said outright: in the block at once, on the day it is said.
 		s.capture({ id: 'user:u1:9', scope: '/p', kind: 'user', content: 'Always use pnpm for installs. (said in u1)', createdAt: ago(0) });
 		s.finishEvolution(s.beginEvolution('user:u1:9')!, [{ kind: 'preference', content: 'Always use pnpm for installs.' }], 'model');
 		await runDream(s, host, AbortSignal.timeout(5000), { policy: HABITS, manual: true, complete });
-		const pnpm = `- Always use pnpm for installs. (stated ${ago(0).slice(0, 10)})`;
-		assert.deepEqual(inBlock(), [pnpm, `- ${CHECK.statement} (inferred)`]);
+		const pnpm = `- Always use pnpm for installs. (this project, stated ${ago(0).slice(0, 10)})`;
+		assert.deepEqual(inBlock(), [pnpm, `- ${CHECK.statement} (this project, inferred)`]);
 		// Forgotten: out at once.
 		s.act(check().id, 'forget');
 		assert.deepEqual(inBlock(), [pnpm]);
