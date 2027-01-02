@@ -104,7 +104,7 @@ export function takenBack(m: DurableMemory, get: Lookup, notOwn: ReadonlySet<str
 		if (m.profile.except?.includes(scope) || allTaken(m, there, get, notOwn, disowned)) return true;
 		if (!there.length) {
 			const said = others.filter((r) => r.scope === scope && !r.habit), since = m.profile.since;
-			const gone = said.flatMap((r) => !inUse(r) ? r.updatedAt > since && allTaken(m, [r], get, notOwn, disowned) && saysStill(r.id, get)?.id === r.id ? [r] : []
+			const gone = said.flatMap((r) => !inUse(r) ? r.updatedAt > since && allTaken(m, [r], get, notOwn, disowned) && saysStill(r.id, get)?.id === r.id ? [r, ...(putRight?.(r.id) ?? []).map((content) => ({ ...r, content }))] : []
 				// Put right there, also where they said it again since: what it said before. The record itself has only the marks of it.
 				: stated(r) && r.evidence!.at > since && r.suppressedHashes?.length ? (putRight?.(r.id) ?? (r.suppressedHashes.includes(fingerprint(m.content)) ? [m.content] : []))
 					.filter((content) => content !== r.content).map((content) => ({ ...r, content })) : []);

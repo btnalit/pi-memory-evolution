@@ -10,7 +10,7 @@ import { quotedIn } from "./quality.ts";
 import { folded, sessionOfSource } from "./seen.ts";
 import { CJK, SMALL, halvesOf, saysNoTo } from "./halves.ts";
 import { appliesOf, GLOBAL, type Applies, type DayBook } from "./data-days.ts";
-import { enough, fold, follow, habitId, HABIT_KINDS, heardOf, isCandidate, latest, CHECK_REST_MS, MAX_CHECK_FAILURES, ownerOf, sessionDays, stated, tidyCheck, turnedDownFrom, turnedDownWith, VOTES, wholly, type Check, type HabitState, type Pattern, type Replacing } from "./patterns.ts";
+import { enough, fold, follow, habitId, HABIT_KINDS, heardOf, isCandidate, latest, CHECK_REST_MS, MAX_CHECK_FAILURES, ownerOf, putSince, sessionDays, stated, tidyCheck, turnedDownFrom, turnedDownWith, VOTES, wholly, type Check, type HabitState, type Pattern, type Replacing } from "./patterns.ts";
 import { member, type Asked } from "./profile.ts";
 import { lineage, originalsOf, type Original } from "./originals.ts";
 
@@ -46,7 +46,7 @@ For each candidate give:
 - says: the user's own words that make it a standing rule, copied letter for letter from one message of this candidate: that it holds from now on, always or never, or is how they always do it. A request for the work at hand is not a rule, however firmly put. Of a message with corrected true, give the whole rule it says, unless the message itself limits it to one time or to a short while, or only tells what happened. null when no message has such words.
 - same: the id of an entry, or of an earlier candidate, that already says this; else null.
 - instance: the id of an entry this is only one case of: what the user wanted that time under a rule the entry already states, or against it for once; else null. Settle this before replaces.
-- replaces: the ids of the entries, or of other candidates, this takes the place of, else an empty list. An entry or a candidate is replaced when the user says the old way no longer holds, or when the two cannot both be followed and these records, later than it was last said, show that this is how the user does it now. Having done it another way once does not replace an entry, and neither does a line that can be followed beside it.
+- replaces: the ids of the entries, or of other candidates, this takes the place of, else an empty list. An entry or a candidate is replaced when the user says the old way no longer holds, or when the two cannot both be followed and these records, later than it was last said, show that this is how the user does it now. Having done it another way once does not replace an entry, and neither does a line that can be followed beside it. A change the user makes in one project replaces an entry that holds anywhere too: it is kept in the others, so name it.
 
 Answer with JSON only:
 {"candidates":[{"id":"c1","statement":"...","states":["r1","r4"],"part":["r3"],"says":null,"same":null,"instance":null,"replaces":[]}]}`;
@@ -321,7 +321,9 @@ function judge(v: Record<string, unknown> | undefined, asked: Asked, rows: Map<s
 	const listed = (Array.isArray(v.replaces) ? v.replaces : [v.replaces]).filter((x): x is string => typeof x === "string"), named = listed.filter((x) => call.entries.has(x));
 	// A rule the person laid down and then changed, in whatever words ("switch to pnpm"), is a rule still (K59): learning put what they
 	// typed in the place of what the line rests on, and the reply says that it takes the line's place.
-	const changed = byVote(asked) ? [...rows.values()].find((r) => r.own && r.message && named.some((x) => { const line = call.entries.get(x)!; return !!line.gave?.includes(r.own!) && r.day >= (line.last ?? ""); })) : undefined;
+	// What holds in one project goes by what was said there: said again in another, the line stays in that one (K86).
+	const lastOf = (x: string) => { const line = call.entries.get(x)!, where = asked.count.applies; return (line.lastIn && where !== GLOBAL ? line.lastIn.get(where) : line.last) ?? ""; };
+	const changed = byVote(asked) ? [...rows.values()].find((r) => r.own && r.message && named.some((x) => !!call.entries.get(x)!.gave?.includes(r.own!) && r.day >= lastOf(x))) : undefined;
 	if (changed) states.add(changed.session);
 	for (const session of states) part.delete(session);
 	const ref = (x: unknown): string | undefined | null => x === null || x === undefined || x === "" ? undefined
@@ -330,8 +332,6 @@ function judge(v: Record<string, unknown> | undefined, asked: Asked, rows: Map<s
 	if (same === null || instance === null) return "names a line it was not shown";
 	// A line said again after everything that says the new one was not given up for it, whatever the reply reads.
 	const latest = [...rows.values()].filter((r) => states.has(r.session)).map((r) => r.day).sort().at(-1);
-	// What holds in one project goes by what was said there: said again in another, the line stays in that one (K86).
-	const lastOf = (x: string) => { const line = call.entries.get(x)!, where = asked.count.applies; return (line.lastIn && where !== GLOBAL ? line.lastIn.get(where) : line.last) ?? ""; };
 	const replaces = named.filter((x) => latest !== undefined && latest >= lastOf(x));
 	const quote = typeof v.says === "string" && v.says.trim() ? v.says.trim() : undefined;
 	const found = quote ? [...rows.values()].filter((r) => r.message && states.has(r.session) && quotedIn(quote, [r.message])) : [];
@@ -406,7 +406,9 @@ export function entryCall(store: Read, asked: readonly Asked[], c: Counting, asi
 		// One an earlier call of this run settled comes in once the run plans again: what says the same is told so already.
 		const settled = !p.state && p.check?.says && isCandidate(p, c.byId) ? { statement: p.statement, applies: appliesOf(standingOf(p, c).map((r) => r.scope)) } : undefined;
 		const line = entry ?? settled, last = line && [...daysOf(p, c, true).values()].sort().at(-1);
-		const gave = (p.holds ?? []).flatMap((id) => follow(id, c.byId).now?.id ?? []);
+		// Also of what says the line again in a project, which it does not rest on yet (`putAside`).
+		const said = line ? c.state.patterns.flatMap((q) => q.owner === owner && q.holds && isCandidate(q, c.byId) ? q.holds.filter((id) => covers(line.applies, c.byId.get(id)?.scope ?? "")) : []) : [];
+		const gave = [...p.holds ?? [], ...said].flatMap((id) => putSince(id, c.byId).map((m) => m.id));
 		const places = line?.applies === GLOBAL ? [...new Set(p.cites.flatMap((id) => follow(id, c.byId, p.holds).now?.scope ?? []))] : [];
 		const lastIn = new Map(places.flatMap((scope): [string, string][] => { const day = [...daysOf({ ...p, cites: p.cites.filter((id) => follow(id, c.byId, p.holds).now?.scope === scope) }, c, true).values()].sort().at(-1); return day ? [[scope, day]] : []; }));
 		return line ? [{ key: p.key, ...line, ...(last ? { last } : {}), ...(places.length ? { lastIn } : {}), ...(gave.length ? { gave } : {}) }] : [];
@@ -468,6 +470,13 @@ export function settleEntries(call: EntryInput, verdicts: ReadonlyMap<string, Ve
 	for (const [label, v] of verdicts) if (typeof v === "object" && !unsettled.has(label)) for (const older of v.over ?? []) {
 		if (!call.candidates.get(label)!.asked.pattern.check?.asks?.over?.includes(keyOf(older))) continue;
 		if (at(label) > at(older)) gone.add(older); else s.aside(HELD.earlier);
+	}
+	// What learning put aside for a statement that is a rule stays so (`putAside`).
+	const own = new Map([...call.candidates].flatMap(([label, { asked }]) => byVote(asked) ? asked.pattern.cites.map((id) => [id, label] as const) : []));
+	for (const [label, { asked }] of call.candidates) for (const { id } of byVote(asked) ? (asked.pattern.holds ?? []).flatMap((held) => putSince(held, s.byId)) : []) {
+		const by = own.get(id), v = by && !unsettled.has(by) ? verdicts.get(by) : undefined;
+		// Nor does it stand once they went back to what a line says, in whatever words, other than for once (K130).
+		if (typeof v === "object" && (v.says || (v.same && call.entries.has(v.same) && v.states.size))) gone.add(label);
 	}
 	for (const label of gone) { const { pattern, count } = call.candidates.get(label)!.asked; pattern.check = { heard: heardOf(count.basis, s) }; }
 	/** What an earlier candidate turned out to be, for one that says the same. */
@@ -578,6 +587,7 @@ function join(p: Pattern, into: Pattern, v: Verdict, s: Settling): void {
 	to.heard = [...to.heard ?? [], ...c.heard ?? []];
 	into.cites = [...new Set([...into.cites, ...p.cites])];
 	if (p.words) into.words = { ...into.words, ...p.words };
+	if (p.holds) into.holds = [...new Set([...into.holds ?? [], ...p.holds])];
 	if (p.own && v.says) { to.says = v.says; s.lasting.add(into.key); }
 	// The statement the person made since says it again: the record it took the place of has gone into it.
 	if (into.holds) into.holds = into.holds.filter((id) => {

@@ -526,6 +526,17 @@ export function follow(id: string, byId: Records, holds?: readonly string[]): { 
 	return { ...(cited ? { cited } : {}), ...(now ? { now } : {}) };
 }
 
+/** What learning put in the place of a record since, one after another, up to what stands now. Another wording of the same is none. */
+export function putSince(id: string, byId: Records): DurableMemory[] {
+	const way: DurableMemory[] = [];
+	for (let m = byId.get(id), hops = 0; m && !active(m) && m.supersededBy && hops < 16; hops++) {
+		const next = byId.get(m.supersededBy);
+		if (next && !(folded(m) && !way.length)) { if (folded(m)) way.pop(); way.push(next); }
+		m = next;
+	}
+	return way;
+}
+
 /** What the person said since, where learning put it in the place of a record an entry in the profile rests
  * on (F20 convention 2). Learning replaces a record on the same subject; whether the entry is said again,
  * used once or turned round is the entry check's to tell. So the entry keeps resting on the record it was read
@@ -541,7 +552,8 @@ export function splitReplaced(state: HabitState, byId: ReadonlyMap<string, Durab
 				const was = now;
 				now = byId.get(was.supersededBy!);
 				// Another wording of the same is no step away from it.
-				if (!folded(was)) before = was; else if (before === was) before = now;
+				// A line they laid down goes by what it rested on: what they said on the way is asked about for itself (`putAside`).
+				if (!folded(was)) before = entry.profile.basis === "explicit" && before && !folded(before) ? before : was; else if (before === was) before = now;
 			}
 			if (!before || !now || now === before || !active(now) || !stated(now) || (now.mergedFrom ?? []).includes(before.id) || p.cites.includes(now.id)
 				|| !material(now) || ownerOf(now.scope) !== p.owner) continue;
@@ -587,6 +599,20 @@ export function turnedDownWith(state: HabitState, statements: readonly DurableMe
 				&& !((past?.broughtBackAt(m.id) ?? "") > (from(m) ?? "~")) ? [[m, from(m)]] : []);
 	});
 }
+/** Statements of the person's that learning put another in the place of before any run had read them, where a line they laid down
+ * holds, or did: the other may be for once, and what they said before it is a rule still, or the line said again (K111, K124). Asked about beside
+ * that other, as they stood; not where that is a rule itself, as it took their place then. */
+function putAside(state: HabitState, byId: ReadonlyMap<string, DurableMemory>, notOwn: ReadonlySet<string>): DurableMemory[] {
+	const lines = [...byId.values()].filter((m) => m.habit && m.profile?.basis === "explicit");
+	const cited = (m: DurableMemory, by: (p: Pattern) => boolean) => state.patterns.some((p) => p.cites.includes(m.id) && !saysElse(m, p) && by(p));
+	return !lines.length ? [] : habitMaterial([...byId.values()].flatMap((m) => {
+		if (active(m) || m.habit || !m.supersededBy || folded(m) || !stated(m)) return [];
+		const way = putSince(m.id, byId), now = way.at(-1);
+		if (!now || !active(now) || cited(m, (p) => !isCandidate(p, byId)) || way.some((by) => !stated(by) || cited(by, (p) => !isCandidate(p, byId) || !!p.check?.says))) return [];
+		return lines.some((line) => ownerOf(line.scope) === ownerOf(m.scope) && (line.profile!.applies === GLOBAL || line.profile!.applies === m.scope) && m.updatedAt > line.profile!.since) ? [{ ...m, status: "provisional" as const, supersededBy: undefined }] : [];
+	}), notOwn);
+}
+
 /** Every statement of the person's own that stands is asked about for itself (F43): the host makes a pattern of it,
  * worded as the record, whatever the habit call made of it, as the same record was left out, called a one-off or put
  * under another line from one run to the next. `records`: what habits are found in, as they stand now.
@@ -597,7 +623,7 @@ export function turnedDownWith(state: HabitState, statements: readonly DurableMe
  * one that a line rested on when another took its place, unless they said it again after all the other rests on (F46). What
  * such a one had taken the place of does not come back with that (K43): a line rests on it no more (K107). */
 export function carryStated(state: HabitState, records: readonly DurableMemory[], byId: ReadonlyMap<string, DurableMemory>, notOwn: ReadonlySet<string>, book: DayBook, past?: Past): void {
-	const down = new Set<string>(), open = new Map(records.filter((m) => stated(m) && m.content.length <= MAX_CLAIM_CHARS).map((m) => [m.id, m]));
+	const down = new Set<string>(), aside = putAside(state, byId, notOwn), open = new Map([...records, ...aside].filter((m) => stated(m) && m.content.length <= MAX_CLAIM_CHARS).map((m) => [m.id, m]));
 	for (const [m, from] of turnedDownWith(state, [...open.values()], byId, past))
 		if (!(from && Date.parse(m.evidence!.at) >= Date.parse(from) && saidSince(m, saidIn(m, notOwn), from, book))) { open.delete(m.id); down.add(m.id); }
 	for (const p of state.patterns.filter((one) => one.holds)) {
@@ -620,10 +646,13 @@ export function carryStated(state: HabitState, records: readonly DurableMemory[]
 		for (const id of m.habit!.cites) {
 			if (where && !where.has(open.get(id)?.scope)) continue;
 			// Not by itself, where that rests on it too: they went back to what it says.
-			const at = Math.max(0, ...rests.filter((rest) => rest?.id !== id).map((rest) => Date.parse(rest?.evidence?.at ?? "") || 0));
+			const others = rests.filter((rest) => rest?.id !== id), there = others.filter((rest) => rest?.scope === open.get(id)?.scope);
+			// Where they said the newer one there as well, by when they did: what they say of it in another project later takes nothing back here (K128).
+			const at = Math.max(0, ...(there.length ? there : others).map((rest) => Date.parse(rest?.evidence?.at ?? "") || 0));
 			if (!(Date.parse(open.get(id)?.evidence?.at ?? "") > at)) open.delete(id);
 		}
 	}
+	for (const p of state.patterns) if (isCandidate(p, byId) && !p.holds && p.cites.some((id) => aside.some((m) => m.id === id))) p.holds = [...p.cites];
 	state.patterns = state.patterns.filter((p) => !isCandidate(p, byId) || (p.cites.every((id) => open.has(id) && !saysElse(open.get(id)!, p)) && p.cites.some((id) => open.get(id)!.content === p.statement)));
 	const spoken = new Set(state.patterns.flatMap((p) => {
 		if (isCandidate(p, byId)) return p.cites;
@@ -631,7 +660,7 @@ export function carryStated(state: HabitState, records: readonly DurableMemory[]
 		return line ? p.cites.filter((id) => !(byId.has(id) && saysElse(byId.get(id)!, { ...p, since: line.profile!.since }))
 			&& (line.profile!.basis === "explicit" || p.check?.heard?.includes(latest(id, { byId, notOwn })))) : [];
 	}));
-	for (const m of open.values()) if (!spoken.has(m.id)) state.patterns.push({ key: newKey(), owner: ownerOf(m.scope), own: true, statement: m.content, cites: [m.id], words: { [m.id]: wordsNow(m) } });
+	for (const m of open.values()) if (!spoken.has(m.id)) state.patterns.push({ key: newKey(), owner: ownerOf(m.scope), own: true, statement: m.content, cites: [m.id], words: { [m.id]: wordsNow(m) }, ...(aside.includes(m) ? { holds: [m.id] } : {}) });
 }
 
 /** Whether sessions that started on these days make a habit (I2): enough of them, on enough different days,

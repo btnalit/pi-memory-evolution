@@ -1,7 +1,7 @@
 import type { DurableMemory } from "./memory-store.ts";
 import { isPathScope } from "./origin.ts";
 import { appliesOf, clockOf, GLOBAL, type Applies, type DayBook } from "./data-days.ts";
-import { countPattern, enough, follow, habitId, heardOf, latest, MAX_PATTERNS, newPatternKey, ownerOf, PROFILE_CATEGORIES, saysElseThan, saysStill, stated, wordsNow, takenFrom, tookBack, turnedDown, turnedDownAt, turnedDownFrom, wholly, type Count, type HabitState, type Pattern, type Replacing, type Shown } from "./patterns.ts";
+import { countPattern, enough, follow, habitId, heardOf, latest, MAX_PATTERNS, newPatternKey, ownerOf, PROFILE_CATEGORIES, putSince, saysElseThan, saysStill, stated, wordsNow, takenFrom, tookBack, turnedDown, turnedDownAt, turnedDownFrom, wholly, type Count, type HabitState, type Pattern, type Replacing, type Shown } from "./patterns.ts";
 import type { Profile } from "./seen.ts";
 import { turnedDownThere } from "./refused.ts";
 import { MAX_CLAIM_CHARS } from "./limits.ts";
@@ -419,8 +419,8 @@ export function planProfile(state: HabitState, replaced: ReadonlyMap<string, Rep
 	const before = (m: DurableMemory): { rests: string[]; line: DurableMemory } => { const was = citedBefore.get(m.id);
 		return { rests: [...new Set([...m.habit!.cites, ...was?.cites ?? []])], line: { ...m, habit: { ...m.habit!, words: { ...m.habit!.words, ...was?.words } } } }; };
 	/** Whether the check has read what the person said in the place of a record a line rests on (`Pattern.holds`): until it has, it may be a change of mind. */
-	const settledOn = (id: string): boolean => { const by = follow(id, ctx.byId).now?.id;
-		return !ctx.entry || !by || !state.patterns.some((q) => q.own && q.state !== "dismissed" && q.cites.includes(by) && !q.check?.heard?.includes(latest(by, ctx))); };
+	const settledOn = (id: string): boolean => !ctx.entry || putSince(id, ctx.byId).every(({ id: by }) =>
+		!state.patterns.some((q) => q.own && q.state !== "dismissed" && q.cites.includes(by) && !q.check?.heard?.includes(latest(by, ctx))));
 	const recount = (p: Pattern): void => {
 		const id = habitId(p.owner, p.key), count = countOf(p);
 		patternOf.set(id, p); counts.set(id, count);

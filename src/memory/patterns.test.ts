@@ -318,6 +318,18 @@ test('a statement of theirs the habit call puts under a line of the profile does
 	assert.deepEqual([...joinFound(state, 'local', [{ statement: 'line k1', same: 'k1', cites: [old.id], replaces: [{ key: 'k2' }] }], byId)], [['k2', 'k1']], 'control');
 });
 
+test('a statement put aside before a run had read it is asked about too, not one from before the line, nor where a rule took its place (K111, K124)', () => {
+	const said = (content: string, daysAgo: number, by?: DurableMemory) => { const m = pref(content, `s${daysAgo}`, daysAgo, by ? { status: 'forgotten', supersededBy: by.id, updatedAt: by.createdAt } : {}); return { ...m, evidence: { ...m.evidence!, basis: 'user_statement' as const } }; };
+	const now = said('Use bun for this one', 2), aside = said('Use yarn', 3, now), rested = said('Use npm', 9);
+	for (const [since, rule, asked] of [[8, false, true], [1, false, false], [8, true, false]] as const) {
+		const state = pattern(emptyHabitState(), [rested], 'Use npm', 'k1');
+		state.patterns.push({ key: 'k2', owner: 'local', own: true, statement: now.content, cites: [now.id], check: { heard: [now.id], ...(rule ? { says: { session: 's2', text: now.content } } : {}) } });
+		const line = { ...pref('Use npm', 's0', 8), id: habitId('local', 'k1'), habit: { key: 'k1', cites: [rested.id], sessions: 1, days: 1, lastAt: ago(8) }, profile: { version: 1, basis: 'explicit' as const, applies: 'global', since: ago(since) } } as DurableMemory;
+		carryStated(state, [now, rested], new Map([now, aside, rested, line].map((m) => [m.id, m])), new Set(), dayBook([], new Set()));
+		assert.deepEqual(state.patterns.filter((p) => p.cites.includes(aside.id)).map((p) => [p.statement, p.holds]), asked ? [['Use yarn', [aside.id]]] : [], `${since} ${rule}`);
+	}
+});
+
 test('an entry rests on the record its statement gave way from, over however many steps; another wording of the same is no step (K68)', () => {
 	const said = (content: string, daysAgo: number, extra: Partial<DurableMemory> = {}) => { const m = pref(content, `s${daysAgo}`, daysAgo, extra); return { ...m, evidence: { ...m.evidence!, basis: 'user_statement' as const } }; };
 	const now = said('Releases go out on Fridays', 1), went = (by: DurableMemory, same = false) => ({ status: 'forgotten' as const, supersededBy: by.id, ...(same ? { sameAs: by.id } : {}) });

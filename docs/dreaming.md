@@ -924,6 +924,11 @@ again; another rule in its place, and it leaves. `holds` in `habit` names such a
 there after that waits to be read in turn; `words` keeps a fingerprint of what each record of their own said then, so that one they
 put right since, or whose correction they took back, no longer holds the line. A release before 0.16.2 passes over all three fields.
 
+Where a stated line holds, or held before, a statement that learning put aside since it came in, before any run had read it, is asked about in the
+same call as what took its place ("from now on use yarn", and the same day "bun for this one"). When what took its place is a rule
+itself, the one put aside stays so. When it is not, that one is taken as if it stood: a rule in the line's place, or the line said
+again, also in a project it rested on nothing in yet. No line is shown for it until what took its place is read.
+
 What the person does to the line itself they do wherever it holds, as they named no project, and nowhere else: a line filed in a
 project where it does not hold any more is turned down or put right in the one where it does, and a statement of theirs in another
 project, which no run had read yet, comes in for that one. Of a line for everywhere such a statement counts as the same, and comes in no
