@@ -318,6 +318,11 @@ test('what learning put in the place of what a line rests on changes it only onc
 	["p say npm, dream, p mend yarn, dream, undo, p once yarn', dream, dream", { p: 'npm' }],
 	['p say npm, q say npm, dream, q fix yarn, dream, undo, q once yarn, dream, dream', { p: 'npm', q: 'npm' }],
 	['p say npm, dream, p fix yarn, dream, undo, p say yarn, dream, dream', { p: 'yarn' }],
+	['p say npm, dream, p fix yarn, dream, undo, p turn yarn, dream', { p: 'yarn' }],
+	// It is still what a change in passing takes the place of.
+	['p say yarn, p fix bun, dream, undo, p turn npm, dream', { p: 'npm' }],
+	['p say yarn, p fix bun, dream, undo, p turn npm, dream, dream', { p: 'npm' }],
+	['p say yarn, q say yarn, p fix bun, dream, undo, p turn npm, dream', { p: 'npm', q: 'yarn' }],
 ]));
 
 test('what learning put aside before a run had read it is asked about beside what took its place, which may be for once (K111, K124)', check([

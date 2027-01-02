@@ -169,7 +169,7 @@ export function testimony(statement: string, sessions: ReadonlyMap<string, strin
 
 /** A line in the profile, as the check is shown it. `gave`, which it is not shown: the person's own statements that learning put in the
  * place of a record the line rests on (`splitReplaced`). */
-export interface EntryLine { key: string; statement: string; applies: Applies; last?: string; /** And in each project, of one for everywhere. */ lastIn?: ReadonlyMap<string, string>; gave?: string[] }
+export interface EntryLine { key: string; statement: string; applies: Applies; last?: string; /** And in each project, of one for everywhere. */ lastIn?: ReadonlyMap<string, string>; gave?: string[]; /** They laid it down, and it rests on nothing any more. */ over?: true }
 /** What was sent of one candidate. `silent`: its sessions with nothing to show for it. `unshown`: the person's own
  * records there was no room for: neither judged nor counted as heard, as with every other session left out. */
 interface Sent { asked: Asked; rows: Map<string, Testimony>; silent: string[]; unshown: string[] }
@@ -402,9 +402,9 @@ export function entryCall(store: Read, asked: readonly Asked[], c: Counting, asi
 	if (!evidence.length) return undefined;
 	const owner = asked[0]!.pattern.owner;
 	const lines: EntryLine[] = c.state.patterns.filter((p) => p.owner === owner).flatMap((p) => {
-		// Not one they laid down that rests on nothing any more, as they took back the correction that made it (K134): what is asked about would hold it.
+		// One they laid down rests on nothing any more where they took back the correction that made it: what they ask for once does not hold it (K134).
 		const over = (line: DurableMemory) => { const ends = line.profile!.basis === "explicit" ? p.cites.flatMap((id) => follow(id, c.byId, p.holds).now ?? []) : []; return ends.length > 0 && ends.every((r) => !!r.habit || saysElse(r, { ...p, since: line.profile!.since })); };
-		const m = c.byId.get(habitId(p.owner, p.key)), entry = m && member(m) && !over(m) ? { statement: m.content, applies: m.profile!.applies } : undefined;
+		const m = c.byId.get(habitId(p.owner, p.key)), entry = m && member(m) ? { statement: m.content, applies: m.profile!.applies } : undefined;
 		// One an earlier call of this run settled comes in once the run plans again: what says the same is told so already.
 		const settled = !p.state && p.check?.says && isCandidate(p, c.byId) ? { statement: p.statement, applies: appliesOf(standingOf(p, c).map((r) => r.scope)) } : undefined;
 		const line = entry ?? settled, last = line && [...daysOf(p, c, true).values()].sort().at(-1);
@@ -413,7 +413,7 @@ export function entryCall(store: Read, asked: readonly Asked[], c: Counting, asi
 		const gave = [...p.holds ?? [], ...said].flatMap((id) => putSince(id, c.byId).map((m) => m.id));
 		const places = line?.applies === GLOBAL ? [...new Set(p.cites.flatMap((id) => follow(id, c.byId, p.holds).now?.scope ?? []))] : [];
 		const lastIn = new Map(places.flatMap((scope): [string, string][] => { const day = [...daysOf({ ...p, cites: p.cites.filter((id) => follow(id, c.byId, p.holds).now?.scope === scope) }, c, true).values()].sort().at(-1); return day ? [[scope, day]] : []; }));
-		return line ? [{ key: p.key, ...line, ...(last ? { last } : {}), ...(places.length ? { lastIn } : {}), ...(gave.length ? { gave } : {}) }] : [];
+		return line ? [{ key: p.key, ...line, ...(last ? { last } : {}), ...(places.length ? { lastIn } : {}), ...(gave.length ? { gave } : {}), ...(entry && over(m!) ? { over: true as const } : {}) }] : [];
 	});
 	const call = entryInput(evidence, lines);
 	return call.candidates.size ? { ...call, quoted, parts } : undefined;
@@ -512,6 +512,7 @@ export function settleEntries(call: EntryInput, verdicts: ReadonlyMap<string, Ve
 			// A rule they laid down in two projects is one line, for everywhere (`appliesOf`).
 			const both = ref === v.same && p.own && other?.pattern.own && !other.fixed;
 			if (!both && !covers(line ? line.applies : applies.get(ref)!, asked.count.applies)) return undefined;
+			if (line?.over && no && !v.states.size) return undefined;
 			if (!line && typeof verdicts.get(ref) !== "object") return undefined;
 			if (other && (no || (byVote(other) && !other.pattern.check?.says))) return undefined;
 			if (!line) return became.get(ref) ?? { into: call.candidates.get(ref)!.asked.pattern };
