@@ -8,7 +8,7 @@ import { folded, MAX_HABIT_CITES, mergeSeen, seenOf, sessionOfSource, validWorde
 import { appliesOf, clockOf, GLOBAL, ownSession, standing, type Applies, type DayBook, type Standing } from "./data-days.ts";
 import { disowned } from "./dream-select.ts";
 import { quotesOf } from "./quality.ts";
-import { hasWordsOf, sayingIt } from "./refused.ts";
+import { hasWordsOf, saysAllOf, sayingIt } from "./refused.ts";
 
 /**
  * Habits: what a person keeps asking for, found from their own records and counted by the host.
@@ -574,7 +574,7 @@ export function turnedDownWith(state: HabitState, statements: readonly DurableMe
 			for (let next = records.get(m.supersededBy ?? ""), hops = 0; next && next.createdAt < at && hops < 16; hops++) { by = next; next = active(next) ? undefined : records.get(next.supersededBy ?? ""); }
 			return by ? (!active(by) && wentAt(by) < at && !by.supersededBy) || !hasWordsOf(by, q.statement) || (by.evidence!.at < at && saysElse(by, { words: line!.habit?.words, statement: q.statement, since: was?.since })) : !records.has(m.supersededBy ?? "") && wentAt(m) < at; };
 		const left = (scope: string) => { const there = (line!.habit?.cites ?? q.cites).flatMap((id) => saysStill(id, (one) => records.get(one)) ?? []).filter((m) => m.scope === scope);
-			return there.length > 0 && there.every((m) => active(m) ? saysElse(m, q) && m.evidence!.at < wentAt(line!) : before(m)); };
+			return there.length > 0 && there.every((m) => active(m) ? saysElse(m, { ...q, since: was?.since }) && m.evidence!.at < wentAt(line!) : before(m)); };
 		// Where it only went along with a record of theirs, in the project of that one alone (K115).
 		const along = line && past?.wentWith(line.id);
 		const held = (scope: string) => !was || ((was.applies === scope || (was.applies === GLOBAL && !was.except?.includes(scope))) && (along === undefined || along === scope) && !left(scope));
@@ -613,7 +613,12 @@ export function carryStated(state: HabitState, records: readonly DurableMemory[]
 		if (!by) continue;
 		// One they corrected is no line any more, but a statement of its own.
 		const rests = by.habit ? by.habit.cites.map((id) => byId.get(id)) : [by];
+		// Up to 0.16.1 a line for everywhere ended when they changed their mind in one project: what they said in those the newer one rests on
+		// nothing in still stands, and is asked about anew (K86, K120). Such a line has no `words`.
+		const applied = by.habit ? undefined : past?.profileBefore(by.id)?.applies;
+		const where = m.habit!.words ? undefined : by.habit ? new Set([by.scope, ...rests.map((rest) => rest?.scope)]) : applied && applied !== GLOBAL ? new Set<string | undefined>([applied]) : undefined;
 		for (const id of m.habit!.cites) {
+			if (where && !where.has(open.get(id)?.scope)) continue;
 			// Not by itself, where that rests on it too: they went back to what it says.
 			const at = Math.max(0, ...rests.filter((rest) => rest?.id !== id).map((rest) => Date.parse(rest?.evidence?.at ?? "") || 0));
 			if (!(Date.parse(open.get(id)?.evidence?.at ?? "") > at)) open.delete(id);
@@ -750,11 +755,14 @@ const correctionOf = (m: DurableMemory): string | undefined => m.evidence?.basis
 export const wordsNow = (m: DurableMemory): string => fingerprint(m.content).slice(0, 16);
 /** Whether a record says something else now than when a pattern or a line was made of it: the person put it right since, or took
  * back the correction it had then (`Worded`). So nothing rests on it there any more, and what it says is asked about for
- * itself (K86). An older release did not keep the words: then a correction made since the line came in (`since`) tells. */
+ * itself (K86). An older release did not keep the words: then a correction made since the line came in (`since`) tells, also where they
+ * have said the new words again since, which leaves only what was turned down on the record: then it must not have all the words of the line (K121). */
 export function saysElse(m: DurableMemory, of: { words?: Worded; statement?: string; since?: string }): boolean {
 	const then = of.words?.[m.id];
 	if (m.content === of.statement) return false;
-	return then !== undefined ? then !== wordsNow(m) : !!correctionOf(m) && of.since !== undefined && m.evidence!.at > of.since;
+	if (then !== undefined) return then !== wordsNow(m);
+	if (of.since === undefined || !m.evidence || m.evidence.at <= of.since) return false;
+	return !!correctionOf(m) || (ownWords(m) && !!m.suppressedHashes?.some((hash) => hash !== fingerprint(m.content)) && !saysAllOf(m, of.statement ?? ""));
 }
 /** The same of a line in the profile, as it was last counted. */
 const lineSays = (line: DurableMemory): { words?: Worded; statement: string; since?: string } =>

@@ -30,7 +30,7 @@ import { CJK, halvesOf } from './halves.ts';
 import { changeOfMind, MAX_CHANGE_CHARS, statedIn, withoutPasted } from './learning.ts';
 import { dayBook, type SourceDay } from './data-days.ts';
 import { appliesHere, endOf, takenBack } from './resident.ts';
-import { cannotBeSame, draftsOf, hasWordsOf, onlyPasted, sameWords, saidAgain, saidOnlyOf, sayingIt, saysNoMore, saysNothing, settledOn, stillSaid, withoutRefused, type Refused, type Since, type Typed } from './refused.ts';
+import { cannotBeSame, draftsOf, onlyPasted, sameWords, saidAgain, saidOnlyOf, saysAllOf, saysNoMore, saysNothing, settledOn, stillSaid, withoutRefused, type Refused, type Since, type Typed } from './refused.ts';
 import { addHostTotals, parseHostTotals, type HostTotals } from './host-counts.ts';
 import { parseProgramMessages, programMessagesText, withProgramMessage, type ProgramMessages } from './program-messages.ts';
 import { copiesIn, KEPT_METADATA, KEPT_TABLES, Overtaken, parseEraseMark, type Erased, type EraseMark } from './erase.ts';
@@ -1645,7 +1645,7 @@ export class MemoryStore {
 			const [gone, other] = [draft, whole].map((m) => !active(now(m.id)!)), stays = gone ? whole : draft;
 			if ((gone || other) && run.newer?.includes(stays.id)) {
 				const said = now(now((gone ? draft : whole).id)!.supersededBy ?? "");
-				if (said?.sourceEntryId === run.source.id) after.set(said.id, { ...said, status: "forgotten", updatedAt: run.source.createdAt, revision: said.revision + 1, supersededBy: left(stays.id) });
+				if (said && said.id !== stays.id && said.sourceEntryId === run.source.id) after.set(said.id, { ...said, status: "forgotten", updatedAt: run.source.createdAt, revision: said.revision + 1, supersededBy: left(stays.id) });
 				continue;
 			}
 			if (firm(draft)) continue;
@@ -2595,8 +2595,8 @@ export class MemoryStore {
 		// The line is written anew with a version only: what the check has found to say it since is in its pattern (K103).
 		const cites = new Set([...line.habit!.cites, ...(pattern?.cites ?? []).filter((id) => pattern!.check?.heard?.includes(id))]);
 		// One of those put right to something else and back again, or said again in other words since, is the same by its words (K118).
-		const now = new Set([...cites].map((id) => endOf(id, (one) => this.get(one))?.id)), same = (m: DurableMemory) => hasWordsOf(m, line.content) && sayingIt([m])(line.content).length > 0;
-		const says = (m: DurableMemory) => basis === "explicit" && ownWords(m) && !m.notMine && m.layer !== "pinned" && ((cites.has(m.id) && !saysElseThan(m, line)) || (now.has(m.id) && same(m)))
+		const now = new Set([...cites].map((id) => endOf(id, (one) => this.get(one))?.id));
+		const says = (m: DurableMemory) => basis === "explicit" && ownWords(m) && !m.notMine && m.layer !== "pinned" && ((cites.has(m.id) && !saysElseThan(m, line)) || (now.has(m.id) && saysAllOf(m, line.content)))
 			&& ![m.evidence!.sourceId, sessionOfSource(m.evidence!.sourceId), ...seenOf(m).map(([session]) => session)].some((session) => session && part.has(session));
 		return this.readMemories(within).filter((m) => m.id !== line.id && active(m) && !m.habit && ownerOf(m.scope) === ownerOf(line.scope) && (applies === "global" ? !except?.includes(m.scope) : m.scope === applies)
 			&& (fingerprint(m.content) === fingerprint(line.content) || says(m)));

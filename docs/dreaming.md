@@ -914,7 +914,8 @@ from that moment on, and goes on in the others: the next run notes the project i
 to it. Said again there, it holds there again. The same when what they turned down there was never in the line, as no run had come
 in between; no model may be asked about what was forgotten, so that goes by the words: all the words both have must be in what
 stands there now for it to count as said again, and where one word alone stands in the place of another it is taken for
-another value. A newer line takes the place of an older one only in the projects where the person said the newer one.
+another value. A newer line takes the place of an older one only in the projects where the person said the newer one. Up to 0.16.1 it ended
+in all of them: the first run after the upgrade asks about what they had said in the others, and it comes in again.
 
 Learning may put a record in the place of one a line rests on without the person having forgotten or corrected anything ("use
 yarn for this one"). Until the check has read it that may be a change of mind, so the line is not shown. Then it is what the check says: the

@@ -29,10 +29,11 @@ const typed = (minute: number, content: string, extra: Partial<Source> = {}): So
 const summary = (minute: number, ...lines: string[]): Source => ({ id: `compact:c${minute}:1`, scope: '/p', kind: 'summary', content: `## Constraints & Preferences\n${lines.map((line) => `- ${line}`).join('\n')}`, createdAt: at(minute) });
 const find = (s: MemoryStore, content: string): DurableMemory => { const m = s.readMemories('/p').find((one) => one.content === content); assert.ok(m, `fixture: ${content}`); return m; };
 type Told = Omit<Claim, 'kind'> & { names?: string; kind?: Claim['kind'] };
-/** Learns from a source. `claims`: new ones, each with the record it replaces; `same`: drafts, each with the record that says it already. */
-function learn(s: MemoryStore, from: Source, claims: Told[] = [], same: Record<string, string> = {}, began?: number) {
+/** Learns from a source. `claims`: new ones, each with the record it replaces; `same`: drafts, each with the record that says it already.
+ * `began`, `ended`: the conversation it tells of. */
+function learn(s: MemoryStore, from: Source, claims: Told[] = [], same: Record<string, string> = {}, began?: number, ended?: number) {
 	tick(from);
-	assert.ok(s.capture(from, { earliest: () => began ?? Date.parse(from.createdAt) - 60_000 }));
+	assert.ok(s.capture(from, { earliest: () => began ?? Date.parse(from.createdAt) - 60_000, latest: () => ended }));
 	const run = s.beginEvolution(from.id, true);
 	// Nothing was left to learn from it.
 	if (!run) return {};
@@ -458,5 +459,13 @@ test('and where the reply puts one of them out of use for another value, the oth
 		tick(typed(40, ''));
 		learn(s, { ...summary(20, DRAFT), id: 'compact:c41:1' }, [{ content: PNPM, names: DRAFT }], { [DRAFT]: SAID });
 		assert.deepEqual(holds(s), [...(theirs ? [PNPM] : []), SAID].sort());
+	}));
+	// A summary written now of a conversation that was over before: in the very words of the one it is the same as, which was said since and
+	// learned before it. That one stands, and the summary is learned from (K122).
+	for (const theirs of [false, true]) for (const turned of [false, true]) await t.test(`its own line, in the words of the one ${theirs ? 'they said' : 'a summary had'} since${turned ? ', named first' : ''}`, using((s) => {
+		if (theirs) say(s, 30, SAID); else learn(s, summary(30, SAID));
+		learn(s, summary(40, DRAFT, OTHER), [{ content: SAID, names: DRAFT }], turned ? { [SAID]: DRAFT } : { [DRAFT]: SAID }, Date.parse(at(10)), Date.parse(at(20)));
+		assert.deepEqual(holds(s), [OTHER, SAID].sort());
+		assert.equal(find(s, DRAFT).status, 'forgotten');
 	}));
 });

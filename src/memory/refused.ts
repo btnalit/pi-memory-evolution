@@ -187,6 +187,8 @@ const swapped = (one: ReadonlySet<string>, other: ReadonlySet<string>): boolean 
 const readOnce = new WeakMap<DurableMemory, Read>(), once = (m: DurableMemory): Read => readOnce.get(m) ?? readOnce.set(m, readRecord(m)).get(m)!;
 /** Whether a record has every word of a line: another value of the same thing has not, however alike the rest. */
 export const hasWordsOf = (m: DurableMemory, line: string): boolean => less(names(readRecord({ content: line })), names(once(m))).size === 0;
+/** Whether a record says what a line does, by its words alone: all of them, in the same manner. */
+export const saysAllOf = (m: DurableMemory, line: string): boolean => hasWordsOf(m, line) && sayingIt([m])(line).length > 0;
 /** Whether the person turned down in a project what a line of the profile says, though the line does not rest on what they said there.
  * `gone`: what they turned down there, as it read then; `inUse`: what stands there, which may say the line in its place. No model may
  * be asked, so it goes by the words, and takes what stands for the line only if it has all the words that one shared with it. */

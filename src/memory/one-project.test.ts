@@ -23,7 +23,7 @@ const valueOf = (content: string) => VALUES.find((v) => content.includes(v))!;
 interface Shown { entries: { id: string; statement: string }[]; candidates: { id: string; statement: string; records: { id: string; message?: string; corrected?: true }[] }[] }
 
 /** Plays acts such as "p say npm", "p note npm" (a summary says so), "p reword npm'" (learning puts it in the place of what is there), "q once yarn", "p fix npm'", "p forget", the same of the line that is shown there ("p mend npm",
- * "p drop", "p wrong"), "undo" (the last of these, and "p undo" the last in that project), "wait" (a day), "dream" (answered by a model that reads rightly) and "dream unheard" (the check is not answered), and gives what the profile tells in each of the projects: the values, or "-". */
+ * "p drop", "p wrong"), "undo" (the last of these, and "p undo" the last in that project), "wait" (a day), "upgrade" (what the store has is as 0.16.1 wrote it: no line says how its records read then), "dream" (answered by a model that reads rightly) and "dream unheard" (the check is not answered), and gives what the profile tells in each of the projects: the values, or "-". */
 async function play(acts: string, projects = ['p', 'q', 'r'], look: (stateDir: string) => void = () => {}): Promise<Record<string, string>> {
 	const dir = mkdtempSync(join(tmpdir(), 'one-project-')), s = new MemoryStore(dir);
 	let clock = Date.parse('2026-05-01T08:00:00Z'), n = 0, last = '';
@@ -60,6 +60,12 @@ async function play(acts: string, projects = ['p', 'q', 'r'], look: (stateDir: s
 			if (act.startsWith('dream')) { await dream(act === 'dream'); continue; }
 			if (act === 'wait') { pass(24); continue; }
 			if (act === 'undo') { s.undo(last); continue; }
+			if (act === 'upgrade') {
+				const { db } = s as unknown as { db: { exec(sql: string): void } };
+				db.exec("UPDATE memories SET data=json_remove(data,'$.habit.words','$.habit.holds','$.profile.except')");
+				db.exec("UPDATE metadata SET value=(SELECT json_set(metadata.value,'$.patterns',json_group_array(json_remove(value,'$.words','$.holds'))) FROM json_each(metadata.value,'$.patterns')) WHERE key='dream_habits'");
+				continue;
+			}
 			const [p, what, value = ''] = act.split(' ') as [string, string, string?], scope = `/${p}`, [m] = live(scope), line = s.profileMembers(scope)[0]?.memory ?? s.readMemories().find(member), before = last;
 			if (what === 'drop') last = s.act(line!.id, 'forget');
 			else if (what === 'mend') last = s.act(line!.id, 'correct', text(value));
@@ -254,6 +260,19 @@ test('a statement made by the correction that took a line away is not one from b
 	const from = (row: DurableMemory) => turnedDownWith(state, [record], new Map([record, row].map((m) => [m.id, m])))[0]![1];
 	assert.deepEqual([from(line), from(older)], [at, '2026-05-01T08:00:00.002Z']);
 });
+
+test('a rule put right in the first days after an upgrade, and said again, is what holds there, though the line does not say how the record read (K121)', check([
+	['p say yarn, q say yarn, dream, upgrade, q fix npm, dream', { p: 'yarn', q: 'npm' }],
+	['p say yarn, q say yarn, dream, upgrade, q fix npm, q say npm, dream', { p: 'yarn', q: 'npm' }],
+	['p say yarn, q say yarn, dream, q fix npm, q say npm, upgrade, dream', { p: 'yarn', q: 'npm' }],
+	['p say yarn, q say yarn, dream, upgrade, q fix npm, q say npm, p drop, dream', { p: '-', q: 'npm' }],
+	['p say yarn, dream, upgrade, p fix npm, p say npm, dream', { p: 'npm' }],
+	["p say yarn, q say yarn', dream, upgrade, q fix npm, p mend npm', dream", { p: 'npm', q: 'npm' }],
+	// What a line says since they put it right, and what they turned down and took back, is in it at once, before the next dream.
+	["q say yarn, q fix npm', p say npm, dream, q say npm', p forget, upgrade", { p: '-', q: 'npm' }],
+	["q say yarn, q fix npm', p say npm, dream, q say npm', upgrade, p forget", { p: '-', q: 'npm' }],
+	["p say npm, q say npm', dream, q forget, undo, upgrade", { p: 'npm', q: 'npm' }],
+]));
 
 test('what learning put in the place of what a line rests on changes it only once the check has read it and says so (K88, K89)', check([
 	['p say npm, dream, p once yarn', { p: '-' }],
