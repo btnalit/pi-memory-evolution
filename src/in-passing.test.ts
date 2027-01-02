@@ -105,9 +105,32 @@ test('being shown with a message that does not name it confirms no record; what 
 	assert.deepEqual(since(), before);
 	// One that is named in an ordinary message, and that the reply leaves alone, still holds: as ever.
 	const ever = learn(s, typed('b', 13, 'Remember that the Atlas repository installs packages with npm and a lock file'));
-	assert.equal(ever.run.unnamed, undefined, 'and nothing else is shown with it');
+	assert.deepEqual(ever.run.unnamed, [find(s, DEPLOYS)!.id], 'the other is shown with it, and not confirmed');
 	assert.deepEqual(since(), [at(13), before[1]]);
 }));
+
+// K82: that a message names one record does not tell that it is about no other.
+test('a message is shown what else is known, though it names a record: what it changes may be on record in other words', async () => {
+	for (const [changed, named, message, now] of [
+		['用户偏好 npm 作为包管理器', '日志放在 logs 目录', '以后依赖都走 yarn，日志还是放在 logs 目录。', '依赖用 yarn 安装'],
+		['Releases go out on Mondays', 'Write commit messages in English', 'From now on ship every Thursday. Write commit messages in English.', 'Ship every Thursday'],
+		// One thing said, and it has words in common with another record.
+		['npm is the package manager', 'Dependencies are upgraded once a month', 'From now on dependencies come from yarn, not once from elsewhere.', 'Dependencies come from yarn'],
+	] as const) await using((s) => {
+		for (const [i, content] of [changed, named].entries()) learn(s, typed('a', 1 + i, `Remember: ${content}.`), [preference(content)]);
+		const before = find(s, changed)!, { run } = learn(s, typed('b', 10, message), [preference(now, changed)]);
+		assert.deepEqual([run.unnamed, holds(s)], [[before.id], [named, now].sort()], message);
+	})();
+	// In a large project what has a word of the message goes before what has none, and what was said twice before either.
+	await using((s) => {
+		const twin = 'Atlas packages are all installed by npm', logs = 'Logs are kept in the blue bucket';
+		for (const [i, content] of [NPM, logs, ...Array.from({ length: 36 }, (_, i) => `Lamp${i} hangs on hook${i}`)].entries()) learn(s, typed('a', 1 + i, `Remember: ${content}.`), [preference(content)]);
+		learn(s, { ...typed('a', 50, ''), id: 'compact:a:50', kind: 'summary', content: `## Constraints & Preferences\n- ${twin}` });
+		const { run } = learn(s, typed('b', 60, 'From now on the Atlas repository installs packages with pnpm, and logs expire after a week.'));
+		// Then others up to 24, and the three closest to one of those.
+		assert.deepEqual([run.candidates.length, run.candidates.slice(0, 3).map((m) => m.content)], [29, [NPM, twin, logs]]);
+	})();
+});
 
 test('what only the person can change: what they said or settled and what a tool saw, not what is forgotten, a habit or what stands elsewhere', using((s, dir) => {
 	learn(s, summary('s', 1, NPM), [preference(NPM)]);

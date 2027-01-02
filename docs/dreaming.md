@@ -347,7 +347,8 @@ it when it says the same text, or when that record was made from it, or one that
 or absorbed.
 - *The cost.* It is judged by the source, not line by line, as a record is often worded otherwise than
   the line it came from. So such a source gives no excerpt for its other records either; they go in
-  with their own text, as always.
+  with their own text, as always. The entry check takes more from a message, where it can be told apart
+  ([Phase 3](#phase-3--habits)).
 - *Said again.* A message the person types after they turned something down is quoted, whatever it
   repeats: it is theirs to say again. A summary of that time that repeats it is not, as the assistant
   may only have repeated itself.
@@ -730,10 +731,16 @@ says no part of it is no evidence, and the whole of it must have been said more 
   tool's word, a record the person disowned, or a text they forgot or corrected. A record learning
   worded from an older one it replaced may repeat other sessions' words, so the session's own summary
   or message speaks for it instead, or that session has no say. A message, or a summary, that holds
-  something the person turned down since is not quoted, as beside a merge group ([Input](#input)): the
-  record's own text is shown without it, and the session testifies all the same. So of two rules laid
-  down in one message, one of them forgotten before the check, the other does not come in at once as
-  said outright: it is recalled as before, and comes in when the person says it again, or by the count.
+  something the person turned down since is not quoted, as beside a merge group ([Input](#input)). Of two
+  rules laid down in one message, one of them forgotten or corrected before the check, the other is
+  still shown with the message, but only with the clauses that say that rule, and the word ("from now
+  on") by which the sentence or the list they stand in holds for good. That is done only where nothing
+  else can be in them and no limit is lost: a clause that speaks of both or says more than the record, one
+  that refers to another ("the same for"), a clause or heading anywhere in the message that says more than
+  what is on record, or a "this week" or "at work" in what would be left out, and nothing is taken. Then the
+  record's own text is shown without the message, and the session testifies all the same: that rule does
+  not come in at once as said outright, is recalled as before, and comes in when the person says it
+  again, or by the count.
   When its sources come to hold such a thing while the host is asked about the call, it is not sent; while the
   answer is made, the answer is not used. That is no failed call, and the next run asks again.
 - *What it answers.* The wording the records support (only narrower, or with a condition put back; it

@@ -158,6 +158,72 @@ test('what learning added and the person undid is held; what learning set aside 
 	assert.deepEqual(h.held(), ['compact:b:1', 'compact:c:1']);
 }));
 
+test('nor is a clause that also says what the corrected record had taken the place of', using((h) => {
+	h.say('user:a:1', 'user', 'From now on sign mail with Sam and keep the vault envelope in the blue Harbor drawer.', [{ content: 'Sign mail with Sam' }, { content: 'Keep the vault envelope in the blue Harbor drawer' }]);
+	h.say('user:b:1', 'user', 'From now on Ana has it.', [{ content: 'Ana has it', replaces: h.of(/envelope/u).id }]);
+	h.act(h.of(/Ana/u).id, 'correct', 'Bo has it');
+	assert.deepEqual([h.held(), h.s.quotedOnly()('user:a:1', h.of(/Sam/u))], [['user:a:1', 'user:b:1'], undefined]);
+}));
+
+// K83: the last act took away only what they had typed over the record; the record had been read from the source all the same.
+test('a message is not quoted once what it says is corrected, put back in the same words, and corrected again, or the second correction undone', using((h) => {
+	// Recorded in other words than it was said: then only the record tells that the message has it.
+	h.say('user:a:1', 'user', 'Remember that Harbor gives out the password for staging rollouts.', [{ content: LINE }]);
+	const id = h.of(/vault/u).id;
+	h.act(id, 'correct', OTHER);
+	const back = h.act(id, 'correct', LINE);
+	assert.deepEqual(h.held(), []);
+	h.undo(back);
+	assert.deepEqual(h.held(), ['user:a:1']);
+	h.act(id, 'correct', LINE);
+	assert.deepEqual(h.held(), []);
+	h.act(id, 'correct', 'The key is with Ana');
+	assert.deepEqual(h.held(), ['user:a:1']);
+	// What was only ever typed over it is in no source, however often.
+	h.act(id, 'correct', OTHER); h.act(id, 'correct', LINE);
+	assert.deepEqual(h.held(), []);
+}));
+
+test('a clause of its own that says what the corrected record had taken the place of, or what was forgotten elsewhere, takes the rest along only when it was turned down with it', using((h) => {
+	const SAM = 'Sign mail with Sam', DRAWER = 'Keep the vault envelope in the blue Harbor drawer', GERMAN = 'Reply in German';
+	h.say('user:a:1', 'user', `From now on:\n- ${SAM}.\n- ${DRAWER}.`, [{ content: SAM }, { content: DRAWER }]);
+	h.say('user:b:1', 'user', 'From now on Ana has it.', [{ content: 'Ana has it', replaces: h.of(/envelope/u).id }]);
+	h.act(h.of(/Ana/u).id, 'correct', 'Bo has it');
+	assert.equal(h.s.quotedOnly()('user:a:1', h.of(/Sam/u)), `From now on … ${SAM}.`);
+	// Of another project, the same words say nothing of what is meant here.
+	h.s.capture({ id: 'user:q:1', scope: '/q', kind: 'user', content: `${GERMAN}.`, createdAt: new Date().toISOString() });
+	h.s.finishEvolution(h.s.beginEvolution('user:q:1')!, [{ kind: 'fact', content: GERMAN }], 'model');
+	h.say('user:c:1', 'user', `From now on:\n- ${LINE}.\n- ${OTHER}.\n- ${GERMAN}.`, [{ content: LINE }, { content: OTHER }]);
+	h.act(h.of(/vault password/u).id, 'forget');
+	assert.equal(h.s.quotedOnly()('user:c:1', h.of(/drafted/u)), undefined);
+}));
+
+test('of a message that is held, what it says of one record alone is quoted: not of a summary, nor of a program\'s, nor what was turned down with it', using((h) => {
+	const SAM = 'Mail is signed with Sam', KEY = 'The spare key hangs by the door', only = (id: string, of: RegExp) => h.s.quotedOnly()(id, h.of(of));
+	h.say('user:a:1', 'user', `From now on:\n- ${LINE}.\n- ${SAM}.\n- ${KEY}.`, [{ content: LINE }, { content: SAM }, { content: KEY }]);
+	h.say('compact:b:1', 'summary', summary(LINE, OTHER));
+	h.say('compact:b:2', 'summary', `${LINE}. ${OTHER}.`, [{ content: OTHER }]);
+	const line = h.of(/vault/u).id, gone = h.act(line, 'forget');
+	assert.deepEqual([h.held(), only('user:a:1', /Sam/u), only('compact:b:2', /drafted/u), only('dream:none', /Sam/u)], [['user:a:1', 'compact:b:1', 'compact:b:2'], `From now on … ${SAM}.`, undefined, undefined]);
+	h.act(h.of(/spare key/u).id, 'correct', 'The spare key is with Ana');
+	assert.equal(only('user:a:1', /Sam/u), `From now on … ${SAM}.`);
+	h.undo(gone);
+	assert.equal(only('user:a:1', /Sam/u), `From now on … ${SAM}.`);
+	h.act(h.of(/Sam/u).id, 'forget');
+	assert.equal(only('user:a:1', /vault/u), `From now on … ${LINE}.`);
+	h.s.capture({ id: 'user:c:1', scope: '/p', kind: 'user', automated: true, content: `${LINE}. ${OTHER}.`, createdAt: new Date().toISOString() });
+	h.act(h.of(/vault/u).id, 'forget');
+	assert.equal(only('user:c:1', /drafted/u), undefined);
+	// What limits it is no other thing for sharing words with it; another rule of the message is one, wherever it was said again since.
+	const PLAIN = 'Mail to customers is plain text', DRAWER = 'The blue drawer holds the envelope', DESK = 'The desk faces the window', LAMP = 'The lamp is off at night';
+	h.say('user:d:1', 'user', `From now on:\n- ${DRAWER}.\n- ${DESK}.\n- ${LAMP}.`, [{ content: DRAWER }, { content: DESK }, { content: LAMP }]);
+	h.say('user:d:2', 'user', `From now on:\n- ${DRAWER}.\n- ${PLAIN}, but mail to customers abroad has a logo.`, [{ content: DRAWER }, { content: PLAIN }]);
+	h.say('user:d:3', 'user', `From now on:\n- ${DRAWER}.\n- ${LAMP}.\n- The lamp is not off at night.`);
+	h.say('user:e:1', 'user', `From now on:\n- ${DESK}.\n- ${OTHER}.\n- ${DRAWER}.`, [{ content: DESK }, { content: DRAWER }]);
+	h.act(h.of(/envelope/u).id, 'forget');
+	assert.deepEqual([h.of(/faces/u).sourceEntryId, only('user:d:2', /plain/u), only('user:d:1', /lamp/u), only('user:d:3', /lamp/u), only('user:e:1', /drafted/u)], ['user:e:1', undefined, `From now on … ${LAMP}.`, undefined, `From now on … ${OTHER}.`]);
+}));
+
 test('what the person says again after they forgot it is theirs to say: their message is quoted, a summary of it is not; forgotten again, neither', using((h) => {
 	h.say('user:a:1', 'user', `${LINE}. ${OTHER}.`, [{ content: LINE }, { content: OTHER }]);
 	h.act(h.of(/vault/u).id, 'forget');

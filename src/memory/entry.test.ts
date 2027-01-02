@@ -1069,41 +1069,57 @@ test('a list written by another release: a check that does not read is dropped, 
 	assert.deepEqual([{ local: 3, 'host:user:ann': 0 }, { local: -1 }, { local: 1.5 }, { local: '3' }, {}, 3, '3', null].map(atMost), [{ local: 3 }, ...Array(7).fill(undefined)]);
 });
 
-// F30: a message that also says what the person forgot or corrected since is not shown any more, whole as it is.
+// F30: a message that also says what the person forgot or corrected since is not shown any more, whole as it is. What it says of the other
+// rule alone is, where that can be told apart (K12).
 const COMMITS: Group = { statement: 'Write commit messages in the imperative mood', match: /commit/iu, lasting: true };
 const DRAWER: Group = { statement: 'Keep the vault envelope in the blue Harbor drawer', match: /envelope/iu, lasting: true };
 const TWO_RULES = 'From now on, always write commit messages in the imperative mood.\nFrom now on, always keep the vault envelope in the blue Harbor drawer.';
+const ONLY = 'From now on … always write commit messages in the imperative mood.', IN_ONE = 'From now on, always write commit messages in the imperative mood and keep the vault envelope in the blue Harbor drawer.';
 /** One message with two rules, learned into a record each. */
-function twoRules(s: MemoryStore, session: string, daysAgo: number): { commits: DurableMemory; drawer: DurableMemory } {
+function twoRules(s: MemoryStore, session: string, daysAgo: number, message = TWO_RULES): { commits: DurableMemory; drawer: DurableMemory } {
 	const id = `user:${session}:${daysAgo}`;
-	s.capture({ id, scope: '/p', kind: 'user', content: TWO_RULES, createdAt: ago(daysAgo) });
+	s.capture({ id, scope: '/p', kind: 'user', content: message, createdAt: ago(daysAgo) });
 	s.finishEvolution(s.beginEvolution(id)!, [{ kind: 'preference', content: 'Commit messages are written in the imperative mood' }, { kind: 'preference', content: 'The vault envelope is kept in the blue Harbor drawer' }], 'model');
 	const of = (match: RegExp) => s.readMemories().find((m) => m.sourceEntryId === id && match.test(m.content))!;
 	return { commits: of(/^Commit/u), drawer: of(/envelope/u) };
 }
 const inputOf = (f: Fake) => JSON.stringify(f.asked);
 
-test('a message is not shown to the check once something else in it was forgotten or corrected; the record itself still testifies', async () => {
-	for (const [what, act] of [['untouched', () => {}], ['forgotten', (s, id) => { s.act(id, 'forget'); }], ['corrected', (s, id) => { s.act(id, 'correct', 'The spare key hangs by the door'); }],
+test('of a message in which something else was forgotten or corrected the check is shown what it says of the record, or nothing; the record itself still testifies', async () => {
+	for (const message of [TWO_RULES, IN_ONE]) for (const [what, act] of [['untouched', () => {}], ['forgotten', (s, id) => { s.act(id, 'forget'); }], ['corrected', (s, id) => { s.act(id, 'correct', 'The spare key hangs by the door'); }],
 		['put back', (s, id) => { s.undo(s.act(id, 'forget')); }]] as [string, (s: MemoryStore, id: string) => void][]) await using(async (s) => {
 		work(s, 96, 7);
 		s.capture(said('s1', 40, 'Write commit messages in the imperative mood (parser).'));
 		s.capture(said('s2', 32, 'Write commit messages in the imperative mood (lexer).'));
-		const { commits, drawer } = twoRules(s, 'u1', 25), shown = what === 'untouched' || what === 'put back';
+		const { commits, drawer } = twoRules(s, 'u1', 25, message), shown = what === 'untouched' || what === 'put back';
 		act(s, drawer.id);
 		const f = fake([{ ...COMMITS, lasting: false }]);
 		await dream(s, f);
-		assert.equal(f.asked.length, shown ? 2 : 1, what);
+		assert.equal(f.asked.length, shown || message === TWO_RULES ? 2 : 1, what);
 		const own = f.asked[0]!.candidates.find((c) => c.statement === COMMITS.statement)!.records.find((r) => r.text === commits.content)!;
-		assert.equal(own.message, shown ? TWO_RULES : undefined, what);
+		assert.equal(own.message, shown ? message : message === TWO_RULES ? ONLY : undefined, what);
 		assert.equal(/envelope/u.test(inputOf(f)), shown, what);
 		assert.deepEqual(entries(s).filter((m) => m.profile!.basis === 'inferred').map((m) => m.habit!.sessions), [3], `${what}: its session counts all the same`);
 	})();
 });
 
-test('of two rules in one message, one forgotten first: the other is not taken as laid down there, but comes in when it is said again', using(async (s) => {
+test('of two rules in one message, one forgotten or corrected first: the other comes in by what it says of that one, and stays', async () => {
+	for (const act of ['forget', 'correct'] as const) await using(async (s) => {
+		work(s, 96, 7);
+		const { commits, drawer } = twoRules(s, 'u1', 6), f = fake([COMMITS, DRAWER]), inProfile = () => entries(s).filter((m) => m.content === commits.content).map((m) => m.profile!.basis);
+		s.act(drawer.id, act, act === 'correct' ? 'The spare key hangs by the door' : undefined);
+		await dream(s, f);
+		assert.deepEqual([inProfile(), [...new Set(f.asked.flatMap((a) => a.candidates.filter((c) => c.statement === commits.content).flatMap((c) => c.records.map((r) => r.message))))]], [['explicit'], [ONLY]]);
+		assert.doesNotMatch(inputOf(f), /envelope/u);
+		f.asked = [];
+		await dream(s, f);
+		assert.deepEqual([f.asked.length, inProfile()], [0, ['explicit']]);
+	})();
+});
+
+test('of two rules the message does not tell apart, one forgotten first: the other is not taken as laid down there, but comes in when it is said again', using(async (s) => {
 	work(s, 96, 7);
-	const { drawer } = twoRules(s, 'u1', 6), f = fake([COMMITS, DRAWER]);
+	const { drawer } = twoRules(s, 'u1', 6, IN_ONE), f = fake([COMMITS, DRAWER]);
 	s.act(drawer.id, 'forget');
 	const report = await dream(s, f);
 	assert.deepEqual([f.asked.length, entries(s).length], [0, 0], 'nothing to show for it as a rule');
@@ -1149,12 +1165,27 @@ test('what a shown message says, forgotten while the check is answered: the answ
 	assert.ok(patternsOf(s).every((p) => !/envelope/u.test(p.statement) && !p.check?.asks?.fails));
 	f.asked = []; f.check = () => ({});
 	await dream(s, f);
-	assert.equal(f.asked.length, 1);
+	assert.deepEqual([f.asked.length, f.asked[0]!.candidates[0]!.records.at(-1)!.message], [2, ONLY]);
 	assert.doesNotMatch(inputOf(f), /envelope/u);
 	// It comes in with the next version, as after a call without an answer.
 	work(s, 20, 7);
 	await dream(s, f);
 	assert.deepEqual(entries(s).map((m) => m.content), [COMMITS.statement]);
+}));
+
+test('the part of a message that was shown, where more of it is forgotten while the check is answered: the answer is not used, and it is asked again', using(async (s) => {
+	work(s, 96, 7);
+	s.capture({ id: 'user:u1:6', scope: '/p', kind: 'user', content: `${IN_ONE}\nFrom now on, always indent with tabs.`, createdAt: ago(6) });
+	s.finishEvolution(s.beginEvolution('user:u1:6')!, ['Commit messages are written in the imperative mood', 'Keep the vault envelope in the blue Harbor drawer', 'Always indent with tabs'].map((content) => ({ kind: 'preference', content })), 'model');
+	const [commits, drawer, tabs] = [/^Commit/u, /envelope/u, /tabs/u].map((match) => s.readMemories().find((m) => m.sourceEntryId === 'user:u1:6' && match.test(m.content))!) as [DurableMemory, DurableMemory, DurableMemory], f = fake([COMMITS]);
+	s.act(tabs.id, 'forget');
+	f.check = () => { if (f.asked.length === 1) s.act(drawer.id, 'forget'); return {}; };
+	const report = await dream(s, f);
+	assert.deepEqual([[...new Set(f.asked[0]!.candidates.flatMap((c) => c.records.map((r) => r.message)))], entries(s).length, report.failures, report.habits.checked], [[IN_ONE.replace(', ', ' … ')], 0, [], undefined]);
+	f.asked = []; f.check = () => ({});
+	await dream(s, f);
+	assert.doesNotMatch(inputOf(f), /envelope/u);
+	assert.equal(s.readMemories().find((m) => m.id === commits.id)!.status, 'provisional');
 }));
 
 // F34: saying no to a habit says nothing against the records it was counted from, nor against a summary that says them again.

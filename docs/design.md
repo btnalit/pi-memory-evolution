@@ -638,10 +638,13 @@ conversation it changed nothing, as a summary may not replace what the person la
   (`hasFirm`). Two kinds must have a word or an alias of such a record as well: an order ("change the port to 7444"), or every "change the
   button to blue" would cost a call, and a hint, which may be a change ("we release on Thursdays now") and as often tells how the work goes
   ("the build is red now"). A new way of saying it belongs with the hints, not with the words that are enough by themselves.
-- **What the model is shown.** With such a message, and with one that has a cue and names no record at all ("from now on use pnpm"), up
-  to 24 other records of the origin: first those that have any word in common with it, then those no summary may change, then rules before
-  facts and work under way last. Too few shown, or in another order, and the one it changes may be missing: then the old rule and the new one
-  both stand. Being shown so confirms none of them, and a remark in passing confirms nothing that it does not say again. Only its request has the paragraph `IN PASSING`; a message that names a record by itself is shown no others for this.
+- **What the model is shown.** With every message the person typed, beside the records it names and what goes along with those, up to 24
+  others of the origin (32 in all): first those that have any word in common with it, then those no summary may change, then rules before
+  facts and work under way last. That it names one record does not tell that it is about no other: "from now on use pnpm, and keep logs in
+  the blue bucket" names only the second, and the old rule about npm would stand beside the new one. A record is some 300 characters of
+  the request, and no call is added. Too few shown, or in another order, and the one it changes may be missing: then the old rule and the new one
+  both stand. Being shown so confirms none of them, and a remark in passing confirms nothing that it does not say again. Only its request has
+  the paragraph `IN PASSING`.
 - **What may come of it.** It replaces a record, by the rights of any message the person typed, or nothing. A claim that names no
   record is left out. Learned late, after a forget or an undo, it goes by the same rules as the rest (above).
 - **What the sieve missed.** The summary of the conversation tells of most of it. It may not change such a record either, but it tells where to
@@ -664,6 +667,7 @@ record neither changed anything. Of 40 changes in wordings the sieve was not wri
 by the summary. Of 16 in wordings the sieve lets none of through but two, both models told of 15 from the summary, and of none of 10 that only touch on
 such a record; from the message itself one model then made 13 of 15 and the other all, and none of 7 others. Small samples. With well over 20 rules of the person's in one origin, "switch to npm" that names nothing may
 still miss the one it means, as that is not among the 24; naming the matter ("install packages with npm") puts it first.
+Of 20 messages with 24 records on file, 12 that change one in other words, 11 of them beside something else or saying another again, both models made all 12 and changed nothing by the other 8.
 
 ### One thing on record twice
 

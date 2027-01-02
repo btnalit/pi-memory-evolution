@@ -266,8 +266,8 @@ test('a statement corrected between two runs is in the list as it stands, and as
 
 test('a statement with no message to show does not hold up one that failed once, nor count as waiting', using(async (s, dir) => {
 	work(s);
-	// Two rules in one message, one of them forgotten: the message is not quoted any more, so the other cannot be shown.
-	s.capture({ id: 'user:u1:6', scope: '/p', kind: 'user', content: 'Always sign mail with Sam, and always keep the envelope in the blue drawer.', createdAt: ago(6) });
+	// Two rules in one clause, one of them forgotten: the message is not quoted any more, so the other cannot be shown.
+	s.capture({ id: 'user:u1:6', scope: '/p', kind: 'user', content: 'Always sign mail with Sam and keep the envelope in the blue drawer.', createdAt: ago(6) });
 	s.finishEvolution(s.beginEvolution('user:u1:6')!, [{ kind: 'preference', content: 'Mail is always signed with Sam' }, { kind: 'preference', content: 'The envelope always stays in the blue drawer' }], 'model');
 	s.act(s.readMemories().find((m) => /envelope/u.test(m.content))!.id, 'forget');
 	stated(s, 'u2', 4, RULE);
@@ -819,8 +819,8 @@ test('what the person took back is not shown again beside what they say later', 
 		// A program's brief, learned as theirs before it was told apart, is not theirs for having the same rule in it.
 		['marked not theirs', (s) => { s.notMine([s.readMemories().find((x) => x.content === DRAWER)!.id]); }, [`(${DRAWER})`, VAGUE]],
 		['marked not theirs, and that undone', (s) => { s.undo(s.notMine([s.readMemories().find((x) => x.content === DRAWER)!.id]).events[0]!); }, [CLEAR, VAGUE]],
-		// The same message laid down something they forgot since.
-		['another record of that message forgotten', (s) => s.act(s.readMemories().find((x) => x.content === red)!.id, 'forget'), [`(${DRAWER})`, VAGUE]],
+		// The same message laid down something they forgot since: only what it says of this one is shown.
+		['another record of that message forgotten', (s) => s.act(s.readMemories().find((x) => x.content === red)!.id, 'forget'), ['From now on … keep the vault envelope in the blue Harbor drawer.', VAGUE]],
 		['nothing taken back', () => {}, [CLEAR, VAGUE]],
 	];
 	await using(async (s, dir) => {

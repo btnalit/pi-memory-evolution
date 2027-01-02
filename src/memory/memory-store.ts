@@ -30,7 +30,7 @@ import { CJK, halvesOf } from './halves.ts';
 import { changeOfMind, MAX_CHANGE_CHARS, statedIn, withoutPasted } from './learning.ts';
 import { dayBook, type SourceDay } from './data-days.ts';
 import { appliesHere } from './resident.ts';
-import { cannotBeSame, draftsOf, onlyPasted, sameWords, saidAgain, saysNoMore, saysNothing, settledOn, stillSaid, withoutRefused, type Refused, type Since, type Typed } from './refused.ts';
+import { cannotBeSame, draftsOf, onlyPasted, sameWords, saidAgain, saidOnlyOf, saysNoMore, saysNothing, settledOn, stillSaid, withoutRefused, type Refused, type Since, type Typed } from './refused.ts';
 import { addHostTotals, parseHostTotals, type HostTotals } from './host-counts.ts';
 import { parseProgramMessages, programMessagesText, withProgramMessage, type ProgramMessages } from './program-messages.ts';
 import { copiesIn, KEPT_METADATA, KEPT_TABLES, Overtaken, parseEraseMark, type Erased, type EraseMark } from './erase.ts';
@@ -297,7 +297,7 @@ const NEWER_PROMPT_BYTES = 300, TWICE_PROMPT_BYTES = 500, DRAFTS_PROMPT_BYTES = 
 const MAX_HEARD = 2, MAX_HEARD_ALL = 6;
 /** Of what gave way to a record: how much is looked at when that is turned down, or said again. */
 const MAX_WENT = 24;
-/** How many records are shown with a message that names none of them. */
+/** How many records a message of the person's does not name are shown with it. */
 const MAX_UNNAMED = 24;
 /** With each line of a summary that was filed as a draft: how many of the records closest to it are shown though the summary does
  * not name them, and how many such in all (K53). So with each record shown: the drafts closest to it (K58). */
@@ -1147,33 +1147,33 @@ export class MemoryStore {
 			// What a message was looked up for comes first: the cap must not leave it out.
 			: [...scoped.filter((m) => about.has(m.id)), ...scoped.filter((m) => !about.has(m.id) && names(m))]).filter(nameable).slice(0, MAX_CANDIDATES);
 		const others = () => scoped.filter((m) => !candidates.includes(m) && nameable(m));
-		// "Use pnpm from now on" names nothing of what it changes: with a message of theirs that says so, or that names no record
-		// at all, the model is shown what is known here and tells what it is about (K34, K45). First what has words in common with the
-		// message. That does not go against "containment must never rank": above the bar the closest is mostly a repetition, and these
-		// are all below it, where the one the message is about has a word or two of it and the others none. Then what the person laid
-		// down, and rules before facts.
-		const rule = (m: DurableMemory) => Number(m.kind === "preference" || m.kind === "decision") - Number(m.kind === "project_state");
-		const unnamed = (source.about && source.change) || !this.typedByThem(source) || (!source.change && candidates.some(names)) ? [] : others().map((m) => ({ m, near: nearness(vocabulary!, m) }))
-			.sort((a,b) => b.near-a.near || Number(firm(b.m))-Number(firm(a.m)) || rule(b.m)-rule(a.m))
-			.slice(0, Math.min(MAX_UNNAMED, MAX_CANDIDATES - candidates.length)).map(({ m }) => m);
-		candidates.push(...unnamed);
-		const beside = (found: DurableMemory[], most: number) => { for (const m of found) if (unnamed.length < most && candidates.length < MAX_CANDIDATES) { candidates.push(m); unnamed.push(m); } };
+		// More is shown than what the source names, and by that alone nothing of it is confirmed (`unnamed`).
+		const unnamed: DurableMemory[] = [], beside = (found: DurableMemory[], most: number) => { for (const m of found) if (unnamed.length < most && candidates.length < MAX_CANDIDATES) { candidates.push(m); unnamed.push(m); } };
 		const earlier = () => candidates.filter((m) => m.sourceEntryId !== source.id);
 		// "Releases go out on Mondays" and "We ship every Monday" have one word in common, and that in two forms (K69).
 		const plain = new Map<string, Set<string>>(), plainOf = (text: string) => plain.get(text) ?? plain.set(text, new Set([...featuresOf(text)].map(foldPlural))).get(text)!;
 		const closest = (words: ReadonlySet<string>, among: DurableMemory[]) => among.map((m) => ({ m, near: mentions(words, m.content, m.searchTerms, plainOf) })).filter(({ near }) => near > 0)
 			.sort((a,b) => b.near-a.near).slice(0, MAX_CLOSEST).map(({ m }) => m);
-		// Nor does a summary always name what it changes ("Releases were moved to Thursdays"): with each line it filed as a draft
+		// A summary does not always name what it changes ("Releases were moved to Thursdays"): with each line it filed as a draft
 		// goes what is closest to that line (K53).
 		if (source.kind === "summary") for (const line of scoped.filter((m) => m.sourceEntryId === source.id)) beside(closest(plainOf(line.content), others()), MAX_BESIDE);
 		// One thing may be on record twice, as it was said and as a summary or the model that read it put it, or said twice, and only one
 		// of the two be named: left out, the other would stand beside the change (K48, K69). In words of its own, or in another language, it
 		// shares no more than a name or an alias with the one named: so what is closest to each record shown goes along, and the model tells (K58).
-		const rest = others(), allWords = ({ content, searchTerms = [] }: DurableMemory) => new Set([content, ...searchTerms].flatMap((text) => [...plainOf(text)]));
-		const near = earlier(), named = new Map(near.map((c) => [c, allWords(c)])), theirs = this.typedByThem(source);
+		const allWords = ({ content, searchTerms = [] }: DurableMemory) => new Set([content, ...searchTerms].flatMap((text) => [...plainOf(text)])), theirs = this.typedByThem(source);
 		// Of what the person said only they can change anything.
-		const loose = theirs ? rest : rest.filter((m) => !firm(m));
-		beside([...new Set(near.flatMap((c) => closest(named.get(c)!, firm(c) ? loose : rest)))], unnamed.length + MAX_BESIDE);
+		const along = (shown: DurableMemory[]) => { const rest = others(), loose = theirs ? rest : rest.filter((m) => !firm(m)); beside([...new Set(shown.flatMap((c) => closest(allWords(c), firm(c) ? loose : rest)))], unnamed.length + MAX_BESIDE); };
+		along(earlier());
+		// "Use pnpm from now on" names nothing of what it changes, and "Use pnpm, and keep answers short" only something else (K34, K45, K82).
+		// That a message of theirs names one record does not tell that it is about no other: it is always shown what else is known here, and the
+		// model tells. First what has words in common with the message. That does not go against "containment must never rank": above the bar the
+		// closest is mostly a repetition, and these are all below it, where the one the message is about has a word or two of it and the others
+		// none. Then what the person laid down, and rules before facts.
+		const rule = (m: DurableMemory) => Number(m.kind === "preference" || m.kind === "decision") - Number(m.kind === "project_state");
+		if (theirs && !(source.about && source.change)) {
+			const known = others().map((m) => ({ m, near: nearness(vocabulary!, m) })).sort((a,b) => b.near-a.near || Number(firm(b.m))-Number(firm(a.m)) || rule(b.m)-rule(a.m)).slice(0, MAX_UNNAMED).map(({ m }) => m);
+			beside(known, unnamed.length + MAX_UNNAMED); along(known);
+		}
 		const before = earlier();
 		const twice = source.kind !== "progress" && before.length > 1 && (theirs || !before.every(firm));
 		// The recency window, and the older records shown after it: recency-ordered like `scoped`.
@@ -2778,7 +2778,8 @@ export class MemoryStore {
 	 * when the record still stands and what went was only typed or worded over it: a correction corrected or undone, a
 	 * rewrite of dreaming's undone. */
 	private textsActedOn(): Map<string, TurnedDown[]> {
-		const gone = new Map<string, TurnedDown[]>();
+		// `fromSource`: what was read from a source and turned down before, whatever they typed or took back since (K83).
+		const gone = new Map<string, TurnedDown[]>(), fromSource = new Set<string>();
 		let undone: ((id: string) => boolean) | undefined;
 		const live = (m: DurableMemory | null | undefined) => m?.status === "provisional" || m?.status === "confirmed";
 		const typed = (m: DurableMemory) => m.evidence?.basis === "manual_correction";
@@ -2795,7 +2796,8 @@ export class MemoryStore {
 				const all = event.reason === "clear";
 				const replaced = event.reason === "forget" && !!was?.supersededBy && !(undone ??= this.undoneIn())(event.id);
 				if (was && (was.status !== "forgotten" || replaced) && (m.status === "forgotten" || m.content !== was.content || (live(was) && !live(m)))) {
-					const hash = fingerprint(was.content), read = !live(m) || (typed(m) && !typed(was));
+					const hash = fingerprint(was.content), read = !live(m) || (typed(m) && !typed(was)) || fromSource.has(`${was.id}\n${hash}`);
+					if (read) fromSource.add(`${was.id}\n${hash}`);
 					(gone.get(hash) ?? gone.set(hash, []).get(hash)!).push({ was, at: Date.parse(event.at), row: Number(row.n), event: event.id, read, ...(all ? { all } : {}), ...(live(m) ? { inPlace: true as const } : {}), ...(undoing ? { undid: undoing } : {}) });
 				}
 				if (live(m)) gone.delete(fingerprint(m.content));
@@ -2945,9 +2947,24 @@ export class MemoryStore {
 	 * learning would not read such a source again either (`block`). What the person typed after they turned a text down
 	 * is theirs to say again, so it is quoted; a summary of that time is not, as the assistant may be repeating itself. */
 	quotable(): (sourceId: string) => boolean {
+		const held = this.heldIn();
+		return (sourceId) => !held(sourceId).length;
+	}
+	/** What a message of the person's that may not be quoted says of one record, where that can be told apart (K12). */
+	quotedOnly(): (sourceId: string, of: DurableMemory) => string | undefined {
+		const held = this.heldIn(), all = this.readMemories().filter((m) => !m.habit && m.status !== "forgotten");
+		return (sourceId, of) => {
+			const row = this.db.prepare("SELECT data FROM sources WHERE id=?").get(sourceId), source = row && parseSource(row.data);
+			if (source?.kind !== "user" || source.automated) return undefined;
+			const words = features(source.content), known = all.filter((m) => m.id !== of.id && m.scope === of.scope && mentions(words, m.content, m.searchTerms, featuresOf) >= RELATED_CONTAINMENT);
+			return saidOnlyOf(source.content, of, held(sourceId), known);
+		};
+	}
+	/** What a source holds that the person turned down, as `quotable` has it. */
+	private heldIn(): (sourceId: string) => DurableMemory[] {
 		const gone = [...this.textsActedOn()].flatMap(([hash, list]) => list.map((g) => ({ hash, ...g })));
-		if (!gone.length) return () => true;
-		const acts = gone.filter((g) => g.read), from = new Set<string>(), claims = new Map<string, Set<string>>(), replaced = new Map<string, string[]>();
+		if (!gone.length) return () => [];
+		const acts = gone.filter((g) => g.read), from = new Map<string, DurableMemory[]>(), claims = new Map<string, Set<string>>(), replaced = new Map<string, string[]>();
 		for (const m of this.readMemories()) if (m.supersededBy) (replaced.get(m.supersededBy) ?? replaced.set(m.supersededBy, []).get(m.supersededBy)!).push(m.id);
 		/** These records and those whose place they took, directly or through others. */
 		const withOlder = (ids: string[], counts = (_id: string) => true) => { const all = new Set(ids); for (const id of all) for (const older of replaced.get(id) ?? []) if (counts(older)) all.add(older); return all; };
@@ -2963,13 +2980,12 @@ export class MemoryStore {
 		}
 		for (const { was, row } of acts)
 			for (const id of withOlder([was.id], (older) => !!filed.get(older)?.every((f) => f.last <= row)))
-				for (const f of filed.get(id) ?? []) if (f.first <= row) from.add(f.source);
+				for (const f of filed.get(id) ?? []) if (f.first <= row) (from.get(f.source) ?? from.set(f.source, []).get(f.source)!).push(was, ...(id === was.id ? [] : [this.get(id)!]));
 		return (sourceId) => {
-			if (from.has(sourceId)) return false;
-			const row = this.db.prepare("SELECT data FROM sources WHERE id=?").get(sourceId);
-			if (!row) return true;
+			const read = from.get(sourceId) ?? [], row = this.db.prepare("SELECT data FROM sources WHERE id=?").get(sourceId);
+			if (!row) return read;
 			const source = parseSource(row.data), since = source.kind === "user" ? Date.parse(source.createdAt) : -Infinity;
-			return !gone.some(({ hash, was, at }) => at >= since && (source.content.includes(was.content) || cachedClaimHashes(claims, source).has(hash)));
+			return [...read, ...gone.filter(({ hash, was, at }) => at >= since && (source.content.includes(was.content) || cachedClaimHashes(claims, source).has(hash))).map((g) => g.was)];
 		};
 	}
 	/** Forget every record not already forgotten, one event per scope so each stays undoable as a whole.

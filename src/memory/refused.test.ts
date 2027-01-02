@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MemoryStore, type DurableMemory } from './memory-store.ts';
-import { draftsOf, saidAgain, saysNothing, settledOn, withoutRefused, type Typed } from './refused.ts';
+import { draftsOf, saidAgain, saidOnlyOf, saysNothing, settledOn, withoutRefused, type Typed } from './refused.ts';
 
 // F34, invariant I18: what the person forgot, corrected or undid is not learned again from a summary of the conversation
 // that still holds it, nor of a new one in which they did not say it again (F46). First the text alone, then what the store does with it; src/forgotten-summary.test.ts has the
@@ -15,6 +15,98 @@ type Records = Parameters<typeof record>[0][];
 /** `text` without what says again one of `refused`, all turned down at 10. */
 const left = (refused: Records, text: string, { records = [], inUse = [], learned = [], said = [], itself, settled }: { records?: Records; inUse?: Records; learned?: Records; said?: Typed[]; itself?: boolean; settled?: (word: string) => boolean } = {}) =>
 	withoutRefused(refused.map((r) => ({ was: record(r), at: 10, ...(itself ? { itself } : {}), ...(settled ? { settled } : {}) })), () => ({ records: records.map(record), inUse: inUse.map(record), said, learned: learned.map((r) => ({ was: record(r), at: 11 })) }))(text);
+
+// K12: two rules in one message, one of them turned down before the other is in the profile.
+test('of a message that holds something turned down only what it says of one other thing is taken, with the word that makes it last', () => {
+	const ENGLISH = '提交信息用英文', NPM = '装依赖用 npm', MAIL = 'Sign mail with Sam', TABS = 'Indent with tabs';
+	for (const [message, of, gone, taken, known] of [
+		['以后回复用中文，代码注释用英文。', '回复用中文', '代码注释用英文', '以后回复用中文'],
+		['以后提交信息用英文，代码注释用英文。', ENGLISH, '代码注释用英文', '以后提交信息用英文'],
+		['From now on use tabs for indenting, and sign mail with Sam.', MAIL, TABS, 'From now on … and sign mail with Sam.'],
+		['以后装依赖用 npm，提交信息用英文。', '用户希望提交信息使用英文书写', NPM, '以后 … 提交信息用英文。'],
+		['From now on indent with tabs, and sign mail with Sam.', MAIL, TABS, 'From now on … and sign mail with Sam.'],
+		['装依赖用 npm，提交信息用英文。', ENGLISH, NPM, '提交信息用英文。'],
+		['以后回复和提交信息都用英文，装依赖用 npm。', ENGLISH, NPM, '以后回复和提交信息都用英文', ['回复用英文']],
+		['From now on write commit messages in English and keep the vault envelope in the blue drawer.', 'Write commit messages in English', TABS, 'From now on write commit messages in English and keep the vault envelope in the blue drawer.', ['Keep the vault envelope in the blue drawer']],
+		// A list takes it from what introduces it. Each line of it is known, or it may be anything.
+		['记住三条：\n1. 装依赖用 npm\n2. 提交信息用英文\n3. 周五不发版', ENGLISH, NPM, '记住 … 提交信息用英文', ['周五不发版']],
+		['记住三条：\n1. 装依赖用 npm\n2. 提交信息用英文\n3. 周五不发版', ENGLISH, NPM, undefined],
+		['Please remember these rules:\n\n- indent with tabs\n- sign mail with Sam', MAIL, TABS, 'remember … sign mail with Sam'],
+		// It is said of the list right below, and of the sentence it stands at the head of: nothing else is made to last by it.
+		['记住两条：\n- 装依赖用 npm\n- 周五不发版\n\n把提交信息改成英文。', '提交信息改成英文', NPM, undefined, ['周五不发版']],
+		['现在提交信息用英文，以后装依赖用 npm。', ENGLISH, NPM, undefined],
+		['提交信息用英文，以后装依赖用 npm。', ENGLISH, NPM, undefined],
+		['以后装依赖用 npm，今天提交信息用英文。', ENGLISH, NPM, undefined],
+		// What limits it, or may be the other thing in other words, stands beside it.
+		['以后装依赖用 npm，提交信息用英文，客户的仓库除外。', ENGLISH, NPM, undefined],
+		['以后装依赖用 npm，提交信息用英文。客户的仓库除外。', ENGLISH, NPM, undefined],
+		['Atlas 仓库：\n- 以后装依赖用 npm\n- 以后提交信息用英文', ENGLISH, NPM, undefined],
+		['# Atlas\n- 以后装依赖用 npm\n- 以后提交信息用英文', ENGLISH, NPM, undefined],
+		['From now on, in Atlas only:\n- indent with tabs\n- sign mail with Sam', MAIL, TABS, undefined],
+		['以后：\n- 提交信息用英文\n- 装依赖用 npm\n客户的仓库都不算。', ENGLISH, NPM, undefined],
+		['以后提交信息用英文。装依赖用 npm。客户的仓库除外。', ENGLISH, NPM, undefined],
+		// A limit that stands in what is left out, before what stays.
+		['这周装依赖用 npm，提交信息用英文。', ENGLISH, NPM, undefined],
+		['在测试里装依赖用 npm，提交信息用英文。', ENGLISH, NPM, undefined],
+		['开源仓库装依赖用 npm，提交信息用英文。', ENGLISH, NPM, undefined],
+		['Atlas 装依赖用 npm，提交信息用英文。', ENGLISH, NPM, undefined],
+		['客户的仓库用 GitLab：\n- 提交信息用英文\n- 装依赖用 npm', ENGLISH, NPM, undefined, ['客户的仓库用 GitLab']],
+		['以后提交信息用英文，周五不发版但要通知客户，装依赖用 npm。', ENGLISH, NPM, undefined, ['周五不发版']],
+		['以后这个项目里：\n- 装依赖用 npm\n- 提交信息用英文', ENGLISH, NPM, undefined],
+		['以后装依赖用 npm。提交信息用英文。只限这周。', ENGLISH, NPM, undefined],
+		['以后装依赖用 npm，提交信息用英文，就这周。', ENGLISH, NPM, undefined],
+		['At work indent with tabs, sign mail with Sam.', MAIL, TABS, undefined],
+		['At work keep answers short, sign mail with Sam, indent with tabs.', MAIL, TABS, undefined, ['Keep answers short']],
+		// Not even where the record of it has that place too, or has the letters of that limit in another word.
+		['Atlas 仓库里装依赖用 npm，提交信息以后用英文。', ENGLISH, 'Atlas 仓库里装依赖用 npm', undefined],
+		['以后测试环境里端口用 8080，装依赖用 npm，提交信息用英文。', ENGLISH, NPM, undefined, ['测试环境里端口用 8080']],
+		['At work indent with tabs for formatting, sign mail with Sam.', MAIL, 'Indent with tabs for formatting', undefined],
+		['Now indent with tabs, sign mail with Sam.', MAIL, 'Indent snow reports with tabs', undefined],
+		['Now indent with tabs, sign mail with Sam.', MAIL, 'Indent nowcast reports with tabs', undefined],
+		['以后回复的时候用中文，提交信息用英文。', ENGLISH, '回复的时候用中文', '以后 … 提交信息用英文。'],
+		['好的，以后装依赖只用 npm，提交信息用英文，谢谢。', ENGLISH, NPM, '以后 … 提交信息用英文'],
+		['以后装依赖用 npm。以后提交信息用英文吗？', ENGLISH, NPM, undefined],
+		['以后装依赖用 npm。同事说提交信息用英文。', ENGLISH, NPM, undefined],
+		['先跑一下测试。\n以后装依赖用 npm。\n以后提交信息用英文。', ENGLISH, NPM, undefined],
+		['Always indent with tabs. Always sign mail with Sam, unless it goes to the bank.', MAIL, TABS, undefined],
+		['以后提交信息用英文。下载东西走镜像。', ENGLISH, NPM, undefined],
+		['下载东西走镜像。以后提交信息用英文。', ENGLISH, NPM, undefined],
+		// A clause has more in it than is on record: that may be the other thing, in words its record has not.
+		['From now on write commit messages in English and keep the vault envelope in the blue drawer.', 'Write commit messages in English', '机密信封放在蓝色抽屉里', undefined],
+		['以后提交信息用英文并且下载东西走镜像。', ENGLISH, '包从国内源装', undefined],
+		['From now on sign mail with Sam on 8443.', MAIL, 'The server runs on port 8443', undefined],
+		['以后给王强的提交信息用英文。', ENGLISH, '客户叫王强', undefined, ['给王强的回复用英文']],
+		['From now on sign mail with Sam at Norvik.', MAIL, 'The bank is called Norvik', undefined],
+		['From now on sign mail with Sam at Norvik.', MAIL, '银行叫诺维克', undefined],
+		['From now on sign mail with Sam.\n银行叫诺维克。', MAIL, '银行叫诺维克', 'From now on sign mail with Sam.'],
+		['以后提交信息用英文和 npm。', ENGLISH, { content: '依赖管理用官方工具', searchTerms: ['npm', '包管理'] }, undefined],
+		['以后装依赖一律用 npm，提交信息一律用英文。', ENGLISH, '装依赖一律用 npm', '以后 … 提交信息一律用英文。'],
+		['以后装依赖一律用 npm，提交信息用英文。', ENGLISH, NPM, '以后 … 提交信息用英文。'],
+		['以后提交信息用英文署名小李。', ENGLISH, '落款写小李', undefined],
+		['以后装依赖用 npm，提交信息不要用英文。', ENGLISH, NPM, undefined],
+		// It refers to the other, or one clause speaks of both.
+		['以后装依赖用 npm，提交信息也一样用英文。', ENGLISH, NPM, undefined],
+		['以后回复和提交信息都用英文。', ENGLISH, '回复用英文', undefined],
+		['以后回复用英文，提交信息也是。', ENGLISH, '回复用英文', undefined],
+		['以后回复用英文，提交信息同理。', ENGLISH, '回复用英文', undefined],
+		['From now on replies are in English, commit messages ditto.', 'Commit messages are in English', 'Replies are in English', undefined],
+		['From now on replies are in English, and so are commit messages.', 'Commit messages are in English', 'Replies are in English', undefined],
+		// By the word that is gone alone it would last.
+		['I prefer tabs for indenting, sign mail with Sam.', MAIL, TABS, undefined],
+		// What is pasted is not theirs.
+		['以后装依赖用 npm。\n```\n以后提交信息用英文\n```', ENGLISH, NPM, undefined],
+		['以后装依赖用 npm。', ENGLISH, NPM, undefined],
+		// What shares some words with it is not it.
+		['From now on indent with tabs, and write release notes in English.', 'Write commit messages in English', TABS, undefined],
+		['以后装依赖用 npm，回复用英文。', ENGLISH, NPM, undefined],
+		['Remember:\n- install packages with npm\n- keep logs in the cold bucket', 'Packages are installed with yarn', 'Keep logs in the cold bucket', undefined],
+		['记一下，以后装依赖用 npm，提交信息用英文。', ENGLISH, NPM, '以后 … 提交信息用英文。'],
+		['Always indent with tabs, and always sign mail with Sam.', MAIL, TABS, 'and always sign mail with Sam.'],
+		['From now on keep logs in the cold bucket, and write commit messages in English.', 'Commit messages are written in English', 'Keep logs in the cold bucket', 'From now on … and write commit messages in English.'],
+		// In another language its search terms tell it.
+		['以后装依赖用 npm，提交信息用英文。', { content: 'Commit messages are in English', searchTerms: ['提交信息', '英文'] }, NPM, '以后 … 提交信息用英文。'],
+	] as [string, Records[number], Records[number], string | undefined, string[]?][]) assert.equal(saidOnlyOf(message, record(of), [record(gone)], (known ?? []).map(record)), taken, message);
+});
 
 test('a line that says again what was turned down goes: reworded, in another language, or by its number alone', () => {
 	const PORT = 'Database port is 7444.', MYSQL = 'The project database is MySQL.', POSTGRES = 'The project database is Postgres.', NPM = 'Use npm to install dependencies.';

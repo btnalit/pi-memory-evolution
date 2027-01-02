@@ -1,6 +1,6 @@
 import { isPlaceholder } from "./extractor.ts";
 import { CJK, halvesOf, opposes } from "./halves.ts";
-import { changeOfMind, learningCue, MAX_CHANGE_CHARS, QUESTION, withoutPasted } from "./learning.ts";
+import { changeOfMind, learningCue, MAX_CHANGE_CHARS, QUESTION, statedIn, withoutPasted } from "./learning.ts";
 import type { DurableMemory } from "./memory-store.ts";
 import { containment, features, featuresOf, foldPlural, namedBy } from "./search.ts";
 import { criticalTokens, numerals, openWork, statesToken, statusTag, untagged } from "./versions.ts";
@@ -325,6 +325,69 @@ export function settledOn(refused: readonly Refused[], said: readonly Typed[], t
 }
 /** One turned down, read. `learned`: whether it was learned again since, which is the same for every line. */
 interface Gone extends Omit<Refused, "was"> { record: Read; learned?: boolean }
+/** What refers to words that stand beside it: by itself it may be taken for anything. */
+const REFERS = /它|[那这]|同上|同样|也一样|一样|照旧|也是|同理|\b(?:ditto|so (?:is|are|do|does|should)|it|its|they|them|this|those|these|that one|the same|likewise|as well|too)\b/iu;
+/** The word by which a sentence of the person's makes what follows hold for good, where it begins with it: "不用记住" or "现在用 npm，以后用 pnpm" do not. */
+const OPENS = /^(?:请|please\s+)?(记住|牢记|以后(?!再)|今后|从现在起|remember|from now on|going forward)/iu;
+/** The same over a list, with nothing in it that limits the list: "记住三条：", not "From now on, in Atlas only:". */
+const OVER_LIST = /^(?:请|please\s+)?(?:(?:记住|牢记|以后|今后|从现在起|remember|from now on|going forward)[，,]?\s*)+(?:都|就)?(?:按照?|照|遵守)?(?:这|以下|下面|下列)?(?:[一二两三四五六七八九十几\d]+[条点件个])?(?:规则|规矩|要求|约定)?(?:来|做|办)?(?:(?:follow\s+|keep\s+to\s+)?(?:these|this|the following)(?:\s+(?:\d+|two|three|four|five))?(?:\s+(?:rules?|things?|points?))?)?\s*[:：]$/iu;
+const ITEM = /^\s*(?:[-*•]\s+|\d+[.)、．]\s*)/u, TITLE = /^\s*#|[:：]\s*$/u;
+/** Says nothing, and limits nothing. */
+const CIVIL = /^(?:好的?|嗯+|行|对了|另外|还有|记一下|记下|谢谢|多谢|辛苦了?|你好|ok(?:ay)?|thanks|thank you|also|hi|hello)[。.!！~]*$/iu;
+/** What says that something holds now, or for once. */
+const AT_ONCE = /现在|目前|今[天晚]|(?<![优首])先|\b(?:now(?!\son)|today|tonight|first|then)\b/iu;
+/** What says when, where or for what the words behind it hold: where they go and another thing stays, it would be lost. Most of it is no word to `features`.
+ * A clause that begins with it, or names a place, may say it of the next one too, whatever the record of it has; the rest belongs to what has it. */
+const OVER_NEXT = /^(?:在|当|对|给|为|只|仅)|[里内]|^(?:and\s+)?(?:at|in|on|for|during|within|under|after|before|with)\b/iu;
+const LIMITS = /时候?|期间|之[前后]|以前|直到|为止|[这本][周月天几两次回]|今[天晚]|明天|现在|目前|[暂临]时|(?<![优首])先|如果|要是|的话|\b(?:when(?:ever)?|while|if|until|till|only|unless|except|this|these|today|tonight|now(?!\son)|once)\b/giu;
+const limited = (text: string, of: Read): boolean => OVER_NEXT.test(text) || [...text.matchAll(LIMITS)].some(([limit]) => !new RegExp(`(?<![a-z])${limit}(?![a-z])`, "iu").test(of.text));
+/** Words that only say how strictly something holds. */
+const STRICT = new Set(["一律", "统一", "都要", "每次", "必须", "总是", "习惯", "优先", "只用", "always", "never", "every", "all", "must", "please", "make", "sure", "keep"]);
+/** What a clause has besides what these records say, and those in other forms: words, and in Chinese, where a name is cut in two, pairs of characters. */
+function besides(line: Read, records: readonly Read[]): { words: string[]; pairs: string[] } {
+	const all: Read = { ...line, words: new Set(records.flatMap((o) => [...o.words, ...(o.aliases ?? [])])) };
+	const bare = [...STRICT].reduce((text, word) => CJK.test(word) ? text.replaceAll(word, " ") : text, line.text);
+	return { words: [...line.words].filter((word) => !STRICT.has(word) && !hasForm(all, word)), pairs: [...bare.matchAll(/(?=(\p{Script=Han}{2}))/gu)].map((m) => m[1]!).filter((two) => !records.some((o) => o.text.includes(two))) };
+}
+/** Whether a word is another form of one of these, as "write" is of "written". */
+const formOf = (word: string, words: readonly string[]): boolean => word.length > 3 && words.some((w) => w.length > 3 && w.slice(0, 3) === word.slice(0, 3));
+/** Of a message of the person's that holds something they turned down since, what it says of one other thing (K12): the clauses that say that
+ * record, each with the word by which its sentence or list holds for good. What they turned down goes to no model, in whatever words, and
+ * nothing that limits the other thing may be lost. So such a clause has at most one word that the record has not, and none in the place of one the record has ("with npm" for "with yarn"), or that another thing on record
+ * it says the whole of (`known`) has not, and every other clause of the message says nothing but what was turned down (`gone`) or the whole of
+ * such another thing. Else nothing is taken. */
+export function saidOnlyOf(text: string, record: DurableMemory, gone: readonly DurableMemory[], known: readonly DurableMemory[]): string | undefined {
+	const bare = withoutPasted(text), wanted = readRecord(record), off = gone.map(readRecord), others = known.map(readRecord), kept: string[] = [];
+	let over = "";
+	for (const line of bare.split("\n").filter((part) => part.trim())) {
+		if (OVER_LIST.test(line.trim())) { over = COVERS.exec(line)![0]; continue; }
+		if (TITLE.test(line)) return undefined;
+		if (!ITEM.test(line)) over = "";
+		for (const sentence of line.replace(ITEM, "").split(SENTENCE).map((part) => part.trim()).filter(Boolean)) {
+			let word: string | undefined, front = false;
+			for (const clause of sentence.split(/[，,、]/u).map((part) => part.trim())) {
+				if (CIVIL.test(clause)) continue;
+				word ??= OPENS.exec(clause)?.[1] ?? over;
+				const rest = clause.replace(OPENS, "").trim(), said = read(rest);
+				if (!speaks(rest)) continue;
+				// A question, what holds for once and what others say: the clause alone would not show that.
+				if (!statedIn(sentence).length) return undefined;
+				const not = off.find((o) => says(said, o) > 0 && !besides(said, [o]).words.length);
+				if (not) { front ||= limited(rest, not); continue; }
+				const whole = others.filter((o) => saysAll(said, o)), more = besides(said, [wanted, ...whole]);
+				// The word it has more may be theirs: in another language nothing tells.
+				const absent = [...wanted.words].filter((w) => !hasForm(said, w)), theirs = (o: Read) => more.words.some((w) => hasForm(o, w) || o.aliases?.has(w) || CJK.test(o.text) !== CJK.test(said.text)) || more.pairs.some((two) => o.text.includes(two));
+				if (says(said, wanted) > 0 && !against(said, wanted) && more.words.length <= 1 && (!absent.length || more.words.every((w) => formOf(w, absent))) && !off.some(theirs) && !REFERS.test(clause)) {
+					if (front) return undefined;
+					kept.push(word && !COVERS.test(clause) && !AT_ONCE.test(clause) ? `${word} … ${clause}` : clause);
+				} else if (!whole.length || besides(said, whole).words.length) return undefined;
+				else front ||= limited(rest, whole[0]!);
+			}
+		}
+	}
+	const left = kept.join(" … ");
+	return left && (learningCue(left.replace(/^and\s+/iu, "")) || !learningCue(bare)) ? left : undefined;
+}
 /** Takes out of a text what says again what was turned down. A line of several sentences loses only those; headings
  * and code stay. `since` is asked for only when something would go. */
 export function withoutRefused(refused: readonly Refused[], since: () => Since): (text: string) => string {

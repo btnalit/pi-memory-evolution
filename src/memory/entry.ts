@@ -81,8 +81,9 @@ export interface Reader {
 	/** The records learning put this one in the place of. */
 	tookPlaceOf: (id: string) => readonly DurableMemory[];
 	source: (id: string) => string | undefined;
-	/** The same to quote from: none when it holds something the person forgot or corrected (`MemoryStore.quotable`). */
-	quote: (id: string) => string | undefined;
+	/** The same to quote beside a record: of one that holds something the person forgot or corrected (`MemoryStore.quotable`) only what it
+	 * says of that record, or none. */
+	quote: (id: string, of: DurableMemory) => string | undefined;
 	/** The message the person typed in a session, other than the one a record of their own words goes by, that comes closest
 	 * to it, if one speaks of it. */
 	typedIn: (session: string, m: DurableMemory) => { id: string; at: string } | undefined;
@@ -125,7 +126,7 @@ function wordsOf(o: Original, read: Reader): string | undefined {
 	const mine = features(m.content), from = features(source ?? ""), theirs = features(older.map((x) => x.content).join("\n"));
 	const borrowed = [...mine].filter((w) => !from.has(w) && theirs.has(w)).length;
 	if (!mine.size || borrowed / mine.size <= BORROWED) return m.content;
-	const quoted = read.quote(m.sourceEntryId);
+	const quoted = read.quote(m.sourceEntryId, m);
 	if (stated(m)) return quoted && closest(quoted, m.content, TEXT_CHARS);
 	const lines = extractStructuredMemories(quoted ?? "", Infinity).filter((c) => HABIT_KINDS.has(c.kind))
 		.map((c) => ({ text: c.content, near: containment(mine, features(c.content)) })).filter((l) => l.near > OWN_LINE)
@@ -150,7 +151,7 @@ export function testimony(statement: string, sessions: ReadonlyMap<string, strin
 		const theirs = stated(r) && !r.notMine, corrected = r.evidence?.basis === "manual_correction", own = theirs && (corrected || sessionOfSource(r.sourceEntryId) === o.session);
 		// Said again in the same words, it goes by the last message: what they typed the other times is shown too (F45).
 		const before = theirs && !corrected && r.evidence!.at !== r.createdAt ? read.typedIn(o.session, r) : undefined;
-		const typed = [...(before ? [{ at: before.at, text: read.quote(before.id) }] : []), ...(own ? [{ at: r.evidence!.at, text: corrected ? r.content : read.quote(r.sourceEntryId) }] : [])].filter((t) => t.text).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+		const typed = [...(before ? [{ at: before.at, text: read.quote(before.id, r) }] : []), ...(own ? [{ at: r.evidence!.at, text: corrected ? r.content : read.quote(r.sourceEntryId, r) }] : [])].filter((t) => t.text).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 		const later = from ? typed.filter((t) => Date.parse(t.at) > Date.parse(from)) : [], since = later.length > 0;
 		const message = [...new Set((since ? later : typed).map((t) => t.text))].join("\n");
 		const rank = Number(own || !!message) * 2 + Number(since) + containment(features(text), wanted), known = best.get(o.session);
@@ -168,8 +169,10 @@ export interface EntryLine { key: string; statement: string; applies: Applies; l
  * records there was no room for: neither judged nor counted as heard, as with every other session left out. */
 interface Sent { asked: Asked; rows: Map<string, Testimony>; silent: string[]; unshown: string[] }
 export interface EntryInput { input: string; candidates: Map<string, Sent>; entries: Map<string, EntryLine>; left: Asked[] }
-/** `quoted`: the sources read for it, which its answer may draw on. */
-export interface EntryCall extends EntryInput { quoted: ReadonlySet<string> }
+/** What a message that may not be quoted as a whole says of one record. */
+export interface Part { id: string; of: DurableMemory; text: string }
+/** `quoted`: the sources read for it, which its answer may draw on; `parts`: those read for one record alone. */
+export interface EntryCall extends EntryInput { quoted: ReadonlySet<string>; parts: readonly Part[] }
 
 /** Whether it still has to be judged on this session: never judged, or judged before the person's own words in
  * it were there to read. */
@@ -340,12 +343,12 @@ export interface Counting { state: HabitState; byId: ReadonlyMap<string, Durable
 const daysOf = (p: Pattern, c: Counting, counted: boolean): Map<string, string> =>
 	sessionDays(p.cites, p.owner, c.byId, c.notOwn, c.book, undefined, { ...(p.holds ? { holds: p.holds } : {}), ...(counted && p.check ? { check: p.check } : {}) });
 
-type Read = Pick<MemoryStore, "dreamEdits" | "textsTurnedDown" | "quotable" | "sourceContent" | "typedIn">;
+type Read = Pick<MemoryStore, "dreamEdits" | "textsTurnedDown" | "quotable" | "quotedOnly" | "sourceContent" | "typedIn">;
 /** The records a pattern cites, as they stand now. */
 const standingOf = (p: Pattern, c: Counting): DurableMemory[] => [...new Map(p.cites.map((id) => follow(id, c.byId, p.holds).now).filter((m): m is DurableMemory => !!m && active(m)).map((m) => [m.id, m])).values()];
 /** What each session said for each of `asked`, read from the store: its history once, for the records dreaming changed
- * and the texts the person turned down. `quoted`: the sources read. */
-function evidenceOf(store: Read, asked: readonly Asked[], c: Counting): { evidence: { asked: Asked; evidence: Evidence }[]; quoted: ReadonlySet<string> } {
+ * and the texts the person turned down. `quoted`, `parts`: the sources read. */
+function evidenceOf(store: Read, asked: readonly Asked[], c: Counting): { evidence: { asked: Asked; evidence: Evidence }[]; quoted: ReadonlySet<string>; parts: readonly Part[] } {
 	const standing = (p: Pattern) => standingOf(p, c);
 	const cited = new Map(asked.flatMap((a) => standing(a.pattern)).map((m) => [m.id, m]));
 	const edits = [...store.dreamEdits(lineage(cited.keys(), c.byId.values()))], originals = originalsOf([...cited.values()], edits, c.byId);
@@ -353,14 +356,20 @@ function evidenceOf(store: Read, asked: readonly Asked[], c: Counting): { eviden
 	const tidied = new Set(edits.flatMap((e) => e.after.filter((m) => !active(m)).map((m) => m.id)));
 	const older = new Map<string, DurableMemory[]>();
 	for (const m of c.byId.values()) if (m.supersededBy && !tidied.has(m.id) && !folded(m)) (older.get(m.supersededBy) ?? older.set(m.supersededBy, []).get(m.supersededBy)!).push(m);
-	const turnedDown = store.textsTurnedDown(), quotable = store.quotable(), sources = new Map<string, string | undefined>(), quoted = new Set<string>();
+	const turnedDown = store.textsTurnedDown(), quotable = store.quotable(), sources = new Map<string, string | undefined>(), quoted = new Set<string>(), parts: Part[] = [];
+	let only: ReturnType<Read["quotedOnly"]> | undefined;
 	const source = (id: string) => { if (!sources.has(id)) sources.set(id, store.sourceContent(id)?.content); return sources.get(id); };
 	const typed = store.typedIn();
 	// Close by the measure that picks what learning is shown, so a message in another language is found by the search terms.
 	const typedIn = (session: string, m: DurableMemory) => typed(session, ownerOf(m.scope)).filter((t) => t.id !== m.sourceEntryId).map((t) => ({ ...t, near: mentions(features(t.content), m.content, m.searchTerms) }))
 		.filter((t) => t.near >= RELATED_CONTAINMENT).sort((a, b) => b.near - a.near || b.at.localeCompare(a.at))[0];
 	const read: Reader = { typedIn, originals: (id) => originals.get(id) ?? [], tookPlaceOf: (id) => older.get(id) ?? [], turnedDown: (text) => turnedDown.has(fingerprint(text)), source,
-		quote: (id) => { if (!quoted.has(id) && !quotable(id)) return undefined; quoted.add(id); return source(id); } };
+		quote: (id, of) => {
+			if (quoted.has(id) || quotable(id)) { quoted.add(id); return source(id); }
+			const text = (only ??= store.quotedOnly())(id, of);
+			if (text) parts.push({ id, of, text });
+			return text;
+		} };
 	// A statement is asked about for itself, and the person may have turned it down with a line: then on what they said since.
 	const from = new Map<string, string>();
 	for (const [m, at] of turnedDownWith(c.state, asked.flatMap((a) => a.pattern.own ? standing(a.pattern) : []))) if (at && !(from.get(m.id)! >= at)) from.set(m.id, at);
@@ -370,7 +379,7 @@ function evidenceOf(store: Read, asked: readonly Asked[], c: Counting): { eviden
 		const since = [turnedDownFrom(a.pattern), ...a.pattern.own ? a.pattern.cites.map((id) => from.get(id)) : []].filter((at) => at !== undefined).sort().at(-1);
 		return { asked: a, evidence: testimony(a.pattern.statement, sessions, standing(a.pattern), c.byId, read, since) };
 	});
-	return { evidence, quoted };
+	return { evidence, quoted, parts };
 }
 /** Of what waits, what there is something to ask about: not a statement of the person's own without a message to show
  * for it. Left out before anything is chosen, as it would be chosen every time and never asked (F43). */
@@ -382,7 +391,7 @@ export function askable(store: Read, waiting: readonly Asked[], c: Counting): As
 }
 /** The call about `asked`, all of one owner. None when there is nothing left to ask. */
 export function entryCall(store: Read, asked: readonly Asked[], c: Counting, aside: (why: string) => void): EntryCall | undefined {
-	const read = evidenceOf(store, asked, c), quoted = read.quoted, evidence = read.evidence.filter((x) => !hopeless(x.asked, x.evidence, aside, c));
+	const read = evidenceOf(store, asked, c), { quoted, parts } = read, evidence = read.evidence.filter((x) => !hopeless(x.asked, x.evidence, aside, c));
 	if (!evidence.length) return undefined;
 	const owner = asked[0]!.pattern.owner;
 	const lines: EntryLine[] = c.state.patterns.filter((p) => p.owner === owner).flatMap((p) => {
@@ -394,7 +403,7 @@ export function entryCall(store: Read, asked: readonly Asked[], c: Counting, asi
 		return line ? [{ key: p.key, ...line, ...(last ? { last } : {}), ...(gave.length ? { gave } : {}) }] : [];
 	});
 	const call = entryInput(evidence, lines);
-	return call.candidates.size ? { ...call, quoted } : undefined;
+	return call.candidates.size ? { ...call, quoted, parts } : undefined;
 }
 
 export interface Settling extends Counting {
