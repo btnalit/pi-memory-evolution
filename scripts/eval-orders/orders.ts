@@ -14,6 +14,7 @@
  *   late:X   they typed X before the act before this one; it has waited since, and is learned from only now.
  *   pass:X   they type "Switch to X" or the like (K34): nothing marks it as lasting, and it names nothing of the matter.
  *   brief:X  the same with a cue, "From now on use X".       once:X  "Use X just this once", a question, what somebody else says.
+ *   two:X    the same in one message with something else, which is on record as well and named there (K82).
  *   talk:X   a new conversation in which the person says X in passing; only its summary is learned from.
  *   sum:X    a new conversation whose summary has X, which the person did not say there.
  *   old:X    a summary made now of a conversation that began before all this and is still going on.
@@ -68,13 +69,15 @@ export const WAYS = ["the same words", "other words", "other words, under no hea
 export type Way = (typeof WAYS)[number];
 export const ACTS = ["say:A", "say:B", "late:A", "late:B", "talk:A", "sum:A", "sum:B", "old:A", "old:B", "again:A", "past:A", "past:B", "side:A", "side:B", "forget", "fix:A", "fix:B", "wrong", "clear", "undo", "close"];
 /** What the person says in passing, among the acts it may come before or after: a set of its own, or there would be twice the orders. */
-const PASSING = ["pass:A", "pass:B", "brief:B", "once:B", "asked:B", "back:B", "say:A", "late:A", "talk:A", "sum:A", "sum:B", "old:A", "forget", "fix:B", "undo", "further"];
+const PASSING = ["pass:A", "pass:B", "brief:B", "two:B", "once:B", "asked:B", "back:B", "say:A", "late:A", "talk:A", "sum:A", "sum:B", "old:A", "forget", "fix:B", "undo", "further"];
 /** What is checked of each kind, as sets of acts: a tool only ever updates a project state. */
 export const actsOf = (kind: Kind): string[][] => [ACTS, PASSING].map((acts) => (kind === "project_state" ? [...acts, "tool:A", "tool:B"] : acts));
 /** What they type then. */
-const BRIEF: Record<string, string[]> = { pass: ["Switch to %s", "改用 %s", "We use %s now", "还是用 %s 吧"], brief: ["From now on use %s", "以后用 %s"],
+const BRIEF: Record<string, string[]> = { pass: ["Switch to %s", "改用 %s", "We use %s now", "还是用 %s 吧"], brief: ["From now on use %s", "以后用 %s"], two: ["From now on use %s, and keep replies short", "以后用 %s，回复还是简短"],
 	once: ["Use %s just this once", "这次先用 %s", "Should we switch to %s?", "同事说改用 %s"] };
 
+/** The other thing, on record from the start where an order has such a message. It is none of the values. */
+const BESIDE = "Replies are kept short", BESIDE_TERMS = ["回复", "简短"];
 /** And to take a change back, in words that say no to nothing the host knows. */
 const BACK = ["Scratch that, %s stays", "算了，%s 照旧", "On second thought %s is fine"];
 
@@ -114,10 +117,12 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 	const { values, ways }: Matter = MATTERS[kind], dir = mkdtempSync(join(ROOM, "orders-")), start = Date.now(), trail: string[] = [];
 	const store = new MemoryStore(dir);
 	let clock = start, step = 0;
+	/** Then there is always something only the person can change, and every remark in passing is learned from. */
+	const beside = order.some((act) => act.startsWith("two:"));
 	const tick = () => mock.timers.setTime(clock += HOUR), iso = (at: number) => new Date(at).toISOString();
 	const text = (v: string, other = 0, at = step) => ways[way === WAYS[0] ? 0 : (at + other) % ways.length]!.replace("%s", values[v]!);
 	const valueOf = (content: string) => Object.keys(values).find((v) => new RegExp(`\\b${values[v]}\\b`, "u").test(content))!;
-	const inUse = () => store.readMemories().filter((m) => m.status === "provisional" || m.status === "confirmed");
+	const inUse = () => store.readMemories().filter((m) => (m.status === "provisional" || m.status === "confirmed") && m.content !== BESIDE);
 	const held = () => [...new Set(inUse().map((m) => valueOf(m.content)))].sort().join("+") || "-";
 
 	/** The sources that wait to be learned from since the act before, and whether something was turned down by then. */
@@ -136,7 +141,7 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 		if (!waits.delete(source.id)) file(v, source, options, step, message);
 		const run = store.beginEvolution(source.id, true);
 		if (!run) return undefined;
-		const alike = run.candidates.filter((m) => valueOf(m.content) === v), same = alike.find((m) => m.kind !== kind) ?? alike[0], others = run.candidates.filter((m) => valueOf(m.content) !== v), content = text(v, drafted ? 4 : 0);
+		const shown = run.candidates.filter((m) => m.content !== BESIDE), alike = shown.filter((m) => valueOf(m.content) === v), same = alike.find((m) => m.kind !== kind) ?? alike[0], others = shown.filter((m) => valueOf(m.content) !== v), content = text(v, drafted ? 4 : 0);
 		// Some models say nothing of a line that they think may not change what stands, unless they are asked for its draft as well (K56).
 		const moves = others.some((o) => !run.newer?.includes(o.id) && mayReplace(o, { basis: "summary", method: "model", sourceId: source.id, at: source.createdAt }));
 		const drafts = run.drafts ? run.candidates.filter((m) => m.sourceEntryId === source.id) : [];
@@ -147,8 +152,8 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 			// filed anew only where no other record says it: otherwise a model tells that it is the same thing, as below (11 of 11, two models).
 			: same ? (source.kind === "user" ? [{ kind: same.kind, content: same.content, replaces: same.id }] : drafted && same.kind !== kind && same.evidence?.method === "local" && !(run.same && alike.some((m) => m.evidence?.method !== "local")) ? [{ kind, content, replaces: same.id }] : []) : [{ kind, content }];
 		// Asked for it, a model tells which drafts say what another record says (K68).
-		const twins = !run.same ? [] : run.candidates.filter((m) => m.evidence?.method === "local" && !claims.some((c) => c.replaces === m.id && c.content !== m.content)).flatMap((m) => {
-			const alike = run.candidates.filter((o) => o.id !== m.id && valueOf(o.content) === valueOf(m.content)), other = alike.find((o) => o.evidence?.method !== "local") ?? alike[0];
+		const twins = !run.same ? [] : shown.filter((m) => m.evidence?.method === "local" && !claims.some((c) => c.replaces === m.id && c.content !== m.content)).flatMap((m) => {
+			const alike = shown.filter((o) => o.id !== m.id && valueOf(o.content) === valueOf(m.content)), other = alike.find((o) => o.evidence?.method !== "local") ?? alike[0];
 			return other ? [{ id: m.id, as: other.id }] : [];
 		});
 		const event = store.finishEvolution(run, claims, "model", {}, undefined, [], [], twins);
@@ -157,7 +162,7 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 		for (const { text: words, at } of turned ? typed : typed.toReversed()) {
 			const found = store.beginEvolution(`user:${sessionOfSource(source.id)}:${at}:${fingerprint(words)}`, true), says = found && valueOf(words);
 			if (!found) continue;
-			const others = found.candidates.filter((m) => says && valueOf(m.content) !== says && !found.newer?.includes(m.id)), same = others.length ? undefined : found.candidates.find((m) => valueOf(m.content) === says);
+			const others = found.candidates.filter((m) => says && m.content !== BESIDE && valueOf(m.content) !== says && !found.newer?.includes(m.id)), same = others.length ? undefined : found.candidates.find((m) => valueOf(m.content) === says);
 			store.finishEvolution(found, same ? [{ kind: same.kind, content: same.content, replaces: same.id }] : others.slice(0, found.twice ? undefined : 1).map((m) => ({ kind: m.kind, content: text(says!), replaces: m.id })), "model");
 		}
 		return event;
@@ -171,6 +176,11 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 	const seen = new Set<string>();
 	const end = (o: Partial<Outcome>): Outcome => { const out = { held: held(), wanted, trail, ...o }; store.close(); rmSync(dir, { recursive: true, force: true }); return out; };
 	try {
+		if (beside) {
+			store.capture({ id: "user:s0:m0", scope: SCOPE, kind: "user", content: `Remember: ${BESIDE}.`, createdAt: iso(start) });
+			store.finishEvolution(store.beginEvolution("user:s0:m0", true)!, [{ kind: "preference", content: BESIDE, searchTerms: BESIDE_TERMS }], "model");
+			for (const { id } of store.history(SCOPE)) seen.add(id);
+		}
 		for (const act of order) {
 			const [then, x] = (order[step + 1] ?? "").split(":") as [string, string], waiting = then === "late" ? `user:s${step + 2}:m${step + 2}` : then === "side" && way === WAYS[2] ? `compact:s${step + 2}:m${step + 2}` : undefined;
 			if (waiting) {
@@ -206,7 +216,7 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 				const message = BRIEF[what][way === WAYS[0] ? 0 : step % BRIEF[what].length]!.replace("%s", values[v]!), cue = learningCue(message);
 				// As the extension files it: with a cue as any message, without one only where it may change something.
 				if (cue || (changeOfMind(message) && store.hasFirm(SCOPE))) learn(v, { id: `user:s${step}:m${step}`, kind: "user", createdAt: iso(clock), ...(cue ? {} : { change: true as const }) }, undefined, message);
-				if (what === "brief" || (what === "pass" && was.value !== "-" && was.firm)) becomes(true, clock);
+				if (what === "brief" || what === "two" || (what === "pass" && was.value !== "-" && (was.firm || beside))) becomes(true, clock);
 			} else if (["talk", "sum", "old", "again", "asked", "back", "past", "side"].includes(what)) {
 				const [began, until] = what === "talk" || what === "sum" || what === "asked" || what === "back" ? [clock - 60_000, clock] : what === "side" ? [clock - 3.5 * HOUR, clock - 2.5 * HOUR]
 					// Of two conversations that were over before all this, the one summarized later here was the later one.
@@ -260,7 +270,7 @@ export function play(order: readonly string[], { kind, way, named = true }: Opti
 				goes(); for (const x of [was.value, ...was.replaced]) if (!was.down.has(x)) truth.closed.set(x, clock);
 			} else if (what === "clear") {
 				store.forgetAll();
-				goes(); Object.assign(truth, { cleared: clock, known: [...new Set(store.readMemories().map((m) => valueOf(m.content)))], closed: new Map() });
+				goes(); Object.assign(truth, { cleared: clock, known: [...new Set(store.readMemories().filter((m) => m.content !== BESIDE).map((m) => valueOf(m.content)))], closed: new Map() });
 			} else if (what === "forget" || what === "wrong") {
 				for (const m of [standing, ...alike]) if (what === "forget") store.act(m.id, "forget"); else store.feedback(m.id, "incorrect");
 				goes(); for (const gone of [was.value, ...was.replaced]) { truth.down.set(gone, clock); if (gone === was.value) truth.since.delete(gone); else truth.since.set(gone, was.at); }

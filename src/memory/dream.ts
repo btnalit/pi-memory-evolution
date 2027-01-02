@@ -497,11 +497,12 @@ async function checkEntries(store: MemoryStore, ctx: ExtensionContext, primary: 
 	const call = entryCall(store, asked, c, aside);
 	if (!call) return;
 	store.renewDream(report.runId);
-	const question: OneAnswer = { what: "entry check", still: () => !movedSince(store, c.byId).size && allQuotable(store, call.quoted), tried: [] };
+	const stillSays = () => { const only = call.parts.length ? store.quotedOnly() : undefined; return allQuotable(store, call.quoted) && call.parts.every((p) => only!(p.id, p.of) === p.text); };
+	const question: OneAnswer = { what: "entry check", still: () => !movedSince(store, c.byId).size && stillSays(), tried: [] };
 	const reply = await routedCall(store, ctx, primary, ENTRY_PROMPT, call.input, signal, options, report, question);
 	if (reply === "stop") return;
 	// As with a merge: what it quoted was turned down meanwhile, so what waits is asked about again without it.
-	if (reply && !allQuotable(store, call.quoted)) { options.cut = true; return; }
+	if (reply && !stillSays()) { options.cut = true; return; }
 	const giveUp = (a: Asked, why: string) => {
 		const id = habitId(a.pattern.owner, a.pattern.key);
 		if (failed(a)) report.failures.push(`entry check: ${id} set down for a week, or until another session says it (${why})`);

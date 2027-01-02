@@ -254,7 +254,7 @@ test("a write-through from an older snapshot cannot erase a confirmation stamp w
 	s.capture({ id: "s2", scope: "/project", kind: "user", content: "Remember: the printer is on floor three no longer.", createdAt: at(3) });
 	s.capture({ id: "s1", scope: "/project", kind: "user", content: "Remember: the database uses SQLite.", createdAt: at(5) });
 	const second = s.beginEvolution("s2")!, first = s.beginEvolution("s1")!;
-	assert.ok(first.candidates.some(m => m.id === existing.id) && !second.candidates.some(m => m.id === existing.id), "fixture: only S1 is shown the database record");
+	assert.ok(!first.unnamed?.includes(existing.id) && second.unnamed?.includes(existing.id), "fixture: only S1 names the database record");
 	assert.ok(second.candidates.some(m => m.id === old.id) && second.memories.some(m => m.id === existing.id), "fixture: S2 is shown the printer note and can write through the database record");
 	s.finishEvolution(first, [], "model");
 	assert.equal(s.readMemories().find(m => m.id === existing.id)!.reinforcedAt, at(5), "fixture: S1 confirmed it, writing no event");
