@@ -47,9 +47,11 @@ async function play(acts: string, projects = ['p', 'q', 'r'], look: (stateDir: s
 		return reply({ candidates: candidates.filter((c) => all || c.records.some((r) => /from now on/iu.test(r.message ?? ''))).map((c, i) => {
 			// A rule only where the words say so, or where they reword one.
 			const rule = c.records.find((r) => r.message && (r.corrected || /from now on/iu.test(r.message)))?.message ?? null, turned = c.records.some((r) => r.message?.startsWith('Switching'));
-			return { id: c.id, statement: c.statement, states: c.records.map((r) => r.id), part: [], instance: null, says: rule,
-				same: (rule || turned) && ([...entries, ...candidates.slice(0, i)].find((e) => valueOf(e.statement) === valueOf(c.statement))?.id ?? null) || null,
-				replaces: rule || turned ? entries.filter((e) => valueOf(e.statement) !== valueOf(c.statement)).map((e) => e.id) : [] };
+			// What they asked for once, as a line says it, is that line and no more.
+			const line = entries.find((e) => valueOf(e.statement) === valueOf(c.statement)), ids = c.records.map((r) => r.id), once = !!line && c.records.every((r) => r.message?.endsWith('for this one.'));
+			return { id: c.id, statement: c.statement, states: once ? [] : ids, part: once ? ids : [], instance: null, says: rule,
+				same: once ? line!.id : (rule || turned) && ([...entries, ...candidates.slice(0, i)].find((e) => valueOf(e.statement) === valueOf(c.statement))?.id ?? null) || null,
+				replaces: rule || turned ? [...entries, ...(turned ? candidates : [])].filter((e) => valueOf(e.statement) !== valueOf(c.statement)).map((e) => e.id) : [] };
 		}) });
 	};
 	const dream = async (heard = true, all = true) => { pass(2); await runDream(s, host, AbortSignal.timeout(20_000), { policy: { ...DEFAULT_DREAM_POLICY, habits: true }, manual: true, complete: complete(heard, all) as never }); pass(70); work(); };
@@ -311,6 +313,16 @@ test('what learning put in the place of what a line rests on changes it only onc
 	['p say npm, dream, p mend yarn, dream, undo, p once yarn, dream', { p: 'npm' }],
 	// Also where a line turned down before that rested on the same record (K109).
 	['p say yarn, dream, p mend npm, p say yarn, dream, p once npm, dream, dream', { p: 'yarn' }],
+	// Nor does a correction they took back come in with it (K134).
+	['p say npm, dream, p fix yarn, dream, undo, p once yarn, dream, dream', { p: 'npm' }],
+	["p say npm, dream, p mend yarn, dream, undo, p once yarn', dream, dream", { p: 'npm' }],
+	['p say npm, q say npm, dream, q fix yarn, dream, undo, q once yarn, dream, dream', { p: 'npm', q: 'npm' }],
+	['p say npm, dream, p fix yarn, dream, undo, p say yarn, dream, dream', { p: 'yarn' }],
+	['p say npm, dream, p fix yarn, dream, undo, p turn yarn, dream', { p: 'yarn' }],
+	// It is still what a change in passing takes the place of.
+	['p say yarn, p fix bun, dream, undo, p turn npm, dream', { p: 'npm' }],
+	['p say yarn, p fix bun, dream, undo, p turn npm, dream, dream', { p: 'npm' }],
+	['p say yarn, q say yarn, p fix bun, dream, undo, p turn npm, dream', { p: 'npm', q: 'yarn' }],
 ]));
 
 test('what learning put aside before a run had read it is asked about beside what took its place, which may be for once (K111, K124)', check([
@@ -359,6 +371,12 @@ test('what learning put aside before a run had read it is asked about beside wha
 	['p say yarn, q say yarn, dream, q turn npm, q turn yarn, dream', { p: 'yarn', q: 'yarn' }],
 	['p say yarn, q say yarn, dream, q turn npm, q turn yarn, q forget, dream', { p: 'yarn', q: '-' }],
 	["p say yarn, q say yarn, dream, q say npm, q turn yarn', dream, dream", { p: 'yarn', q: 'yarn' }],
+	// Or on to something else, where the line both took the place of has been turned down in another project (K136).
+	['p say npm, q say npm, dream, p say yarn, p turn bun, q drop, dream, dream', { p: '-', q: '-' }],
+	['p say npm, q say npm, dream, p say yarn, p turn bun, dream, dream', { p: 'bun', q: 'npm' }],
+	['p say npm, q say npm, dream, p say yarn, p once bun, q drop, dream, dream', { p: 'yarn', q: '-' }],
+	// But not where that is for once.
+	["p say npm, dream, p say yarn, p once npm', dream", { p: 'yarn' }],
 ]));
 
 test('a host is told where a line for everywhere does not hold, but not by an admin bound to one scope', async () => {

@@ -629,7 +629,7 @@ export function carryStated(state: HabitState, records: readonly DurableMemory[]
 	for (const p of state.patterns.filter((one) => one.holds)) {
 		// Nor with one they said after what the check read there, and have taken back before it read that (K114).
 		const line = byId.get(habitId(p.owner, p.key)), gone = p.holds!.filter((id) => { const now = follow(id, byId).now, read = line?.habit?.holds?.[id];
-			return !!now && (down.has(now.id) || (!active(now) && read !== latest(now.id, { byId, notOwn }))); });
+			return !!now && (down.has(now.id) || !active(now)) && read !== latest(now.id, { byId, notOwn }); });
 		if (!gone.length) continue;
 		p.cites = p.cites.filter((id) => !gone.includes(id)); p.holds = p.holds!.filter((id) => !gone.includes(id)); if (!p.holds.length) delete p.holds;
 	}

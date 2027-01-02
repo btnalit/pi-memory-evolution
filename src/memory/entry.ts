@@ -10,7 +10,7 @@ import { quotedIn } from "./quality.ts";
 import { folded, sessionOfSource } from "./seen.ts";
 import { CJK, SMALL, halvesOf, saysNoTo } from "./halves.ts";
 import { appliesOf, GLOBAL, type Applies, type DayBook } from "./data-days.ts";
-import { enough, fold, follow, habitId, HABIT_KINDS, heardOf, isCandidate, latest, CHECK_REST_MS, MAX_CHECK_FAILURES, ownerOf, putSince, sessionDays, stated, tidyCheck, turnedDownFrom, turnedDownWith, VOTES, wholly, type Check, type HabitState, type Pattern, type Replacing } from "./patterns.ts";
+import { enough, fold, follow, habitId, HABIT_KINDS, heardOf, isCandidate, latest, CHECK_REST_MS, MAX_CHECK_FAILURES, ownerOf, putSince, saysElse, sessionDays, stated, tidyCheck, turnedDownFrom, turnedDownWith, VOTES, wholly, type Check, type HabitState, type Pattern, type Replacing } from "./patterns.ts";
 import { member, type Asked } from "./profile.ts";
 import { lineage, originalsOf, type Original } from "./originals.ts";
 
@@ -169,7 +169,7 @@ export function testimony(statement: string, sessions: ReadonlyMap<string, strin
 
 /** A line in the profile, as the check is shown it. `gave`, which it is not shown: the person's own statements that learning put in the
  * place of a record the line rests on (`splitReplaced`). */
-export interface EntryLine { key: string; statement: string; applies: Applies; last?: string; /** And in each project, of one for everywhere. */ lastIn?: ReadonlyMap<string, string>; gave?: string[] }
+export interface EntryLine { key: string; statement: string; applies: Applies; last?: string; /** And in each project, of one for everywhere. */ lastIn?: ReadonlyMap<string, string>; gave?: string[]; /** They laid it down, and it rests on nothing any more. */ over?: true }
 /** What was sent of one candidate. `silent`: its sessions with nothing to show for it. `unshown`: the person's own
  * records there was no room for: neither judged nor counted as heard, as with every other session left out. */
 interface Sent { asked: Asked; rows: Map<string, Testimony>; silent: string[]; unshown: string[] }
@@ -275,10 +275,10 @@ export function aboutLine(quote: string, message: string, statement: string): bo
  * the same thing, but not all of it. `says`: words of the person's found in their own message, in a
  * session that says the whole line, where they speak of it (`aboutLine`; `beside`: they do not). `earlier`: it named a
  * line to replace that was said after all of its records. `over`: the person's own statements asked about beside it, by
- * label, that it says it takes the place of.
+ * label, that it says it takes the place of; `turnedFrom`: the same where it is no rule by its words.
  * `turned`: its wording, another line (`departs`), so nothing else it says is about this one, and no session said it.
  */
-export interface Verdict { statement: string; states: Set<string>; part: Set<string>; says?: { session: string; text: string }; same?: string; instance?: string; replaces: string[]; over?: string[]; earlier?: true; unfound?: true; beside?: true; turned?: string }
+export interface Verdict { statement: string; states: Set<string>; part: Set<string>; says?: { session: string; text: string }; same?: string; instance?: string; replaces: string[]; over?: string[]; turnedFrom?: string[]; earlier?: true; unfound?: true; beside?: true; turned?: string }
 /** The reply, candidate by candidate: a verdict, or why there is none, by the candidate's label. Throws when it is
  * no answer at all. */
 export function judgeEntries(text: string, call: EntryInput): Map<string, Verdict | string> {
@@ -338,9 +338,9 @@ function judge(v: Record<string, unknown> | undefined, asked: Asked, rows: Map<s
 	const quoting = found.find((r) => aboutLine(quote!, r.message!, statement)), from = quoting ?? changed;
 	// Neither yes nor no: it takes the statement for a rule, on words that do not show it.
 	if (quote && !from && byVote(asked)) return found.length ? BESIDE : UNFOUND;
-	const over = !from || !byVote(asked) ? [] : listed.filter((x) => { const other = call.candidates.get(x)?.asked; return other && byVote(other) && overlap(other.count.applies, asked.count.applies); });
+	const others = !byVote(asked) ? [] : listed.filter((x) => { const other = call.candidates.get(x)?.asked; return other && byVote(other) && overlap(other.count.applies, asked.count.applies); }), over = from ? others : [], turnedFrom = from || !states.size ? [] : others;
 	return { statement, states, part, ...(from ? { says: { session: from.session, text: quoting ? quote! : closest(from.message!, statement, TEXT_CHARS) } } : {}), ...(same ? { same } : {}), ...(instance ? { instance } : {}),
-		replaces: [...new Set(replaces)], ...(over.length ? { over } : {}), ...(replaces.length < named.length ? { earlier: true as const } : {}), ...(quote && !from ? { [found.length ? "beside" : "unfound"]: true as const } : {}) };
+		replaces: [...new Set(replaces)], ...(over.length ? { over } : {}), ...(turnedFrom.length ? { turnedFrom } : {}), ...(replaces.length < named.length ? { earlier: true as const } : {}), ...(quote && !from ? { [found.length ? "beside" : "unfound"]: true as const } : {}) };
 }
 
 /** The list of patterns and what it is counted by, as the run read them. */
@@ -402,6 +402,8 @@ export function entryCall(store: Read, asked: readonly Asked[], c: Counting, asi
 	if (!evidence.length) return undefined;
 	const owner = asked[0]!.pattern.owner;
 	const lines: EntryLine[] = c.state.patterns.filter((p) => p.owner === owner).flatMap((p) => {
+		// One they laid down rests on nothing any more where they took back the correction that made it: what they ask for once does not hold it (K134).
+		const over = (line: DurableMemory) => { const ends = line.profile!.basis === "explicit" ? p.cites.flatMap((id) => follow(id, c.byId, p.holds).now ?? []) : []; return ends.length > 0 && ends.every((r) => !!r.habit || saysElse(r, { ...p, since: line.profile!.since })); };
 		const m = c.byId.get(habitId(p.owner, p.key)), entry = m && member(m) ? { statement: m.content, applies: m.profile!.applies } : undefined;
 		// One an earlier call of this run settled comes in once the run plans again: what says the same is told so already.
 		const settled = !p.state && p.check?.says && isCandidate(p, c.byId) ? { statement: p.statement, applies: appliesOf(standingOf(p, c).map((r) => r.scope)) } : undefined;
@@ -411,7 +413,7 @@ export function entryCall(store: Read, asked: readonly Asked[], c: Counting, asi
 		const gave = [...p.holds ?? [], ...said].flatMap((id) => putSince(id, c.byId).map((m) => m.id));
 		const places = line?.applies === GLOBAL ? [...new Set(p.cites.flatMap((id) => follow(id, c.byId, p.holds).now?.scope ?? []))] : [];
 		const lastIn = new Map(places.flatMap((scope): [string, string][] => { const day = [...daysOf({ ...p, cites: p.cites.filter((id) => follow(id, c.byId, p.holds).now?.scope === scope) }, c, true).values()].sort().at(-1); return day ? [[scope, day]] : []; }));
-		return line ? [{ key: p.key, ...line, ...(last ? { last } : {}), ...(places.length ? { lastIn } : {}), ...(gave.length ? { gave } : {}) }] : [];
+		return line ? [{ key: p.key, ...line, ...(last ? { last } : {}), ...(places.length ? { lastIn } : {}), ...(gave.length ? { gave } : {}), ...(entry && over(m!) ? { over: true as const } : {}) }] : [];
 	});
 	const call = entryInput(evidence, lines);
 	return call.candidates.size ? { ...call, quoted, parts } : undefined;
@@ -475,8 +477,9 @@ export function settleEntries(call: EntryInput, verdicts: ReadonlyMap<string, Ve
 	const own = new Map([...call.candidates].flatMap(([label, { asked }]) => byVote(asked) ? asked.pattern.cites.map((id) => [id, label] as const) : []));
 	for (const [label, { asked }] of call.candidates) for (const { id } of byVote(asked) ? (asked.pattern.holds ?? []).flatMap((held) => putSince(held, s.byId)) : []) {
 		const by = own.get(id), v = by && !unsettled.has(by) ? verdicts.get(by) : undefined;
-		// Nor does it stand once they went back to what a line says, in whatever words, other than for once (K130).
-		if (typeof v === "object" && (v.says || (v.same && call.entries.has(v.same) && v.states.size))) gone.add(label);
+		// Nor does it stand once they went back to what a line says, in whatever words, other than for once (K130), or on to something
+		// else that is no rule by its words (K136).
+		if (typeof v === "object" && (v.says || (v.same && call.entries.has(v.same) && v.states.size) || v.turnedFrom?.includes(label))) gone.add(label);
 	}
 	for (const label of gone) { const { pattern, count } = call.candidates.get(label)!.asked; pattern.check = { heard: heardOf(count.basis, s) }; }
 	/** What an earlier candidate turned out to be, for one that says the same. */
@@ -509,6 +512,7 @@ export function settleEntries(call: EntryInput, verdicts: ReadonlyMap<string, Ve
 			// A rule they laid down in two projects is one line, for everywhere (`appliesOf`).
 			const both = ref === v.same && p.own && other?.pattern.own && !other.fixed;
 			if (!both && !covers(line ? line.applies : applies.get(ref)!, asked.count.applies)) return undefined;
+			if (line?.over && no && !v.states.size) return undefined;
 			if (!line && typeof verdicts.get(ref) !== "object") return undefined;
 			if (other && (no || (byVote(other) && !other.pattern.check?.says))) return undefined;
 			if (!line) return became.get(ref) ?? { into: call.candidates.get(ref)!.asked.pattern };
