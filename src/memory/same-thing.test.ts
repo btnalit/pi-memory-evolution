@@ -30,10 +30,10 @@ const summary = (minute: number, ...lines: string[]): Source => ({ id: `compact:
 const find = (s: MemoryStore, content: string): DurableMemory => { const m = s.readMemories('/p').find((one) => one.content === content); assert.ok(m, `fixture: ${content}`); return m; };
 type Told = Omit<Claim, 'kind'> & { names?: string; kind?: Claim['kind'] };
 /** Learns from a source. `claims`: new ones, each with the record it replaces; `same`: drafts, each with the record that says it already.
- * `began`, `ended`: the conversation it tells of. */
-function learn(s: MemoryStore, from: Source, claims: Told[] = [], same: Record<string, string> = {}, began?: number, ended?: number) {
+ * `began`, `ended`: the conversation it tells of, and `said`, what the person typed there. */
+function learn(s: MemoryStore, from: Source, claims: Told[] = [], same: Record<string, string> = {}, began?: number, ended?: number, said?: string) {
 	tick(from);
-	assert.ok(s.capture(from, { earliest: () => began ?? Date.parse(from.createdAt) - 60_000, latest: () => ended }));
+	assert.ok(s.capture(from, { earliest: () => began ?? Date.parse(from.createdAt) - 60_000, latest: () => ended, ...(said ? { said: () => [{ text: said, at: Date.parse(from.createdAt) - 30_000 }] } : {}) }));
 	const run = s.beginEvolution(from.id, true);
 	// Nothing was left to learn from it.
 	if (!run) return {};
@@ -164,6 +164,17 @@ test('what the person turns down is gone with each value it had: an old conversa
 	s.undo(s.act(find(s, PNPM).id, 'forget'));
 	assert.deepEqual(holds(s), [PNPM], 'taken back, it holds again and the rest is what it was');
 }));
+
+test('nor when they have said the last of them again, in its own words or in others: the one before it is no less turned down, until they say that (K133)', async (t) => {
+	for (const [how, back] of [['its own words', SAID], ['others', OTHER]] as const) for (const theirs of [false, true]) await t.test(`${how}${theirs ? ', and the other again after that' : ''}`, using((s) => {
+		say(s, 1, PNPM); say(s, 2, SAID, PNPM);
+		s.act(find(s, SAID).id, 'forget');
+		learn(s, summary(5, back), [{ content: back }], {}, undefined, undefined, `${back}.`);
+		assert.deepEqual(holds(s), [back]);
+		if (theirs) say(s, 8, PNPM, back); else learn(s, summary(10, PNPM), [{ content: PNPM, names: back }]);
+		assert.deepEqual(holds(s), [theirs ? PNPM : back]);
+	}));
+});
 
 test('the old value they typed again since is the last they said, though it is learned from only when what had taken its place is forgotten', async (t) => {
 	// With a number: without one, two values of a thing share all other words, and the one may go with the other (K35).

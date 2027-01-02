@@ -2917,18 +2917,19 @@ export class MemoryStore {
 		const learnt = new Map<string, number>(), text = (m: DurableMemory) => this.textIn(m);
 		if (gone.size) for (const m of this.readMemories().filter(this.theirs())) if (!m.habit && m.evidence) learnt.set(text(m), Math.max(learnt.get(text(m)) ?? 0, Date.parse(m.evidence.at)));
 		const again = (was: DurableMemory, at: number) => at < (learnt.get(text(was)) ?? 0);
+		const turned = [...gone.values()].flat();
 		for (const key of [...gone.keys()]) keep(key, (g) => !again(g.was, g.at));
 		// With a thing goes every wording of it (K68), and what it had taken the place of: to forget that it is B does not say that it
 		// is A again (K43). Where they put it right, or took that back, only the wordings the text that went had by then.
-		const acts = [...gone.values()].flat().filter((g) => !g.all && !g.was.habit);
+		const acts = turned.filter((g) => !g.all && !g.was.habit);
 		const under = acts.length ? this.wentInto() : () => [];
 		const had = ({ was, at }: TurnedDown, went: number) => went <= at && !(was.evidence?.basis === "manual_correction" && went <= Date.parse(was.evidence.at));
-		for (const act of acts) for (const { m, same } of under(act.was.id)) if ((!act.inPlace || (same && had(act, Date.parse(m.updatedAt)))) && !again(m, act.at) && !put.has(`${act.event}\n${text(m)}`)) {
+		for (const act of acts) for (const { m, same } of under(act.was.id)) if (!(same && again(act.was, act.at)) && (!act.inPlace || (same && had(act, Date.parse(m.updatedAt)))) && !again(m, act.at) && !put.has(`${act.event}\n${text(m)}`)) {
 			(gone.get(text(m)) ?? gone.set(text(m), []).get(text(m))!).push({ ...act, was: m, itself: true, ...(same && had(act, Date.parse(m.updatedAt)) ? {} : { since: this.saidAt(act.was) }) });
 		}
 		// So with what such a record had said before they put it right.
-		const putRight = acts.filter((g) => g.inPlace);
-		if (putRight.length) for (const act of acts) if (!act.inPlace) {
+		const putRight = acts.filter((g) => g.inPlace && !again(g.was, g.at));
+		if (putRight.length) for (const act of acts) if (!act.inPlace && !again(act.was, act.at)) {
 			const ids = new Set([act.was.id, ...under(act.was.id).map(({ m }) => m.id)]);
 			for (const g of putRight) if (ids.has(g.was.id)) g.since = Math.max(g.since ?? 0, this.saidAt(act.was));
 		}
