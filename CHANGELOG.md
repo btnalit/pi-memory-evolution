@@ -2,6 +2,28 @@
 
 All notable changes to pi-memory-evolution are documented here.
 
+## [0.16.2](https://github.com/btnalit/pi-memory-evolution/compare/v0.16.1...v0.16.2) (2027-01-02)
+
+
+### Bug Fixes
+
+* **learning:** a change the word list does not know is made by what the person typed ([#191](https://github.com/btnalit/pi-memory-evolution/issues/191)) ([03af90e](https://github.com/btnalit/pi-memory-evolution/commit/03af90ee38d073934c2711b933990b8b4185d8bb))
+* **memory:** a change reaches what it changes, however it is said and however often it is on record ([#184](https://github.com/btnalit/pi-memory-evolution/issues/184)) ([2d26dc7](https://github.com/btnalit/pi-memory-evolution/commit/2d26dc7929277f7dd7f5f7146d5768fb46daf64a))
+* **memory:** a change said beside something else retires the old rule, and one of two rules in a message outlives the other ([#192](https://github.com/btnalit/pi-memory-evolution/issues/192)) ([8d4abf0](https://github.com/btnalit/pi-memory-evolution/commit/8d4abf0073515f289df0db2fc95fba3c88c4deef))
+* **memory:** what the person does in one project stays there, and a correction counts as said ([#193](https://github.com/btnalit/pi-memory-evolution/issues/193)) ([21af1c1](https://github.com/btnalit/pi-memory-evolution/commit/21af1c132da5bec49390145e3124661ee1851ff0))
+* **memory:** what the person said last holds, in the same words and however late it is learned ([#182](https://github.com/btnalit/pi-memory-evolution/issues/182)) ([ff478f1](https://github.com/btnalit/pi-memory-evolution/commit/ff478f1bbb3eb9f9bf14365df46935ba7bd706a7))
+* **memory:** what the person turns down goes in every wording, and with each value it had ([#190](https://github.com/btnalit/pi-memory-evolution/issues/190)) ([06bf83c](https://github.com/btnalit/pi-memory-evolution/commit/06bf83ca202af34c76b125ea7349cfc61ea87575))
+* **memory:** what was forgotten or taken back stays so when its successor is said again or asked for once ([#194](https://github.com/btnalit/pi-memory-evolution/issues/194)) ([b53c03d](https://github.com/btnalit/pi-memory-evolution/commit/b53c03d610495f3690eef6f87a7b877f1d039b37))
+* **profile:** the newer of two things said outright can be told apart in the resident block ([#188](https://github.com/btnalit/pi-memory-evolution/issues/188)) ([f2f4046](https://github.com/btnalit/pi-memory-evolution/commit/f2f404696d85781694cce30c3d44b067879b8440))
+* **recovery:** nothing waiting to be learned is given up for good ([#186](https://github.com/btnalit/pi-memory-evolution/issues/186)) ([61e2efb](https://github.com/btnalit/pi-memory-evolution/commit/61e2efb8d2d4098200e9fe9f21ef8965aa45f25f))
+* **speaker:** a message an extension sent is still not the person's after Pi restarts ([#187](https://github.com/btnalit/pi-memory-evolution/issues/187)) ([acfa457](https://github.com/btnalit/pi-memory-evolution/commit/acfa457d3884931847308c52c09ed24201f66ac3))
+
+
+### Automation
+
+* run the checks on macOS too, without requiring them ([#185](https://github.com/btnalit/pi-memory-evolution/issues/185)) ([69f53d5](https://github.com/btnalit/pi-memory-evolution/commit/69f53d554e3854aeaf1c87ac3e313bec76c5d181))
+* run the macOS checks once a day on their own, so a missing machine does not mark main as failed ([#189](https://github.com/btnalit/pi-memory-evolution/issues/189)) ([ff54073](https://github.com/btnalit/pi-memory-evolution/commit/ff54073ea47919be9d88c457281f79bcf896b8f5))
+
 ## [0.16.1](https://github.com/btnalit/pi-memory-evolution/compare/v0.16.0...v0.16.1) (2027-01-01)
 
 
