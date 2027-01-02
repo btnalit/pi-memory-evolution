@@ -12,7 +12,7 @@ import { contextFor, modelKey, routeCandidates, siblingEligible } from "./schedu
 import { callTimeoutMs } from "./locality.ts";
 import { active, packGroups, planHygiene, reverted, selectGroups, type DreamGroup, type HygieneRule } from "./dream-select.ts";
 import { DREAM_PROMPT, dreamPayload, judgeDream } from "./dream-contract.ts";
-import { carryStated, emptyHabitState, habitId, HABIT_INPUT_BYTES, habitInput, habitMaterial, HABIT_PROMPT, isCandidate, joinFound, judgeHabits, listed, listOrder, ownerOf, parseHabitState, restorePatterns, splitReplaced, VOTES, type HabitState, type Pattern } from "./patterns.ts";
+import { carryStated, emptyHabitState, habitId, HABIT_INPUT_BYTES, habitInput, habitMaterial, HABIT_PROMPT, isCandidate, joinFound, judgeHabits, listed, listOrder, ownerOf, parseHabitState, restorePatterns, splitReplaced, VOTES, type HabitState, type Pattern, type Replacing } from "./patterns.ts";
 import { awaiting, member, onProbe, planProfile, PROBE_WHY, recoverClock, turnDown, type Asked, type ProbeOut, type ProfilePlan } from "./profile.ts";
 import { askable, askNow, ENTRY_PROMPT, entryCall, failed, judgeEntries, markWaiting, settleEntries, undecided, type Refused, type Settling } from "./entry.ts";
 import { quotesOf } from "./quality.ts";
@@ -334,7 +334,7 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 		state.read = {};
 		if (marks) state.disowned = marks; else delete state.disowned;
 	}
-	const replaced = new Map<string, { owner: string; by: string }>(), lasting = new Set<string>();
+	const replaced = new Map<string, Replacing>(), lasting = new Set<string>();
 	// The probe counts and takes members out only while the block they are taken out of is on (T8 convention 2),
 	// and the habits are marked as in it only then (F13): one test, `blockOn`.
 	const on = blockOn(options.policy, options.blockPlaced ?? true, options.hasTurns ?? true);
@@ -392,7 +392,6 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 	// A state that cannot be read: each clock goes on from its newest version event, so no version is numbered twice.
 	if (lost) report.failures.push("profile: state unreadable, clocks recovered from history");
 	const byId = new Map(memories.map((m) => [m.id, m])), book = dayBook(store.sourceDays(), notOwn);
-	splitReplaced(state, byId);
 	// What an earlier run had no answer for is asked again as it was found then (F20 convention 4). A claim is
 	// dropped once the older line is gone. `late`: one its version settled without.
 	const late = new Set<string>();
@@ -409,6 +408,8 @@ async function findHabits(store: MemoryStore, ctx: ExtensionContext, primary: Mo
 	const droppedAt: MemoryStore["droppedAt"] = (id, standing) => store.droppedAt(id, standing);
 	// Before anything is asked: a line turned down is asked about anew, on what the person said since.
 	turnDown(state, { byId, now, droppedAt, reverted: (m) => reverted(m, dctx) });
+	// After that, so of a line they brought back too (K119).
+	splitReplaced(state, byId);
 	// What the person said outright is asked about for itself, whatever the habit call made of it (F43).
 	if (options.policy.habits) {
 		carryStated(state, habitMaterial(memories, notOwn), byId, notOwn, book, store);

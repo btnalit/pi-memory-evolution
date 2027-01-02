@@ -22,11 +22,12 @@ const text = (value: string) => value.endsWith("'") ? `Packages get installed wi
 const valueOf = (content: string) => VALUES.find((v) => content.includes(v))!;
 interface Shown { entries: { id: string; statement: string }[]; candidates: { id: string; statement: string; records: { id: string; message?: string; corrected?: true }[] }[] }
 
-/** Plays acts such as "p say npm", "p note npm" (a summary says so), "q once yarn", "p fix npm'", "p forget", the same of the line that is shown there ("p mend npm",
- * "p drop", "p wrong"), "undo", "dream" (answered by a model that reads rightly) and "dream unheard" (the check is not answered), and gives what the profile tells in each of the projects: the values, or "-". */
+/** Plays acts such as "p say npm", "p note npm" (a summary says so), "p reword npm'" (learning puts it in the place of what is there), "q once yarn", "p fix npm'", "p forget", the same of the line that is shown there ("p mend npm",
+ * "p drop", "p wrong"), "undo" (the last of these, and "p undo" the last in that project), "wait" (a day), "dream" (answered by a model that reads rightly) and "dream unheard" (the check is not answered), and gives what the profile tells in each of the projects: the values, or "-". */
 async function play(acts: string, projects = ['p', 'q', 'r'], look: (stateDir: string) => void = () => {}): Promise<Record<string, string>> {
 	const dir = mkdtempSync(join(tmpdir(), 'one-project-')), s = new MemoryStore(dir);
 	let clock = Date.parse('2026-05-01T08:00:00Z'), n = 0, last = '';
+	const lasts = new Map<string, string>();
 	mock.timers.enable({ apis: ['Date'], now: clock });
 	const pass = (hours: number) => mock.timers.setTime(clock += hours * 3_600_000);
 	const live = (scope: string) => s.readMemories(scope).filter((m) => !m.habit && ['provisional', 'confirmed'].includes(m.status));
@@ -57,21 +58,24 @@ async function play(acts: string, projects = ['p', 'q', 'r'], look: (stateDir: s
 		for (const act of acts.split(',').map((a) => a.trim())) {
 			pass(5);
 			if (act.startsWith('dream')) { await dream(act === 'dream'); continue; }
+			if (act === 'wait') { pass(24); continue; }
 			if (act === 'undo') { s.undo(last); continue; }
-			const [p, what, value = ''] = act.split(' ') as [string, string, string?], scope = `/${p}`, [m] = live(scope), line = s.profileMembers(scope)[0]?.memory;
+			const [p, what, value = ''] = act.split(' ') as [string, string, string?], scope = `/${p}`, [m] = live(scope), line = s.profileMembers(scope)[0]?.memory ?? s.readMemories().find(member), before = last;
 			if (what === 'drop') last = s.act(line!.id, 'forget');
 			else if (what === 'mend') last = s.act(line!.id, 'correct', text(value));
 			else if (what === 'wrong') last = s.feedback(line!.id, 'incorrect')!;
 			else if (what === 'forget') last = s.act(m!.id, 'forget');
 			else if (what === 'fix') last = s.act(m!.id, 'correct', text(value));
+			else if (what === 'undo') s.undo(lasts.get(p)!);
 			else if (what === 'note') s.capture({ id: `compact:${p}${n++}:1`, scope, kind: 'summary', content: `## Constraints & Preferences\n- ${text(value)}`, createdAt: new Date(clock).toISOString() });
 			else type(scope, what === 'once' ? `${text(value)} for this one.` : `From now on: ${text(value)}.`, (shown) => {
-				const was = shown.filter((o) => !o.habit), other = was.find((o) => valueOf(o.content) !== valueOf(text(value))) ?? was.find((o) => o.content === text(value));
+				const was = shown.filter((o) => !o.habit), other = what === 'reword' ? was[0] : was.find((o) => valueOf(o.content) !== valueOf(text(value))) ?? was.find((o) => o.content === text(value));
 				return [{ kind: 'preference', content: text(value), ...(other ? { replaces: other.id } : {}) }];
 			});
+			if (last !== before) lasts.set(p, last);
 		}
 		const told = (scope: string) => [...new Set(s.profileMembers(scope).map(({ memory }) => valueOf(memory.content)))].sort().join('+') || '-';
-		const records = s.readMemories(), block = (scope: string) => [...new Set(residentRows({ records, scope, notOwn: s.notOwnSessions(), disowned: s.disownedSessions() }).map((row) => valueOf(row.line)))].sort().join('+') || '-';
+		const records = s.readMemories(), block = (scope: string) => [...new Set(residentRows({ records, scope, notOwn: s.notOwnSessions(), disowned: s.disownedSessions(), putRight: (id) => s.putRight(id) }).map((row) => valueOf(row.line)))].sort().join('+') || '-';
 		const shown = Object.fromEntries(projects.map((p) => [p, told(`/${p}`)]));
 		assert.deepEqual(Object.fromEntries(projects.map((p) => [p, block(`/${p}`)])), shown, `${acts}: the block and the list of the profile tell the same`);
 		// Nor is a line left in the register that no project is shown, once dreaming has gone over it.
@@ -91,6 +95,9 @@ const check = (orders: [string, Record<string, string>][]) => async () => {
 
 test('a line for everywhere goes on in the other projects when the person changes, corrects or forgets it in one (K86)', check([
 	['p say npm, q say npm, dream', { p: 'npm', q: 'npm', r: 'npm' }],
+	// Said twice in a third one, in two ways (K117).
+	["p say npm, q say npm, dream, r say npm, r reword npm', dream", { p: 'npm', q: 'npm', r: 'npm' }],
+	["p say npm', q say npm', dream, r say npm', r reword npm, dream", { p: 'npm', q: 'npm', r: 'npm' }],
 	['p say npm, q say npm, dream, q say yarn', { p: 'npm', q: '-' }],
 	['p say npm, q say npm, dream, q say yarn, dream', { p: 'npm', q: 'yarn' }],
 	['p say npm, q say npm, dream, q forget', { p: 'npm', q: '-' }],
@@ -108,6 +115,13 @@ test('a line for everywhere goes on in the other projects when the person change
 	['r say npm, r fix yarn, r forget, p say npm, q say npm, dream', { p: 'npm', q: 'npm', r: '-' }],
 	['r say npm, r fix yarn, r say yarn, p say npm, q say npm, dream', { p: 'npm', q: 'npm', r: 'yarn' }],
 	['p say npm, q say npm, dream, r say npm, r fix yarn, r say yarn, dream', { p: 'npm', q: 'npm', r: 'yarn' }],
+	// Said again in another project, a line is none the newer in this one (K102).
+	['p say yarn, q say yarn, dream, q say npm, wait, p say yarn, dream', { p: 'yarn', q: 'npm' }],
+	["p say yarn', q say yarn, dream, q say npm', wait, p say yarn, p say yarn', dream", { p: 'yarn', q: 'npm' }],
+	// Two projects that leave it before one run, each for something else (K105).
+	['p say npm, q say npm, r say npm, dream, p say yarn, q say bun, dream', { p: 'yarn', q: 'bun', r: 'npm' }],
+	['p say npm, q say npm, dream, p say yarn, q say bun, dream', { p: 'yarn', q: 'bun' }],
+	['p say npm, q say npm, dream, r say bun, p say yarn, dream, dream', { p: 'yarn', q: 'npm', r: 'bun' }],
 	// Another value given up there is not this one.
 	['r say yarn, p say npm, q say npm, dream, r say npm, dream', { p: 'npm', q: 'npm', r: 'npm' }],
 	['r say yarn, r forget, p say npm, q say npm, dream', { p: 'npm', q: 'npm', r: 'npm' }],
@@ -115,8 +129,9 @@ test('a line for everywhere goes on in the other projects when the person change
 	['p say npm, dream, q say npm, p forget, dream', { p: '-', q: 'npm' }],
 ]));
 
-test('a line it never rested on goes at once where its very words are put right; in other words, with the next run', async () => {
-	for (const [acts, r] of [["r say npm, r fix yarn", '-'], ["r say npm, r fix yarn, r say yarn", '-'], ["r say npm, r fix yarn'", '-'], ["r say npm', r fix yarn", 'npm'], ["r say npm', r fix yarn, dream", 'yarn']] as const)
+test('a line it never rested on goes at once where what it says is put right, in its very words or in others (K98)', async () => {
+	for (const [acts, r] of [["r say npm, r fix yarn", '-'], ["r say npm, r fix yarn, r say yarn", '-'], ["r say npm, r fix yarn'", '-'], ["r say npm', r fix yarn", '-'], ["r say npm', r fix yarn, r say yarn", '-'], ["r say npm', r fix yarn, dream", 'yarn'],
+		["r say npm', r fix yarn, undo", 'npm'], ["r say npm', r fix yarn, r fix npm'", 'npm']] as const)
 		assert.deepEqual(await play(`p say npm, q say npm, dream, ${acts}`), { p: 'npm', q: 'npm', r }, acts);
 });
 
@@ -144,6 +159,10 @@ test('a correction counts as said then, and so does what an undo brings back (K8
 	['p say npm, dream, p say yarn, p fix npm, dream, p forget, dream', { p: '-' }],
 	["p say npm, dream, p say yarn, p fix npm', dream, p forget", { p: '-' }],
 	["p say npm, dream, p say yarn, p fix npm', dream, p forget, dream", { p: '-' }],
+	// Nor only a forget: a correction taken back says again what was there before it (K101).
+	['p say npm, q say npm, dream, p fix yarn, q forget, p undo, dream', { p: 'npm', q: '-' }],
+	// Brought back after a run made a line of what one of them had said instead: it holds in the others (K110).
+	['p say npm, q say npm, dream, p say yarn, q drop, dream, undo, dream', { p: 'yarn', q: 'npm' }],
 	// What only a summary told of may have been about one piece of work, and so may what was put in its place: the check goes by its words.
 	['p note npm, p fix yarn, dream', { p: '-' }],
 ]));
@@ -164,6 +183,12 @@ test('what the person does to a line they do where it holds, and nowhere else (K
 	['p say npm, q say npm, dream, q fix yarn, p drop, dream', { p: '-', q: 'yarn' }],
 	['p say npm, q say npm, dream, q fix yarn, p mend bun, dream', { p: 'bun', q: 'yarn' }],
 	['p say npm, q say npm, dream, q fix yarn, p wrong, dream', { p: '-', q: 'yarn' }],
+	// What a third said since is another rule when it says something else, and the same one in whatever words (K100).
+	['p say npm, q say npm, dream, r say yarn, p drop, dream', { p: '-', q: '-', r: 'yarn' }],
+	["p say npm, q say npm, dream, r say yarn', p drop, dream", { p: '-', q: '-', r: 'yarn' }],
+	['p say npm, q say npm, dream, r say yarn, r drop, dream', { p: '-', q: '-', r: 'yarn' }],
+	["p say npm, q say npm, dream, r say npm', p drop, dream", { p: '-', q: '-', r: '-' }],
+	["p say npm, q say npm, dream, r say npm', r mend yarn, dream", { p: 'yarn', q: 'yarn', r: 'yarn' }],
 	['p say npm, q say npm, r say npm, dream, r forget, dream, r say npm, p drop, dream', { p: '-', q: '-', r: 'npm' }],
 	// The line was filed where it was said last, and holds in the other project alone by now.
 	...(['say yarn', 'fix yarn'].flatMap((other) => [
@@ -177,9 +202,53 @@ test('what the person does to a line they do where it holds, and nowhere else (K
 	['p say npm, q say npm, dream, q forget, dream, q say npm, p drop, dream', { p: '-', q: 'npm' }],
 ]));
 
+test('what the person had said there instead stays when they then turn the line down elsewhere (K106); what it had taken the place of does not come back (K107)', async () => {
+	for (const [acts, want] of [
+		["p say npm, q say npm, dream, q say yarn', p drop, dream", { p: '-', q: 'yarn' }],
+		// Also the line of one project, which is shown no more since they said the other.
+		["p say npm, dream, p say yarn, p drop, dream", { p: 'yarn' }],
+		["p say npm, dream, p say yarn', p drop, dream, dream", { p: 'yarn' }],
+		["p say npm, dream, p say yarn', p drop, dream unheard, dream", { p: 'yarn' }],
+		["p say npm, dream, p say npm', p drop, dream, dream", { p: '-' }],
+		["p say npm, dream, p reword npm', p drop, dream, dream", { p: '-' }],
+		["p say npm, q say npm, dream, q say yarn', p wrong, dream, dream", { p: '-', q: 'yarn' }],
+		["p say npm, q say npm, dream, q say yarn', p mend bun, dream", { p: 'bun', q: 'yarn' }],
+		["p say npm, q say npm, dream, r say npm', r fix yarn', p drop, dream", { p: '-', q: '-', r: 'yarn' }],
+		// Said there in other words and not read by a run yet: it is on record still, and no line till they say it again.
+		["p say npm, q say npm, dream, q say npm', p drop, dream", { p: '-', q: '-' }],
+		["p say npm, q say npm, dream, q say npm', p drop, dream, q say npm', dream", { p: '-', q: 'npm' }],
+		// p had yarn, and then said what the others say.
+		["p say yarn, q say npm, r say npm, dream, p say npm', p drop, dream", { p: '-', q: '-', r: '-' }],
+		["p say yarn, q say npm', r say npm, dream, p say npm', p drop, dream, dream", { p: '-', q: '-', r: '-' }],
+		["p say yarn, q say npm, r say npm, dream, p say npm', p drop, dream, p say yarn, dream", { p: 'yarn', q: '-', r: '-' }],
+		// Forgotten there before, in other words, and something else said since.
+		["p say yarn', q say yarn, dream, p reword yarn, p forget, p say npm', q drop, dream", { p: 'npm', q: '-' }],
+		// Put right to something else and back again is the same as never touched, in whatever words (K118).
+		["p say npm, q say npm, dream, p fix yarn', p fix npm', q drop, dream", { p: '-', q: '-' }],
+		["p say npm, q say npm, dream, p fix yarn', p fix npm', q mend bun, dream", { p: 'bun', q: 'bun' }],
+		["p say npm, q say npm, dream, p reword npm', q mend bun, dream", { p: 'bun', q: 'bun' }],
+		["p say npm, q say npm, dream, p reword yarn', q mend bun, dream", { p: 'yarn', q: 'bun' }],
+		// The last record it rests on, and so the line: that is no word on what was said in another since (K115).
+		['p say npm, q say npm, dream, p forget, r say npm, q forget, dream', { p: '-', q: '-', r: 'npm' }],
+		['p say npm, q say npm, dream, p forget, r say npm, q fix yarn, dream', { p: '-', q: 'yarn', r: 'npm' }],
+		['p say npm, q say npm, dream, p forget, r say npm, q drop, dream', { p: '-', q: '-', r: '-' }],
+		// Said the same there in other words first, or the other first and put right to it (K113).
+		["p say yarn', q say yarn, dream, p say npm', p fix yarn', q fix npm, dream", { p: 'yarn', q: 'npm' }],
+		["p say yarn, q say yarn, dream, p reword yarn', p say npm, q drop, dream", { p: 'npm', q: '-' }],
+		["p say yarn, q say yarn, dream, p say npm', p fix yarn', q forget, dream", { p: 'yarn', q: '-' }],
+	] as [string, Record<string, string>][]) assert.deepEqual(await play(acts, Object.keys(want)), want, acts);
+});
+
+test('a line takes along what the check found to say it since it was last written, however that puts it (K103)', async () => {
+	for (const [act, value] of [['drop', '-'], ['mend yarn', 'yarn']] as const) for (const more of ["r say npm'", "r say npm, dream, p say npm'"]) await play(`p say npm, q say npm, dream, ${more}, dream, p ${act}`, undefined, (stateDir) => {
+		const s = new MemoryStore(stateDir);
+		try { assert.deepEqual(['/p', '/q', '/r'].map((scope) => s.readMemories(scope).filter((m) => !m.habit && ['provisional', 'confirmed'].includes(m.status)).map((m) => valueOf(m.content)).join('+') || '-'), [value, value, value], act); } finally { s.close(); }
+	});
+});
+
 test('a statement made by the correction that took a line away is not one from before that, though the event is stamped a moment later', () => {
 	const at = '2026-05-01T08:00:00.000Z', base = { kind: 'preference', scope: '/p', sourceEntryId: 'user:a:1', createdAt: at, updatedAt: at, revision: 2, layer: 'durable' } as const;
-	const record = { ...base, id: 'm1', content: text('yarn'), status: 'confirmed', evidence: { basis: 'manual_correction', method: 'manual', sourceId: 'manual:1', at } } as DurableMemory;
+	const record = { ...base, id: 'm1', content: text("npm'"), status: 'confirmed', evidence: { basis: 'manual_correction', method: 'manual', sourceId: 'manual:1', at } } as DurableMemory;
 	const line = { ...base, id: habitId('local', 'k1'), content: text('npm'), status: 'forgotten' } as DurableMemory, older = { ...line, updatedAt: '2026-04-01T08:00:00.000Z' };
 	const state = { patterns: [{ key: 'k1', owner: 'local', statement: text('npm'), cites: ['m1'], state: 'dismissed', dismissedAt: '2026-05-01T08:00:00.002Z' }] } as unknown as HabitState;
 	const from = (row: DurableMemory) => turnedDownWith(state, [record], new Map([record, row].map((m) => [m.id, m])))[0]![1];
@@ -202,9 +271,22 @@ test('what learning put in the place of what a line rests on changes it only onc
 	['p say npm, dream, p once yarn, dream, p fix bun', { p: '-' }],
 	['p say npm, dream, p once yarn, dream, p forget', { p: 'npm' }],
 	['p say npm, dream, p once yarn, dream, p forget, dream', { p: 'npm' }],
+	// Said again in other words after that, and then forgotten: that was the line itself (K116).
+	["p say npm, dream, p once yarn, dream, p reword npm', dream, p forget", { p: '-' }],
+	["p say npm, dream, p once yarn, dream, p reword npm', dream, p forget, dream", { p: '-' }],
+	["p say npm, q say npm, dream, p once yarn, dream, p reword npm', dream, p forget, dream", { p: '-', q: 'npm' }],
+	// What they changed it to after that, and forgot before a run had read it, takes along what it took the place of (K43, K114).
+	['p say npm, dream, p once yarn, dream, p reword yarn, p forget', { p: '-' }],
+	['p say npm, dream, p once yarn, dream, p reword yarn, p forget, dream, dream', { p: '-' }],
+	['p say npm, q say npm, dream, p once yarn, dream, p reword yarn, p forget, dream', { p: '-', q: 'npm' }],
 	['p say npm, dream, p say yarn, dream unheard', { p: '-' }],
 	['p say npm, dream, p say npm\', dream', { p: 'npm' }],
 	['p say npm, q say npm, dream, q once yarn, dream', { p: 'npm', q: 'npm' }],
+	// Of one they had just brought back too (K119).
+	['p say npm, dream, p drop, dream, undo, p once yarn, dream', { p: 'npm' }],
+	['p say npm, dream, p mend yarn, dream, undo, p once yarn, dream', { p: 'npm' }],
+	// Also where a line turned down before that rested on the same record (K109).
+	['p say yarn, dream, p mend npm, p say yarn, dream, p once npm, dream, dream', { p: 'yarn' }],
 ]));
 
 test('a host is told where a line for everywhere does not hold, but not by an admin bound to one scope', async () => {
@@ -213,4 +295,28 @@ test('a host is told where a line for everywhere does not hold, but not by an ad
 		assert.deepEqual(members(dir), [['global', ['/q']]]);
 		assert.deepEqual([members(dir, '/p'), members(dir, '/r')].flat(), [['global', undefined]]);
 	});
+});
+
+test('what a record said before it was put right is read from the history once, and anew when another process erased it', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'put-right-')), s = new MemoryStore(dir), other = new MemoryStore(dir);
+	let n = 0;
+	const say = (content: string): string => {
+		const id = `user:a${n++}:m`;
+		s.capture({ id, scope: '/p', kind: 'user', content, createdAt: new Date().toISOString() });
+		s.finishEvolution(s.beginEvolution(id, true)!, [{ kind: 'preference', content }], 'model');
+		return s.readMemories().find((m) => m.content === content)!.id;
+	};
+	try {
+		const a = say(text('npm'));
+		assert.deepEqual(other.putRight(a), []);
+		s.act(a, 'correct', text('yarn'));
+		assert.deepEqual(other.putRight(a), [text('npm')]);
+		s.act(a, 'correct', text('bun'));
+		assert.deepEqual(other.putRight(a), [text('npm'), text('yarn')]);
+		s.erase();
+		const b = say('Commit messages are in English');
+		s.act(b, 'correct', 'Commit messages are in German');
+		for (let i = 0; i < 4; i++) { s.act(b, 'pin'); s.act(b, 'unpin'); }
+		assert.deepEqual([other.putRight(a), other.putRight(b)], [[], ['Commit messages are in English']], 'more has happened since than it had read before');
+	} finally { s.close(); other.close(); rmSync(dir, { recursive: true, force: true }); }
 });

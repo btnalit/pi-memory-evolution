@@ -142,6 +142,10 @@ test('within a session lines only leave: when the person changed the record and 
 	assert.deepEqual([...residentDropped(rows, get, new Set([b.id, d.id]), '/a', new Set(), new Map())], [b.id], 'd changed by the person and still a member here: stays');
 	now.set(own.id, { ...own, status: 'forgotten', updatedAt: ago(0) });
 	assert.deepEqual([...residentDropped(rows, get, new Set(), '/a', new Set(), new Map())], [d.id], 'its words forgotten: out at once, without dreaming');
+	now.set(own.id, own); now.set(d.id, { ...d, status: 'conflicted', supersededBy: 'n' });
+	assert.deepEqual([...residentDropped(rows, get, new Set(), '/a', new Set(), new Map())], [d.id], 'd replaced by what they said since: out at once, also when dreaming has been by');
+	now.set(d.id, { ...d, profile: { ...d.profile!, applies: '/b' } });
+	assert.deepEqual([...residentDropped(rows, get, new Set(), '/a', new Set(), new Map())], [d.id], 'or moved to another project');
 });
 
 // K6: what the person said last holds, so of two stated lines that contradict each other the newer must be told apart.

@@ -8,7 +8,7 @@ import { folded, MAX_HABIT_CITES, mergeSeen, seenOf, sessionOfSource, validWorde
 import { appliesOf, clockOf, GLOBAL, ownSession, standing, type Applies, type DayBook, type Standing } from "./data-days.ts";
 import { disowned } from "./dream-select.ts";
 import { quotesOf } from "./quality.ts";
-import { sayingIt } from "./refused.ts";
+import { hasWordsOf, sayingIt } from "./refused.ts";
 
 /**
  * Habits: what a person keeps asking for, found from their own records and counted by the host.
@@ -452,6 +452,8 @@ export function wordedFrom(statement: string, records: readonly string[]): "same
 	return compared ? "other" : "not compared";
 }
 
+/** What takes the place of a line. `beside`: others that the same reply says do, each where the person said it (K105). */
+export interface Replacing { owner: string; by: string; beside?: string[] }
 /** Joins what one reply found to the owner's patterns. Returns the keys of patterns a newer one
  * replaced, mapped to the key that replaced them: only the model's claims, which the entry check and
  * profile.ts judge and carry out (convention 17), so every pattern stays in the list here. What the reply
@@ -552,23 +554,35 @@ export function splitReplaced(state: HabitState, byId: ReadonlyMap<string, Durab
 /** When a record was turned down: marking it wrong leaves its own date as it was. */
 const wentAt = (m: DurableMemory): string => m.status === "conflicted" ? m.feedback?.accuracy?.at ?? m.updatedAt : m.updatedAt;
 /** What the history tells of a record: when the person last brought it back, and how it was last in the profile. */
-export type Past = Pick<MemoryStore, "broughtBackAt" | "profileBefore">;
+export type Past = Pick<MemoryStore, "broughtBackAt" | "profileBefore" | "wentWith">;
 /** Which of these statements the person turned down with a line, and from when (`turnedDownFrom`): one the line was cited
  * for, or one that says it too (`sayingIt`), where the line held: what they turn down in one project says nothing of another
  * (K85), also when it is a correction, which leaves no profile on the record (`profileBefore`; K93). Not the line itself, which
  * they put right: that is what they say now. Nor one they brought back since with an undo (`broughtBackAt`), which says it as
  * much as a message does (K89). */
 export function turnedDownWith(state: HabitState, statements: readonly DurableMemory[], records: ReadonlyMap<string, DurableMemory>, past?: Past): [DurableMemory, string | undefined][] {
-	const off = state.patterns.filter((q) => q.state === "dismissed"), byId = new Map(statements.map((m) => [m.id, m])), saying = off.length ? sayingIt([...statements]) : () => [];
+	const off = state.patterns.filter((q) => q.state === "dismissed");
+	if (!off.length || !statements.length) return [];
+	const byId = new Map(statements.map((m) => [m.id, m])), saying = sayingIt([...statements]);
 	return off.flatMap((q) => {
 		const line = records.get(habitId(q.owner, q.key)), was = line && (line.profile ?? past?.profileBefore(line.id));
-		// Nor in one where all it rested on had gone by then, or said something else, though no run had noted that yet.
-		const left = (scope: string) => { const there = q.cites.flatMap((id) => records.get(id) ?? []).filter((m) => m.scope === scope);
-			return scope !== line!.scope && there.length > 0 && there.every((m) => active(m) ? saysElse(m, q) && m.evidence!.at < wentAt(line!) : wentAt(m) < wentAt(line!)); };
-		const held = (scope: string) => !was || was.applies === scope || (was.applies === GLOBAL && !was.except?.includes(scope) && !left(scope));
+		// Nor in one where all it rested on had gone by then, or said something else, though no run had noted that yet (K106): by what the
+		// line cited, as the pattern goes on to what took the place of that. What was replaced went when another was said, by what stood in its
+		// place when the line went: not if that is the same again in more words, unless they put it right to that. Its own date may be that of
+		// the line, which the same words go with once more.
+		const before = (m: DurableMemory) => { const at = wentAt(line!); let by: DurableMemory | undefined;
+			for (let next = records.get(m.supersededBy ?? ""), hops = 0; next && next.createdAt < at && hops < 16; hops++) { by = next; next = active(next) ? undefined : records.get(next.supersededBy ?? ""); }
+			return by ? (!active(by) && wentAt(by) < at && !by.supersededBy) || !hasWordsOf(by, q.statement) || (by.evidence!.at < at && saysElse(by, { words: line!.habit?.words, statement: q.statement, since: was?.since })) : !records.has(m.supersededBy ?? "") && wentAt(m) < at; };
+		const left = (scope: string) => { const there = (line!.habit?.cites ?? q.cites).flatMap((id) => saysStill(id, (one) => records.get(one)) ?? []).filter((m) => m.scope === scope);
+			return there.length > 0 && there.every((m) => active(m) ? saysElse(m, q) && m.evidence!.at < wentAt(line!) : before(m)); };
+		// Where it only went along with a record of theirs, in the project of that one alone (K115).
+		const along = line && past?.wentWith(line.id);
+		const held = (scope: string) => !was || ((was.applies === scope || (was.applies === GLOBAL && !was.except?.includes(scope))) && (along === undefined || along === scope) && !left(scope));
 		// A line that went with the record they put right went by that very act: its event is stamped a moment later.
 		const from = (m: DurableMemory) => m.evidence?.basis === "manual_correction" && line?.updatedAt === m.evidence.at ? m.evidence.at : turnedDownFrom(q);
-		return [...q.cites.map((id) => byId.get(id)), ...saying(q.statement)]
+		// Nor by words alike where the line rested on nothing they had said there, unless it has all the words of the line: that is a rule of its own.
+		const apart = (m: DurableMemory) => !hasWordsOf(m, q.statement) && was?.applies === GLOBAL && m.scope !== line!.scope && !(line!.habit?.cites ?? []).some((id) => records.get(id)?.scope === m.scope);
+		return [...q.cites.map((id) => byId.get(id)), ...saying(q.statement).filter((m) => !apart(m))]
 			.flatMap((m): [DurableMemory, string | undefined][] => m && ownerOf(m.scope) === q.owner && m !== line && !(line?.habit?.cites.includes(m.id) && saysElseThan(m, line)) && held(m.scope)
 				&& !((past?.broughtBackAt(m.id) ?? "") > (from(m) ?? "~")) ? [[m, from(m)]] : []);
 	});
@@ -580,11 +594,19 @@ export function turnedDownWith(state: HabitState, statements: readonly DurableMe
  * One that has not come in is always what its record is: when that one is gone or reads otherwise, it goes too, and is
  * made anew of what stands. None is made of a record an entry already speaks for, said outright or read by the check;
  * nor of one said, or made by their correction, before the person turned down a line with it (`turnedDownWith`); nor of
- * one that a line rested on when another took its place, unless they said it again after all the other rests on (F46). */
+ * one that a line rested on when another took its place, unless they said it again after all the other rests on (F46). What
+ * such a one had taken the place of does not come back with that (K43): a line rests on it no more (K107). */
 export function carryStated(state: HabitState, records: readonly DurableMemory[], byId: ReadonlyMap<string, DurableMemory>, notOwn: ReadonlySet<string>, book: DayBook, past?: Past): void {
-	const open = new Map(records.filter((m) => stated(m) && m.content.length <= MAX_CLAIM_CHARS).map((m) => [m.id, m]));
+	const down = new Set<string>(), open = new Map(records.filter((m) => stated(m) && m.content.length <= MAX_CLAIM_CHARS).map((m) => [m.id, m]));
 	for (const [m, from] of turnedDownWith(state, [...open.values()], byId, past))
-		if (!(from && Date.parse(m.evidence!.at) >= Date.parse(from) && saidSince(m, saidIn(m, notOwn), from, book))) open.delete(m.id);
+		if (!(from && Date.parse(m.evidence!.at) >= Date.parse(from) && saidSince(m, saidIn(m, notOwn), from, book))) { open.delete(m.id); down.add(m.id); }
+	for (const p of state.patterns.filter((one) => one.holds)) {
+		// Nor with one they said after what the check read there, and have taken back before it read that (K114).
+		const line = byId.get(habitId(p.owner, p.key)), gone = p.holds!.filter((id) => { const now = follow(id, byId).now, read = line?.habit?.holds?.[id];
+			return !!now && (down.has(now.id) || (!active(now) && read !== latest(now.id, { byId, notOwn }))); });
+		if (!gone.length) continue;
+		p.cites = p.cites.filter((id) => !gone.includes(id)); p.holds = p.holds!.filter((id) => !gone.includes(id)); if (!p.holds.length) delete p.holds;
+	}
 	for (const m of byId.values()) {
 		let by = m.habit && m.supersededBy ? byId.get(m.supersededBy) : undefined;
 		for (let hops = 0; by?.habit && by.supersededBy && byId.has(by.supersededBy) && hops < 16; hops++) by = byId.get(by.supersededBy);

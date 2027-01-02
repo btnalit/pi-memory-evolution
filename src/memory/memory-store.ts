@@ -30,7 +30,7 @@ import { CJK, halvesOf } from './halves.ts';
 import { changeOfMind, MAX_CHANGE_CHARS, statedIn, withoutPasted } from './learning.ts';
 import { dayBook, type SourceDay } from './data-days.ts';
 import { appliesHere, endOf, takenBack } from './resident.ts';
-import { cannotBeSame, draftsOf, onlyPasted, sameWords, saidAgain, saidOnlyOf, saysNoMore, saysNothing, settledOn, stillSaid, withoutRefused, type Refused, type Since, type Typed } from './refused.ts';
+import { cannotBeSame, draftsOf, hasWordsOf, onlyPasted, sameWords, saidAgain, saidOnlyOf, sayingIt, saysNoMore, saysNothing, settledOn, stillSaid, withoutRefused, type Refused, type Since, type Typed } from './refused.ts';
 import { addHostTotals, parseHostTotals, type HostTotals } from './host-counts.ts';
 import { parseProgramMessages, programMessagesText, withProgramMessage, type ProgramMessages } from './program-messages.ts';
 import { copiesIn, KEPT_METADATA, KEPT_TABLES, Overtaken, parseEraseMark, type Erased, type EraseMark } from './erase.ts';
@@ -362,6 +362,8 @@ const claimId = (scope: string, kind: MemoryKind, content: string) => fingerprin
 /** One transactional database: no cross-file commits, process locks or replay scans. */
 export class MemoryStore {
 	private db: Database;
+	/** What records said before the person put them right (`putRight`), and the last event that was read for it. */
+	private saidBefore: { row: number; id: string; texts: Map<string, string[]> } | undefined;
 	private cache = new Map<string, { version: number; memories: DurableMemory[]; frozen?: ReadonlyMap<string, Readonly<DurableMemory>> }>();
 	readonly stateDir: string;
 	readonly policy: RoutingPolicy;
@@ -642,7 +644,7 @@ export class MemoryStore {
 				return counted;
 			});
 		} catch { throw new CommandError("The memory could not be erased; nothing was deleted. Try again"); }
-		finally { this.db.exec(`PRAGMA secure_delete=${secure ? 'ON' : 'OFF'}`); }
+		finally { this.saidBefore = undefined; this.db.exec(`PRAGMA secure_delete=${secure ? 'ON' : 'OFF'}`); }
 		forgetFeatures();
 		return { ...done, scrubbed: this.scrub(id), files: copiesIn(this.stateDir) };
 	}
@@ -2278,7 +2280,7 @@ export class MemoryStore {
 		const records = this.readMemories(), byId = new Map(records.map((m) => [m.id, m]));
 		const out = onProbe(this.profileState().state, (id) => byId.get(id));
 		const notOwn = scope === undefined ? new Set<string>() : this.notOwnSessions(), disowned = scope === undefined ? new Map<string, string>() : this.disownedSessions();
-		return records.filter((m) => member(m) && (scope === undefined || (appliesHere(m, scope) && !takenBack(m, (id) => byId.get(id), notOwn, disowned, scope, records))))
+		return records.filter((m) => member(m) && (scope === undefined || (appliesHere(m, scope) && !takenBack(m, (id) => byId.get(id), notOwn, disowned, scope, records, (id) => this.putRight(id)))))
 			.sort((a, b) => (a.profile!.basis === b.profile!.basis ? 0 : a.profile!.basis === "explicit" ? -1 : 1) || (b.habit?.sessions ?? 0) - (a.habit?.sessions ?? 0) || (a.id < b.id ? -1 : 1))
 			.map((memory) => ({ memory, probing: out.has(memory.id) }));
 	}
@@ -2368,14 +2370,13 @@ export class MemoryStore {
 	}
 	/** The newest event at selection time: the next run's "new material" counts from here. */
 	historyWatermark(): number { return Number(this.db.prepare("SELECT COALESCE(MAX(rowid),0) AS n FROM events").get()!.n); }
-	/** Of `ids`, those the person changed after `watermark` (a `historyWatermark()`): forgot, corrected,
+	/** The records the person changed after `watermark` (a `historyWatermark()`): forgot, corrected,
 	 * undid a version or change of, by their own command. The resident block (resident.ts) takes a line
 	 * out for these only; dreaming's and learning's changes wait for the next session. */
-	changedByPersonSince(watermark: number, ids: Iterable<string>): Set<string> {
-		const wanted = new Set(ids), found = new Set<string>();
-		if (!wanted.size) return found;
+	changedByPersonSince(watermark: number): Set<string> {
+		const found = new Set<string>();
 		for (const row of this.db.prepare("SELECT data FROM events WHERE rowid>? AND json_extract(data,'$.actor')='manual'").all(watermark))
-			for (const m of (JSON.parse(String(row.data)) as Event).after ?? []) if (m?.id && wanted.has(m.id)) found.add(m.id);
+			for (const m of (JSON.parse(String(row.data)) as Event).after ?? []) if (m?.id) found.add(m.id);
 		return found;
 	}
 	/** Closes a run's row. False, and nothing written, when the row is gone: the memory was erased while it ran.
@@ -2590,8 +2591,12 @@ export class MemoryStore {
 	 * as the check has said twice that they say the same. Not what says only a part of it, and something else. `within`: in that project alone. */
 	private under(line: DurableMemory, within?: string): DurableMemory[] {
 		if (!member(line)) return [];
-		const { applies, basis, except } = line.profile!, part = new Set(parseHabitState(this.habitState())?.patterns.find((p) => habitId(p.owner, p.key) === line.id)?.check?.part);
-		const says = (m: DurableMemory) => basis === "explicit" && line.habit!.cites.includes(m.id) && ownWords(m) && !m.notMine && m.layer !== "pinned" && !saysElseThan(m, line)
+		const { applies, basis, except } = line.profile!, pattern = parseHabitState(this.habitState())?.patterns.find((p) => habitId(p.owner, p.key) === line.id), part = new Set(pattern?.check?.part);
+		// The line is written anew with a version only: what the check has found to say it since is in its pattern (K103).
+		const cites = new Set([...line.habit!.cites, ...(pattern?.cites ?? []).filter((id) => pattern!.check?.heard?.includes(id))]);
+		// One of those put right to something else and back again, or said again in other words since, is the same by its words (K118).
+		const now = new Set([...cites].map((id) => endOf(id, (one) => this.get(one))?.id)), same = (m: DurableMemory) => hasWordsOf(m, line.content) && sayingIt([m])(line.content).length > 0;
+		const says = (m: DurableMemory) => basis === "explicit" && ownWords(m) && !m.notMine && m.layer !== "pinned" && ((cites.has(m.id) && !saysElseThan(m, line)) || (now.has(m.id) && same(m)))
 			&& ![m.evidence!.sourceId, sessionOfSource(m.evidence!.sourceId), ...seenOf(m).map(([session]) => session)].some((session) => session && part.has(session));
 		return this.readMemories(within).filter((m) => m.id !== line.id && active(m) && !m.habit && ownerOf(m.scope) === ownerOf(line.scope) && (applies === "global" ? !except?.includes(m.scope) : m.scope === applies)
 			&& (fingerprint(m.content) === fingerprint(line.content) || says(m)));
@@ -2816,15 +2821,33 @@ export class MemoryStore {
 		const last = this.memoryHistory(id, 50).find((event) => { const i = event.after.findIndex((m) => m.id === id); return standing(event.after[i]) < standing(event.before[i]); });
 		return last?.kind && last.kind !== "profile_undo" ? undefined : last?.at;
 	}
-	/** What a record said each time the person put it right, in `memoryHistory`. */
-	putRight(id: string): string[] {
-		return this.memoryHistory(id, 50).flatMap((event) => { const i = event.after.findIndex((m) => m.id === id), was = event.before[i];
-			return event.reason === "correct" && was && was.content !== event.after[i]!.content ? [was.content] : []; });
+	/** What a record said each time the person put it right. Asked for at every recall, so the history is read once, and then only what is new in it. */
+	putRight(id: string): readonly string[] {
+		const last = this.db.prepare("SELECT rowid AS n,id FROM events ORDER BY rowid DESC LIMIT 1").get(), at = { row: Number(last?.n ?? 0), id: String(last?.id ?? "") };
+		let read = this.saidBefore;
+		// Erased since, or read within a write that was taken back: another event stands there now.
+		if (!read || (read.id !== at.id && this.db.prepare("SELECT id FROM events WHERE rowid=?").get(read.row)?.id !== read.id)) read = { row: 0, id: "", texts: new Map() };
+		if (read.id !== at.id) {
+			for (const row of this.db.prepare("SELECT id,scope,data FROM events WHERE rowid>? AND json_extract(data,'$.reason')='correct' ORDER BY rowid").all(read.row)) {
+				const event = parseEvent(row.data, row.id, row.scope);
+				for (const [i, m] of event.after.entries()) { const was = event.before[i]; if (was && was.content !== m.content) read.texts.set(m.id, [...read.texts.get(m.id) ?? [], was.content]); }
+			}
+			this.saidBefore = { ...at, texts: read.texts };
+		}
+		return read.texts.get(id) ?? [];
 	}
 	/** When the person last brought a record back with an undo: by that they say it again (K89). */
 	broughtBackAt(id: string): string | undefined {
 		const live = (m: DurableMemory | null | undefined) => !!m && active(m);
-		return this.memoryHistory(id, 50).find((event) => { const i = event.after.findIndex((m) => m.id === id); return !!undidBy(event.reason) && live(event.after[i]) && !live(event.before[i]); })?.at;
+		return this.memoryHistory(id, 50).find((event) => { const i = event.after.findIndex((m) => m.id === id); return !!undidBy(event.reason) && live(event.after[i]) && (!live(event.before[i]) || event.before[i]!.content !== event.after[i]!.content); })?.at;
+	}
+	/** Where the person forgot or put right a record of theirs, when a line in the same words went along with it: that was no word on the line
+	 * (K115). Undefined when they did it to the line itself, or it went otherwise. */
+	wentWith(id: string): string | undefined {
+		for (const event of this.memoryHistory(id, 50)) {
+			const i = event.after.findIndex((m) => m.id === id);
+			if (event.before[i] && active(event.before[i]!) && !active(event.after[i]!)) return (event.reason === "forget" || event.reason === "correct") && event.after.at(-1)!.id !== id ? event.scope : undefined;
+		}
 	}
 	/** How a record that is no line of the profile any more was last in it: a correction takes that off, as it does `habit` (K93). */
 	profileBefore(id: string): Profile | undefined {
@@ -2883,8 +2906,8 @@ export class MemoryStore {
 					const text = this.textIn(was), read = !live(m) || (typed(m) && !typed(was));
 					(gone.get(text) ?? gone.set(text, []).get(text)!).push({ was, at: Date.parse(event.at), row: Number(row.n), event: event.id, read, ...(all ? { all } : {}), ...(live(m) ? { inPlace: true as const } : {}), ...(undoing ? { undid: undoing } : {}) });
 				}
-				if (live(m)) gone.delete(this.textIn(m));
 				if (live(m) && typed(m)) put.add(`${event.id}\n${this.textIn(m)}`);
+				if (live(m)) gone.delete(this.textIn(m));
 				// One that was only on record is back there, and what they did to it before still holds.
 				else if (undoing && was?.status === "forgotten" && m.status !== "forgotten") keep(this.textIn(m), (g) => g.event !== undoing);
 			});

@@ -866,7 +866,7 @@ test('a statement the person turned down with two lines is read from the later t
 	const rule = 'Ship on Tuesday', at = (day: number) => `${DAY(day)}T10:00:00.000Z`;
 	const m = record(rule, 'a', 1, { createdAt: at(1), sourceEntryId: 'user:b:9', evidence: { basis: 'user_statement', method: 'model', sourceId: 'user:b:9', at: at(9) }, seen: [['a', DAY(1)], ['b', DAY(9)]] });
 	const messages = [{ id: 'user:a:1', at: at(1), content: 'Ship on Tuesday, always.' }, { id: 'user:a:5', at: at(5), content: 'Ship on Tuesday as well.' }];
-	const store = { dreamEdits: () => [], textsTurnedDown: () => () => false, broughtBackAt: () => undefined, profileBefore: () => undefined, rewordsRule: () => false, quotable: () => () => true, sourceContent: (id: string) => ({ content: messages.find((x) => x.id === id)?.content ?? 'Ship on Tuesday, I said.' }),
+	const store = { dreamEdits: () => [], textsTurnedDown: () => () => false, broughtBackAt: () => undefined, profileBefore: () => undefined, wentWith: () => undefined, rewordsRule: () => false, quotable: () => () => true, sourceContent: (id: string) => ({ content: messages.find((x) => x.id === id)?.content ?? 'Ship on Tuesday, I said.' }),
 		typedIn: () => (session: string) => messages.filter((x) => x.id.startsWith(`user:${session}:`)) } as unknown as Parameters<typeof entryCall>[0];
 	const off = (day: number): Pattern => ({ key: `k${n++}`, owner: 'local', statement: 'Ship early in the week', cites: [m.id], state: 'dismissed', dismissedAt: at(day) });
 	const shown = (...days: number[]) => { const p = asked(rule, [m], {}, { own: true }); const c = { state: { patterns: [...days.map(off), p.pattern] } as never, byId: new Map([[m.id, m]]), notOwn: new Set<string>(), book };

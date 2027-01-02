@@ -295,6 +295,36 @@ test('within the session a line leaves at once when the person forgets it; nothi
 	} finally { await f.close(); }
 });
 
+test('within the session a line for everywhere leaves at once when the person turns down here what it says, though it does not rest on that (K104)', async () => {
+	for (const act of ['forget', 'correct'] as const) {
+		const f = await load({ habits: true, resident: true }), say = (s: MemoryStore, scope: string, content: string, daysAgo: number) => {
+			const id = `user:${scope.at(-1)}${daysAgo}:1`;
+			s.capture({ id, scope, kind: 'user', content: `From now on: ${content}`, createdAt: ago(daysAgo) });
+			s.finishEvolution(s.beginEvolution(id)!, [{ kind: 'preference', content }], 'model');
+			return s.readMemories(scope).find((m) => m.content === content && !m.habit)!.id;
+		};
+		try {
+			// The check says of the second that it is the first again, so the two make one line for everywhere.
+			const complete: CompleteMemory = async (ctx, system, input, ...rest) => {
+				const reply = await grouping([CHECK, SAID_PNPM])(ctx, system, input, ...rest);
+				if (system !== ENTRY_PROMPT) return reply;
+				const { candidates } = JSON.parse(reply.text) as { candidates: { id: string; same: string | null }[] };
+				return { ...reply, text: JSON.stringify({ candidates: candidates.map((c, i) => ({ ...c, same: i ? candidates[0]!.id : c.same })) }) };
+			};
+			await f.store(async (s) => {
+				say(s, '/elsewhere/x', RULE, 3); say(s, '/elsewhere/y', RULE, 2);
+				await runDream(s, host, AbortSignal.timeout(5000), { policy: { ...DEFAULT_DREAM_POLICY, resident: false }, manual: true, complete });
+			});
+			assert.match((await f.prompt('hello'))!, /^- Always use pnpm for installs\. \(stated /mu, 'fixture: said in two other projects, so it applies here');
+			const id = await f.store((s) => say(s, f.project, 'Installs are always done with pnpm.', 0));
+			assert.match((await f.prompt('hello again'))!, /Always use pnpm/u);
+			await f.run(act === 'forget' ? `forget ${id}` : `correct ${id} Installs are always done with bun.`);
+			assert.doesNotMatch((await f.prompt('and again'))!, /Always use pnpm/u, act);
+			await f.store((s) => assert.ok(s.readMemories().some((m) => m.profile && m.content === RULE && m.status === 'provisional'), 'it goes on elsewhere'));
+		} finally { await f.close(); }
+	}
+});
+
 test('a host: off unless it turns it on; with onDigest, never in the system prompt; its filter is asked each prompt', async () => {
 	const f = await load(undefined, { policy: { dream: { habits: true } } });
 	try { assert.equal(await f.prompt('hello'), undefined, 'resident off by default for a host'); } finally { await f.close(); }

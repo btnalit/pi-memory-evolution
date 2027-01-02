@@ -197,7 +197,9 @@ try {
 		assert.equal(byId.get(ids.plain).content, 'Run the full test suite before a PR.');
 		await runDream(s, { model: { provider: 'fake', id: 'model' } }, AbortSignal.timeout(10_000), { policy: { ...DEFAULT_DREAM_POLICY, habits: true }, manual: true,
 			complete: async (_ctx, system, input) => ({ model: 'fake/model', text: system === ENTRY_PROMPT ? passEntries(input) : JSON.stringify({ operations: [], patterns: [], single: [] }) }) });
-		assert.deepEqual(s.readMemories().filter((m) => m.profile?.basis === 'explicit' && m.status !== 'forgotten').map((m) => m.content).sort(), Object.values(RULES).sort(), 'and the other one comes in here; the settled one is not asked about again');
+		assert.deepEqual(s.readMemories().filter((m) => m.profile?.basis === 'explicit' && m.status !== 'forgotten').map((m) => m.content).sort(),
+			[...Object.values(RULES), 'Run the full test suite before a PR.', 'Squash fixups into their commits before merging.'].sort(),
+			'and the other one comes in here, with what the person put right under the old release (K87); the settled one is not asked about again');
 		assert.equal(s.readMemories().find((m) => m.id === ids.habit).status, 'forgotten', 'the habit forgotten there is not written again');
 		assert.equal(s.erase().scrubbed, true);
 		s.addHostCounts({ counts: { onDigestTimeout: { n: 2, last: Date.now() } }, dropped: { reserved: ['cookie'], present: [], tooLong: [] } });

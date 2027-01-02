@@ -511,7 +511,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 	const stillSaidOf = (memories: DurableMemory[], scope: string): DurableMemory[] => {
 		if (!memories.some((m) => m.habit)) return memories;
 		const byId = new Map(memories.map((m) => [m.id, m])), store = getStore(), notOwn = store.notOwnSessions(), disowned = store.disownedSessions();
-		return memories.filter((m) => !m.habit || !takenBack(m, (id) => byId.get(id), notOwn, disowned, scope, memories));
+		return memories.filter((m) => !m.habit || !takenBack(m, (id) => byId.get(id), notOwn, disowned, scope, memories, (id) => store.putRight(id)));
 	};
 	/** Every record, and the ones the agent may see for one use: all of them, unless the host filters. */
 	const visible = (use: "digest" | "recall", ctx: ExtensionContext): { all: DurableMemory[]; shown: DurableMemory[] } => {
@@ -555,7 +555,7 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			const since = store.historyWatermark(), records = store.readMemories();
 			const byId = new Map(records.map((m) => [m.id, m]));
 			const probing = probe ? new Set(onProbe(store.profileState().state, (id) => byId.get(id)).keys()) : undefined;
-			const rows = residentRows({ records, scope: scopeOf(ctx), notOwn: store.notOwnSessions(), disowned: store.disownedSessions(), ...(probing ? { probing } : {}) });
+			const rows = residentRows({ records, scope: scopeOf(ctx), notOwn: store.notOwnSessions(), disowned: store.disownedSessions(), putRight: (id) => store.putRight(id), ...(probing ? { probing } : {}) });
 			// What the block shows is written down before it is shown (F17 convention 1): in this session a
 			// summary's word for one of its lines counts only with the person's own. If that cannot be written,
 			// the session gets no block (the catch below), never an untraced one.
@@ -623,8 +623,10 @@ export default async function memoryEvolution(pi: ExtensionAPI, dependencies: Me
 			if (!blockOn(policy, blockPlaced, hasTurns(ctx))) entry.rows = [];
 			else {
 				const store = getStore();
-				const touched = store.changedByPersonSince(entry.since, entry.rows.map((r) => r.id));
-				const dropped = residentDropped(entry.rows, (id) => store.memory(id), touched, scopeOf(ctx), store.notOwnSessions(), store.disownedSessions());
+				const touched = store.changedByPersonSince(entry.since), scope = scopeOf(ctx);
+				// What is filed here matters only where the person changed some of it.
+				const here = [...touched].some((id) => { const m = store.memory(id); return m && !m.habit && m.scope === scope; }) ? store.readMemories(scope) : [];
+				const dropped = residentDropped(entry.rows, (id) => store.memory(id), touched, scope, store.notOwnSessions(), store.disownedSessions(), here, (id) => store.putRight(id));
 				if (dropped.size) entry.rows = entry.rows.filter((r) => !dropped.has(r.id));
 			}
 		}

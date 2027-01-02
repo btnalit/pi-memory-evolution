@@ -10,7 +10,7 @@ import { quotedIn } from "./quality.ts";
 import { folded, sessionOfSource } from "./seen.ts";
 import { CJK, SMALL, halvesOf, saysNoTo } from "./halves.ts";
 import { appliesOf, GLOBAL, type Applies, type DayBook } from "./data-days.ts";
-import { enough, fold, follow, habitId, HABIT_KINDS, heardOf, isCandidate, latest, CHECK_REST_MS, MAX_CHECK_FAILURES, ownerOf, sessionDays, stated, tidyCheck, turnedDownFrom, turnedDownWith, VOTES, wholly, type Check, type HabitState, type Pattern } from "./patterns.ts";
+import { enough, fold, follow, habitId, HABIT_KINDS, heardOf, isCandidate, latest, CHECK_REST_MS, MAX_CHECK_FAILURES, ownerOf, sessionDays, stated, tidyCheck, turnedDownFrom, turnedDownWith, VOTES, wholly, type Check, type HabitState, type Pattern, type Replacing } from "./patterns.ts";
 import { member, type Asked } from "./profile.ts";
 import { lineage, originalsOf, type Original } from "./originals.ts";
 
@@ -169,7 +169,7 @@ export function testimony(statement: string, sessions: ReadonlyMap<string, strin
 
 /** A line in the profile, as the check is shown it. `gave`, which it is not shown: the person's own statements that learning put in the
  * place of a record the line rests on (`splitReplaced`). */
-export interface EntryLine { key: string; statement: string; applies: Applies; last?: string; gave?: string[] }
+export interface EntryLine { key: string; statement: string; applies: Applies; last?: string; /** And in each project, of one for everywhere. */ lastIn?: ReadonlyMap<string, string>; gave?: string[] }
 /** What was sent of one candidate. `silent`: its sessions with nothing to show for it. `unshown`: the person's own
  * records there was no room for: neither judged nor counted as heard, as with every other session left out. */
 interface Sent { asked: Asked; rows: Map<string, Testimony>; silent: string[]; unshown: string[] }
@@ -330,7 +330,9 @@ function judge(v: Record<string, unknown> | undefined, asked: Asked, rows: Map<s
 	if (same === null || instance === null) return "names a line it was not shown";
 	// A line said again after everything that says the new one was not given up for it, whatever the reply reads.
 	const latest = [...rows.values()].filter((r) => states.has(r.session)).map((r) => r.day).sort().at(-1);
-	const replaces = named.filter((x) => latest !== undefined && latest >= (call.entries.get(x)!.last ?? ""));
+	// What holds in one project goes by what was said there: said again in another, the line stays in that one (K86).
+	const lastOf = (x: string) => { const line = call.entries.get(x)!, where = asked.count.applies; return (line.lastIn && where !== GLOBAL ? line.lastIn.get(where) : line.last) ?? ""; };
+	const replaces = named.filter((x) => latest !== undefined && latest >= lastOf(x));
 	const quote = typeof v.says === "string" && v.says.trim() ? v.says.trim() : undefined;
 	const found = quote ? [...rows.values()].filter((r) => r.message && states.has(r.session) && quotedIn(quote, [r.message])) : [];
 	const quoting = found.find((r) => aboutLine(quote!, r.message!, statement)), from = quoting ?? changed;
@@ -348,7 +350,7 @@ export interface Counting { state: HabitState; byId: ReadonlyMap<string, Durable
 const daysOf = (p: Pattern, c: Counting, counted: boolean): Map<string, string> =>
 	sessionDays(p.cites, p.owner, c.byId, c.notOwn, c.book, undefined, { ...(p.holds ? { holds: p.holds } : {}), ...(p.words ? { words: p.words } : {}), ...(counted && p.check ? { check: p.check } : {}) });
 
-type Read = Pick<MemoryStore, "dreamEdits" | "textsTurnedDown" | "quotable" | "quotedOnly" | "sourceContent" | "typedIn" | "broughtBackAt" | "profileBefore" | "rewordsRule">;
+type Read = Pick<MemoryStore, "dreamEdits" | "textsTurnedDown" | "quotable" | "quotedOnly" | "sourceContent" | "typedIn" | "broughtBackAt" | "profileBefore" | "wentWith" | "rewordsRule">;
 /** The records a pattern cites, as they stand now. */
 const standingOf = (p: Pattern, c: Counting): DurableMemory[] => [...new Map(p.cites.map((id) => follow(id, c.byId, p.holds).now).filter((m): m is DurableMemory => !!m && active(m)).map((m) => [m.id, m])).values()];
 /** What each session said for each of `asked`, read from the store: its history once, for the records dreaming changed
@@ -405,7 +407,9 @@ export function entryCall(store: Read, asked: readonly Asked[], c: Counting, asi
 		const settled = !p.state && p.check?.says && isCandidate(p, c.byId) ? { statement: p.statement, applies: appliesOf(standingOf(p, c).map((r) => r.scope)) } : undefined;
 		const line = entry ?? settled, last = line && [...daysOf(p, c, true).values()].sort().at(-1);
 		const gave = (p.holds ?? []).flatMap((id) => follow(id, c.byId).now?.id ?? []);
-		return line ? [{ key: p.key, ...line, ...(last ? { last } : {}), ...(gave.length ? { gave } : {}) }] : [];
+		const places = line?.applies === GLOBAL ? [...new Set(p.cites.flatMap((id) => follow(id, c.byId, p.holds).now?.scope ?? []))] : [];
+		const lastIn = new Map(places.flatMap((scope): [string, string][] => { const day = [...daysOf({ ...p, cites: p.cites.filter((id) => follow(id, c.byId, p.holds).now?.scope === scope) }, c, true).values()].sort().at(-1); return day ? [[scope, day]] : []; }));
+		return line ? [{ key: p.key, ...line, ...(last ? { last } : {}), ...(places.length ? { lastIn } : {}), ...(gave.length ? { gave } : {}) }] : [];
 	});
 	const call = entryInput(evidence, lines);
 	return call.candidates.size ? { ...call, quoted, parts } : undefined;
@@ -414,7 +418,7 @@ export function entryCall(store: Read, asked: readonly Asked[], c: Counting, asi
 export interface Settling extends Counting {
 	/** The claims of replacements (older key → the newer), the older records whose claim holds, and the patterns
 	 * said outright: what `planProfile` is given next. */
-	replaced: Map<string, { owner: string; by: string }>;
+	replaced: Map<string, Replacing>;
 	confirmed: Set<string>;
 	lasting: Set<string>;
 	aside: (why: string) => void;
@@ -532,7 +536,8 @@ export function settleEntries(call: EntryInput, verdicts: ReadonlyMap<string, Ve
 			if (key === heir.key) { s.replaced.delete(key); continue; }
 			if (replaces.has(key)) {
 				if (heir.check?.claims) delete heir.check.claims[key];
-				s.replaced.set(key, { owner: p.owner, by: heir.key }); s.confirmed.add(habitId(p.owner, key));
+				const was = s.confirmed.has(habitId(p.owner, key)) ? s.replaced.get(key) : undefined, beside = was ? [...was.beside ?? [], was.by].filter((by) => by !== heir.key) : [];
+				s.replaced.set(key, { owner: p.owner, by: heir.key, ...(beside.length ? { beside } : {}) }); s.confirmed.add(habitId(p.owner, key));
 			} else {
 				// The claim stays with the pattern, judged on these sessions: it is asked again when another one says it.
 				if (heir === p) c.claims = { ...c.claims, [key]: [...asked.count.said.keys()] }; else s.replaced.delete(key);
@@ -576,14 +581,17 @@ function join(p: Pattern, into: Pattern, v: Verdict, s: Settling): void {
 	if (p.own && v.says) { to.says = v.says; s.lasting.add(into.key); }
 	// The statement the person made since says it again: the record it took the place of has gone into it.
 	if (into.holds) into.holds = into.holds.filter((id) => {
-		const by = s.byId.get(id)?.supersededBy, now = by ? s.byId.get(by) : undefined;
+		const now = follow(id, s.byId).now;
 		// Put right, they said it by that, in no session.
 		return !(now && p.cites.includes(now.id) && [sessionOfSource(now.sourceEntryId), now.evidence?.sourceId].some((said) => c.yes?.includes(said ?? "")));
 	});
 	if (!into.holds?.length) delete into.holds;
 	s.lasting.delete(p.key);
 	s.state.patterns = s.state.patterns.filter((q) => q !== p);
-	for (const [older, r] of s.replaced) if (r.by === p.key) { if (older === into.key) s.replaced.delete(older); else r.by = into.key; }
+	for (const [older, r] of s.replaced) {
+		if (r.beside) r.beside = r.beside.map((by) => by === p.key ? into.key : by).filter((by) => by !== older);
+		if (r.by === p.key) { if (older === into.key) s.replaced.delete(older); else r.by = into.key; }
+	}
 }
 
 /** Whether no answer could change anything, so none is asked for: no session can be shown for it, or with every one

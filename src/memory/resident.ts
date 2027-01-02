@@ -46,11 +46,15 @@ export interface ResidentInput {
 	notOwn: ReadonlySet<string>;
 	/** `MemoryStore.disownedSessions()`: session → when the person disowned it. */
 	disowned: ReadonlyMap<string, string>;
+	/** `MemoryStore.putRight`. */
+	putRight?: PutRight;
 	/** Inferred members taken out for a version to see whether they come back (T8). */
 	probing?: ReadonlySet<string>;
 }
 
 type Lookup = (id: string) => DurableMemory | undefined;
+/** What a record said before the person put it right (`MemoryStore.putRight`). */
+type PutRight = (id: string) => readonly string[];
 
 /** Whether the resident block is on: the one test for it in the whole system (T7 convention 7, F13). The
  * block goes into the prompt, the dream marks the habits in it, and the probe counts and takes members out
@@ -91,8 +95,8 @@ function allTaken(m: DurableMemory, rests: readonly DurableMemory[], get: Lookup
  *
  * With `scope`, also one that applies everywhere but does not hold in that project: they turned down there all they had
  * said of it there (K86), before dreaming last went over it (`Profile.except`) or since, also in a record the line does not
- * rest on, among `others`. It goes on holding elsewhere. */
-export function takenBack(m: DurableMemory, get: Lookup, notOwn: ReadonlySet<string>, disowned: ReadonlyMap<string, string>, scope?: string, others: readonly DurableMemory[] = []): boolean {
+ * rest on, among `others`, or what they put right in one (`putRight`). It goes on holding elsewhere. */
+export function takenBack(m: DurableMemory, get: Lookup, notOwn: ReadonlySet<string>, disowned: ReadonlyMap<string, string>, scope?: string, others: readonly DurableMemory[] = [], putRight?: PutRight): boolean {
 	const cites = m.habit?.cites ?? [], rests = cites.map((id) => saysStill(id, get)).filter((r): r is DurableMemory => !!r);
 	if (m.profile?.basis === "explicit" ? allTaken(m, rests.filter((r) => ownWords(r) || saysElseThan(r, m)), get, notOwn, disowned) : allTaken(m, rests, get, notOwn, disowned)) return true;
 	if (scope !== undefined && m.profile?.applies === GLOBAL && isPathScope(scope)) {
@@ -100,9 +104,10 @@ export function takenBack(m: DurableMemory, get: Lookup, notOwn: ReadonlySet<str
 		if (m.profile.except?.includes(scope) || allTaken(m, there, get, notOwn, disowned)) return true;
 		if (!there.length) {
 			const said = others.filter((r) => r.scope === scope && !r.habit), since = m.profile.since;
-			const gone = said.flatMap((r) => !inUse(r) ? r.updatedAt > since && allTaken(m, [r], get, notOwn, disowned) && saysStill(r.id, get) === r ? [r] : []
-				// Put right there, and maybe said again since: only its very words are kept with it.
-				: stated(r) && r.evidence!.at > since && r.suppressedHashes?.includes(fingerprint(m.content)) ? [{ ...r, content: m.content }] : []);
+			const gone = said.flatMap((r) => !inUse(r) ? r.updatedAt > since && allTaken(m, [r], get, notOwn, disowned) && saysStill(r.id, get)?.id === r.id ? [r] : []
+				// Put right there, also where they said it again since: what it said before. The record itself has only the marks of it.
+				: stated(r) && r.evidence!.at > since && r.suppressedHashes?.length ? (putRight?.(r.id) ?? (r.suppressedHashes.includes(fingerprint(m.content)) ? [m.content] : []))
+					.filter((content) => content !== r.content).map((content) => ({ ...r, content })) : []);
 			if (gone.length && turnedDownThere(m, gone, said.filter(inUse))) return true;
 		}
 	}
@@ -144,7 +149,7 @@ export function residentRows(input: ResidentInput): ResidentRow[] {
 	const byId = new Map(input.records.map((m) => [m.id, m]));
 	const get: Lookup = (id) => byId.get(id);
 	const candidates = input.records.filter((m) => member(m) && !awaiting(m) && appliesHere(m, input.scope) && !input.probing?.has(m.id)
-		&& !takenBack(m, get, input.notOwn, input.disowned, input.scope, input.records));
+		&& !takenBack(m, get, input.notOwn, input.disowned, input.scope, input.records, input.putRight));
 	const explicit = (m: DurableMemory) => (m.profile!.basis === "explicit" ? 0 : 1);
 	candidates.sort((a, b) => explicit(a) - explicit(b) || (b.habit?.sessions ?? 0) - (a.habit?.sessions ?? 0)
 		|| Date.parse(b.habit?.lastAt ?? "") - Date.parse(a.habit?.lastAt ?? "") || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -169,15 +174,16 @@ export function residentRows(input: ResidentInput): ResidentRow[] {
 
 /** The lines the person has turned down since the block was put together (convention 3): a record they
  * changed since (`touched`: forget, correct, undoing its version) that is no longer a member or no longer
- * applies here; or one they have taken back all of. A line dreaming took out between
- * versions stays until the next session. */
+ * applies here; or one they have taken back all of, here or everywhere (`others`: what is filed here). An inferred line that
+ * dreaming took out stays until the next session; one said outright leaves the profile only by what they did or said. */
 export function residentDropped(rows: readonly ResidentRow[], get: Lookup, touched: ReadonlySet<string>, scope: string,
-	notOwn: ReadonlySet<string>, disowned: ReadonlyMap<string, string>): Set<string> {
-	const dropped = new Set<string>(), others = [...touched].map(get).filter((r): r is DurableMemory => !!r);
+	notOwn: ReadonlySet<string>, disowned: ReadonlyMap<string, string>, others: readonly DurableMemory[] = [], putRight?: PutRight): Set<string> {
+	const dropped = new Set<string>();
 	for (const row of rows) {
 		const m = get(row.id);
-		if (touched.has(row.id) && (!m || !member(m) || !appliesHere(m, scope))) dropped.add(row.id);
-		else if (m && takenBack(m, get, notOwn, disowned, scope, others)) dropped.add(row.id);
+		// One said outright, whether dreaming has been by since or not.
+		if ((row.stated || touched.has(row.id)) && (!m || !member(m) || !appliesHere(m, scope))) dropped.add(row.id);
+		else if (m && takenBack(m, get, notOwn, disowned, scope, others, putRight)) dropped.add(row.id);
 	}
 	return dropped;
 }

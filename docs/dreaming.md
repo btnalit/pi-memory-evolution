@@ -925,7 +925,8 @@ put right since, or whose correction they took back, no longer holds the line. A
 
 What the person does to the line itself they do wherever it holds, as they named no project, and nowhere else: a line filed in a
 project where it does not hold any more is turned down or put right in the one where it does, and a statement of theirs in another
-project, which no run had read yet, comes in for that one. Forgotten, corrected or marked wrong, the records that say the line go
+project, which no run had read yet, comes in for that one. Of a line for everywhere such a statement counts as the same, and comes in no
+more, when it has all the words of the line; otherwise it is a rule of its own. Forgotten, corrected or marked wrong, the records that say the line go
 with it, or say the new words, in each project it holds in: of a line they laid down their own words that it rests on, however
 they put it, as the check has said twice that they say the same; of an inferred one only the records in its very words. What the
 check found to say only a part of it stays, and so does a pinned record in other words. The reply names each that went and each
@@ -1064,8 +1065,9 @@ bytes, its label included. The block is put together at a session's first prompt
 empty prompt included, so the front of the prompt stays the same and can be cached. Within the
 session a line only leaves: at once when the person forgets, corrects or undoes it, or takes back
 all the words one said outright rests on, or the last of the records an inferred one was found in. Such a line is not in the
-digest either, nor found by recall. A member a version took out or added shows from the next
-session. Turning `habits` or `resident` off empties the block from the next prompt for the rest of
+digest either, nor found by recall. One said outright also leaves at once when dreaming took it out, as it does so only for
+what the person said or did since. An inferred member a version took out stays until the next session, and what a version
+added shows from then. Turning `habits` or `resident` off empties the block from the next prompt for the rest of
 the session; turning it on waits for the next session.
 
 One said outright is in the block as soon as it is in the profile. An inferred one waits: it is in the profile, and

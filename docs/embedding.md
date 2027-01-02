@@ -344,7 +344,7 @@ called, with `text` undefined. A host that gives `onDigest` and no `onResident` 
 
 Each call gives the block as it is to stand now, not what changed, so a host that missed one is right again at
 the next prompt. The block is put together at a session's first prompt. Within the session lines only
-leave it: one the person forgets, corrects or undoes is gone at the next prompt. The host's `filter` is asked
+leave it: one the person forgets, corrects, undoes or, said outright, has since said otherwise is gone at the next prompt. The host's `filter` is asked
 about each line on every prompt, and a line it hides comes back when it no longer does. A new
 version of the profile and the [probe](dreaming.md#phase-3--habits) show from the next session on. When the
 block cannot be read, `text` is undefined for that prompt, because an earlier text may hold a line the

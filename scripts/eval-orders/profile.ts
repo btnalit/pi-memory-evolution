@@ -68,7 +68,7 @@ export async function playProfile(order: readonly string[], { same, named, each,
 	const pass = (hours: number) => mock.timers.setTime(clock += hours * HOUR), iso = (at: number) => new Date(at).toISOString();
 	const inUse = () => store.readMemories().filter((m) => m.status === "provisional" || m.status === "confirmed");
 	/** What a session in that project is shown of the profile. */
-	const lines = (scope: string) => { const all = new Map(store.readMemories().map((m) => [m.id, m])), notOwn = store.notOwnSessions(), disowned = store.disownedSessions(); return inUse().filter((m) => appliesHere(m, scope) && !takenBack(m, (id) => all.get(id), notOwn, disowned, scope, [...all.values()])); };
+	const lines = (scope: string) => { const all = new Map(store.readMemories().map((m) => [m.id, m])), notOwn = store.notOwnSessions(), disowned = store.disownedSessions(); return inUse().filter((m) => appliesHere(m, scope) && !takenBack(m, (id) => all.get(id), notOwn, disowned, scope, [...all.values()], (id) => store.putRight(id))); };
 	const records = (scope: string) => inUse().filter((m) => m.scope === scope && !m.habit && valueOf(m.content) !== "?");
 	const onRecord = (scope: string) => records(scope).map((m) => valueOf(m.content));
 	const shown = (scope: string) => lines(scope).map((m) => valueOf(m.content)).sort(), held = () => places.map((place) => shown(place).join("+") || "-").join(" | ");
@@ -103,6 +103,7 @@ export async function playProfile(order: readonly string[], { same, named, each,
 		/** What holds after it, in each project that it is about. */
 		const now = new Map([[scope, was]]), holds = (truth: Truth, place = scope) => now.set(place, truth);
 		for (const [place, one] of undoable) if (place === scope || one === last) undoable.delete(place);
+		let apart: string[] = [];
 		const text = (v: string) => ways[same ? 0 : step % ways.length]!.replace("%s", values[v]!);
 		if (what === "say" || what === "late" || what === "sum") {
 			if (what === "late" && step < 2) return end(true);
@@ -137,9 +138,12 @@ export async function playProfile(order: readonly string[], { same, named, each,
 			const on = what === "line" || what === "fix" ? lines(scope)[0] : records(scope).find((m) => was.lines.includes(valueOf(m.content)));
 			if (!on || valueOf(on.content) === v) return end(true);
 			const old = valueOf(on.content), wide = on.profile?.applies === GLOBAL ? places.filter((place) => shown(place).includes(old)) : [scope];
+			// A project with a line of its own that says it in other words, which no check was shown beside this one, keeps that.
+			apart = wide.filter((place) => !same && place !== scope && lines(place).some((m) => m.id !== on.id && m.profile!.applies === place && valueOf(m.content) === old));
 			const one = { event: v ? store.act(on.id, "correct", text(v)) : store.act(on.id, "forget"), was: new Map(wide.map((place) => [place, truths.get(place)!])) };
 			for (const place of wide) {
 				undoable.set(place, one);
+				if (apart.includes(place)) continue;
 				// What they put right they say by that: the line must say so. Where learning did not say that one record took the
 				// place of another, both stood, and the other still does.
 				const { down, ...then } = one.was.get(place)!, beside = named ? [] : onRecord(place), mine = then.lines.includes(old);
@@ -148,10 +152,10 @@ export async function playProfile(order: readonly string[], { same, named, each,
 			}
 		}
 		// What they say there, whoever had it first.
-		for (const [place, truth] of now) truths.set(place, { ...truth, said: [...new Set([...truths.get(place)!.said, ...truth.said, ...(what === "sum" || !v ? [] : [v])])] });
+		for (const [place, truth] of now) truths.set(place, { ...truth, said: [...new Set([...(what === "undo" ? [] : truths.get(place)!.said), ...truth.said, ...(what === "sum" || !v ? [] : [v])])] });
 		if (/^(?:line|record|fix|refix|undo)$/u.test(what)) for (const place of places) {
 			const { down, said, lines: wanted } = truths.get(place)!, has = shown(place), on = onRecord(place);
-			if (!now.has(place)) { if (has.join("+") !== before.get(place)) wrong.push(`${act} in ${scope} makes ${place} show ${has.join("+") || "-"} for ${before.get(place) || "-"}`); continue; }
+			if (!now.has(place)) { if (!apart.includes(place) && has.join("+") !== before.get(place)) wrong.push(`${act} in ${scope} makes ${place} show ${has.join("+") || "-"} for ${before.get(place) || "-"}`); continue; }
 			if (has.some((one) => (what === "undo" ? said.includes(one) : down[one]) && !wanted.includes(one))) wrong.push(`right after ${act} in ${scope} ${place} still shows ${has.join("+")}`);
 			// What stands there twice in other words, as learning did not say that the two are one, goes one at a time.
 			if (what !== "undo" && on.some((one) => down[one] === clock && (named || had.get(place)!.filter((v) => v === one).length < 2))) wrong.push(`right after ${act} in ${scope} ${place} still has ${on.join("+")} on record`);
